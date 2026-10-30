@@ -351,6 +351,14 @@ class Constant {
     return commission;
   }
 
+  /// Unit price of a product add-on for [vendorModel]: a free add-on stays
+  /// free (no fixed commission on it), any other carries the commission like
+  /// the product's own price.
+  static String addOnCommissionPrice(VendorModel vendorModel, String price) {
+    if ((double.tryParse(price) ?? 0) <= 0) return "0";
+    return productCommissionPrice(vendorModel, price);
+  }
+
   static double calculateTax({String? amount, TaxModel? taxModel}) {
     double taxAmount = 0.0;
     if (taxModel != null && taxModel.enable == true) {
@@ -739,9 +747,8 @@ class Constant {
       final double price = (double.parse(element.discountPrice.toString()) > 0) ? double.parse(element.discountPrice.toString()) : double.parse(element.price.toString());
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal += (price * qty) + (extras * qty);
+      subTotal += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -765,9 +772,8 @@ class Constant {
         final double price = (double.parse(element.discountPrice.toString()) > 0) ? double.parse(element.discountPrice.toString()) : double.parse(element.price.toString());
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
@@ -858,23 +864,18 @@ class Constant {
       List<String> htmlList = [];
 
       for (var element in orderModel.products!) {
-        if (element.extrasPrice != null && element.extrasPrice!.isNotEmpty && double.parse(element.extrasPrice!) != 0.0) {
-          total += double.parse(element.quantity.toString()) * double.parse(element.extrasPrice!);
-        }
+        // Add-ons at their own quantities (a legacy line: once per product unit).
+        total += element.addonsTotal;
         total += double.parse(element.quantity.toString()) * double.parse(element.price.toString());
 
-        List<dynamic>? addon = element.extras;
-        String extrasDisVal = '';
-        for (int i = 0; i < addon!.length; i++) {
-          extrasDisVal += '${addon[i].toString().replaceAll("\"", "")} ${(i == addon.length - 1) ? "" : ","}';
-        }
+        String extrasDisVal = element.addonLines.map((e) => '${e.name} x ${e.quantity}').join(', ');
         String product = """
         <tr>
             <td style="width: 20%; border-top: 1px solid rgb(0, 0, 0);">${element.name}</td>
             <td style="width: 20%; border: 1px solid rgb(0, 0, 0);" rowspan="2">${element.quantity}</td>
             <td style="width: 20%; border: 1px solid rgb(0, 0, 0);" rowspan="2">${amountShow(amount: (double.parse(element.discountPrice.toString()) > 0.0 ? element.discountPrice : element.price.toString()), currency: orderCurrency)}</td>
-            <td style="width: 20%; border: 1px solid rgb(0, 0, 0);" rowspan="2">${amountShow(amount: element.extrasPrice.toString(), currency: orderCurrency)}</td>
-            <td style="width: 20%; border: 1px solid rgb(0, 0, 0);" rowspan="2">${amountShow(amount: ((double.parse(element.quantity.toString()) * double.parse(element.extrasPrice!) + (double.parse(element.quantity.toString()) * (double.parse((double.parse(element.discountPrice.toString()) > 0.0 ? element.discountPrice! : element.price!))))).toString()), currency: orderCurrency)}</td>
+            <td style="width: 20%; border: 1px solid rgb(0, 0, 0);" rowspan="2">${amountShow(amount: element.addonsTotal.toString(), currency: orderCurrency)}</td>
+            <td style="width: 20%; border: 1px solid rgb(0, 0, 0);" rowspan="2">${amountShow(amount: (element.addonsTotal + (double.parse(element.quantity.toString()) * (double.parse((double.parse(element.discountPrice.toString()) > 0.0 ? element.discountPrice! : element.price!))))).toString(), currency: orderCurrency)}</td>
         </tr>
         <tr>
             <td style="width: 20%;">${extrasDisVal.isEmpty ? "" : "Extra Item : $extrasDisVal"}</td>

@@ -1,3 +1,4 @@
+import 'package:driver/app/widgets/order_line_addons.dart';
 import 'package:driver/app/widgets/order_ui.dart';
 import 'package:driver/models/cart_product_model.dart';
 import 'package:driver/themes/ds/ds.dart';
@@ -39,7 +40,6 @@ class _ManifestRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.dsText;
     final variants = product.variantInfo?.variantOptions ?? {};
-    final extras = product.extras ?? [];
 
     return OrderItemRow(
       name: "${product.name}",
@@ -60,16 +60,8 @@ class _ManifestRow extends StatelessWidget {
             ).toList(),
           ),
         ],
-        if (extras.isNotEmpty) ...[
-          const DsGap(DsSpace.md),
-          Text("Addons".tr, style: t.labelSm),
-          const DsGap(DsSpace.xs),
-          Wrap(
-            spacing: DsSpace.sm,
-            runSpacing: DsSpace.sm,
-            children: List.generate(extras.length, (i) => DsBadge(label: extras[i].toString(), small: true)).toList(),
-          ),
-        ],
+        // Each add-on at its own quantity, not the product's.
+        OrderLineAddons(product: product, showPrices: false),
       ],
     );
   }

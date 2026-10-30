@@ -381,9 +381,8 @@ class HomeScreen extends StatelessWidget {
       final double price = (_num(element.discountPrice) > 0) ? _num(element.discountPrice) : _num(element.price);
 
       final double qty = _num(element.quantity);
-      final double extras = _num(element.extrasPrice);
 
-      subTotal += (price * qty) + (extras * qty);
+      subTotal += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -407,9 +406,8 @@ class HomeScreen extends StatelessWidget {
         final double price = (_num(element.discountPrice) > 0) ? _num(element.discountPrice) : _num(element.price);
 
         final double qty = _num(element.quantity);
-        final double extras = _num(element.extrasPrice);
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 

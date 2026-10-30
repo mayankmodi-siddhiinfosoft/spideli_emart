@@ -28,6 +28,26 @@ import 'package:get/get.dart';
 class WholesalePricing {
   WholesalePricing._();
 
+  /// A legacy order line's add-ons ([CartProductModel.extras], charged once
+  /// per product unit) as add-ons with their own quantities - that many of
+  /// each, at the store's current add-on price - so the reordered cart line
+  /// is independent of the product's quantity. Null (the line stays legacy)
+  /// when it has none, or names one the product no longer offers.
+  static List<CartAddon>? _legacyAddons(CartProductModel line, ProductModel product, VendorModel store) {
+    final List<String> names = (line.extras ?? const []).map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+    if (names.isEmpty) return null;
+    final List<dynamic> titles = product.addOnsTitle ?? const [];
+    final List<dynamic> prices = product.addOnsPrice ?? const [];
+    final int qty = (line.quantity ?? 0) < 1 ? 1 : line.quantity!;
+    final List<CartAddon> addons = <CartAddon>[];
+    for (final String name in names) {
+      final int index = titles.indexWhere((t) => t.toString() == name);
+      if (index < 0) return null;
+      addons.add(CartAddon(name: name, price: Constant.addOnCommissionPrice(store, index < prices.length ? prices[index].toString() : '0'), quantity: qty));
+    }
+    return addons;
+  }
+
   static Variants? _variant(ProductModel product, String? variantId) {
     if (variantId == null || variantId.isEmpty) return null;
     return product.itemAttribute?.variants?.firstWhereOrNull((v) => v.variantId == variantId);
@@ -327,6 +347,7 @@ class WholesalePricing {
       final VendorModel? store = (vendor?.id != null) ? vendor : await FireStoreUtils.getVendorById(line.vendorID ?? '');
       if (product == null || store == null) return line.isWholesale == true ? null : copy;
       copy.lineMeta = metaFor(product, store, variantId: variantId);
+      copy.addons ??= _legacyAddons(copy, product, store);
       if (line.isWholesale == true) {
         final Variants? variant = _variant(product, variantId);
         if (variant != null) {

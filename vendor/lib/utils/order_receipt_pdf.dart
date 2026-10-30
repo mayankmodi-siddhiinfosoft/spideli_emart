@@ -128,8 +128,13 @@ class OrderReceiptPdf {
       }
       w.itemRow(product.name ?? '', notes, _qty(qty), money(unit), money(unit * qty));
 
-      final double extrasUnit = double.tryParse(product.extrasPrice.toString()) ?? 0;
-      if ((product.extras ?? []).isNotEmpty) {
+      if (product.hasAddonQuantities) {
+        // One row per add-on, at its own quantity (not the product's).
+        for (final CartAddon addon in product.addons!) {
+          w.itemRow('+ ${addon.name}', const [], _qty(addon.quantity.toDouble()), money(addon.unitPrice), money(addon.subtotal), indent: true);
+        }
+      } else if ((product.extras ?? []).isNotEmpty) {
+        final double extrasUnit = double.tryParse(product.extrasPrice.toString()) ?? 0;
         w.itemRow('+ ${'Extras'.tr}', [product.extras!.map((e) => e.toString()).join(', ')], _qty(qty), money(extrasUnit), money(extrasUnit * qty), indent: true);
       }
     }

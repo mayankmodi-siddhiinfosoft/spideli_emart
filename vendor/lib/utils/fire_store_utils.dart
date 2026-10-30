@@ -1090,9 +1090,8 @@ class FireStoreUtils {
       final double price = element.unitPrice;
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal += (price * qty) + (extras * qty);
+      subTotal += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -1116,9 +1115,8 @@ class FireStoreUtils {
         final double price = element.unitPrice;
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 

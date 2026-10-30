@@ -13,6 +13,12 @@ class CartProductModel {
   int? quantity;
   String? extrasPrice;
   List<dynamic>? extras;
+
+  /// Add-ons with their OWN quantities (`addons`), independent of [quantity].
+  /// Null on a legacy line, whose add-ons are the names in [extras] charged
+  /// [extrasPrice] per product unit - see [addonsTotal]. Must round-trip:
+  /// this app rewrites the products array from this model.
+  List<CartAddon>? addons;
   VariantInfo? variantInfo;
   List<TaxModel>? taxSetting;
 
@@ -28,6 +34,7 @@ class CartProductModel {
     this.extrasPrice,
     this.variantInfo,
     this.extras,
+    this.addons,
     this.taxSetting,
   });
 
@@ -48,6 +55,8 @@ class CartProductModel {
             : List<dynamic>.from(json['extras'])
         : null;
 
+    addons = CartAddon.tryParseList(json['addons']);
+
     variantInfo = json['variant_info'] != null
         ? "String" == json['variant_info'].runtimeType.toString()
             ? VariantInfo.fromJson(jsonDecode(json['variant_info']))
@@ -62,6 +71,30 @@ class CartProductModel {
                 : [];
   }
 
+  /// What this line's add-ons cost in all. With [addons] each one is charged
+  /// at its own quantity and the product's [quantity] does not enter into it;
+  /// a legacy line (no [addons]) is [extrasPrice] per product unit, as it
+  /// always was - existing orders keep their totals.
+  double get addonsTotal {
+    if (addons != null) return addons!.fold(0.0, (sum, e) => sum + e.subtotal);
+    return (double.tryParse(extrasPrice.toString()) ?? 0) * (quantity ?? 0);
+  }
+
+  /// The add-ons to list for this line: each with its own quantity, or - on a
+  /// legacy line - every name once per product unit, priced as a group by
+  /// [addonsTotal].
+  List<CartAddon> get addonLines {
+    if (addons != null) return addons!;
+    return (extras ?? const [])
+        .map((e) => e.toString().replaceAll('"', '').trim())
+        .where((e) => e.isNotEmpty)
+        .map((e) => CartAddon(name: e, price: '', quantity: quantity ?? 0))
+        .toList();
+  }
+
+  /// True when the line carries its own per-add-on quantities and prices.
+  bool get hasAddonQuantities => addons != null;
+
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> data = <String, dynamic>{};
     data['id'] = id;
@@ -74,11 +107,57 @@ class CartProductModel {
     data['quantity'] = quantity;
     data['extras_price'] = extrasPrice;
     data['extras'] = extras;
+    if (addons != null) data['addons'] = addons!.map((e) => e.toJson()).toList();
     if (variantInfo != null) {
       data['variant_info'] = variantInfo?.toJson(); // Handle null value
     }
     data['taxSetting'] = taxSetting == null ? [] : taxSetting!.map((e) => e.toJson()).toList();
     return data;
+  }
+}
+
+/// One add-on on an order line, with its own [quantity] - ordered
+/// independently of the product's quantity (written by the customer app as
+/// `addons` on each `products[]` line).
+class CartAddon {
+  String name;
+
+  /// Unit price charged, commission-inclusive (the same basis as the line's
+  /// price).
+  String price;
+  int quantity;
+
+  CartAddon({required this.name, required this.price, required this.quantity});
+
+  double get unitPrice => double.tryParse(price) ?? 0;
+
+  double get subtotal => unitPrice * quantity;
+
+  Map<String, dynamic> toJson() => {'name': name, 'price': price, 'quantity': quantity};
+
+  static CartAddon? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final String name = (raw['name'] ?? '').toString();
+    if (name.isEmpty) return null;
+    final int quantity = raw['quantity'] is num ? (raw['quantity'] as num).toInt() : int.tryParse('${raw['quantity']}') ?? 0;
+    if (quantity <= 0) return null;
+    return CartAddon(name: name, price: (raw['price'] ?? '0').toString(), quantity: quantity);
+  }
+
+  /// Null when there is no list (a legacy line), so callers can tell "no
+  /// add-ons" from "add-ons the old way".
+  static List<CartAddon>? tryParseList(dynamic raw) {
+    try {
+      dynamic value = raw;
+      if (value is String) {
+        if (value.isEmpty || value == 'null') return null;
+        value = jsonDecode(value);
+      }
+      if (value is! List) return null;
+      return value.map(tryParse).whereType<CartAddon>().toList();
+    } catch (_) {
+      return null;
+    }
   }
 }
 

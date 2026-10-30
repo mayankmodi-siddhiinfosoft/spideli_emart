@@ -21,7 +21,7 @@ class DatabaseHelper {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
 
-    return await openDatabase(path, version: 2, onCreate: _createDB, onUpgrade: _upgradeDB);
+    return await openDatabase(path, version: 3, onCreate: _createDB, onUpgrade: _upgradeDB);
   }
 
   Future _createDB(Database db, int version) async {
@@ -43,7 +43,8 @@ class DatabaseHelper {
       extras $textType,
       variant_info $textType NULL,
       taxSetting $textType NULL,
-      line_meta TEXT NULL
+      line_meta TEXT NULL,
+      addons TEXT NULL
     )
     ''');
     print('Table cart_products created'); // Debugging
@@ -51,9 +52,14 @@ class DatabaseHelper {
 
   /// v2: `line_meta` (JSON) keeps the product's wholesale tiers, sale type and
   /// fulfilment on each cart line so the cart can reprice by quantity.
+  /// v3: `addons` (JSON) keeps each add-on with its own quantity; lines added
+  /// before it stay legacy (null) - [CartProductModel.addonsTotal].
   Future _upgradeDB(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       await db.execute('ALTER TABLE cart_products ADD COLUMN line_meta TEXT NULL');
+    }
+    if (oldVersion < 3) {
+      await db.execute('ALTER TABLE cart_products ADD COLUMN addons TEXT NULL');
     }
   }
 
@@ -87,9 +93,10 @@ class DatabaseHelper {
       'discountPrice': product.discountPrice,
       'vendorID': product.vendorID,
       'quantity': product.quantity,
-      'extras_price': product.extrasPrice,
+      'extras_price': product.addons == null ? product.extrasPrice : product.legacyExtrasPrice,
       'variant_info': jsonEncode(product.variantInfo ?? {}),
-      'extras': jsonEncode(product.extras ?? []),
+      'extras': jsonEncode(product.addons == null ? (product.extras ?? []) : product.addons!.map((e) => e.name).toList()),
+      'addons': product.addons == null ? null : jsonEncode(product.addons!.map((e) => e.toJson()).toList()),
       'taxSetting': jsonEncode(product.taxSetting ?? []),
       'line_meta': product.lineMeta == null ? null : jsonEncode(product.lineMeta!.toJson()),
     };

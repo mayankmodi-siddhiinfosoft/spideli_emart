@@ -782,7 +782,7 @@ class ProductListView extends StatelessWidget {
       controller.selectedVariants.clear();
       controller.selectedIndexVariants.clear();
       controller.selectedIndexArray.clear();
-      controller.selectedAddOns.clear();
+      controller.addOnQuantities.clear();
       controller.quantity.value = 1;
       if (productModel.itemAttribute != null) {
         if (productModel.itemAttribute!.attributes!.isNotEmpty) {
@@ -799,21 +799,13 @@ class ProductListView extends StatelessWidget {
         final CartProductModel? element = cartItem.firstWhereOrNull((product) => product.id == cartId);
         if (element != null) {
           controller.quantity.value = element.quantity!;
-          if (element.extras != null) {
-            for (var extra in element.extras!) {
-              controller.selectedAddOns.add(extra);
-            }
-          }
+          controller.prefillAddOns(element);
         }
       } else {
         final CartProductModel? element = cartItem.firstWhereOrNull((product) => product.id == "${productModel.id}");
         if (element != null) {
           controller.quantity.value = element.quantity!;
-          if (element.extras != null) {
-            for (var extra in element.extras!) {
-              controller.selectedAddOns.add(extra);
-            }
-          }
+          controller.prefillAddOns(element);
         }
       }
       // Wholesale-only products start at their minimum quantity.
@@ -1432,49 +1424,56 @@ class ProductDetailsView extends StatelessWidget {
                                 shrinkWrap: true,
                                 padding: EdgeInsets.zero,
                                 itemBuilder: (context, index) {
-                                  String title = productModel.addOnsTitle![index];
-                                  String price = productModel.addOnsPrice![index];
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.body),
-                                        ),
-                                        const DsGap(DsSpace.sm),
-                                        Text(
-                                          Constant.amountShow(
-                                            amount: Constant.productCommissionPrice(controller.vendorModel.value, price),
-                                            currency: RegionService.currencyForVendor(controller.vendorModel.value),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: t.bodyStrong.tabular,
-                                        ),
-                                        const DsGap(DsSpace.sm),
-                                        Obx(
-                                          () => SizedBox(
-                                            height: 24.0,
-                                            width: 24.0,
-                                            child: Checkbox(
-                                              value: controller.selectedAddOns.contains(title),
-                                              activeColor: c.brand,
-                                              onChanged: (value) {
-                                                if (value != null) {
-                                                  if (value == true) {
-                                                    controller.selectedAddOns.add(title);
-                                                  } else {
-                                                    controller.selectedAddOns.remove(title);
-                                                  }
-                                                  controller.update();
-                                                }
-                                              },
+                                  final String title = productModel.addOnsTitle![index].toString();
+                                  final String unitPrice = controller.addOnUnitPrice(productModel, index);
+                                  final currency = RegionService.currencyForVendor(controller.vendorModel.value);
+                                  // Each add-on has its own quantity: it is not
+                                  // tied to, or multiplied by, the product's.
+                                  return Obx(() {
+                                    final int addOnQty = controller.addOnQuantity(title);
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.body),
+                                                Text(
+                                                  "${Constant.amountShow(amount: unitPrice, currency: currency)} ${'each'.tr}",
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: t.caption.tabular,
+                                                ),
+                                                if (addOnQty > 0)
+                                                  Text(
+                                                    "$addOnQty × ${Constant.amountShow(amount: unitPrice, currency: currency)} = ${Constant.amountShow(amount: ((double.tryParse(unitPrice) ?? 0) * addOnQty).toString(), currency: currency)}",
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: t.labelSm.tabular.withColor(c.brandStrong),
+                                                  ),
+                                              ],
                                             ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
+                                          const DsGap(DsSpace.sm),
+                                          QuantityStepper(
+                                            quantity: addOnQty,
+                                            label: title,
+                                            minQuantity: 0,
+                                            allowZero: true,
+                                            buttonSize: 28,
+                                            minHeight: 32,
+                                            onQuantity: (value) => controller.setAddOnQuantity(title, value),
+                                            onRemove: () {
+                                              if (addOnQty > 0) controller.setAddOnQuantity(title, addOnQty - 1);
+                                            },
+                                            onAdd: () => controller.setAddOnQuantity(title, addOnQty + 1),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  });
                                 },
                               ),
                             ],

@@ -214,9 +214,59 @@ class RestaurantDetailsController extends GetxController {
   RxList selectedIndexVariants = [].obs;
   RxList selectedIndexArray = [].obs;
 
-  RxList selectedAddOns = [].obs;
+  /// Quantity of each add-on chosen in the product sheet, by title. Each one
+  /// is ordered at its OWN quantity, independent of [quantity]; absent = not
+  /// chosen.
+  RxMap<String, int> addOnQuantities = <String, int>{}.obs;
 
   RxInt quantity = 1.obs;
+
+  int addOnQuantity(String title) => addOnQuantities[title] ?? 0;
+
+  void setAddOnQuantity(String title, int value) {
+    if (value <= 0) {
+      addOnQuantities.remove(title);
+    } else {
+      addOnQuantities[title] = value;
+    }
+    update();
+  }
+
+  /// Opens the sheet on the add-ons of the cart line being edited. A legacy
+  /// line (no per-add-on quantities) charged every add-on once per product
+  /// unit, so that is the quantity it starts from.
+  void prefillAddOns(CartProductModel line) {
+    addOnQuantities.clear();
+    if (line.addons != null) {
+      for (final CartAddon addon in line.addons!) {
+        addOnQuantities[addon.name] = addon.quantity;
+      }
+    } else {
+      final int legacyQty = (line.quantity ?? 0) < 1 ? 1 : line.quantity!;
+      for (final extra in line.extras ?? const []) {
+        addOnQuantities[extra.toString()] = legacyQty;
+      }
+    }
+  }
+
+  /// Unit price of the product's add-on at [index] for this store.
+  String addOnUnitPrice(ProductModel productModel, int index) {
+    final List<dynamic> prices = productModel.addOnsPrice ?? const [];
+    return Constant.addOnCommissionPrice(vendorModel.value, index < prices.length ? prices[index].toString() : '0');
+  }
+
+  /// The add-ons chosen in the sheet, each with its own quantity and unit
+  /// price, in the product's order.
+  List<CartAddon> selectedAddonLines(ProductModel productModel) {
+    final List<CartAddon> lines = <CartAddon>[];
+    final List<dynamic> titles = productModel.addOnsTitle ?? const [];
+    for (int i = 0; i < titles.length; i++) {
+      final String title = titles[i].toString();
+      final int qty = addOnQuantity(title);
+      if (qty > 0) lines.add(CartAddon(name: title, price: addOnUnitPrice(productModel, i), quantity: qty));
+    }
+    return lines;
+  }
 
   String calculatePrice(ProductModel productModel) {
     String mainPrice = "0";
@@ -240,12 +290,8 @@ class RestaurantDetailsController extends GetxController {
       }
     }
 
-    for (int i = 0; i < productModel.addOnsPrice!.length; i++) {
-      if (selectedAddOns.contains(productModel.addOnsTitle![i]) == true) {
-        adOnsPrice = (double.parse(adOnsPrice.toString()) + double.parse(Constant.productCommissionPrice(vendorModel.value, productModel.addOnsPrice![i].toString()))).toString();
-      }
-    }
-    adOnsPrice = (quantity.value * double.parse(adOnsPrice)).toString();
+    // Each add-on at its own quantity - not multiplied by the product's.
+    adOnsPrice = selectedAddonLines(productModel).fold(0.0, (sum, e) => sum + e.subtotal).toString();
     // Wholesale tier for the chosen quantity when it is cheaper (spec 8.2).
     final double unit = LinePrice.resolve(
       retail: WholesalePricing.retailPrice(productModel, vendorModel.value, variantId: selectedVariantId(productModel)),
@@ -313,12 +359,7 @@ class RestaurantDetailsController extends GetxController {
     final int floor = WholesalePricing.minOrderQuantityFor(productModel, vendorModel.value, variantId: variantInfo?.variantId);
     if (quantity > 0 && quantity < floor) quantity = floor;
 
-    String adOnsPrice = "0";
-    for (int i = 0; i < productModel.addOnsPrice!.length; i++) {
-      if (selectedAddOns.contains(productModel.addOnsTitle![i]) == true && productModel.addOnsPrice![i] != '0') {
-        adOnsPrice = (double.parse(adOnsPrice.toString()) + double.parse(Constant.productCommissionPrice(vendorModel.value, productModel.addOnsPrice![i].toString()))).toString();
-      }
-    }
+    final List<CartAddon> addons = selectedAddonLines(productModel);
 
     if (variantInfo != null) {
       cartProductModel.id = "${productModel.id!}~${variantInfo.variantId.toString()}";
@@ -330,8 +371,9 @@ class RestaurantDetailsController extends GetxController {
       cartProductModel.vendorID = vendorModel.value.id;
       cartProductModel.quantity = quantity;
       cartProductModel.variantInfo = variantInfo;
-      cartProductModel.extrasPrice = adOnsPrice;
-      cartProductModel.extras = selectedAddOns.isEmpty ? [] : selectedAddOns;
+      cartProductModel.addons = addons;
+      cartProductModel.extras = addons.map((e) => e.name).toList();
+      cartProductModel.extrasPrice = "0";
       cartProductModel.taxSetting =
           (Constant.taxScope == "order" ? [] : Constant.taxProductList?.where((activeTax) => productModel.taxSetting?.any((productTax) => productTax.id == activeTax.id) ?? false).toList())!;
     } else {
@@ -344,8 +386,9 @@ class RestaurantDetailsController extends GetxController {
       cartProductModel.vendorID = vendorModel.value.id;
       cartProductModel.quantity = quantity;
       cartProductModel.variantInfo = VariantInfo();
-      cartProductModel.extrasPrice = adOnsPrice;
-      cartProductModel.extras = selectedAddOns.isEmpty ? [] : selectedAddOns;
+      cartProductModel.addons = addons;
+      cartProductModel.extras = addons.map((e) => e.name).toList();
+      cartProductModel.extrasPrice = "0";
       cartProductModel.taxSetting =
           (Constant.taxScope == "order" ? [] : Constant.taxProductList?.where((activeTax) => productModel.taxSetting?.any((productTax) => productTax.id == activeTax.id) ?? false).toList())!;
     }

@@ -357,9 +357,9 @@ class CartController extends GetxController {
       final price = element.chargedUnitPrice; // wholesale tier for the line quantity when cheaper (spec 8.2)
 
       final qty = double.parse(element.quantity.toString());
-      final extras = double.parse(element.extrasPrice.toString());
 
-      subTotal.value += (price * qty) + (extras * qty);
+      // Add-ons at their own quantities, not multiplied by the line's.
+      subTotal.value += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- COUPON ----------------
@@ -406,9 +406,8 @@ class CartController extends GetxController {
         final price = element.chargedUnitPrice; // wholesale tier for the line quantity when cheaper (spec 8.2)
 
         final qty = double.parse(element.quantity.toString());
-        final extras = double.parse(element.extrasPrice.toString());
 
-        final itemAmount = (price * qty) + (extras * qty);
+        final itemAmount = (price * qty) + element.addonsTotal;
         final discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
         for (var taxElement in element.taxSetting!) {
@@ -531,6 +530,26 @@ class CartController extends GetxController {
     } else {
       cartProvider.removeFromCart(cartProductModel, quantity);
     }
+    update();
+  }
+
+  /// Changes one add-on's quantity on a cart line (0 removes it). The
+  /// product's own quantity - and so its price - is left exactly as it is.
+  Future<void> setAddonQuantity({required CartProductModel cartProductModel, required CartAddon addon, required int quantity}) async {
+    if (cartProductModel.addons == null) return;
+    final List<CartAddon> addons = cartProductModel.addons!.map((e) => e.copy()).toList();
+    final int index = addons.indexWhere((e) => e.name == addon.name);
+    if (index < 0) return;
+    if (quantity <= 0) {
+      addons.removeAt(index);
+    } else {
+      addons[index].quantity = quantity;
+    }
+    final CartProductModel line = CartProductModel.fromJson(cartProductModel.toDbJson())
+      ..addons = addons
+      ..extras = addons.map((e) => e.name).toList()
+      ..extrasPrice = "0";
+    await cartProvider.addToCart(Get.context!, line, line.quantity ?? 0);
     update();
   }
 
@@ -659,7 +678,9 @@ class CartController extends GetxController {
 
     for (CartProductModel cartProduct in cartItem) {
       CartProductModel tempCart = cartProduct;
-      if (cartProduct.extrasPrice == '0') {
+      // A legacy line's names without a price were never charged; a line with
+      // per-add-on quantities keeps its free add-ons (the store still packs them).
+      if (cartProduct.addons == null && cartProduct.extrasPrice == '0') {
         tempCart.extras = [];
       }
       tempProduc.add(tempCart);

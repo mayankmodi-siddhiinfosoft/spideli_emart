@@ -166,9 +166,16 @@ class OrderReceiptPdf {
       final Map<String, dynamic>? options = product.variantInfo?.variantOptions?.cast<String, dynamic>();
       if (options != null && options.isNotEmpty) notes.add(options.entries.map((e) => '${e.key}: ${e.value}').join(', '));
       items.add(ReceiptItem(name: product.name ?? '', notes: notes, qty: qty, unit: unit));
-      final double extrasUnit = double.tryParse(product.extrasPrice.toString()) ?? 0;
-      if ((product.extras ?? []).isNotEmpty && extrasUnit > 0) {
-        items.add(ReceiptItem(name: '+ ${'Addons'.tr}', notes: [product.extras!.map((e) => e.toString()).join(', ')], qty: qty, unit: extrasUnit, indent: true));
+      if (product.hasAddonQuantities) {
+        // One row per add-on, at its own quantity (not the product's).
+        for (final CartAddon addon in product.addons!) {
+          items.add(ReceiptItem(name: '+ ${addon.name}', notes: const [], qty: addon.quantity.toDouble(), unit: addon.unitPrice, indent: true));
+        }
+      } else {
+        final double extrasUnit = double.tryParse(product.extrasPrice.toString()) ?? 0;
+        if ((product.extras ?? []).isNotEmpty && extrasUnit > 0) {
+          items.add(ReceiptItem(name: '+ ${'Addons'.tr}', notes: [product.extras!.map((e) => e.toString()).join(', ')], qty: qty, unit: extrasUnit, indent: true));
+        }
       }
     }
     final List<ReceiptTotal> totals = [

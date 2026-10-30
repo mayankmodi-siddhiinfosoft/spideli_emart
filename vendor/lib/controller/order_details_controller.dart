@@ -114,9 +114,8 @@ class OrderDetailsController extends GetxController {
       final double price = element.unitPrice;
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal.value += (price * qty) + (extras * qty);
+      subTotal.value += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -140,9 +139,8 @@ class OrderDetailsController extends GetxController {
         final double price = element.unitPrice;
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
@@ -554,65 +552,17 @@ class OrderDetailsController extends GetxController {
       bytes += generator.hr(ch: '-', len: 32);
       generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
 
-      List addOnVal = [];
-      List addOnValPrice = [];
-      if (products[i].extras == null) {
-        addOnVal.clear();
-      } else {
-        if (products[i].extras is String) {
-          if (products[i].extras == '[]') {
-            addOnVal.clear();
-          } else {
-            String extraDecode = products[i].extras.toString().replaceAll("[", "").replaceAll("]", "").replaceAll("\"", "");
-            if (extraDecode.contains(",")) {
-              addOnVal = extraDecode.split(",");
-            } else {
-              if (extraDecode.trim().isNotEmpty) {
-                addOnVal = [extraDecode];
-              }
-            }
-          }
-        }
-
-        if (products[i].extras is List) {
-          addOnVal = List.from(products[i].extras!);
-        }
-      }
-      if (products[i].extrasPrice == null) {
-        addOnValPrice.clear();
-      } else {
-        if (products[i].extrasPrice is String) {
-          if (products[i].extrasPrice == '[]') {
-            addOnValPrice.clear();
-          } else {
-            String extraDecode = products[i].extrasPrice.toString().replaceAll("[", "").replaceAll("]", "").replaceAll("\"", "");
-            if (extraDecode.contains(",")) {
-              addOnValPrice = extraDecode.split(",");
-            } else {
-              if (extraDecode.trim().isNotEmpty) {
-                addOnValPrice = [extraDecode];
-              }
-            }
-          }
-        }
-
-        if (products[i].extras is List) {
-          addOnVal = List.from(products[i].extras ?? []);
-        }
-        if (products[i].extrasPrice is List) {
-          addOnValPrice = List.from(products[i].extras ?? []);
-        }
-      }
-      for (int k = 0; k < addOnVal.length; k++) {
-        // Access elements from both lists
-        var element = addOnVal[k];
-        var element1 = addOnValPrice[k];
-
-        double addonsPrice = double.parse(element1) * double.parse(products[i].quantity.toString());
-
+      // One row per add-on at its own quantity. A legacy line charged every
+      // add-on once per product unit, so its rows carry that quantity and the
+      // group is priced on one row after them.
+      final CartProductModel line = products[i];
+      final List<CartAddon> addons = line.addonLines;
+      totalAddonsPrice += line.addonsTotal;
+      for (int k = 0; k < addons.length; k++) {
+        final CartAddon addon = addons[k];
         bytes += generator.row([
           PosColumn(
-            text: element.toString().replaceAll(",", ",\n"),
+            text: addon.name,
             width: 5,
             styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
           ),
@@ -621,7 +571,7 @@ class OrderDetailsController extends GetxController {
             width: 1, // Spacer column
           ),
           PosColumn(
-            text: addonsPrice.toString(),
+            text: line.hasAddonQuantities ? addon.subtotal.toString() : '',
             width: 5,
             styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
           ),
@@ -632,7 +582,7 @@ class OrderDetailsController extends GetxController {
         ]);
         bytes += generator.row([
           PosColumn(
-            text: "${element1.toString().replaceAll(",", ",\n")} x ${double.parse(products[i].quantity.toString())}",
+            text: line.hasAddonQuantities ? "${addon.price} x ${addon.quantity}" : "x ${addon.quantity}",
             width: 5,
             styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
           ),
@@ -654,6 +604,28 @@ class OrderDetailsController extends GetxController {
         generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
         bytes += generator.hr(ch: '-', len: 32);
         generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
+      }
+      if (!line.hasAddonQuantities && addons.isNotEmpty) {
+        bytes += generator.row([
+          PosColumn(
+            text: 'Addons'.tr,
+            width: 5,
+            styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
+          ),
+          PosColumn(
+            text: '',
+            width: 1, // Spacer column
+          ),
+          PosColumn(
+            text: line.addonsTotal.toString(),
+            width: 5,
+            styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
+          ),
+          PosColumn(
+            text: '',
+            width: 1, // Spacer column
+          ),
+        ]);
       }
     }
     generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());

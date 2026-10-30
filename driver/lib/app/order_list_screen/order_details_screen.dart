@@ -6,6 +6,7 @@ import 'package:driver/app/widgets/cancellation_block.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/models/order_model.dart';
 import 'package:driver/services/assigned_delivery_orders.dart';
+import 'package:driver/app/widgets/order_line_addons.dart';
 import 'package:driver/app/widgets/order_ui.dart';
 import 'package:driver/app/widgets/pod_block.dart';
 import 'package:driver/utils/address_format.dart';
@@ -121,7 +122,6 @@ class OrderDetailsScreen extends StatelessWidget {
   }
 
   Widget _productsCard(BuildContext context, OrderDetailsController controller) {
-    final c = context.dsColors;
     final t = context.dsText;
     final products = controller.orderModel.value.products ?? <CartProductModel>[];
     final currency = RegionService.currencyForRecord(controller.orderModel.value.regionId);
@@ -164,37 +164,7 @@ class OrderDetailsScreen extends StatelessWidget {
                   ).toList(),
                 ),
               ],
-              if (!(cartProductModel.extras == null || cartProductModel.extras!.isEmpty)) ...[
-                const DsGap(DsSpace.md),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: Text("Addons".tr, style: t.labelSm)),
-                    const DsGap(DsSpace.md),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: OrderUi.valueColumnMin, maxWidth: OrderUi.valueColumnMax),
-                      child: Text(
-                        Constant.amountShow(
-                            currency: currency,
-                            amount: (double.parse(cartProductModel.extrasPrice.toString()) * double.parse(cartProductModel.quantity.toString())).toString()),
-                        textAlign: TextAlign.end,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.bodyStrong.withColor(c.brandStrong).tabular,
-                      ),
-                    ),
-                  ],
-                ),
-                const DsGap(DsSpace.xs),
-                Wrap(
-                  spacing: DsSpace.sm,
-                  runSpacing: DsSpace.sm,
-                  children: List.generate(
-                    cartProductModel.extras!.length,
-                    (i) => DsBadge(label: cartProductModel.extras![i].toString(), small: true),
-                  ).toList(),
-                ),
-              ],
+              OrderLineAddons(product: cartProductModel, currency: currency),
             ],
           );
         },

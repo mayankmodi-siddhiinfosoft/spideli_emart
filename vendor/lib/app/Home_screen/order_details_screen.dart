@@ -15,6 +15,7 @@ import 'package:vendor/utils/pod_otp.dart';
 import 'package:vendor/utils/store_order_write.dart';
 import 'package:vendor/widget/cancellation_block.dart';
 import 'package:vendor/widget/pod_block.dart';
+import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
 
 /// Order detail: a status hero, customer / items / bill / driver sections
@@ -441,27 +442,7 @@ class OrderDetailsScreen extends StatelessWidget {
             }).toList(),
           ),
         ],
-        if (!(product.extras == null || product.extras!.isEmpty)) ...[
-          const DsGap(DsSpace.sm),
-          Row(
-            children: [
-              Expanded(child: Text("Addons".tr.toUpperCase(), textAlign: TextAlign.start, style: t.overline)),
-              Text(
-                Constant.amountShow(currency: controller.orderCurrency, amount: (double.parse(product.extrasPrice.toString()) * double.parse(product.quantity.toString())).toString()),
-                textAlign: TextAlign.start,
-                style: t.labelSm.copyWith(color: c.brandStrong),
-              ),
-            ],
-          ),
-          const DsGap(DsSpace.xs),
-          Wrap(
-            spacing: 6.0,
-            runSpacing: 6.0,
-            children: List.generate(product.extras!.length, (i) {
-              return chip(product.extras![i].toString());
-            }).toList(),
-          ),
-        ],
+        OrderLineAddons(product: product, currency: controller.orderCurrency),
       ],
     );
   }

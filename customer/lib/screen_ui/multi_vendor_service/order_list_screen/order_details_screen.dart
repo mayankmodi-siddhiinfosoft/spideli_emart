@@ -1,5 +1,6 @@
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/widget/delivery_code_card.dart';
+import 'package:customer/widget/line_addons_view.dart';
 import 'package:customer/widget/pod_info_view.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/order_details_controller.dart';
@@ -724,32 +725,8 @@ class _ProductTile extends StatelessWidget {
               ],
             ),
           ),
-        if (cartProductModel.extras != null && cartProductModel.extras!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: DsSpace.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                OrderMoneyRow(
-                  label: "Addons".tr,
-                  value: Constant.amountShow(
-                    amount: (double.parse(cartProductModel.extrasPrice.toString()) * double.parse(cartProductModel.quantity.toString())).toString(),
-                    currency: currency,
-                  ),
-                  valueColor: c.brandStrong,
-                  padding: EdgeInsets.zero,
-                ),
-                const DsGap(DsSpace.sm),
-                Wrap(
-                  spacing: 6.0,
-                  runSpacing: 6.0,
-                  children: List.generate(cartProductModel.extras!.length, (i) {
-                    return DsBadge(label: cartProductModel.extras![i].toString());
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
+        // Each add-on at its own quantity, not the product's.
+        LineAddonsView(product: cartProductModel, currency: currency),
         Align(
           alignment: Alignment.centerRight,
           child: DsButton.tonal(

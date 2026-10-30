@@ -29,13 +29,11 @@ class CartProvider with ChangeNotifier {
       _cartItems[index].quantity = quantity;
       // Fresher product data (wholesale tiers, fulfilment) when re-added from the store page.
       if (product.lineMeta != null) _cartItems[index].lineMeta = product.lineMeta;
-      if (product.extras != null || product.extras!.isNotEmpty) {
-        _cartItems[index].extras = product.extras;
-        _cartItems[index].extrasPrice = product.extrasPrice;
-      } else {
-        _cartItems[index].extras = [];
-        _cartItems[index].extrasPrice = "0";
-      }
+      // The add-ons as last chosen, each at its own quantity - the product's
+      // quantity above does not change them.
+      _cartItems[index].extras = product.extras ?? [];
+      _cartItems[index].extrasPrice = product.extrasPrice ?? "0";
+      _cartItems[index].addons = product.addons;
       await DatabaseHelper.instance.updateCartProduct(_cartItems[index]);
     } else {
       if (_cartItems.isEmpty || _cartItems.where((item) => item.vendorID == product.vendorID).isNotEmpty) {

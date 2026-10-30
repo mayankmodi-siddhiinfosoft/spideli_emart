@@ -106,9 +106,8 @@ class OrderDetailsController extends GetxController {
       final double price = element.unitPrice; // the charged unit price (wholesale lines: price)
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal.value += (price * qty) + (extras * qty);
+      subTotal.value += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -139,9 +138,8 @@ class OrderDetailsController extends GetxController {
         final double price = element.unitPrice; // the charged unit price (wholesale lines: price)
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 

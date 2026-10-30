@@ -45,6 +45,7 @@ import 'package:vendor/widget/delivery_otp_sheet.dart';
 import 'package:vendor/widget/pod_block.dart';
 import 'package:vendor/utils/pod_otp.dart';
 import 'package:vendor/utils/wallet_once.dart';
+import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
 import 'package:vendor/utils/store_chat_session.dart';
 
@@ -512,9 +513,8 @@ class HomeScreen extends StatelessWidget {
       final double price = element.unitPrice;
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal += (price * qty) + (extras * qty);
+      subTotal += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -538,9 +538,8 @@ class HomeScreen extends StatelessWidget {
         final double price = element.unitPrice;
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
@@ -834,9 +833,8 @@ class HomeScreen extends StatelessWidget {
       final double price = element.unitPrice;
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal += (price * qty) + (extras * qty);
+      subTotal += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -860,9 +858,8 @@ class HomeScreen extends StatelessWidget {
         final double price = element.unitPrice;
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
@@ -1045,9 +1042,8 @@ class HomeScreen extends StatelessWidget {
       final double price = element.unitPrice;
 
       final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
 
-      subTotal += (price * qty) + (extras * qty);
+      subTotal += (price * qty) + element.addonsTotal;
     }
 
     /// ---------------- DISCOUNTS ----------------
@@ -1071,9 +1067,8 @@ class HomeScreen extends StatelessWidget {
         final double price = element.unitPrice;
 
         final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
 
-        final double itemAmount = (price * qty) + (extras * qty);
+        final double itemAmount = (price * qty) + element.addonsTotal;
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
@@ -1380,26 +1375,7 @@ class HomeScreen extends StatelessWidget {
             }).toList(),
           ),
         ],
-        if (!(product.extras == null || product.extras!.isEmpty)) ...[
-          const DsGap(DsSpace.sm),
-          Row(
-            children: [
-              Expanded(child: Text("Addons".tr.toUpperCase(), style: t.overline)),
-              Text(
-                Constant.amountShow(currency: orderCurrency, amount: (double.parse(product.extrasPrice.toString()) * double.parse(product.quantity.toString())).toString()),
-                style: t.labelSm.copyWith(color: c.brandStrong),
-              ),
-            ],
-          ),
-          const DsGap(DsSpace.xs),
-          Wrap(
-            spacing: 6.0,
-            runSpacing: 6.0,
-            children: List.generate(product.extras!.length, (i) {
-              return chip(product.extras![i].toString());
-            }).toList(),
-          ),
-        ],
+        OrderLineAddons(product: product, currency: orderCurrency),
       ],
     );
   }

@@ -83,7 +83,7 @@ class VendorWalletService {
 
     for (final element in orderModel.products ?? []) {
       final double qty = _num(element.quantity);
-      subTotal += (unitPrice(element) * qty) + (_num(element.extrasPrice) * qty);
+      subTotal += (unitPrice(element) * qty) + element.addonsTotal;
     }
 
     final double couponAmount = _num(orderModel.discount);
@@ -101,7 +101,7 @@ class VendorWalletService {
     if (orderModel.taxScope == "product") {
       for (final element in orderModel.products ?? []) {
         final double qty = _num(element.quantity);
-        final double itemAmount = (unitPrice(element) * qty) + (_num(element.extrasPrice) * qty);
+        final double itemAmount = (unitPrice(element) * qty) + element.addonsTotal;
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
         for (final taxElement in element.taxSetting ?? []) {
           if (taxElement.type == "fix") {

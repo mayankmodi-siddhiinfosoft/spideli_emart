@@ -19,6 +19,7 @@ import '../../../service/fire_store_utils.dart';
 import '../../../themes/show_toast_dialog.dart';
 import '../../../utils/product_delivery_charge.dart';
 import '../../../utils/wholesale_pricing.dart';
+import '../../../widget/line_addons_view.dart';
 import '../../../widget/quantity_stepper.dart';
 import '../../../widget/schedule_picker.dart';
 import '../../../widget/shop_widgets.dart';
@@ -315,36 +316,13 @@ class CartScreen extends StatelessWidget {
                                             ],
                                           ),
                                         ),
-                                  cartProductModel.extras == null || cartProductModel.extras!.isEmpty || cartProductModel.extrasPrice == '0'
-                                      ? const SizedBox()
-                                      : Padding(
-                                          padding: const EdgeInsets.only(top: DsSpace.md),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Expanded(child: Text("Addons".tr, style: t.labelSm)),
-                                                  Text(
-                                                    Constant.amountShow(
-                                                      amount: (double.parse(cartProductModel.extrasPrice.toString()) * double.parse(cartProductModel.quantity.toString())).toString(),
-                                                      currency: currency,
-                                                    ),
-                                                    style: t.label.tabular.withColor(c.brandStrong),
-                                                  ),
-                                                ],
-                                              ),
-                                              const DsGap(DsSpace.xs),
-                                              Wrap(
-                                                spacing: DsSpace.xs,
-                                                runSpacing: DsSpace.xs,
-                                                children: List.generate(cartProductModel.extras!.length, (i) {
-                                                  return _MetaPill(label: cartProductModel.extras![i].toString());
-                                                }).toList(),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
+                                  // Each add-on at its own quantity: the stepper
+                                  // above changes the product only.
+                                  LineAddonsView(
+                                    product: cartProductModel,
+                                    currency: currency,
+                                    onQuantity: (addon, quantity) => controller.setAddonQuantity(cartProductModel: cartProductModel, addon: addon, quantity: quantity),
+                                  ),
                                 ],
                               ),
                             );
