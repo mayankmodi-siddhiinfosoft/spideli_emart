@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:developer';
 import 'package:customer/constant/constant.dart';
-import 'package:customer/models/brands_model.dart';
 import 'package:customer/models/cart_product_model.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/favourite_item_model.dart';
@@ -10,6 +9,7 @@ import 'package:customer/models/product_model.dart';
 import 'package:customer/models/vendor_category_model.dart';
 import 'package:customer/models/vendor_model.dart';
 import '../models/attributes_model.dart';
+import '../utils/product_paging.dart';
 import '../utils/wholesale_pricing.dart';
 import 'food_home_controller.dart';
 import 'home_e_commerce_controller.dart';
@@ -75,6 +75,13 @@ class RestaurantDetailsController extends GetxController {
     if (argumentData != null) {
       vendorModel.value = argumentData['vendorModel'];
     }
+    // The shop is priced from its own `vendors` document (commission, plan,
+    // currency), not from the copy the listing that opened it handed over.
+    final String storeId = vendorModel.value.id ?? '';
+    if (storeId.isNotEmpty) {
+      final VendorModel? store = await FireStoreUtils.getVendorById(storeId);
+      if (store != null) vendorModel.value = store;
+    }
     animateSlider();
     statusCheck();
 
@@ -86,42 +93,83 @@ class RestaurantDetailsController extends GetxController {
     update();
   }
 
-  RxList<BrandsModel> brandList = <BrandsModel>[].obs;
+  /// Brand titles by id, read one at a time when a product's info panel is
+  /// first opened - not the whole brand list up front.
+  final RxMap<String, String> brandTitles = <String, String>{}.obs;
+  final Set<String> _brandsRequested = <String>{};
 
+  Future<void> loadBrand(String? brandId) async {
+    if (brandId == null || brandId.isEmpty || !_brandsRequested.add(brandId)) return;
+    brandTitles[brandId] = await FireStoreUtils.getBrandTitle(brandId);
+  }
+
+  // ---------------- Product paging ----------------
+
+  /// The store's products, paged in ([getProduct] starts it over).
+  StoreProductPager? _pager;
+
+  /// False once the store's last product (or its plan's limit) is loaded.
+  RxBool hasMoreProducts = true.obs;
+
+  RxBool isLoadingMore = false.obs;
+
+  /// Categories already read, so each is read once, not once per product.
+  final Set<String> _categoryIds = <String>{};
+
+  /// Starts the store's product list over, from its first page.
   Future<void> getProduct() async {
     orderType.value = OrderTypeMode.current;
-    await FireStoreUtils.getProductByVendorId(vendorModel.value.id.toString(), filterByOrderType: false).then((value) {
-      if ((Constant.isSubscriptionModelApplied == true || vendorModel.value.adminCommission?.isEnabled == true) && vendorModel.value.subscriptionPlan != null) {
-        if (vendorModel.value.subscriptionPlan?.itemLimit == '-1') {
-          storeProducts = value;
-        } else {
-          int selectedProduct =
-              value.length < int.parse(vendorModel.value.subscriptionPlan?.itemLimit ?? '0') ? (value.isEmpty ? 0 : (value.length)) : int.parse(vendorModel.value.subscriptionPlan?.itemLimit ?? '0');
-          storeProducts = value.sublist(0, selectedProduct);
-        }
-      } else {
-        storeProducts = value;
-      }
-      allProductList.value = storeProducts.where((p) => p.allowsFoodType(orderType.value)).toList();
-      productList.value = allProductList.toList();
-    });
+    final String storeId = vendorModel.value.id.toString();
+    _pager = StoreProductPager(read: (after) => FireStoreUtils.getProductPageByVendorId(storeId, after: after), limit: storeItemLimit(vendorModel.value));
+    storeProducts = <ProductModel>[];
+    hasMoreProducts.value = true;
+    _categoryIds.clear();
+    vendorCategoryList.clear();
+    await loadMoreProducts();
+  }
 
-    // Categories of the whole catalogue, so switching Delivery / TakeAway
-    // doesn't lose any; empty ones are hidden by the list.
-    for (var element in storeProducts) {
-      await FireStoreUtils.getVendorCategoryById(element.categoryID.toString()).then((value) {
-        if (value != null) {
-          vendorCategoryList.add(value);
-        }
-      });
+  /// The next page of the store's products ([ProductPage.size] documents),
+  /// when the customer scrolls near the end. Pages keep coming while the
+  /// filters leave too few to scroll, and to the end while a search is typed:
+  /// a search must cover products not paged in yet.
+  Future<void> loadMoreProducts() async {
+    final StoreProductPager? pager = _pager;
+    if (pager == null || isLoadingMore.value || !pager.hasMore) return;
+    isLoadingMore.value = true;
+    try {
+      int shownBefore;
+      do {
+        shownBefore = productList.length;
+        final List<ProductModel> added = await pager.next();
+        storeProducts = pager.loaded;
+        hasMoreProducts.value = pager.hasMore;
+        await _loadCategoriesFor(added);
+        applyOrderTypeFilter();
+      } while (StoreProductPager.keepLoading(
+        hasMore: pager.hasMore,
+        searching: searchEditingController.value.text.trim().isNotEmpty,
+        shown: productList.length,
+        shownBefore: shownBefore,
+      ));
+    } finally {
+      isLoadingMore.value = false;
     }
+  }
 
-    await FireStoreUtils.getBrandList().then((value) {
-      brandList.value = value;
-    });
+  /// The categories of [products] not read yet, read together.
+  Future<void> _loadCategoriesFor(List<ProductModel> products) async {
+    final List<String> ids = products.map((p) => p.categoryID ?? '').where((id) => id.isNotEmpty && _categoryIds.add(id)).toList();
+    if (ids.isEmpty) return;
+    final List<VendorCategoryModel?> categories = await Future.wait(ids.map(FireStoreUtils.getVendorCategoryById));
+    vendorCategoryList.addAll(categories.whereType<VendorCategoryModel>());
+  }
 
-    var seen = <String>{};
-    vendorCategoryList.value = vendorCategoryList.where((element) => seen.add(element.id.toString())).toList();
+  /// Categories collapsed on the menu (all open at first).
+  final RxSet<String> collapsedCategoryIds = <String>{}.obs;
+
+  void toggleCategory(String? id) {
+    if (id == null) return;
+    if (!collapsedCategoryIds.remove(id)) collapsedCategoryIds.add(id);
   }
 
   void searchProduct(String name) {
@@ -132,6 +180,8 @@ class RestaurantDetailsController extends GetxController {
       isVag.value = false;
       isNonVag.value = false;
       productList.value = allProductList.where((p0) => p0.name!.toLowerCase().contains(name.toLowerCase())).toList();
+      // The rest of the catalogue, so the search reaches products not paged in yet.
+      if (hasMoreProducts.value) loadMoreProducts();
     }
     update();
   }
@@ -191,15 +241,7 @@ class RestaurantDetailsController extends GetxController {
     }
   }
 
-  String getBrandName(String brandId) {
-    String brandName = '';
-    for (var element in brandList) {
-      if (element.id == brandId) {
-        brandName = element.title ?? '';
-      }
-    }
-    return brandName;
-  }
+  String getBrandName(String brandId) => brandTitles[brandId] ?? '';
 
   bool isCurrentDateInRange(DateTime startDate, DateTime endDate) {
     print(startDate);
@@ -311,7 +353,8 @@ class RestaurantDetailsController extends GetxController {
 
   // ---------------- Delivery / TakeAway filter (spec 7.3) ----------------
 
-  /// Every published product of the store (before the order-type filter).
+  /// The store's published products paged in so far (before the order-type
+  /// filter).
   List<ProductModel> storeProducts = <ProductModel>[];
 
   /// The order type this store page is filtered by (the app-wide mode).

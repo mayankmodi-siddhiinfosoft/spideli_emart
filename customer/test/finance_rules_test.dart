@@ -1,3 +1,5 @@
+import 'package:customer/lang/app_ar.dart';
+import 'package:customer/lang/app_en.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_statement_pdf.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,7 +75,16 @@ void main() {
     ];
     expect(LedgerView.signedAmount(deposit, sides), 500);
     expect(LedgerView.signedAmount(spend, sides), -200);
-    expect(LedgerView.typeLabel('manual_adjustment'), 'Adjustment');
+    expect(LedgerView.typeLabel('manual_adjustment'), 'Added by Spideli');
+  });
+
+  test("an admin's credit (client point 93): from Spideli, without the admin's internal reason", () {
+    expect(LedgerView.descriptionFor({'type': 'manual_adjustment', 'description': 'Test top-up for QA'}), '');
+    expect(LedgerView.descriptionFor({'type': 'transfer', 'description': 'Rent'}), 'Rent');
+    expect(LedgerView.descriptionFor({'type': 'deposit'}), '');
+    for (final Map<String, String> map in [enUS, arAR]) {
+      expect(map['Added by Spideli'], isNotNull);
+    }
   });
 
   test('dashboard summary: server totals parsed leniently; no summary or no currency = none', () {

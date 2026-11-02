@@ -108,4 +108,13 @@ const Map<String, String> lnAr = {
   "Some documents are missing or waiting for review.": "بعض المستندات ناقصة أو بانتظار المراجعة.",
   "A document was rejected or has expired. Please check the reason and upload it again.": "تم رفض أحد المستندات أو انتهت صلاحيته. يرجى مراجعة السبب ورفعه مرة أخرى.",
   "This account already has documents of another type on file. Please contact support.": "لدى هذا الحساب مستندات من نوع آخر مسجلة. يرجى التواصل مع الدعم.",
+  "Extra charge": "رسوم إضافية",
+  "Paid": "مدفوع",
+  "Please enter an amount above zero": "أدخل مبلغًا أكبر من صفر",
+  "Account deleted successfully": "تم حذف الحساب بنجاح",
+  "Sign in again to delete your account": "سجّل الدخول مرة أخرى لحذف حسابك",
+  "For your security, please sign in again, then delete your account. Nothing has been deleted.": "لأمانك، يرجى تسجيل الدخول مرة أخرى ثم حذف حسابك. لم يتم حذف أي شيء.",
+  "Sign in again": "تسجيل الدخول مرة أخرى",
+  "Your account could not be deleted. Please try again.": "تعذّر حذف حسابك. يرجى المحاولة مرة أخرى.",
+  "Your account data was deleted, but your sign-in could not be removed. Please contact support.": "تم حذف بيانات حسابك، لكن تعذّرت إزالة تسجيل الدخول. يرجى التواصل مع الدعم.",
 };

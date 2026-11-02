@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:spideliworker/constant/constants.dart';
 import 'package:spideliworker/constant/show_toast_dialog.dart';
 import 'package:spideliworker/controller/booking_details_controller.dart';
@@ -117,30 +118,30 @@ class CommonUI {
               icon: Icons.add_rounded,
               expand: true,
               onPressed: () async {
-                if (controller.chargesController.value.text.toString().isNotEmpty) {
-                  ShowToastDialog.showLoader('Please wait...'.tr);
-                  onProviderOrder.extraCharges = controller.chargesController.value.text.toString();
-                  onProviderOrder.extraChargesDescription = controller.descriptionController.value.text.toString();
-                  onProviderOrder.extraPaymentStatus = false;
-
-                  try {
-                    // Only the extra-charge fields (known-fields write).
-                    await FireStoreUtils.updateOrderFields(onProviderOrder.id, {
-                      'extraCharges': onProviderOrder.extraCharges,
-                      'extraChargesDescription': onProviderOrder.extraChargesDescription,
-                      'extraPaymentStatus': false,
-                    });
-                  } catch (e) {
-                    ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast("Something went wrong, please try again.".tr);
-                    return;
-                  }
-                  // After the write, never holding it up (event 10, customer).
-                  JobActions.notifyCustomer(onProviderOrder, OnDemandEvent.serviceCharges);
-
-                  ShowToastDialog.closeLoader();
-                  Get.back();
+                final double amount = double.tryParse(controller.chargesController.value.text.trim().replaceAll(',', '.')) ?? 0;
+                if (amount <= 0) {
+                  ShowToastDialog.showToast("Please enter an amount above zero".tr);
+                  return;
                 }
+                ShowToastDialog.showLoader('Please wait...'.tr);
+                // Added after the booking's other charges (several are allowed).
+                final ExtraCharge charge = ExtraCharge(amount: amount, description: controller.descriptionController.value.text.trim(), addedAt: Timestamp.now());
+                try {
+                  await FireStoreUtils.addExtraCharge(onProviderOrder.id, charge);
+                  onProviderOrder.extraChargesList = [...onProviderOrder.extraChargeItems, charge];
+                  onProviderOrder.extraPaymentStatus = false;
+                } catch (e) {
+                  ShowToastDialog.closeLoader();
+                  ShowToastDialog.showToast("Something went wrong, please try again.".tr);
+                  return;
+                }
+                // After the write, never holding it up (event 10, customer).
+                JobActions.notifyCustomer(onProviderOrder, OnDemandEvent.serviceCharges);
+
+                ShowToastDialog.closeLoader();
+                controller.chargesController.value.clear();
+                controller.descriptionController.value.clear();
+                Get.back();
               },
             ),
           ),

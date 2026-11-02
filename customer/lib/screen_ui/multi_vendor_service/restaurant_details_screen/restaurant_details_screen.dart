@@ -30,13 +30,32 @@ import '../review_list_screen/review_list_screen.dart';
 /// Delivery/TakeAway switch, offers, plans and the menu with category
 /// accordions. A sticky "View cart" bar appears as soon as the cart has items.
 class RestaurantDetailsScreen extends StatelessWidget {
-  const RestaurantDetailsScreen({super.key});
+  /// Opened from checkout's "Add more": its cart buttons go back to that
+  /// checkout instead of opening a second one, and the page has its own
+  /// controller ([checkoutTag]) - a store page further down may show another
+  /// store, and would otherwise lend it its controller.
+  final bool returnToCart;
+
+  const RestaurantDetailsScreen({super.key, this.returnToCart = false});
+
+  /// Controller tag of a store page opened from checkout.
+  static const String checkoutTag = 'checkout';
+
+  /// To the cart: back to the checkout this page was opened from, or a new one.
+  void _openCart() {
+    if (returnToCart) {
+      Get.back();
+    } else {
+      Get.to(const CartScreen());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return GetX(
       init: RestaurantDetailsController(),
       autoRemove: false,
+      tag: returnToCart ? checkoutTag : null,
       builder: (controller) {
         final c = context.dsColors;
         final t = context.dsText;
@@ -60,9 +79,7 @@ class RestaurantDetailsScreen extends StatelessWidget {
               ? null
               : DsStickyBar(
                   child: DsPressable(
-                    onTap: () {
-                      Get.to(const CartScreen());
-                    },
+                    onTap: _openCart,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: DsSpace.xl, vertical: DsSpace.lg),
                       decoration: BoxDecoration(
@@ -86,168 +103,181 @@ class RestaurantDetailsScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-          body: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-            slivers: [
-              SliverAppBar(
-                expandedHeight: heroHeight,
-                floating: true,
-                pinned: true,
-                automaticallyImplyLeading: false,
-                backgroundColor: c.brand,
-                foregroundColor: Colors.white,
-                surfaceTintColor: Colors.transparent,
-                title: Row(
-                  children: [
-                    DsIconButton(
-                      icon: Icons.arrow_back_rounded,
-                      semanticLabel: 'Back'.tr,
-                      variant: DsIconButtonVariant.plain,
-                      color: Colors.white,
-                      onPressed: () {
-                        Get.back();
-                      },
-                    ),
-                    const Expanded(child: SizedBox()),
-                    if (vendor.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) ...[
-                      DsBadge(label: "Free Delivery".tr, tone: DsTone.success, style: DsBadgeStyle.solid, icon: Icons.delivery_dining_outlined, small: true),
-                      const DsGap(DsSpace.sm),
-                    ],
-                    // Favourite state is observable: its own observer keeps the
-                    // heart in sync without rebuilding the bar.
-                    Obx(() {
-                      final bool favourite = controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty;
-                      return DsIconButton(
-                        semanticLabel: "Favourite Store".tr,
+          // The next page of products as the customer nears the end.
+          body: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.metrics.axis == Axis.vertical && notification.metrics.extentAfter < 800) controller.loadMoreProducts();
+              return false;
+            },
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+              slivers: [
+                SliverAppBar(
+                  expandedHeight: heroHeight,
+                  floating: true,
+                  pinned: true,
+                  automaticallyImplyLeading: false,
+                  backgroundColor: c.brand,
+                  foregroundColor: Colors.white,
+                  surfaceTintColor: Colors.transparent,
+                  title: Row(
+                    children: [
+                      DsIconButton(
+                        icon: Icons.arrow_back_rounded,
+                        semanticLabel: 'Back'.tr,
                         variant: DsIconButtonVariant.plain,
-                        onPressed: () async {
-                          if (controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty) {
-                            FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
-                            controller.favouriteList.removeWhere((item) => item.restaurantId == controller.vendorModel.value.id);
-                            await FireStoreUtils.removeFavouriteRestaurant(favouriteModel);
-                          } else {
-                            FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
-                            controller.favouriteList.add(favouriteModel);
-                            await FireStoreUtils.setFavouriteRestaurant(favouriteModel);
-                          }
-                        },
-                        child: favourite
-                            ? SvgPicture.asset("assets/icons/ic_like_fill.svg", colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn))
-                            : SvgPicture.asset("assets/icons/ic_like.svg"),
-                      );
-                    }),
-                    Obx(
-                      () => DsIconButton(
-                        semanticLabel: 'View Cart'.tr,
-                        variant: DsIconButtonVariant.plain,
-                        badgeCount: cartItem.length,
+                        color: Colors.white,
                         onPressed: () {
-                          Get.to(const CartScreen());
+                          Get.back();
                         },
-                        child: SvgPicture.asset("assets/icons/ic_shoping_cart.svg", width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                       ),
-                    ),
-                  ],
-                ),
-                flexibleSpace: FlexibleSpaceBar(
-                  background: _StoreHeroMedia(controller: controller, vendor: vendor, photos: photos, height: heroHeight),
-                ),
-              ),
-              if (isLoading)
-                const SliverToBoxAdapter(child: DsSkeletonDetail(mediaHeight: 0))
-              else ...[
-                DsSliverResponsive(
-                  top: DsSpace.lg,
-                  sliver: SliverToBoxAdapter(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: DsFadeSlideIn.stagger([
-                        _StoreIdentityCard(vendor: vendor, isOpen: isOpen, controller: controller),
-                        Padding(
-                          padding: const EdgeInsets.only(top: DsSpace.lg),
-                          // The toggle owns its own observer so the selection
-                          // animates without rebuilding the page.
-                          child: Obx(() => OrderTypeToggle(value: controller.orderType.value, isDark: isDark, onChanged: controller.setOrderType)),
-                        ),
-                        if (vendor.dineInActive == true || (vendor.openDineTime != null && vendor.openDineTime!.isNotEmpty))
-                          _TableBookingCard(
-                            onTap: () {
-                              Get.to(const DineInDetailsScreen(), arguments: {"vendorModel": controller.vendorModel.value});
-                            },
-                          )
-                        else
-                          const SizedBox(),
-                        if (coupons.isNotEmpty)
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              DsSectionHeader(
-                                title: "Additional Offers".tr,
-                                icon: Icons.local_offer_outlined,
-                                padding: const EdgeInsets.only(top: DsSpace.xl, bottom: DsSpace.sm),
-                              ),
-                              CouponListView(controller: controller),
-                            ],
-                          )
-                        else
-                          const SizedBox(),
-                        StorePlansSection(vendor: vendor),
-                        DsSectionHeader(title: "Menu".tr, icon: Icons.menu_book_outlined),
-                        DsSearchBar(
-                          controller: controller.searchEditingController.value,
-                          hint: 'Search the item and more...'.tr,
-                          onChanged: (value) {
-                            controller.searchProduct(value);
+                      const Expanded(child: SizedBox()),
+                      if (vendor.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) ...[
+                        DsBadge(label: "Free Delivery".tr, tone: DsTone.success, style: DsBadgeStyle.solid, icon: Icons.delivery_dining_outlined, small: true),
+                        const DsGap(DsSpace.sm),
+                      ],
+                      // Favourite state is observable: its own observer keeps the
+                      // heart in sync without rebuilding the bar.
+                      Obx(() {
+                        final bool favourite = controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty;
+                        return DsIconButton(
+                          semanticLabel: "Favourite Store".tr,
+                          variant: DsIconButtonVariant.plain,
+                          onPressed: () async {
+                            if (controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty) {
+                              FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
+                              controller.favouriteList.removeWhere((item) => item.restaurantId == controller.vendorModel.value.id);
+                              await FireStoreUtils.removeFavouriteRestaurant(favouriteModel);
+                            } else {
+                              FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
+                              controller.favouriteList.add(favouriteModel);
+                              await FireStoreUtils.setFavouriteRestaurant(favouriteModel);
+                            }
                           },
+                          child: favourite
+                              ? SvgPicture.asset("assets/icons/ic_like_fill.svg", colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn))
+                              : SvgPicture.asset("assets/icons/ic_like.svg"),
+                        );
+                      }),
+                      Obx(
+                        () => DsIconButton(
+                          semanticLabel: 'View Cart'.tr,
+                          variant: DsIconButtonVariant.plain,
+                          badgeCount: cartItem.length,
+                          onPressed: _openCart,
+                          child: SvgPicture.asset("assets/icons/ic_shoping_cart.svg", width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                         ),
-                        if (Constant.sectionConstantModel!.isProductDetails == false)
-                          const SizedBox()
-                        else
-                          Padding(
-                            padding: const EdgeInsets.only(top: DsSpace.md),
-                            child: Row(
-                              children: [
-                                _DietChip(
-                                  asset: "assets/icons/ic_veg.svg",
-                                  label: 'Veg'.tr,
-                                  selected: isVeg,
-                                  onTap: () {
-                                    if (controller.isVag.value == true) {
-                                      controller.isVag.value = false;
-                                    } else {
-                                      controller.isVag.value = true;
-                                    }
-                                    controller.filterRecord();
-                                  },
-                                ),
-                                const DsGap(DsSpace.sm),
-                                _DietChip(
-                                  asset: "assets/icons/ic_nonveg.svg",
-                                  label: 'Non Veg'.tr,
-                                  selected: isNonVeg,
-                                  onTap: () {
-                                    if (controller.isNonVag.value == true) {
-                                      controller.isNonVag.value = false;
-                                    } else {
-                                      controller.isNonVag.value = true;
-                                    }
-                                    controller.filterRecord();
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                      ]),
-                    ),
+                      ),
+                    ],
+                  ),
+                  flexibleSpace: FlexibleSpaceBar(
+                    background: _StoreHeroMedia(controller: controller, vendor: vendor, photos: photos, height: heroHeight),
                   ),
                 ),
-                DsSliverResponsive(
-                  top: DsSpace.lg,
-                  bottom: DsSpace.xxl,
-                  sliver: SliverToBoxAdapter(child: ProductListView(controller: controller)),
-                ),
+                if (isLoading)
+                  const SliverToBoxAdapter(child: DsSkeletonDetail(mediaHeight: 0))
+                else ...[
+                  DsSliverResponsive(
+                    top: DsSpace.lg,
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: DsFadeSlideIn.stagger([
+                          _StoreIdentityCard(vendor: vendor, isOpen: isOpen, controller: controller),
+                          Padding(
+                            padding: const EdgeInsets.only(top: DsSpace.lg),
+                            // The toggle owns its own observer so the selection
+                            // animates without rebuilding the page.
+                            child: Obx(() => OrderTypeToggle(value: controller.orderType.value, isDark: isDark, onChanged: controller.setOrderType)),
+                          ),
+                          if (vendor.dineInActive == true || (vendor.openDineTime != null && vendor.openDineTime!.isNotEmpty))
+                            _TableBookingCard(
+                              onTap: () {
+                                Get.to(const DineInDetailsScreen(), arguments: {"vendorModel": controller.vendorModel.value});
+                              },
+                            )
+                          else
+                            const SizedBox(),
+                          if (coupons.isNotEmpty)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                DsSectionHeader(
+                                  title: "Additional Offers".tr,
+                                  icon: Icons.local_offer_outlined,
+                                  padding: const EdgeInsets.only(top: DsSpace.xl, bottom: DsSpace.sm),
+                                ),
+                                CouponListView(controller: controller),
+                              ],
+                            )
+                          else
+                            const SizedBox(),
+                          StorePlansSection(vendor: vendor),
+                          DsSectionHeader(title: "Menu".tr, icon: Icons.menu_book_outlined),
+                          DsSearchBar(
+                            controller: controller.searchEditingController.value,
+                            hint: 'Search the item and more...'.tr,
+                            onChanged: (value) {
+                              controller.searchProduct(value);
+                            },
+                          ),
+                          if (Constant.sectionConstantModel!.isProductDetails == false)
+                            const SizedBox()
+                          else
+                            Padding(
+                              padding: const EdgeInsets.only(top: DsSpace.md),
+                              child: Row(
+                                children: [
+                                  _DietChip(
+                                    asset: "assets/icons/ic_veg.svg",
+                                    label: 'Veg'.tr,
+                                    selected: isVeg,
+                                    onTap: () {
+                                      if (controller.isVag.value == true) {
+                                        controller.isVag.value = false;
+                                      } else {
+                                        controller.isVag.value = true;
+                                      }
+                                      controller.filterRecord();
+                                    },
+                                  ),
+                                  const DsGap(DsSpace.sm),
+                                  _DietChip(
+                                    asset: "assets/icons/ic_nonveg.svg",
+                                    label: 'Non Veg'.tr,
+                                    selected: isNonVeg,
+                                    onTap: () {
+                                      if (controller.isNonVag.value == true) {
+                                        controller.isNonVag.value = false;
+                                      } else {
+                                        controller.isNonVag.value = true;
+                                      }
+                                      controller.filterRecord();
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                  DsSliverResponsive(
+                    top: DsSpace.lg,
+                    bottom: DsSpace.xxl,
+                    sliver: ProductListView(controller: controller),
+                  ),
+                  // A page on its way.
+                  SliverToBoxAdapter(
+                    child: Obx(
+                      () => controller.isLoadingMore.value && controller.storeProducts.isNotEmpty
+                          ? const Padding(padding: EdgeInsets.only(bottom: DsSpace.xxl), child: Center(child: DsSpinner(size: 24)))
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         );
       },
@@ -670,56 +700,32 @@ class ProductListView extends StatelessWidget {
 
   const ProductListView({super.key, required this.controller});
 
+  /// The menu as a sliver whose rows - a category heading, then its
+  /// products - are built only as they scroll into view, so a card and its
+  /// image are not loaded before the customer gets to them.
   @override
   Widget build(BuildContext context) {
-    final c = context.dsColors;
-    final t = context.dsText;
     final isDark = context.dsIsDark;
-    // Child build: observe so the category list read below stays reactive.
-    return DsObserve(
-      builder: (context) => ListView.builder(
-        shrinkWrap: true,
-        padding: EdgeInsets.zero,
-        itemCount: controller.vendorCategoryList.length,
-        physics: const NeverScrollableScrollPhysics(),
+    return Obx(() {
+      final List<_MenuRow> rows = <_MenuRow>[];
+      for (final VendorCategoryModel category in controller.vendorCategoryList) {
+        final List<ProductModel> products = controller.productList.where((p0) => p0.categoryID == category.id).toList();
+        // Categories are kept for every product paged in; hide the ones the
+        // Delivery / TakeAway filter (or the search) leaves empty.
+        if (products.isEmpty) continue;
+        final bool open = !controller.collapsedCategoryIds.contains(category.id);
+        rows.add(_MenuRow.heading(category, products.length, open));
+        if (open) rows.addAll(products.map(_MenuRow.product));
+      }
+      return SliverList.builder(
+        itemCount: rows.length,
         itemBuilder: (context, index) {
-          VendorCategoryModel vendorCategoryModel = controller.vendorCategoryList[index];
-          return Obx(() {
-            final List<ProductModel> categoryProducts = controller.productList.where((p0) => p0.categoryID == vendorCategoryModel.id).toList();
-            // Categories are loaded for the whole catalogue; hide the ones the
-            // Delivery / TakeAway filter (or the search) leaves empty.
-            if (categoryProducts.isEmpty) return const SizedBox.shrink();
-            return Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                childrenPadding: EdgeInsets.zero,
-                tilePadding: EdgeInsets.zero,
-                shape: const Border(),
-                collapsedShape: const Border(),
-                iconColor: c.brandStrong,
-                collapsedIconColor: c.textSecondary,
-                initiallyExpanded: true,
-                title: Row(
-                  children: [
-                    Expanded(child: Text(vendorCategoryModel.title.toString(), style: t.title)),
-                    DsBadge(label: "${categoryProducts.length}", small: true),
-                  ],
-                ),
-                children: [
-                  ListView.builder(
-                    itemCount: categoryProducts.length,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: EdgeInsets.zero,
-                    itemBuilder: (context, index) => _productItem(context, isDark, categoryProducts[index]),
-                  ),
-                ],
-              ),
-            );
-          });
+          final _MenuRow row = rows[index];
+          if (row.product != null) return _productItem(context, isDark, row.product!);
+          return _CategoryHeading(title: row.category!.title.toString(), count: row.count, open: row.open, onTap: () => controller.toggleCategory(row.category!.id));
         },
-      ),
-    );
+      );
+    });
   }
 
   Widget _productItem(BuildContext context, bool isDark, ProductModel productModel) {
@@ -908,6 +914,8 @@ class ProductListView extends StatelessWidget {
                     DsPressable(
                       onTap: () {
                         controller.expandedProductId.value = controller.expandedProductId.value == productModel.id ? '' : (productModel.id ?? '');
+                        // The panel's brand is read the first time it opens.
+                        if (controller.expandedProductId.value == productModel.id) controller.loadBrand(productModel.brandId);
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
@@ -1066,7 +1074,7 @@ class ProductListView extends StatelessWidget {
         heightFactor: 0.85,
         child: StatefulBuilder(
           builder: (context1, setState) {
-            return ProductDetailsView(productModel: productModel);
+            return ProductDetailsView(productModel: productModel, controller: controller);
           },
         ),
       ),
@@ -1217,13 +1225,16 @@ class ProductListView extends StatelessWidget {
 class ProductDetailsView extends StatelessWidget {
   final ProductModel productModel;
 
-  const ProductDetailsView({super.key, required this.productModel});
+  /// The store page's own controller (the page opened from checkout has a
+  /// tagged one, which a global lookup would not find).
+  final RestaurantDetailsController controller;
+
+  const ProductDetailsView({super.key, required this.productModel, required this.controller});
 
   @override
   Widget build(BuildContext context) {
-    return GetX(
-      init: RestaurantDetailsController(),
-      builder: (controller) {
+    return Obx(
+      () {
         final c = context.dsColors;
         final t = context.dsText;
         // Read inside the GetX builder, so the note under the quantity box is
@@ -1514,58 +1525,56 @@ class ProductDetailsView extends StatelessWidget {
                   ),
                 Row(
                   children: [
-                    Expanded(
-                      // Tapping the number types a quantity straight in (#21);
-                      // the minimum is this variant's pack floor and the cap is
-                      // its stock, exactly what +/- enforce below.
-                      child: QuantityStepper(
-                        quantity: controller.quantity.value,
-                        label: productModel.name ?? "Quantity".tr,
-                        minQuantity: lineMinQty,
-                        maxQuantity: stock,
-                        buttonSize: 36,
-                        minHeight: 48,
-                        expand: true,
-                        alignment: MainAxisAlignment.spaceBetween,
-                        decoration: BoxDecoration(color: c.surfaceAlt, borderRadius: DsRadius.brPill),
-                        onQuantity: (value) {
-                          controller.quantity.value = value;
+                    // Its own width, not a share of the bar: two 48dp tap
+                    // targets and the number do not fit a third of a phone's
+                    // width (it overflowed). "Add item" takes the rest.
+                    // Tapping the number types a quantity straight in (#21);
+                    // the minimum is this variant's pack floor and the cap is
+                    // its stock, exactly what +/- enforce below.
+                    QuantityStepper(
+                      quantity: controller.quantity.value,
+                      label: productModel.name ?? "Quantity".tr,
+                      minQuantity: lineMinQty,
+                      maxQuantity: stock,
+                      buttonSize: 36,
+                      minHeight: 48,
+                      decoration: BoxDecoration(color: c.surfaceAlt, borderRadius: DsRadius.brPill),
+                      onQuantity: (value) {
+                        controller.quantity.value = value;
+                        controller.update();
+                      },
+                      onRemove: () {
+                        // Wholesale-only products can't go below their minimum quantity
+                        // (the SELECTED variant's, when it carries its own threshold).
+                        if (controller.quantity.value >
+                            WholesalePricing.minOrderQuantityFor(productModel, controller.vendorModel.value, variantId: controller.selectedVariantId(productModel))) {
+                          controller.quantity.value -= 1;
                           controller.update();
-                        },
-                        onRemove: () {
-                          // Wholesale-only products can't go below their minimum quantity
-                          // (the SELECTED variant's, when it carries its own threshold).
-                          if (controller.quantity.value >
-                              WholesalePricing.minOrderQuantityFor(productModel, controller.vendorModel.value, variantId: controller.selectedVariantId(productModel))) {
-                            controller.quantity.value -= 1;
+                        }
+                      },
+                      onAdd: () {
+                        if (productModel.itemAttribute == null) {
+                          if (controller.quantity.value < (productModel.quantity ?? 0) || (productModel.quantity ?? 0) == -1) {
+                            controller.quantity.value += 1;
                             controller.update();
-                          }
-                        },
-                        onAdd: () {
-                          if (productModel.itemAttribute == null) {
-                            if (controller.quantity.value < (productModel.quantity ?? 0) || (productModel.quantity ?? 0) == -1) {
-                              controller.quantity.value += 1;
-                              controller.update();
-                            } else {
-                              ShowToastDialog.showToast("Out of stock".tr);
-                            }
                           } else {
-                            int totalQuantity = int.parse(
-                              productModel.itemAttribute!.variants!.where((element) => element.variantSku == controller.selectedVariants.join('-')).first.variantQuantity.toString(),
-                            );
-                            if (controller.quantity.value < totalQuantity || totalQuantity == -1) {
-                              controller.quantity.value += 1;
-                              controller.update();
-                            } else {
-                              ShowToastDialog.showToast("Out of stock".tr);
-                            }
+                            ShowToastDialog.showToast("Out of stock".tr);
                           }
-                        },
-                      ),
+                        } else {
+                          int totalQuantity = int.parse(
+                            productModel.itemAttribute!.variants!.where((element) => element.variantSku == controller.selectedVariants.join('-')).first.variantQuantity.toString(),
+                          );
+                          if (controller.quantity.value < totalQuantity || totalQuantity == -1) {
+                            controller.quantity.value += 1;
+                            controller.update();
+                          } else {
+                            ShowToastDialog.showToast("Out of stock".tr);
+                          }
+                        }
+                      },
                     ),
                     const DsGap(DsSpace.md),
                     Expanded(
-                      flex: 2,
                       child: DsButton.primary(
                         label: "${'Add item'.tr} ${Constant.amountShow(amount: controller.calculatePrice(productModel), currency: RegionService.currencyForVendor(controller.vendorModel.value))}".tr,
                         size: DsButtonSize.lg,
@@ -1634,6 +1643,59 @@ class ProductDetailsView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// One row of the menu sliver: a category heading, or one of its products.
+class _MenuRow {
+  final VendorCategoryModel? category;
+  final int count;
+  final bool open;
+  final ProductModel? product;
+
+  const _MenuRow._({this.category, this.count = 0, this.open = true, this.product});
+
+  factory _MenuRow.heading(VendorCategoryModel category, int count, bool open) => _MenuRow._(category: category, count: count, open: open);
+
+  factory _MenuRow.product(ProductModel product) => _MenuRow._(product: product);
+}
+
+/// A category heading on the menu: its name, how many products it shows, and
+/// a chevron that folds them away.
+class _CategoryHeading extends StatelessWidget {
+  final String title;
+  final int count;
+  final bool open;
+  final VoidCallback onTap;
+
+  const _CategoryHeading({required this.title, required this.count, required this.open, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    return Semantics(
+      button: true,
+      expanded: open,
+      child: DsPressable(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Row(
+            children: [
+              Expanded(child: Text(title, style: t.title)),
+              DsBadge(label: "$count", small: true),
+              const DsGap(DsSpace.sm),
+              AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: DsMotion.of(context, DsMotion.fast),
+                child: Icon(Icons.expand_more_rounded, color: open ? c.brandStrong : c.textSecondary),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

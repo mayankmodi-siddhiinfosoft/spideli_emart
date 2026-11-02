@@ -106,7 +106,7 @@ class VerificationDetailsUploadScreen extends StatelessWidget {
                                 Text("${'Upload'.tr} ${controller.documentModel.value.title} ${'for Verification'.tr}", style: t.headline.withColor(c.textPrimary)),
                                 const DsGap(DsSpace.xs),
                                 Text(
-                                  "${'Please upload a valid'.tr} ${controller.documentModel.value.title} ${'to verify your identity complete the registration process.'.tr}",
+                                  "Please upload a valid @document to verify your identity and complete the registration process.".trParams({'document': controller.documentModel.value.title ?? ''}),
                                   style: t.body.withColor(c.textSecondary),
                                 ),
                                 if (status != null && status.isNotEmpty) ...[

@@ -165,7 +165,9 @@ class ProfileScreen extends StatelessWidget {
                           ),
 
                           // ── Dining ───────────────────────────────────────
-                          if (Constant.sectionConstantModel!.dineInActive == true)
+                          // No section is chosen when the profile opens from the
+                          // home's menu bar: no Dining then (it crashed on null).
+                          if (Constant.sectionConstantModel?.dineInActive == true)
                             DsTileGroup(
                               margin: _groupGap,
                               title: "Dining".tr,

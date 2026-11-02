@@ -296,12 +296,18 @@ abstract final class LedgerView {
     return total;
   }
 
+  /// What a ledger transaction says to the customer: its `description`,
+  /// but none for an admin's adjustment, whose description is the admin's
+  /// internal reason (client point 93).
+  static String descriptionFor(Map<String, dynamic> tx) => tx['type'] == 'manual_adjustment' ? '' : (tx['description'] ?? '').toString();
+
   /// Translation key of a ledger transaction type.
   static String typeLabel(String? type) => switch (type) {
         'deposit' => 'Deposit',
         'withdrawal' => 'Withdrawal',
         'transfer' || 'transfer_out' => 'Transfer',
-        'manual_adjustment' => 'Adjustment',
+        // An admin's credit to the wallet (client point 93).
+        'manual_adjustment' => 'Added by Spideli',
         'reversal' => 'Reversal',
         'bill_payment' => 'Bill payment',
         'card_funding' => 'Card top-up',

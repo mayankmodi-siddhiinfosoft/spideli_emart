@@ -1,6 +1,7 @@
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/widgets/service_open_chip.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:flutter/material.dart';
@@ -82,7 +83,7 @@ class OnDemandDetailsScreen extends StatelessWidget {
           actions: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
-              child: DsStatusChip(label: isOpen ? "Open".tr : "Close".tr, tone: isOpen ? DsTone.success : DsTone.danger, pulse: isOpen),
+              child: ServiceOpenChip(isOpen: isOpen),
             ),
           ],
           flexibleSpace: FlexibleSpaceBar(

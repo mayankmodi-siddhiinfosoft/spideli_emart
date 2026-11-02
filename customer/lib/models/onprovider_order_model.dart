@@ -30,6 +30,9 @@ class OnProviderOrderModel with CancellationFields {
   String? adminCommissionType;
   String? extraCharges;
   String? extraChargesDescription;
+  /// Several extra charges (`extraChargesList`); null on an older booking,
+  /// whose one charge is [extraCharges] / [extraChargesDescription].
+  List<ExtraCharge>? extraChargesList;
   bool? paymentStatus;
   bool? extraPaymentStatus;
   String? workerId;
@@ -66,6 +69,7 @@ class OnProviderOrderModel with CancellationFields {
     this.adminCommissionType,
     this.extraCharges = '',
     this.extraChargesDescription = '',
+    this.extraChargesList,
     this.paymentStatus,
     this.extraPaymentStatus,
     this.workerId,
@@ -122,6 +126,7 @@ class OnProviderOrderModel with CancellationFields {
       extraPaymentStatus: parsedJson['extraPaymentStatus'],
       workerId: parsedJson['workerId'] ?? "",
       extraChargesDescription: parsedJson['extraChargesDescription'] ?? "",
+      extraChargesList: ExtraCharge.tryParseList(parsedJson['extraChargesList']),
       platformFee: parsedJson['platformFee'],
       platformTax: platformTax,
       regionId: (parsedJson['regionId'] == null || parsedJson['regionId'].toString().isEmpty) ? null : parsedJson['regionId'].toString(),
@@ -129,6 +134,24 @@ class OnProviderOrderModel with CancellationFields {
     model.readCancellation(parsedJson);
     return model;
   }
+
+  /// This booking's extra charges ([ExtraCharge.ofBooking]).
+  List<ExtraCharge> get extraChargeItems =>
+      ExtraCharge.ofBooking(list: extraChargesList, legacyAmount: extraCharges, legacyDescription: extraChargesDescription, extraPaymentStatus: extraPaymentStatus);
+
+  double get extraChargesTotal => extraChargeItems.fold(0.0, (total, e) => total + e.amount);
+
+  double get unpaidExtraChargesTotal => extraChargeItems.where((e) => !e.paid).fold(0.0, (total, e) => total + e.amount);
+
+  bool get hasExtraCharges => extraChargeItems.isNotEmpty;
+
+  /// [toJson] less the extra charges, for writing an existing booking back:
+  /// the provider and the worker add them (one transaction each) and the
+  /// customer pays them ([ExtraCharge.paidFields]). Written back as the
+  /// customer loaded them, they dropped a charge added since.
+  Map<String, dynamic> toJsonWithoutCharges() => toJson()
+    ..remove('extraChargesList')
+    ..remove('extraPaymentStatus');
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{
@@ -161,11 +184,103 @@ class OnProviderOrderModel with CancellationFields {
       'extraPaymentStatus': extraPaymentStatus,
       'workerId': workerId,
       'extraChargesDescription': extraChargesDescription,
+      if (extraChargesList != null) 'extraChargesList': extraChargesList!.map((e) => e.toJson()).toList(),
       'platformFee': platformFee,
       'platformTax': platformTax?.map((v) => v.toJson()).toList(),
       if (regionId != null) 'regionId': regionId,
     };
     writeCancellation(data);
     return data;
+  }
+}
+
+/// One extra charge on a booking (`provider_orders.extraChargesList[]`),
+/// added by the worker or the provider during the job:
+/// `{ amount, description, addedAt, paid }`. A booking can carry several.
+class ExtraCharge {
+  final double amount;
+  final String description;
+  final Timestamp? addedAt;
+  final bool paid;
+
+  const ExtraCharge({required this.amount, this.description = '', this.addedAt, this.paid = false});
+
+  ExtraCharge markPaid() => ExtraCharge(amount: amount, description: description, addedAt: addedAt, paid: true);
+
+  /// The same charge: two are never added at the same moment, and an older
+  /// booking's carried-over charge has no time.
+  bool sameAs(ExtraCharge other) => amount == other.amount && description == other.description && addedAt == other.addedAt;
+
+  Map<String, dynamic> toJson() => {'amount': amount, 'description': description, 'addedAt': addedAt, 'paid': paid};
+
+  static ExtraCharge? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final dynamic a = raw['amount'];
+    final double amount = a is num ? a.toDouble() : double.tryParse('${a ?? ''}') ?? 0;
+    if (amount <= 0) return null;
+    final dynamic at = raw['addedAt'];
+    return ExtraCharge(amount: amount, description: (raw['description'] ?? '').toString().trim(), addedAt: at is Timestamp ? at : null, paid: raw['paid'] == true);
+  }
+
+  /// Null when the booking has no list (an older booking, read from its
+  /// `extraCharges` / `extraChargesDescription` instead).
+  static List<ExtraCharge>? tryParseList(dynamic raw) {
+    if (raw is! List) return null;
+    return raw.map(tryParse).whereType<ExtraCharge>().toList();
+  }
+
+  /// A booking's charges: its list when it has one, else its one older
+  /// charge (`extraCharges` / `extraChargesDescription`, paid when
+  /// `extraPaymentStatus` is true), else none.
+  static List<ExtraCharge> ofBooking({List<ExtraCharge>? list, dynamic legacyAmount, dynamic legacyDescription, bool? extraPaymentStatus}) {
+    if (list != null) return list;
+    final double amount = double.tryParse('${legacyAmount ?? ''}') ?? 0;
+    if (amount <= 0) return const <ExtraCharge>[];
+    return [ExtraCharge(amount: amount, description: '${legacyDescription ?? ''}'.trim(), paid: extraPaymentStatus == true)];
+  }
+
+  /// The fields that add [charge] to a booking stored as [data]: its charges
+  /// so far (an older booking's one charge becomes the list's first) followed
+  /// by [charge], and `extraPaymentStatus` false - there is something to pay.
+  static Map<String, dynamic> addTo(Map<String, dynamic> data, ExtraCharge charge) {
+    final List<ExtraCharge> charges = <ExtraCharge>[
+      ...ofBooking(
+        list: tryParseList(data['extraChargesList']),
+        legacyAmount: data['extraCharges'],
+        legacyDescription: data['extraChargesDescription'],
+        extraPaymentStatus: data['extraPaymentStatus'] == true,
+      ),
+      charge,
+    ];
+    return {'extraChargesList': charges.map((e) => e.toJson()).toList(), 'extraPaymentStatus': false};
+  }
+
+  /// The fields that mark paid, on a booking stored as [stored] (read in the
+  /// payment's transaction), the unpaid charges of [charged] - those in the
+  /// amount the customer paid. A charge added since they opened the booking
+  /// stays pending, and `extraPaymentStatus` is true only when nothing is
+  /// left to pay.
+  static Map<String, dynamic> paidFields(Map<String, dynamic> stored, Iterable<ExtraCharge> charged) {
+    final List<ExtraCharge>? list = tryParseList(stored['extraChargesList']);
+    final List<ExtraCharge> current = ofBooking(
+      list: list,
+      legacyAmount: stored['extraCharges'],
+      legacyDescription: stored['extraChargesDescription'],
+      extraPaymentStatus: stored['extraPaymentStatus'] == true,
+    );
+    // Each charge paid for marks one stored charge, never two.
+    final List<ExtraCharge> paying = charged.where((c) => !c.paid).toList();
+    bool take(ExtraCharge c) {
+      final int i = paying.indexWhere(c.sameAs);
+      if (i < 0) return false;
+      paying.removeAt(i);
+      return true;
+    }
+
+    final List<ExtraCharge> after = [for (final ExtraCharge c in current) !c.paid && take(c) ? c.markPaid() : c];
+    return {
+      if (list != null || after.isNotEmpty) 'extraChargesList': after.map((e) => e.toJson()).toList(),
+      'extraPaymentStatus': after.every((e) => e.paid),
+    };
   }
 }

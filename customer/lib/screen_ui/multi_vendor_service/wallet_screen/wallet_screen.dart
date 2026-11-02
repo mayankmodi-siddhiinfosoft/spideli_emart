@@ -26,7 +26,11 @@ import 'package:get/get.dart';
 /// animated counter, a Top-up action overlapping it, then the transaction
 /// ledger with credit / debit icon wells.
 class WalletScreen extends StatelessWidget {
-  const WalletScreen({super.key});
+  /// A back button: opened on its own (the home's menu bar) rather than as
+  /// a tab.
+  final bool showBack;
+
+  const WalletScreen({super.key, this.showBack = false});
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +55,7 @@ class WalletScreen extends StatelessWidget {
                         child: DsHeroHeader(
                           title: "My Wallet".tr,
                           subtitle: "Keep track of your balance, transactions, and payment methods all in one place.".tr,
-                          showBack: false,
+                          showBack: showBack,
                           gradient: DsGradients.deep(context),
                           overlap: DsCard(
                             padding: const EdgeInsets.all(DsSpace.lg),

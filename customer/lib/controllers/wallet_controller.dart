@@ -40,6 +40,7 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import '../themes/show_toast_dialog.dart';
+import 'package:customer/utils/external_wallet.dart';
 
 class WalletController extends GetxController {
   RxBool isLoading = true.obs;
@@ -524,7 +525,7 @@ class WalletController extends GetxController {
     // An external wallet's outcome is not reported back: not a confirmed finance payment.
     if (_financeFailed('razorpay')) return;
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

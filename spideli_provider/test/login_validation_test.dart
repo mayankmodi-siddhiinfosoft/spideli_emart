@@ -131,7 +131,10 @@ void main() {
     expect(keys.where((k) => (enUS[k] ?? '').trim().isEmpty), isEmpty);
     expect(keys.where((k) => (lnAr[k] ?? '').trim().isEmpty), isEmpty);
     for (final k in keys) {
-      expect(enUS[k], k, reason: 'English shows the message as written');
+      // The app's older key keeps its text; English shows it corrected, the
+      // wording the Store and Driver apps show for the same key.
+      final String shown = k == LoginValidation.accountDisabled ? 'This account is disabled. Please contact the administrator.' : k;
+      expect(enUS[k], shown, reason: 'English shows the message as written');
       expect(lnAr[k], isNot(k), reason: 'Arabic is translated: $k');
     }
   });

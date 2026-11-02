@@ -111,6 +111,25 @@ void main() {
     'Placed',
     'Checking your orders in this period...',
     'You have no orders with the status @status in this period.',
+    // Checkout: "Need anything else?" (CheckoutAddMoreCard).
+    'Need anything else?',
+    'Add more items, if you want.',
+    'Add more',
+    // "Myself" / "From contacts" (parcel sender and receiver, cab rider).
+    'Myself',
+    'From contacts',
+    'Could not open your contacts',
+    'Your profile has no phone number',
+    "Allow access to your contacts in your phone's settings",
+    'Allow access to your contacts to pick one',
+    'No contacts with a phone number',
+    'Search name or number',
+    'No contact found',
+    // Notification centre search.
+    'Search notifications',
+    'No notifications match your search',
+    'Try other words.',
+    'Clear search',
   ];
   const maps = <String, Map<String, String>>{'en_US': enUS, 'ar_AR': arAR};
   final placeholder = RegExp(r'@\w+');

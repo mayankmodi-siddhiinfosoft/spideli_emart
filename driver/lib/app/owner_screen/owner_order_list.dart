@@ -522,7 +522,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                               ],
                             ),
                             const DsGap(DsSpace.lg),
-                            Text("Package info :", style: t.label.withColor(c.textSecondary)),
+                            Text("Package info :".tr, style: t.label.withColor(c.textSecondary)),
                             const DsGap(DsSpace.sm),
                             Container(
                               padding: const EdgeInsets.all(DsSpace.md),

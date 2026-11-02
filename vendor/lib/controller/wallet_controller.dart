@@ -153,7 +153,7 @@ class WalletController extends GetxController {
     grid.headers.add(1);
     final PdfGridRow header = grid.headers[0];
     header.cells[0].value = 'Description';
-    header.cells[1].value = 'Order Id';
+    header.cells[1].value = 'Order ID';
     header.cells[2].value = 'Amount';
     header.cells[3].value = 'Date';
 

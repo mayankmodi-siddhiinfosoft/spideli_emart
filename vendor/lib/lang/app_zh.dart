@@ -114,4 +114,11 @@ const Map<String, String> zhCH = {
   "At least 6 characters.": "至少 6 个字符。",
   "Password must be at least 6 characters.": "密码至少需要 6 个字符。",
   "Chat": "聊天",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "MP4 格式，最长 @seconds 秒",
+  "Please select a video no longer than @seconds seconds.": "请选择时长不超过 @seconds 秒的视频。",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "请上传有效的 @document，以验证您的身份并完成注册。",
+  "Please select a file of @size MB or less.": "请选择不超过 @size MB 的文件。",
+  "Payment processing via @wallet": "正在通过 @wallet 处理付款",
+  "Payment processing...": "正在处理付款...",
 };

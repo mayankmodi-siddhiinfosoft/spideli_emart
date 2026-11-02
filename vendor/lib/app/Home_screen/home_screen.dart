@@ -12,7 +12,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
-import 'package:uuid/uuid.dart';
 import 'package:vendor/app/Home_screen/order_details_screen.dart';
 import 'package:vendor/app/Home_screen/order_history_export_sheet.dart';
 import 'package:vendor/app/add_restaurant_screen/add_restaurant_screen.dart';
@@ -22,7 +21,6 @@ import 'package:vendor/app/driver_screens/add_driver_screen.dart';
 import 'package:vendor/app/product_rating_view_screen/product_rating_view_screen.dart';
 import 'package:vendor/app/verification_screen/verification_screen.dart';
 import 'package:vendor/app/widgets/order_ui.dart';
-import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/send_notification.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
@@ -366,16 +364,10 @@ class HomeScreen extends StatelessWidget {
     }
   }
 
-  /// The amount refunded to a customer who paid online, as before; a missing
-  /// discount, delivery charge or tip counts as 0 instead of throwing.
-  static double _refundAmount(OrderModel orderModel, {required double subTotal, required double specialDiscountAmount, required double totalTaxAmount}) {
-    double amount(dynamic value) => double.tryParse('${value ?? ''}'.trim()) ?? 0.0;
-    return subTotal + amount(orderModel.discount) + specialDiscountAmount + totalTaxAmount + amount(orderModel.deliveryCharge) + amount(orderModel.tipAmount);
-  }
-
   /// Everything that follows a store cancel / reject once the new status is
-  /// saved: the cashback redemption given back, an online payment refunded to
-  /// the wallet and the store's credit reversed - with the loader still up -
+  /// saved: the cashback redemption given back, a prepaid order refunded to
+  /// the customer's wallet ([FireStoreUtils.refundCustomerForOrder]: what they
+  /// paid, once) and the store's credit reversed - with the loader still up -
   /// then [onMoneySettled] (closes the loader, shows the order in its tab),
   /// then the delivery man freed and told and the customer told. Each step
   /// runs on its own, so one failure no longer stops the rest; the store is
@@ -383,7 +375,6 @@ class HomeScreen extends StatelessWidget {
   static Future<void> _afterVendorEndedOrder({
     required OrderModel orderModel,
     required String customerNotification,
-    required double refundAmount,
     required void Function() onMoneySettled,
   }) async {
     final List<String> failed = [];
@@ -401,26 +392,9 @@ class HomeScreen extends StatelessWidget {
       await step("Cashback", () => FireStoreUtils.deleteCashbackRedeem(orderModel));
     }
 
-    final String customerId = (orderModel.author?.id ?? orderModel.authorID ?? '').toString();
-    final String paymentMethod = (orderModel.paymentMethod ?? '').toLowerCase();
-    if (paymentMethod.isNotEmpty && paymentMethod != 'cod' && refundAmount > 0 && customerId.isNotEmpty) {
-      await step("Refund", () async {
-        final WalletTransactionModel historyModel = WalletTransactionModel(
-          amount: refundAmount,
-          id: const Uuid().v4(),
-          orderId: orderModel.id,
-          userId: customerId,
-          date: Timestamp.now(),
-          isTopup: true,
-          paymentMethod: "Wallet",
-          paymentStatus: "success",
-          note: "Order Refund success",
-          transactionUser: "user",
-        );
-        await FireStoreUtils.fireStore.collection(CollectionName.wallet).doc(historyModel.id).set(historyModel.toJson());
-        await FireStoreUtils.updateUserWallet(amount: refundAmount.toString(), userId: customerId);
-      });
-    }
+    // The panels' rule: what the customer paid (their wallet debit rows,
+    // else the bill), nothing for cash on delivery, and never twice.
+    await step("Refund", () => FireStoreUtils.refundCustomerForOrder(orderModel));
 
     // Reverse exactly what this order credited the store - read back from its
     // wallet rows - rather than recomputing it. An order that was never
@@ -658,7 +632,6 @@ class HomeScreen extends StatelessWidget {
                         _afterVendorEndedOrder(
                           orderModel: orderModel,
                           customerNotification: Constant.restaurantRejected,
-                          refundAmount: _refundAmount(orderModel, subTotal: subTotal, specialDiscountAmount: specialDiscountAmount, totalTaxAmount: totalTaxAmount),
                           onMoneySettled: () {
                             ShowToastDialog.closeLoader();
                             ShowToastDialog.showToast("Order rejected".tr);
@@ -970,7 +943,6 @@ class HomeScreen extends StatelessWidget {
                   _afterVendorEndedOrder(
                     orderModel: orderModel,
                     customerNotification: Constant.restaurantCancelled,
-                    refundAmount: _refundAmount(orderModel, subTotal: subTotal, specialDiscountAmount: specialDiscountAmount, totalTaxAmount: totalTaxAmount),
                     onMoneySettled: () {
                       ShowToastDialog.closeLoader();
                       ShowToastDialog.showToast("Order cancelled".tr);

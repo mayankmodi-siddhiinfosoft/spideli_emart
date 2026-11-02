@@ -4,7 +4,9 @@ import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/account_deletion.dart';
 import 'package:customer/utils/push_token_sync.dart';
+import 'package:customer/utils/website_account_deletion.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -38,15 +40,7 @@ abstract final class ProfileActions {
           descriptions: "Are you sure you want to log out? You will need to enter your credentials to log back in.".tr,
           positiveString: "Log out".tr,
           negativeString: "Cancel".tr,
-          positiveClick: () async {
-            // Clears users/{uid}.fcmToken only while it is still this
-            // phone's token (field-level). A whole-user save with '' wiped
-            // the token of a phone the customer had signed in on since.
-            await PushTokenSync.clearOnSignOut();
-            Constant.userModel = null;
-            await FirebaseAuth.instance.signOut();
-            Get.offAll(const LoginScreen());
-          },
+          positiveClick: _signOutToLogin,
           negativeClick: () {
             Get.back();
           },
@@ -56,8 +50,39 @@ abstract final class ProfileActions {
     );
   }
 
+  /// Signs out on this phone and opens the login screen.
+  static Future<void> _signOutToLogin() async {
+    // Clears users/{uid}.fcmToken only while it is still this phone's token
+    // (field-level). A whole-user save with '' wiped the token of a phone the
+    // customer had signed in on since.
+    await PushTokenSync.clearOnSignOut();
+    Constant.userModel = null;
+    await FirebaseAuth.instance.signOut();
+    Get.offAll(const LoginScreen());
+  }
+
+  /// Firebase removes only a recent sign-in, so a deletion starts from one:
+  /// nothing is deleted, and the customer signs in again (any sign-in method,
+  /// two-step verification included), then deletes from there.
+  static void _askToSignInAgain() {
+    Get.dialog(
+      CustomDialogBox(
+        title: "Sign in again to delete your account".tr,
+        descriptions: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
+        positiveString: "Sign in again".tr,
+        negativeString: "Cancel".tr,
+        positiveClick: _signOutToLogin,
+        negativeClick: () {
+          Get.back();
+        },
+        img: Image.asset('assets/icons/delete_dialog.gif', height: 50, width: 50),
+      ),
+    );
+  }
+
   /// Asks first (it cannot be undone), then deletes the account on the
-  /// website's server and in Firebase.
+  /// website's server and in Firebase, its sign-in included
+  /// ([AccountDeletion]).
   static void confirmDeleteAccount(BuildContext context, MyProfileController controller) {
     showDialog(
       context: context,
@@ -69,16 +94,28 @@ abstract final class ProfileActions {
           negativeString: "Cancel".tr,
           positiveClick: () async {
             ShowToastDialog.showLoader("Please wait...".tr);
-            await controller.deleteUserFromServer();
-            await FireStoreUtils.deleteUser().then((value) {
+            // The website deletes the profile and the sign-in itself (client
+            // point 84). When it does not, the app does - from a recent
+            // sign-in only, checked before anything is deleted: an account
+            // must never lose its data and keep its sign-in.
+            final WebsiteDeletion website = await controller.deleteUserFromServer();
+            if (website == WebsiteDeletion.signInAgain || (website == WebsiteDeletion.notDone && !await AccountDeletion.signInIsRecent())) {
               ShowToastDialog.closeLoader();
-              if (value == true) {
-                ShowToastDialog.showToast("Account deleted successfully".tr);
-                Get.offAll(const LoginScreen());
-              } else {
-                ShowToastDialog.showToast("Contact Administrator".tr);
-              }
-            });
+              Get.back();
+              _askToSignInAgain();
+              return;
+            }
+            final AccountDeletionOutcome outcome = website == WebsiteDeletion.deleted ? AccountDeletionOutcome.deleted : await FireStoreUtils.deleteUser();
+            ShowToastDialog.closeLoader();
+            ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
+            if (!AccountDeletion.accountGone(outcome)) {
+              Get.back();
+              return;
+            }
+            // Nothing of the account stays signed in on this phone.
+            Constant.userModel = null;
+            await FirebaseAuth.instance.signOut();
+            Get.offAll(const LoginScreen());
           },
           negativeClick: () {
             Get.back();

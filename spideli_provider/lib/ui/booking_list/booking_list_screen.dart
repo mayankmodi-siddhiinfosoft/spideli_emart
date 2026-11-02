@@ -596,7 +596,8 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
     }
 
     if (onProviderOrder.status == ORDER_STATUS_ONGOING && onProviderOrder.workerId == '') {
-      final bool showExtraCharges = !(onProviderOrder.extraCharges!.isNotEmpty && onProviderOrder.extraCharges != null);
+      // Always offered while the job is on: a booking takes several extra charges.
+      const bool showExtraCharges = true;
       final Widget primary = onProviderOrder.provider.priceUnit.toString() == "Hourly" && onProviderOrder.endTime == null
           ? DsButton.primary(
               label: 'Stop Time'.tr,

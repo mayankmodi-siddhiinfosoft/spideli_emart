@@ -60,6 +60,7 @@ import '../utils/wallet_checkout.dart';
 import '../themes/app_them_data.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/preferences.dart';
+import '../utils/external_wallet.dart';
 
 class ParcelOrderConfirmationController extends GetxController {
   RxBool isLoading = true.obs;
@@ -1082,7 +1083,7 @@ class ParcelOrderConfirmationController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

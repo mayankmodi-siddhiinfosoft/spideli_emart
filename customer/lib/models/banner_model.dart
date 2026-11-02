@@ -9,9 +9,13 @@ class BannerModel {
   String? redirect_id;
   bool? isPublish;
 
-  BannerModel({this.id, this.setOrder, this.position, this.redirect_type, this.redirect_id, this.sectionId, this.photo, this.title, this.isPublish});
+  /// The regions the banner is shown in; empty = every region (client point
+  /// 82, `RegionService.isBannerShown`).
+  List<String> regionIds;
 
-  BannerModel.fromJson(Map<String, dynamic> json) {
+  BannerModel({this.id, this.setOrder, this.position, this.redirect_type, this.redirect_id, this.sectionId, this.photo, this.title, this.isPublish, this.regionIds = const []});
+
+  BannerModel.fromJson(Map<String, dynamic> json) : regionIds = json['regionIds'] is List ? (json['regionIds'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [] {
     id = json['id'];
     position = json['position'];
     sectionId = json['sectionId'];
@@ -34,6 +38,7 @@ class BannerModel {
     data['is_publish'] = isPublish;
     data['redirect_type'] = redirect_type;
     data['redirect_id'] = redirect_id;
+    data['regionIds'] = regionIds;
     return data;
   }
 }

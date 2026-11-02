@@ -438,6 +438,21 @@ class HomeECommerceScreen extends StatelessWidget {
                         ),
                       ),
                     ),
+                    // The section's "bottom" banners, at the foot of the home
+                    // (client point 86).
+                    if (controller.bannerFooterModel.isNotEmpty)
+                      DsSliverResponsive(
+                        maxWidth: DsLayout.wideMax,
+                        top: DsSpace.lg,
+                        sliver: SliverToBoxAdapter(
+                          child: BannerBottomView(
+                            controller: controller,
+                            banners: controller.bannerFooterModel,
+                            pageController: controller.pageFooterController.value,
+                            currentPage: controller.currentFooterPage,
+                          ),
+                        ),
+                      ),
                     // Room for the floating buttons, so they never cover the
                     // last stores in the list.
                     const SliverToBoxAdapter(child: SizedBox(height: HomeSearchToolBar.reservedHeight)),
@@ -719,27 +734,35 @@ class BannerView extends StatelessWidget {
 class BannerBottomView extends StatelessWidget {
   final HomeECommerceController controller;
 
-  const BannerBottomView({super.key, required this.controller});
+  /// The banners: the section's "middle" ones unless given - the "bottom"
+  /// ones, at the foot of the home - each with their own paging.
+  final List<BannerModel>? banners;
+  final PageController? pageController;
+  final RxInt? currentPage;
+
+  const BannerBottomView({super.key, required this.controller, this.banners, this.pageController, this.currentPage});
 
   @override
   Widget build(BuildContext context) {
+    final List<BannerModel> list = banners ?? controller.bannerBottomModel;
+    final RxInt page = currentPage ?? controller.currentBottomPage;
     return Column(
       children: [
         SizedBox(
           height: 160,
           child: PageView.builder(
             physics: const BouncingScrollPhysics(),
-            controller: controller.pageBottomController.value,
+            controller: pageController ?? controller.pageBottomController.value,
             scrollDirection: Axis.horizontal,
-            itemCount: controller.bannerBottomModel.length,
+            itemCount: list.length,
             padEnds: false,
             pageSnapping: true,
             allowImplicitScrolling: true,
             onPageChanged: (value) {
-              controller.currentBottomPage.value = value;
+              page.value = value;
             },
             itemBuilder: (BuildContext context, int index) {
-              BannerModel bannerModel = controller.bannerBottomModel[index];
+              BannerModel bannerModel = list[index];
               return Padding(
                 padding: const EdgeInsetsDirectional.only(end: DsSpace.md),
                 child: DsPressable(
@@ -751,7 +774,7 @@ class BannerBottomView extends StatelessWidget {
           ),
         ),
         const DsGap(DsSpace.md),
-        _Dots(count: controller.bannerBottomModel.length, current: () => controller.currentBottomPage.value),
+        _Dots(count: list.length, current: () => page.value),
       ],
     );
   }

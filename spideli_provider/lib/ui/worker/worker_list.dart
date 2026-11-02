@@ -1,6 +1,5 @@
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/all_workers_controller.dart';
-import 'package:spideliprovider/controller/dashboard_controller.dart';
 import 'package:spideliprovider/controller/worker_verification_controller.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/constant/constants.dart';
@@ -12,6 +11,7 @@ import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
 import 'package:spideliprovider/ui/worker/worker_document_review_screen.dart';
 import 'package:spideliprovider/ui/worker/worker_verification_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/utils/worker_removal.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -208,14 +208,13 @@ class AllWorkersScreen extends StatelessWidget {
           primaryLabel: "Ok".tr,
           onPrimary: () async {
             ShowToastDialog.showLoader("Please wait".tr);
-
-            FireStoreUtils.deleteWorker(User.id).then((value) async {
-              ShowToastDialog.closeLoader();
-              controller.getData();
-              DashBoardController dashBoardController = Get.put(DashBoardController());
-              dashBoardController.onSelectItem(2);
-              await Get.to(const DashBoardScreen());
-            });
+            final bool deleted = await FireStoreUtils.deleteWorker(User.id);
+            ShowToastDialog.closeLoader();
+            Get.back();
+            ShowToastDialog.showToast((deleted ? WorkerRemoval.deleted : WorkerRemoval.failed).tr);
+            // The list refreshes in place: it used to open another dashboard
+            // on top of this one for every worker deleted.
+            if (deleted) controller.getData();
           },
           secondaryLabel: "Cancel".tr,
           onSecondary: () {

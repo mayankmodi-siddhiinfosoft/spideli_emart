@@ -77,12 +77,15 @@ import '../models/worker_model.dart';
 import '../screen_ui/multi_vendor_service/chat_screens/chat_video_container.dart';
 import '../themes/app_them_data.dart';
 import '../themes/show_toast_dialog.dart';
+import '../utils/account_deletion.dart';
 import '../utils/address_format.dart';
 import '../utils/tax_country.dart';
 import '../utils/product_delivery_charge.dart';
+import '../utils/product_paging.dart';
 import '../utils/preferences.dart';
 import '../utils/push_token.dart';
 import '../utils/region_service.dart';
+import '../utils/website_account_deletion.dart';
 import '../utils/review_totals.dart';
 import '../utils/wallet_checkout.dart';
 import '../widget/geoflutterfire/src/geoflutterfire.dart';
@@ -105,21 +108,28 @@ class WalletOrderWrite {
   /// Creates or overwrites the known fields of [ref], like
   /// [SetKnownFields.setKnownFields] (fields the app does not model are
   /// kept). For a new order.
-  WalletOrderWrite.setKnownFields(this.ref, this.data) : update = false;
+  WalletOrderWrite.setKnownFields(this.ref, this.data, {this.fromStored}) : update = false;
 
   /// Updates fields of an existing document (fails, and with it the whole
   /// payment, when the document is gone). For paying an existing booking.
-  WalletOrderWrite.update(this.ref, this.data) : update = true;
+  WalletOrderWrite.update(this.ref, this.data, {this.fromStored}) : update = true;
 
   final DocumentReference<Map<String, dynamic>> ref;
   final Map<String, dynamic> data;
   final bool update;
 
-  void applyTo(Transaction transaction) {
+  /// More fields, worked out from the document as it is stored: read in the
+  /// payment's own transaction, so a booking's extra charges are the ones on
+  /// it now, not the ones the customer loaded.
+  final Map<String, dynamic> Function(Map<String, dynamic> stored)? fromStored;
+
+  /// [stored]: the document, read in the transaction for [fromStored].
+  void applyTo(Transaction transaction, {Map<String, dynamic>? stored}) {
+    final Map<String, dynamic> fields = fromStored == null ? data : {...data, ...fromStored!(stored ?? const {})};
     if (update) {
-      transaction.update(ref, data);
+      transaction.update(ref, fields);
     } else {
-      transaction.set(ref, data, SetOptions(mergeFields: data.keys.map((key) => FieldPath([key])).toList()));
+      transaction.set(ref, fields, SetOptions(mergeFields: fields.keys.map((key) => FieldPath([key])).toList()));
     }
   }
 }
@@ -177,11 +187,8 @@ class FireStoreUtils {
         .doc(uid)
         .get()
         .then((value) {
-          if (value.exists) {
-            isExist = true;
-          } else {
-            isExist = false;
-          }
+          // A profile the admin marked deleted is none (client point 84).
+          isExist = value.exists && !WebsiteAccountDeletion.isMarkedDeleted(value.data());
         })
         .catchError((error) {
           log("Failed to check user exist: $error");
@@ -657,22 +664,26 @@ class FireStoreUtils {
     return list;
   }
 
-  static Future<List<BannerModel>> getHomeBottomBanner() async {
-    List<BannerModel> bannerList = [];
-    await fireStore
+  /// The section's "middle" banners (named before "bottom" existed).
+  static Future<List<BannerModel>> getHomeBottomBanner() => sectionBanners("middle");
+
+  /// The section's "bottom" banners, at the foot of its home screen (client
+  /// point 86).
+  static Future<List<BannerModel>> getHomeFooterBanner() => sectionBanners("bottom");
+
+  /// The current section's published banners at [position] ("top", "middle"
+  /// or "bottom"), in their order, for the customer's region (client point
+  /// 82: `regionIds`, [RegionService.isBannerShown]).
+  static Future<List<BannerModel>> sectionBanners(String position) async {
+    final QuerySnapshot<Map<String, dynamic>> value = await fireStore
         .collection(CollectionName.bannerItems)
         .where("is_publish", isEqualTo: true)
         .where("sectionId", isEqualTo: Constant.sectionConstantModel!.id)
-        .where("position", isEqualTo: "middle")
+        .where("position", isEqualTo: position)
         .orderBy("set_order", descending: false)
-        .get()
-        .then((value) {
-          for (var element in value.docs) {
-            BannerModel bannerHome = BannerModel.fromJson(element.data());
-            bannerList.add(bannerHome);
-          }
-        });
-    return bannerList;
+        .get();
+    final List<String> regions = RegionService.customerRegionIds;
+    return [for (final doc in value.docs) BannerModel.fromJson(doc.data())].where((banner) => RegionService.isBannerShown(banner.regionIds, regions)).toList();
   }
 
   static Future<List<BrandsModel>> getBrandList() async {
@@ -1168,6 +1179,50 @@ class FireStoreUtils {
     return list;
   }
 
+  /// One page of a store's published products for the shop screen, oldest
+  /// first: [limit] documents after [after] (the previous page's last). Only
+  /// this store's products - a product is priced from its own store - and only
+  /// those this customer may see. The query is [getProductByVendorId]'s, so it
+  /// needs no new index.
+  static Future<ProductPage> getProductPageByVendorId(String vendorId, {DocumentSnapshot<Map<String, dynamic>>? after, int limit = ProductPage.size}) async {
+    Query<Map<String, dynamic>> query = fireStore
+        .collection(CollectionName.vendorProducts)
+        .where("vendorID", isEqualTo: vendorId)
+        .where('publish', isEqualTo: true)
+        .orderBy("createdAt", descending: false)
+        .limit(limit);
+    if (after != null) query = query.startAfterDocument(after);
+    try {
+      final QuerySnapshot<Map<String, dynamic>> snapshot = await query.get();
+      final List<ProductModel> products = <ProductModel>[];
+      for (final QueryDocumentSnapshot<Map<String, dynamic>> doc in snapshot.docs) {
+        final ProductModel productModel = ProductModel.fromJson(doc.data());
+        // Wholesale-only products are not shown to a customer without an
+        // approved business account (WEB spec §19).
+        if (productModel.vendorID != vendorId || productModel.hiddenForCustomer) continue;
+        products.add(productModel);
+      }
+      return ProductPage(products: products, last: snapshot.docs.isEmpty ? after : snapshot.docs.last, hasMore: snapshot.docs.length == limit);
+    } catch (e, s) {
+      log("FireStoreUtils.getProductPageByVendorId: $e", stackTrace: s);
+      return ProductPage(products: const <ProductModel>[], last: after, hasMore: false);
+    }
+  }
+
+  /// One brand's title, for a product's info panel; '' when it is missing or
+  /// unpublished (the shop screen used to read every brand to show one).
+  static Future<String> getBrandTitle(String brandId) async {
+    try {
+      final DocumentSnapshot<Map<String, dynamic>> doc = await fireStore.collection(CollectionName.brands).doc(brandId).get();
+      final Map<String, dynamic>? data = doc.data();
+      if (data == null || data['is_publish'] != true) return '';
+      return (data['title'] ?? '').toString();
+    } catch (e) {
+      log("FireStoreUtils.getBrandTitle: $e");
+      return '';
+    }
+  }
+
   /// settings/DeliveryCharge for [regionId] (the store's region):
   /// `regions[regionId]` when present, else the global figures (spec 18.6).
   static Future<DeliveryCharge?> getDeliveryCharge({String? regionId}) async {
@@ -1564,6 +1619,10 @@ class FireStoreUtils {
         final ref = fireStore.collection(CollectionName.users).doc(userId);
         final snap = await transaction.get(ref);
         if (!snap.exists) return;
+        // Every read before the first write, as a transaction requires.
+        final List<Map<String, dynamic>?> stored = [
+          for (final WalletOrderWrite w in orderWrites) w.fromStored == null ? null : (await transaction.get(w.ref)).data(),
+        ];
         if (amount > 0) {
           final num? next = WalletCheckout.debitedBalance(balance: snap.data()?['wallet_amount'], amount: amount);
           if (next == null) {
@@ -1574,8 +1633,8 @@ class FireStoreUtils {
           transaction.set(fireStore.collection(CollectionName.wallet).doc(walletTransaction.id), walletTransaction.toJson());
           total = next;
         }
-        for (final WalletOrderWrite w in orderWrites) {
-          w.applyTo(transaction);
+        for (int i = 0; i < orderWrites.length; i++) {
+          orderWrites[i].applyTo(transaction, stored: stored[i]);
         }
         outcome = WalletPayOutcome.paid;
       });
@@ -2013,23 +2072,7 @@ class FireStoreUtils {
     return list;
   }
 
-  static Future<List<BannerModel>> getHomeTopBanner() async {
-    List<BannerModel> bannerList = [];
-    await fireStore
-        .collection(CollectionName.bannerItems)
-        .where("is_publish", isEqualTo: true)
-        .where("sectionId", isEqualTo: Constant.sectionConstantModel!.id)
-        .where("position", isEqualTo: "top")
-        .orderBy("set_order", descending: false)
-        .get()
-        .then((value) {
-          for (var element in value.docs) {
-            BannerModel bannerHome = BannerModel.fromJson(element.data());
-            bannerList.add(bannerHome);
-          }
-        });
-    return bannerList;
-  }
+  static Future<List<BannerModel>> getHomeTopBanner() => sectionBanners("top");
 
   static Future<List<StoryModel>> getStory() async {
     List<StoryModel> storyList = [];
@@ -2163,19 +2206,22 @@ class FireStoreUtils {
     return ordersList;
   }
 
-  static Future<bool?> deleteUser() async {
-    bool? isDelete;
+  /// Deletes the signed-in account: `users/{uid}`, then its Firebase sign-in
+  /// ([AccountDeletion] - the caller checks first that the sign-in is recent).
+  /// The sign-in goes last: removing it signs the phone out, and the user
+  /// document can only be deleted while signed in. The `deleteUser` Cloud
+  /// Function is the fallback; its answer used to be ignored and the account
+  /// reported deleted with its sign-in - and its email - still in place.
+  static Future<AccountDeletionOutcome> deleteUser() async {
+    final String uid = FireStoreUtils.getCurrentUid();
     try {
-      await fireStore.collection(CollectionName.users).doc(FireStoreUtils.getCurrentUid()).delete();
-
-      // delete user  from firebase auth
-      await deleteAuthUser(FireStoreUtils.getCurrentUid());
-      isDelete = true;
+      await fireStore.collection(CollectionName.users).doc(uid).delete();
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return false;
+      log('FireStoreUtils.deleteUser $e $s');
+      return AccountDeletionOutcome.failed;
     }
-    return isDelete;
+    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => deleteAuthUser(uid));
+    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
   }
 
   static Future<bool> deleteAuthUser(String uid) async {
@@ -2794,20 +2840,31 @@ class FireStoreUtils {
   /// The write of [onDemandOrderPlace] (a new booking gets its id and the
   /// provider's region first), for a wallet payment ([payFromWallet]); the
   /// caller adds the customer's region after the commit.
-  static Future<WalletOrderWrite> onDemandOrderWrite(OnProviderOrderModel orderModel) async {
+  /// [paying]: the extra charges in the amount paid, marked paid on the
+  /// booking as stored ([ExtraCharge.paidFields]). An existing booking is
+  /// written back without the charges it was loaded with.
+  static Future<WalletOrderWrite> onDemandOrderWrite(OnProviderOrderModel orderModel, {List<ExtraCharge>? paying}) async {
     final CollectionReference<Map<String, dynamic>> orders = fireStore.collection(CollectionName.providerOrders);
-    if (orderModel.id.isEmpty) orderModel.id = orders.doc().id;
+    final bool isNew = orderModel.id.isEmpty;
+    if (isNew) orderModel.id = orders.doc().id;
     orderModel.regionId ??= await RegionService.providerRegionId(orderModel.provider);
-    return WalletOrderWrite.setKnownFields(orders.doc(orderModel.id), orderModel.toJson());
+    if (isNew) return WalletOrderWrite.setKnownFields(orders.doc(orderModel.id), orderModel.toJson());
+    return WalletOrderWrite.setKnownFields(
+      orders.doc(orderModel.id),
+      orderModel.toJsonWithoutCharges(),
+      fromStored: paying == null ? null : (stored) => ExtraCharge.paidFields(stored, paying),
+    );
   }
 
   /// A gift card purchase ([placeGiftCardOrder]) as a write for [payFromWallet].
   static WalletOrderWrite giftCardOrderWrite(GiftCardsOrderModel giftCardsOrderModel) =>
       WalletOrderWrite.setKnownFields(fireStore.collection(CollectionName.giftPurchases).doc(giftCardsOrderModel.id), giftCardsOrderModel.toJson());
 
-  static Future<OnProviderOrderModel> onDemandOrderPlace(OnProviderOrderModel orderModel, double totalAmount) async {
+  /// [paying]: as for [onDemandOrderWrite].
+  static Future<OnProviderOrderModel> onDemandOrderPlace(OnProviderOrderModel orderModel, double totalAmount, {List<ExtraCharge>? paying}) async {
+    final bool isNew = orderModel.id.isEmpty;
     DocumentReference<Map<String, dynamic>> documentReference;
-    if (orderModel.id.isEmpty) {
+    if (isNew) {
       documentReference = fireStore.collection(CollectionName.providerOrders).doc();
       orderModel.id = documentReference.id;
     } else {
@@ -2818,7 +2875,16 @@ class FireStoreUtils {
     if (isNewRegion) {
       orderModel.regionId = await RegionService.providerRegionId(orderModel.provider);
     }
-    await documentReference.setKnownFields(orderModel.toJson());
+    if (isNew || paying == null) {
+      await documentReference.setKnownFields(isNew ? orderModel.toJson() : orderModel.toJsonWithoutCharges());
+    } else {
+      // The charges paid for, marked on the booking as stored.
+      await fireStore.runTransaction<void>((transaction) async {
+        final Map<String, dynamic> stored = (await transaction.get(documentReference)).data() ?? const {};
+        final Map<String, dynamic> fields = {...orderModel.toJsonWithoutCharges(), ...ExtraCharge.paidFields(stored, paying)};
+        transaction.set(documentReference, fields, SetOptions(mergeFields: fields.keys.map((key) => FieldPath([key])).toList()));
+      });
+    }
     if (isNewRegion) await addCustomerRegion(orderModel.regionId);
 
     return orderModel;
@@ -2909,14 +2975,25 @@ class FireStoreUtils {
 
   /// [extra] fields go out in the same write (e.g. the cancellation contract
   /// fields with a server timestamp alongside the status change).
-  static Future<void> updateOnDemandOrder(OnProviderOrderModel orderModel, {Map<String, dynamic>? extra}) async {
+  /// Writes a booking back without the extra charges it was loaded with;
+  /// [paying]: as for [onDemandOrderWrite].
+  static Future<void> updateOnDemandOrder(OnProviderOrderModel orderModel, {Map<String, dynamic>? extra, List<ExtraCharge>? paying}) async {
     if (orderModel.id.isEmpty) {
       throw Exception("Order ID cannot be empty");
     }
 
     try {
       final docRef = fireStore.collection(CollectionName.providerOrders).doc(orderModel.id);
-      await docRef.set({...orderModel.toJson(), ...?extra}, SetOptions(merge: true));
+      final Map<String, dynamic> data = {...orderModel.toJsonWithoutCharges(), ...?extra};
+      if (paying == null) {
+        await docRef.set(data, SetOptions(merge: true));
+      } else {
+        // The charges paid for, marked on the booking as stored.
+        await fireStore.runTransaction<void>((transaction) async {
+          final Map<String, dynamic> stored = (await transaction.get(docRef)).data() ?? const {};
+          transaction.set(docRef, {...data, ...ExtraCharge.paidFields(stored, paying)}, SetOptions(merge: true));
+        });
+      }
     } catch (e) {
       print("Error updating OnDemand order: $e");
       rethrow;

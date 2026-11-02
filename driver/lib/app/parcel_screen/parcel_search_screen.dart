@@ -90,7 +90,7 @@ class ParcelSearchScreen extends StatelessWidget {
                                         });
                                       }
                                     },
-                                    hint: 'Where you want to go?',
+                                    hint: 'Where you want to go?'.tr,
                                   ),
                                   DsTextField(
                                     readOnly: true,

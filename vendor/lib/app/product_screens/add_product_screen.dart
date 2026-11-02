@@ -1334,7 +1334,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
                               controller.digitalFile = File(result.path.toString());
                               controller.digitalProductFileName.value = controller.digitalFile != null ? controller.digitalFile!.path.split('/').last : "";
                             } else {
-                              ShowToastDialog.showToast("${'Please select less than'.tr} ${Constant.digitalProductFileSize.toString()} ${"mb file.".tr}");
+                              ShowToastDialog.showToast("Please select a file of @size MB or less.".trParams({'size': Constant.digitalProductFileSize.toString()}));
                             }
                           } else {
                             ShowToastDialog.showToast("Please select zip file!".tr); // User canceled the picker

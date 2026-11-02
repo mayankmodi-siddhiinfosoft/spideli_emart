@@ -147,6 +147,12 @@ class DsButton extends StatelessWidget {
     };
     final double iconSize = size == DsButtonSize.sm ? 18 : 20;
     final textStyle = (size == DsButtonSize.sm ? DsTypography.label.copyWith(fontSize: 13) : DsTypography.label.copyWith(fontSize: size == DsButtonSize.lg ? 16 : 15)).copyWith(color: fg);
+    // A one-word label is never broken mid-word ("Delivere / d" on a half-width
+    // order card button): it stays on one line and scales down only when it
+    // really does not fit. A label with spaces still wraps between words.
+    final Widget labelText = label.trim().contains(RegExp(r'\s'))
+        ? Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: textStyle)
+        : FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, softWrap: false, textAlign: TextAlign.center, style: textStyle));
 
     final content = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -154,7 +160,7 @@ class DsButton extends StatelessWidget {
       children: [
         if (leading != null) ...[IconTheme(data: IconThemeData(color: fg, size: iconSize), child: leading!), const DsGap(DsSpace.sm)]
         else if (icon != null) ...[Icon(icon, size: iconSize, color: fg), const DsGap(DsSpace.sm)],
-        Flexible(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: textStyle)),
+        Flexible(child: labelText),
         if (trailingIcon != null) ...[const DsGap(DsSpace.sm), Icon(trailingIcon, size: iconSize, color: fg)],
       ],
     );

@@ -22,6 +22,10 @@ class CartProvider with ChangeNotifier {
     _cartStreamController.sink.add(_cartItems);
   }
 
+  /// Re-reads the cart for this provider's listeners: each screen has its own
+  /// provider, so a change made on another screen reaches them only this way.
+  Future<void> reload() => _initCart();
+
   Future<void> addToCart(BuildContext context, CartProductModel product, int quantity) async {
     _cartItems = await DatabaseHelper.instance.fetchCartProducts();
     if ((_cartItems.where((item) => item.id == product.id)).isNotEmpty) {

@@ -7,7 +7,9 @@
 ///
 ///  1. the company OWNER sees it in its Orders list (waiting for assignment)
 ///     and assigns one of its own drivers ([assignCheck], [assignFields]):
-///     `Driver Pending` naming that driver, `assignedBy` = the owner;
+///     `Driver Pending` naming that driver, `assignedBy` = the owner. The
+///     admin may assign it too, with the same fields and `assignedBy` =
+///     "admin" ([adminAssigner]), and that counts as the owner's;
 ///  2. that driver answers it WITHOUT a countdown ([isOwnerAssignment]): no
 ///     incoming-offer dialog and no timeout - the parcel waits on the
 ///     driver's parcel home (Accept / Reject) until the driver answers, and
@@ -141,14 +143,20 @@ abstract final class CarrierParcelRules {
     return carrier.isNotEmpty && carrier == _t(ownerCarrierId);
   }
 
+  /// `assignedBy` of an admin's assignment (client point 89): this text, not
+  /// a user id.
+  static const String adminAssigner = 'admin';
+
   /// The owner assigned this parcel to [uid]: it names [uid] and carries the
-  /// owner's `assignedBy` (the order's company when it names one).
+  /// owner's `assignedBy` (the order's company when it names one), or the
+  /// admin's ([adminAssigner]). An admin's assignment used to read as a
+  /// foreign offer, and was handed back to the owner unseen.
   static bool ownerAssignedTo(Map<String, dynamic>? order, String uid) {
     if (order == null || !_names(order, uid)) return false;
     final String by = _t(order['assignedBy']);
     if (by.isEmpty) return false;
     final String owner = ownerOf(order);
-    return owner.isEmpty || by == owner;
+    return owner.isEmpty || by == owner || by == adminAssigner;
   }
 
   /// The company owner assigned this carrier parcel to [uid]: the driver

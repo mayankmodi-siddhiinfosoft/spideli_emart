@@ -1,6 +1,6 @@
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_run_screen.dart';
-import 'package:driver/app/auth_screen/login_screen.dart';
+import 'package:driver/app/widgets/delete_account_flow.dart';
 import 'package:driver/app/change_language/change_language_screen.dart';
 import 'package:driver/app/chat_screens/driver_inbox_screen.dart';
 import 'package:driver/app/change_section_screen/change_section_screen.dart';
@@ -13,14 +13,12 @@ import 'package:driver/app/verification_screen/verification_screen.dart';
 import 'package:driver/app/wallet_screen/wallet_screen.dart';
 import 'package:driver/app/withdraw_method_setup_screens/withdraw_method_setup_screen.dart';
 import 'package:driver/constant/constant.dart';
-import 'package:driver/constant/show_toast_dialog.dart' show ShowToastDialog;
 import 'package:driver/services/driver_online_status.dart';
 import 'package:driver/controllers/parcel_dashboard_controller.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/themes/custom_dialog_box.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
-import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -475,22 +473,7 @@ class DrawerView extends StatelessWidget {
                                       descriptions: "Are you sure you want to delete your account? This action is irreversible and will permanently remove all your data.".tr,
                                       positiveString: "Delete".tr,
                                       negativeString: "Cancel".tr,
-                                      positiveClick: () async {
-                                        ShowToastDialog.showLoader("Please wait".tr);
-                                        // Stopped first: a location tick after the users document is
-                                        // gone must not run (or write) with a deleted account.
-                                        await DriverSessions.stopAll();
-                                        await FireStoreUtils.deleteUser().then((value) {
-                                          ShowToastDialog.closeLoader();
-                                          if (value == true) {
-                                            ShowToastDialog.showToast("Account deleted successfully".tr);
-                                            Get.offAll(const LoginScreen());
-                                          } else {
-                                            DriverSessions.resumeAll();
-                                            ShowToastDialog.showToast("Contact Administrator".tr);
-                                          }
-                                        });
-                                      },
+                                      positiveClick: DeleteAccountFlow.confirmed,
                                       negativeClick: () {
                                         Get.back();
                                       },

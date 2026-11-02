@@ -91,6 +91,18 @@ void main() {
       expect(CarrierParcelRules.visibleToDriver(parcel('In Transit', driverId: me), other), isFalse);
     });
 
+    test("the admin's assignment (assignedBy \"admin\", client point 89) counts as the owner's", () {
+      final Map<String, dynamic> byAdmin = parcel('Driver Pending', driverId: me, assignedBy: CarrierParcelRules.adminAssigner);
+      expect(CarrierParcelRules.ownerAssignedTo(byAdmin, me), isTrue);
+      expect(CarrierParcelRules.visibleToDriver(byAdmin, me), isTrue);
+      expect(CarrierParcelRules.isForeignOffer(byAdmin, me), isFalse);
+      expect(CarrierParcelRules.isOwnerAssignment(byAdmin, me), isTrue);
+      // No countdown, as for the owner's own assignment.
+      expect(DispatchOrderRules.isTimedOffer(byAdmin, uid: me, orderId: 'p1', requests: const ['p1'], pushSeen: true), isFalse);
+      // Still nobody else's.
+      expect(CarrierParcelRules.visibleToDriver(byAdmin, other), isFalse);
+    });
+
     test('an order without carrierOwnerId: any owner assignment counts', () {
       expect(CarrierParcelRules.ownerAssignedTo(parcel('Driver Pending', driverId: me, assignedBy: owner, carrierOwnerId: null), me), isTrue);
     });

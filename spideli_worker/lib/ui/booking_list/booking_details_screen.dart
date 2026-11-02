@@ -437,7 +437,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   }
 
   Widget extraChargesCard(BuildContext context, OnProviderOrderModel onProviderOrder) {
-    if (onProviderOrder.extraCharges.toString() == "") return const SizedBox();
+    final List<ExtraCharge> charges = onProviderOrder.extraChargeItems;
+    if (charges.isEmpty) return const SizedBox();
+    final currency = RegionService.currencyForRegion(onProviderOrder.regionId);
     return Padding(
       padding: const EdgeInsets.only(top: DsSpace.md),
       child: DsCard.tinted(
@@ -445,15 +447,17 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // One row per charge, then their total.
+            for (final ExtraCharge charge in charges)
+              OrderMoneyRow(
+                label: charge.description.isEmpty ? "Extra charge".tr : charge.description,
+                value: "${amountShow(currency: currency, amount: charge.amount.toString())} · ${(charge.paid ? 'Paid' : 'Pending').tr}",
+                padding: const EdgeInsets.only(bottom: DsSpace.sm),
+              ),
             OrderMoneyRow(
               label: "Total Extra Charges : ",
-              value: amountShow(currency: RegionService.currencyForRegion(onProviderOrder.regionId), amount: onProviderOrder.extraCharges.toString()),
+              value: amountShow(currency: currency, amount: onProviderOrder.extraChargesTotal.toString()),
               padding: EdgeInsets.zero,
-            ),
-            OrderMoneyRow(
-              label: "Extra charge Notes : ",
-              value: onProviderOrder.extraChargesDescription.toString(),
-              padding: const EdgeInsets.only(top: DsSpace.sm),
             ),
           ],
         ),
@@ -721,24 +725,23 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       onPressed: () => JobActions.complete(onProviderOrder),
                     ),
             ),
-            onProviderOrder.extraCharges!.isNotEmpty && onProviderOrder.extraCharges != null
-                ? const SizedBox()
-                : Expanded(
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(start: DsSpace.md),
-                      child: DsButton.secondary(
-                        label: 'Add Extra Charges'.tr,
-                        icon: Icons.add_rounded,
-                        size: DsButtonSize.lg,
-                        expand: true,
-                        onPressed: () {
-                          BookingDetailsController bookingDetailsController = Get.put(BookingDetailsController());
-                          CommonUI.showAddExtraChargesDialog(context, bookingDetailsController, onProviderOrder);
-                          Get.delete<BookingDetailsController>();
-                        },
-                      ),
-                    ),
-                  ),
+            // Always offered while the job is on: a booking takes several extra charges.
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: DsSpace.md),
+                child: DsButton.secondary(
+                  label: 'Add Extra Charges'.tr,
+                  icon: Icons.add_rounded,
+                  size: DsButtonSize.lg,
+                  expand: true,
+                  onPressed: () {
+                    BookingDetailsController bookingDetailsController = Get.put(BookingDetailsController());
+                    CommonUI.showAddExtraChargesDialog(context, bookingDetailsController, onProviderOrder);
+                    Get.delete<BookingDetailsController>();
+                  },
+                ),
+              ),
+            ),
           ],
         ),
       );

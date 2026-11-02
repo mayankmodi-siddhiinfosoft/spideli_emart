@@ -114,4 +114,11 @@ const Map<String, String> jaJP = {
   "At least 6 characters.": "6文字以上。",
   "Password must be at least 6 characters.": "パスワードは6文字以上にしてください。",
   "Chat": "チャット",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "MP4形式、最大@seconds秒",
+  "Please select a video no longer than @seconds seconds.": "@seconds秒以内の動画を選択してください。",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "本人確認と登録手続きを完了するため、有効な@documentをアップロードしてください。",
+  "Please select a file of @size MB or less.": "@size MB以下のファイルを選択してください。",
+  "Payment processing via @wallet": "@walletで支払いを処理しています",
+  "Payment processing...": "支払いを処理しています...",
 };

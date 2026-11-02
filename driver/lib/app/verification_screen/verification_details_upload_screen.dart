@@ -60,7 +60,7 @@ class VerificationDetailsUploadScreen extends StatelessWidget {
                       ),
                       const DsGap(DsSpace.xs),
                       Text(
-                        "${'Please upload a valid'.tr} $title ${'to verify your identity complete the registration process.'.tr}".tr,
+                        "Please upload a valid @document to verify your identity and complete the registration process.".trParams({'document': title}),
                         style: t.bodySecondary,
                       ),
                       const DsGap(DsSpace.sm),

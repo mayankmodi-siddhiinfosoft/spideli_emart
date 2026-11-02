@@ -19,6 +19,7 @@ import '../../../service/fire_store_utils.dart';
 import '../../../themes/show_toast_dialog.dart';
 import '../../../utils/product_delivery_charge.dart';
 import '../../../utils/wholesale_pricing.dart';
+import '../../../widget/checkout_add_more_card.dart';
 import '../../../widget/line_addons_view.dart';
 import '../../../widget/quantity_stepper.dart';
 import '../../../widget/schedule_picker.dart';
@@ -34,6 +35,17 @@ import 'coupon_list_screen.dart';
 /// cashback note riding above them.
 class CartScreen extends StatelessWidget {
   const CartScreen({super.key});
+
+  /// "Add more": the cart's store, opened on top of this checkout so items go
+  /// into the same cart. Coming back (Back, or the store's cart buttons) lands
+  /// on this checkout as it was left - address, timing, coupon, tip, payment -
+  /// and the cart is re-read so the bill covers what was added.
+  Future<void> _addMore(CartController controller) async {
+    final store = await controller.cartStore();
+    if (store == null) return;
+    await Get.to(const RestaurantDetailsScreen(returnToCart: true), arguments: {"vendorModel": store});
+    await controller.reloadCart();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -331,6 +343,10 @@ class CartScreen extends StatelessWidget {
                             return const DsDivider(spacing: DsSpace.md);
                           },
                         ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: DsSpace.md),
+                        child: CheckoutAddMoreCard(onAddMore: () => _addMore(controller)),
                       ),
                       DsSectionHeader(title: "${'Delivery Type'.tr} ($foodType)".tr, icon: Icons.schedule_outlined),
                       isTakeAway

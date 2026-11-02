@@ -1,7 +1,7 @@
 name: customer
 description: "A new Flutter project."
 
-version: 1.0.0+5
+version: 1.0.1+6
 
 environment:
   sdk: ^3.13.0
@@ -99,6 +99,7 @@ dependencies:
   url_launcher: ^6.3.2
   crypto: ^3.0.7
   file_picker: ^13.1.0
+  flutter_contacts: 2.6.0 # read-only, for the in-app contact list (parcel sender / receiver, cab rider)
 
 
 dependency_overrides:

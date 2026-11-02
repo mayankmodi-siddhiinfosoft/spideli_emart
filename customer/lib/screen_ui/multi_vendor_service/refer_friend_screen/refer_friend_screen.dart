@@ -73,7 +73,7 @@ class ReferFriendScreen extends StatelessWidget {
                               ),
                               const DsGap(DsSpace.sm),
                               Text(
-                                "${'Invite your friends to sign up with spideli using your code, and you’ll earn'.tr} $reward ${'after their Success the first order! 💸🍔'.tr}".tr,
+                                "Invite your friends to sign up with Spideli using your code, and you’ll earn @amount after their first successful order! 💸🍔".trParams({'amount': reward}),
                                 textAlign: TextAlign.center,
                                 style: DsTypography.body.copyWith(color: Colors.white.withValues(alpha: 0.88), fontSize: 15),
                               ),
@@ -116,7 +116,10 @@ class ReferFriendScreen extends StatelessWidget {
                                   size: DsButtonSize.lg,
                                   onPressed: () async {
                                     await Share.share(
-                                      "${"Hey there, thanks for choosing Foodie. Hope you love our product. If you do, share it with your friends using code".tr} ${controller.referralModel.value.referralCode.toString()} ${"and get".tr}${Constant.amountShow(amount: Constant.sectionConstantModel!.referralAmount.toString(), currency: RegionService.customerCurrency)} ${"when order completed".tr}",
+                                      "Hey there, thanks for choosing Spideli. Hope you love our product. If you do, share it with your friends using code @code and get @amount when the order is completed.".trParams({
+                                        'code': controller.referralModel.value.referralCode.toString(),
+                                        'amount': Constant.amountShow(amount: Constant.sectionConstantModel!.referralAmount.toString(), currency: RegionService.customerCurrency),
+                                      }),
                                     );
                                   },
                                 ),

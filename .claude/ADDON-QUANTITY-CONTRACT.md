@@ -6,6 +6,9 @@ quantity (2 × Organic Eggs, 3 × Cold Pack, 1 × Insulated Bag). The store and
 the driver see exactly those quantities, and every total is the same in every
 app.
 
+The full spec, covering the customer app and website, the Store app and store
+panel, the admin panel and the driver app, is `ADDON-QUANTITY-SPEC.md`.
+
 ## The rule
 - An add-on's quantity is never derived from, or multiplied by, the product's
   `quantity`. Changing the product's quantity (product sheet or cart) leaves

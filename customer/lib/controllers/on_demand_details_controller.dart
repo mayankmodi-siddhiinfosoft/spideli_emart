@@ -1,7 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/user_model.dart';
+import 'package:customer/utils/service_hours.dart';
 import 'package:get/get.dart';
-import 'package:intl/intl.dart';
 import '../models/favorite_ondemand_service_model.dart';
 import '../models/provider_serivce_model.dart';
 import '../models/rating_model.dart';
@@ -71,25 +71,10 @@ class OnDemandDetailsController extends GetxController {
     }
   }
 
+  /// The rule the service lists show too. It used to parse the hours here,
+  /// and hours it could not read threw - before [getData] ran.
   void timeCheck() {
-    final now = DateTime.now();
-    final day = DateFormat('EEEE', 'en_US').format(now);
-    final date = DateFormat('dd-MM-yyyy').format(now);
-
-    for (var element in provider.days) {
-      if (day == element.toString()) {
-        final start = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${provider.startTime}");
-        final end = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${provider.endTime}");
-        if (isCurrentDateInRange(start, end)) {
-          isOpen.value = true;
-        }
-      }
-    }
-  }
-
-  bool isCurrentDateInRange(DateTime startDate, DateTime endDate) {
-    final currentDate = DateTime.now();
-    return currentDate.isAfter(startDate) && currentDate.isBefore(endDate);
+    isOpen.value = ServiceHours.isOpenAt(provider, DateTime.now());
   }
 
   void changeTab(String tab) {

@@ -48,6 +48,7 @@ import '../themes/show_toast_dialog.dart';
 import '../utils/preferences.dart';
 import '../utils/wallet_checkout.dart';
 import 'on_demand_dashboard_controller.dart';
+import '../utils/external_wallet.dart';
 
 class OnDemandPaymentController extends GetxController {
   Rx<OnProviderOrderModel?> onDemandOrderModel = Rx<OnProviderOrderModel?>(null);
@@ -88,7 +89,11 @@ class OnDemandPaymentController extends GetxController {
       final OnProviderOrderModel order = onDemandOrderModel.value!;
       order.payment_method = selectedPaymentMethod.value;
       order.paymentStatus = order.provider.priceUnit == "Fixed" && selectedPaymentMethod.value == "cod" ? false : true;
+      // The amount includes the extra charges not paid yet: they are paid now
+      // - those, on the booking as stored (a charge added since stays to pay).
+      final List<ExtraCharge> paying = order.extraChargeItems;
       order.extraPaymentStatus = true;
+      order.extraChargesList = order.extraChargesList?.map((e) => e.markPaid()).toList();
 
       // A fixed-price booking reaches here new (no id yet); an hourly booking
       // already exists and is paid from its details screen ("Pay Now").
@@ -110,7 +115,7 @@ class OnDemandPaymentController extends GetxController {
         // in ONE transaction (WalletCheckout): never money without the booking.
         final WalletPayOutcome outcome = await WalletCheckout.pay(
           commit: () async {
-            final WalletOrderWrite write = await FireStoreUtils.onDemandOrderWrite(order);
+            final WalletOrderWrite write = await FireStoreUtils.onDemandOrderWrite(order, paying: paying);
             return FireStoreUtils.payFromWallet(
               amount: totalAmount.value,
               userId: FireStoreUtils.getCurrentUid(),
@@ -143,7 +148,7 @@ class OnDemandPaymentController extends GetxController {
           return;
         }
       } else {
-        await FireStoreUtils.onDemandOrderPlace(order, totalAmount.value);
+        await FireStoreUtils.onDemandOrderPlace(order, totalAmount.value, paying: paying);
         await afterSaved();
       }
 
@@ -155,7 +160,12 @@ class OnDemandPaymentController extends GetxController {
       // Extra Charges Flow
       final OnProviderOrderModel order = onDemandOrderModel.value!;
       order.createdAt = Timestamp.now();
+      // Every charge not paid yet is paid now (the amount is their total):
+      // those, on the booking as stored - a charge added since stays to pay.
+      final List<ExtraCharge>? chargesBefore = order.extraChargesList;
+      final List<ExtraCharge> paying = order.extraChargeItems;
       order.extraPaymentStatus = true;
+      order.extraChargesList = chargesBefore?.map((e) => e.markPaid()).toList();
 
       if (byWallet) {
         // The debit, its wallet row and the booking's paid extras in ONE
@@ -178,11 +188,12 @@ class OnDemandPaymentController extends GetxController {
               note: "Booking Extra charge debited",
               paymentStatus: "success".tr,
             ),
-            orderWrites: [await FireStoreUtils.onDemandOrderWrite(order)],
+            orderWrites: [await FireStoreUtils.onDemandOrderWrite(order, paying: paying)],
           ),
         );
         if (outcome != WalletPayOutcome.paid) {
           order.extraPaymentStatus = false;
+          order.extraChargesList = chargesBefore;
           ShowToastDialog.closeLoader();
           ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
           return;
@@ -192,7 +203,7 @@ class OnDemandPaymentController extends GetxController {
         // it completes (provider app). The customer's wallet is never touched
         // for a cash / gateway payment (it used to be debited here a second
         // time, under a "provider credited" row).
-        await FireStoreUtils.updateOnDemandOrder(order);
+        await FireStoreUtils.updateOnDemandOrder(order, paying: paying);
       }
       unawaited(OnDemandNotifier.extraChargesPaid(order));
 
@@ -684,7 +695,7 @@ class OnDemandPaymentController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

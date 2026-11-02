@@ -312,7 +312,7 @@ class OrderHistoryExportService {
                 c.calculatePrice();
               });
               if (total == null) return null;
-              return total + (double.tryParse(o.extraCharges ?? '') ?? 0);
+              return total + o.extraChargesTotal;
             }(),
             currency: RegionService.currencyForRecord(o.regionId),
           ),

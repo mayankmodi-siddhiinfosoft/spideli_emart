@@ -2,7 +2,7 @@ import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/controllers/owner_order_list_controller.dart';
 import 'package:driver/services/order_history_export_service.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_run_screen.dart';
-import 'package:driver/app/auth_screen/login_screen.dart';
+import 'package:driver/app/widgets/delete_account_flow.dart';
 import 'package:driver/app/change_language/change_language_screen.dart';
 import 'package:driver/app/change_password_screen/change_password_screen.dart';
 import 'package:driver/app/chat_screens/driver_inbox_screen.dart';
@@ -19,12 +19,10 @@ import 'package:driver/app/verification_screen/verification_screen.dart';
 import 'package:driver/app/wallet_screen/wallet_screen.dart';
 import 'package:driver/app/withdraw_method_setup_screens/withdraw_method_setup_screen.dart';
 import 'package:driver/constant/constant.dart';
-import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/owner_dashboard_controller.dart';
 import 'package:driver/themes/custom_dialog_box.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
-import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:driver/utils/carrier_setup_form.dart';
 import 'package:get/get.dart';
@@ -456,18 +454,7 @@ class DrawerView extends StatelessWidget {
                                     descriptions: "Are you sure you want to delete your account? This action is irreversible and will permanently remove all your data.".tr,
                                     positiveString: "Delete".tr,
                                     negativeString: "Cancel".tr,
-                                    positiveClick: () async {
-                                      ShowToastDialog.showLoader("Please wait".tr);
-                                      await FireStoreUtils.deleteUser().then((value) {
-                                        ShowToastDialog.closeLoader();
-                                        if (value == true) {
-                                          ShowToastDialog.showToast("Account deleted successfully".tr);
-                                          Get.offAll(const LoginScreen());
-                                        } else {
-                                          ShowToastDialog.showToast("Contact Administrator".tr);
-                                        }
-                                      });
-                                    },
+                                    positiveClick: DeleteAccountFlow.confirmed,
                                     negativeClick: () {
                                       Get.back();
                                     },

@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/chat_screens/chat_video_container.dart';
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/services/wallet_once.dart';
+import 'package:driver/utils/account_deletion.dart';
 import 'package:driver/utils/chat_unread.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -1064,20 +1065,23 @@ class FireStoreUtils {
     return NotificationModel.fromJson(value.docs.first.data());
   }
 
-  static Future<bool?> deleteUser() async {
-    bool? isDelete;
+  /// Deletes the signed-in account: `users/{uid}`, then its Firebase sign-in
+  /// ([AccountDeletion] - the caller checks first that the sign-in is recent).
+  /// The sign-in goes last: removing it signs the phone out, and the user
+  /// document can only be deleted while signed in. Firebase refuses a sign-in
+  /// that is not recent; that used to happen after the user document was
+  /// already gone, leaving the email taken with no account behind it. The
+  /// `deleteUser` Cloud Function is the fallback.
+  static Future<AccountDeletionOutcome> deleteUser() async {
+    final String uid = FireStoreUtils.getCurrentUid();
     try {
-      await fireStore.collection(CollectionName.users).doc(FireStoreUtils.getCurrentUid()).delete();
-
-      // delete user  from firebase auth
-      await FirebaseAuth.instance.currentUser?.delete().then((value) {
-        isDelete = true;
-      });
+      await fireStore.collection(CollectionName.users).doc(uid).delete();
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return false;
+      log('FireStoreUtils.deleteUser $e $s');
+      return AccountDeletionOutcome.failed;
     }
-    return isDelete;
+    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => deleteDriverId(uid));
+    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
   }
 
   static Future<List<DocumentModel>> getDocumentList(String type) => getDocumentListForTypes([type]);

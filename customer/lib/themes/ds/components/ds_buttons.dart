@@ -62,7 +62,8 @@ class DsButton extends StatelessWidget {
   final bool loading;
   final bool expand;
 
-  /// Override the fill color of primary/tonal variants (rare – e.g. success).
+  /// Override the fill color of primary/tonal variants (rare – e.g. success);
+  /// on a secondary button, its text and border color.
   final Color? color;
   final String? semanticLabel;
 
@@ -115,7 +116,7 @@ class DsButton extends StatelessWidget {
       case DsButtonVariant.secondary:
         bg = c.surface;
         fg = color ?? c.textPrimary;
-        side = BorderSide(color: c.borderStrong);
+        side = BorderSide(color: color ?? c.borderStrong);
       case DsButtonVariant.tonal:
         bg = color != null ? Color.alphaBlend(color!.withValues(alpha: 0.12), c.surface) : c.brandSoft;
         fg = color != null ? DsColors.readableOn(color!, bg) : c.brandStrong;

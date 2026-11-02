@@ -61,7 +61,7 @@ class AddStoryScreen extends StatelessWidget {
           done: controller.mediaFiles.isNotEmpty,
           icon: Icons.movie_creation_outlined,
           title: "Choose a story video".tr,
-          caption: "${'mp4 format,  less then'.tr} ${double.parse(controller.videoDuration.toString()).toStringAsFixed(0)} ${'sec.'.tr}".tr,
+          caption: "MP4 format, up to @seconds sec.".trParams({'seconds': controller.videoDuration.value.toStringAsFixed(0)}),
           action: DsButton.tonal(
             label: "Brows Video".tr,
             icon: Icons.video_call_outlined,
@@ -254,7 +254,7 @@ class AddStoryScreen extends StatelessWidget {
                 if (double.parse(rounded).round() <= controller.videoDuration.value) {
                   controller.mediaFiles.add(File(galleryVideo.path));
                 } else {
-                  ShowToastDialog.showToast("${'Please select'.tr} ${controller.videoDuration.value.toString()} ${'second below video.'.tr}");
+                  ShowToastDialog.showToast("Please select a video no longer than @seconds seconds.".trParams({'seconds': controller.videoDuration.value.toStringAsFixed(0)}));
                 }
               }
             },

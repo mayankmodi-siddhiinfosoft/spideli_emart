@@ -114,4 +114,11 @@ const Map<String, String> ptPO = {
   "At least 6 characters.": "Pelo menos 6 caracteres.",
   "Password must be at least 6 characters.": "A senha deve ter pelo menos 6 caracteres.",
   "Chat": "Chat",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "Formato MP4, até @seconds s",
+  "Please select a video no longer than @seconds seconds.": "Selecione um vídeo de no máximo @seconds segundos.",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "Envie um documento válido (@document) para verificar sua identidade e concluir o cadastro.",
+  "Please select a file of @size MB or less.": "Selecione um arquivo de até @size MB.",
+  "Payment processing via @wallet": "Processando pagamento via @wallet",
+  "Payment processing...": "Processando pagamento...",
 };

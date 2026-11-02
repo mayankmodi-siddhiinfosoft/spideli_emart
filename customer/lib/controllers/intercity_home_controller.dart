@@ -64,6 +64,7 @@ import 'package:uuid/uuid.dart';
 
 import '../screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../themes/app_them_data.dart';
+import 'package:customer/utils/external_wallet.dart';
 
 class IntercityHomeController extends GetxController with CabRideOptions {
   RxList<PopularDestination> popularDestination = <PopularDestination>[].obs;
@@ -1658,7 +1659,7 @@ class IntercityHomeController extends GetxController with CabRideOptions {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

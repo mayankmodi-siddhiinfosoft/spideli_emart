@@ -6,6 +6,8 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/models/cancellation_fields.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/phone_fill.dart';
+import 'package:customer/widget/contact_list_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -42,6 +44,25 @@ mixin CabRideOptions on GetxController {
   final TextEditingController riderCountryCodeController = TextEditingController();
   final TextEditingController riderCountryISOCodeController = TextEditingController();
   final TextEditingController riderEmailController = TextEditingController();
+
+  /// Bumped on every contact fill, so the rider's country picker is rebuilt
+  /// on the country of the number just filled (it reads its country once).
+  final RxInt riderContactRevision = 0.obs;
+
+  /// "From contacts": the rider's name and the number picked, from the phone's
+  /// own picker. Saved as before, in `rideFor` when the ride is booked.
+  Future<void> fillRiderFromContact() async {
+    final PickedContact? contact = await pickPhoneContact();
+    if (contact == null) return;
+    final PhoneFill phone = PhoneFill.parse(contact.phone, isoHint: riderCountryISOCodeController.text);
+    if (contact.name.isNotEmpty) riderNameController.text = contact.name;
+    if (!phone.isEmpty) riderPhoneController.text = phone.national;
+    if (phone.dialCode != null && phone.isoCode != null) {
+      riderCountryCodeController.text = phone.dialCode!;
+      riderCountryISOCodeController.text = phone.isoCode!;
+    }
+    riderContactRevision.value++;
+  }
 
   /// Recalculates the route (and so the distance / fare) through the stops.
   void onStopsChanged();

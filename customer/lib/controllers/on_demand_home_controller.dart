@@ -11,6 +11,9 @@ import '../constant/constant.dart';
 class OnDemandHomeController extends GetxController {
   RxBool isLoading = true.obs;
   RxList<BannerModel> bannerTopHome = <BannerModel>[].obs;
+
+  /// The section's "bottom" banners, under the services (client point 86).
+  RxList<BannerModel> bannerBottomHome = <BannerModel>[].obs;
   RxList<CategoryModel> categories = <CategoryModel>[].obs;
   RxList<ProviderServiceModel> providerList = <ProviderServiceModel>[].obs;
 
@@ -30,6 +33,9 @@ class OnDemandHomeController extends GetxController {
     // Fetch banners
     FireStoreUtils.getHomeTopBanner().then((value) {
       bannerTopHome.value = value;
+    });
+    FireStoreUtils.getHomeFooterBanner().then((value) {
+      bannerBottomHome.value = value;
     });
 
     // Fetch categories

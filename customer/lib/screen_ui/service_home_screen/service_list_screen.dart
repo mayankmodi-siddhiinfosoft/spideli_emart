@@ -6,6 +6,7 @@ import 'package:customer/models/section_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
 import 'package:customer/screen_ui/notification_center/notification_bell.dart';
+import 'package:customer/screen_ui/service_home_screen/home_menu_bar.dart';
 import 'package:customer/screen_ui/service_home_screen/more_services_sheet.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/home_services.dart';
@@ -18,7 +19,8 @@ import '../../utils/network_image_widget.dart';
 /// Customer home (spec 7.1, client mock-up): header with the Spideli logo and
 /// the delivery location, top banner carousel, the 8 favourite services on a
 /// circle around a round "More" button, then the lower banners (one full
-/// width, the rest in a grid). "More" opens the full services panel (7.2).
+/// width, the rest in a grid) with the menu bar after the first of them
+/// ([HomeMenuBar]). "More" opens the full services panel (7.2).
 ///
 /// Archetype A — service launcher. The chrome is deliberately neutral: this
 /// screen is also shown *after* leaving a service, when `c.brand` still holds
@@ -65,9 +67,17 @@ class ServiceListScreen extends StatelessWidget {
                           ),
                         ),
                       ),
+                      const DsGap(DsSpace.xl),
+                      // As in the client's mock-up (point 86): a lower banner,
+                      // the menu bar, then the other lower banners.
                       if (controller.lowerBanners.isNotEmpty) ...[
-                        const DsGap(DsSpace.xl),
-                        _LowerBanners(banners: controller.lowerBanners.toList(), onTap: (b) => controller.onBannerTap(context, b)),
+                        _LowerBanners(banners: controller.lowerBanners.take(1).toList(), onTap: (b) => controller.onBannerTap(context, b)),
+                        const DsGap(DsSpace.lg),
+                      ],
+                      const HomeMenuBar(),
+                      if (controller.lowerBanners.length > 1) ...[
+                        const DsGap(DsSpace.lg),
+                        _LowerBanners(banners: controller.lowerBanners.skip(1).toList(), onTap: (b) => controller.onBannerTap(context, b)),
                       ],
                     ],
                   ),

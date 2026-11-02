@@ -116,7 +116,7 @@ class OrderReceiptPdf {
         final Directory downloads = Directory('/storage/emulated/0/Download');
         if (await downloads.exists()) {
           await file.copy('${downloads.path}/${file.uri.pathSegments.last}');
-          ShowToastDialog.showToast("${data.documentTitle} ${"downloaded in download folder".tr}");
+          ShowToastDialog.showToast("@document downloaded to the Downloads folder".trParams({'document': data.documentTitle}));
           return;
         }
       } catch (e) {
@@ -224,7 +224,7 @@ class OrderReceiptPdf {
     final CurrencyModel? currency = RegionService.currencyForRecord(order.regionId);
     final double qty = order.quantity;
     final double unit = qty > 0 ? c.price.value / qty : c.price.value;
-    final double extra = double.tryParse(order.extraCharges ?? '') ?? 0;
+    final double extra = order.extraChargesTotal;
     final double platformFee = double.tryParse(order.platformFee ?? '') ?? 0;
     final List<ReceiptTotal> totals = [
       ReceiptTotal('Item totals'.tr, c.price.value),
@@ -253,7 +253,13 @@ class OrderReceiptPdf {
       ],
       items: [ReceiptItem(name: order.provider.title ?? '', notes: [if ((order.provider.priceUnit ?? '').isNotEmpty) '${'Unit'.tr}: ${order.provider.priceUnit}'], qty: qty, unit: unit)],
       // Extra charges added by the provider after the job, when there are any.
-      totals: [...totals, if (extra > 0) ReceiptTotal((order.extraChargesDescription ?? '').isNotEmpty ? '${'Extra charges'.tr} (${order.extraChargesDescription})' : 'Extra charges'.tr, extra)],
+      // One line per extra charge.
+      totals: [
+        ...totals,
+        if (extra > 0)
+          for (final ExtraCharge charge in order.extraChargeItems)
+            ReceiptTotal(charge.description.isNotEmpty ? '${'Extra charges'.tr} (${charge.description})' : 'Extra charges'.tr, charge.amount),
+      ],
       totalPaid: c.totalAmount.value + extra,
       currency: currency,
       status: order.status,

@@ -100,6 +100,35 @@ class DashBoardController extends GetxController {
     }
   }
 
+  /// Signs out on this phone, opens the sign-in screen and shows [done]. Once
+  /// the account is deleted ([clearToken] false) there is no document left to
+  /// clear this phone's push token from.
+  static Future<void> signOutToAuth({bool clearToken = true, String? done}) async {
+    ShowToastDialog.showLoader("Logging out...".tr);
+
+    try {
+      if (clearToken) {
+        // Before signOut (the write needs the session). Field-level, and
+        // only while the stored token is still this device's: a full
+        // write of the in-memory record also cleared the token of another
+        // device this account signed in on later, silencing it.
+        await NotificationService.clearTokenOnSignOut(MyAppState.currentUser?.id ?? auth.FirebaseAuth.instance.currentUser?.uid ?? '');
+      }
+
+      await auth.FirebaseAuth.instance.signOut();
+      Preferences.clearSharPreference();
+      RegionService.clearProvider();
+
+      ShowToastDialog.closeLoader();
+      if (done != null) ShowToastDialog.showToast(done);
+
+      Get.offAll(() => AuthScreen());
+    } catch (e) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast("Error while logging out: $e".tr);
+    }
+  }
+
   void _showLogoutDialog() {
     Get.back(); // close drawer first
 
@@ -109,29 +138,7 @@ class DashBoardController extends GetxController {
         descriptions: "Are you sure you want to log out? You will need to enter your credentials to log back in.".tr,
         positiveString: "Log out".tr,
         negativeString: "Cancel".tr,
-        positiveClick: () async {
-          ShowToastDialog.showLoader("Logging out...".tr);
-
-          try {
-            // Before signOut (the write needs the session). Field-level, and
-            // only while the stored token is still this device's: a full
-            // write of the in-memory record also cleared the token of another
-            // device this account signed in on later, silencing it.
-            await NotificationService.clearTokenOnSignOut(MyAppState.currentUser?.id ?? auth.FirebaseAuth.instance.currentUser?.uid ?? '');
-
-            await auth.FirebaseAuth.instance.signOut();
-            Preferences.clearSharPreference();
-            RegionService.clearProvider();
-
-            ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Logged out successfully!".tr);
-
-            Get.offAll(() => AuthScreen());
-          } catch (e) {
-            ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Error while logging out: $e".tr);
-          }
-        },
+        positiveClick: () => signOutToAuth(done: "Logged out successfully!".tr),
         negativeClick: () {
           Get.back(); // close dialog
         },

@@ -11,6 +11,7 @@ import 'package:get/get.dart';
 import '../../constant/constant.dart';
 import '../../controllers/book_parcel_controller.dart';
 import '../../models/user_model.dart';
+import '../../widget/contact_fill_buttons.dart';
 import '../../widget/osm_map/map_picker_page.dart';
 import '../../widget/place_picker/location_picker_screen.dart';
 import '../../widget/place_picker/selected_location_model.dart';
@@ -539,6 +540,11 @@ class BookParcelScreen extends StatelessWidget {
       title: title,
       icon: icon,
       children: [
+        // Name and phone only: the address below is not touched.
+        ContactFillButtons(
+          onMyself: Constant.userModel == null ? null : () => controller.fillFromMyself(sender: isSender),
+          onFromContacts: () => controller.fillFromContact(sender: isSender),
+        ),
         DsTextField(
           hint: "Your Location".tr,
           controller: locationController,
@@ -557,6 +563,9 @@ class BookParcelScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               CountryCodePicker(
+                // Rebuilt on each "Myself" / contact fill: it reads its
+                // country once, and the number may carry another one.
+                key: ValueKey('${isSender ? 's' : 'r'}-phone-${controller.phoneFillRevision.value}'),
                 onInit: (value) {
                   countryCodeController.text = value?.dialCode ?? Constant.defaultCountryCode;
                   countryISOCodeController.text = value?.code ?? Constant.defaultCountryCode;

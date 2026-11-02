@@ -6,8 +6,11 @@ import 'package:customer/models/favorite_ondemand_service_model.dart';
 import 'package:customer/models/provider_serivce_model.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/on_demand_home_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/widgets/service_open_chip.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/service_hours.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -104,13 +107,26 @@ class _FavouriteCard extends StatelessWidget {
       onTap: () {
         Get.to(() => OnDemandDetailsScreen(), arguments: {'providerModel': provider});
       },
+      // As tall as its text, like the service cards on the other lists.
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
               width: 118,
-              child: DsImage(url: provider.photos.isNotEmpty ? provider.photos.first : Constant.placeHolderImage, radius: 0, fit: BoxFit.cover),
+              child: Stack(
+                children: [
+                  Positioned.fill(child: DsImage(url: provider.photos.isNotEmpty ? provider.photos.first : Constant.placeHolderImage, radius: 0, fit: BoxFit.cover)),
+                  // Whether it takes bookings right now (Book Now is hidden
+                  // on its details screen while it is closed).
+                  PositionedDirectional(
+                    top: DsSpace.xs,
+                    start: DsSpace.xs,
+                    end: DsSpace.xs,
+                    child: Align(alignment: AlignmentDirectional.topStart, child: ServiceOpenChip(isOpen: ServiceHours.isOpenAt(provider, DateTime.now()))),
+                  ),
+                ],
+              ),
             ),
             Expanded(
               child: Padding(
@@ -122,7 +138,12 @@ class _FavouriteCard extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: Text(provider.title ?? "", maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                        Expanded(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: ServiceView.titleHeight(context)),
+                            child: Text(provider.title ?? "", maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                          ),
+                        ),
                         Obx(() {
                           final bool fav = controller.lstFav.where((element) => element.service_id == provider.id).isNotEmpty;
                           return DsIconButton(
@@ -137,8 +158,8 @@ class _FavouriteCard extends StatelessWidget {
                     ),
                     FutureBuilder<CategoryModel?>(
                       future: controller.getCategory(provider.categoryId ?? ""),
+                      // Its line is kept while it loads, so the card keeps its height.
                       builder: (ctx, snap) {
-                        if (!snap.hasData) return const SizedBox();
                         return Padding(
                           padding: const EdgeInsets.only(top: DsSpace.xxs),
                           child: Text(snap.data?.title ?? "", maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),

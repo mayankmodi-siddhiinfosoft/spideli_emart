@@ -1,3 +1,4 @@
+import 'package:customer/models/onprovider_order_model.dart' show ExtraCharge;
 import 'package:customer/utils/platform_fee_charge.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/region_service.dart';
@@ -444,29 +445,33 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                               ],
                             ),
 
-                        // Extra charges.
-                        controller.onProviderOrder.value?.extraCharges.toString() != ""
-                            ? Padding(
-                              padding: const EdgeInsets.only(top: DsSpace.md),
-                              child: DsCard.tinted(
-                                tone: DsTone.warning,
-                                padding: const EdgeInsets.all(DsSpace.md),
-                                child: Column(
-                                  children: [
+                        // Extra charges: one row per charge, then their total.
+                        if (controller.onProviderOrder.value?.hasExtraCharges == true)
+                          Padding(
+                            padding: const EdgeInsets.only(top: DsSpace.md),
+                            child: DsCard.tinted(
+                              tone: DsTone.warning,
+                              padding: const EdgeInsets.all(DsSpace.md),
+                              child: Column(
+                                children: [
+                                  for (final ExtraCharge charge in controller.onProviderOrder.value!.extraChargeItems)
                                     OrderMoneyRow(
-                                      label: "Total Extra Charges : ".tr,
-                                      strongLabel: true,
-                                      value: Constant.amountShow(
-                                        amount: controller.onProviderOrder.value?.extraCharges.toString(),
-                                        currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId),
-                                      ),
+                                      label: charge.description.isEmpty ? "Extra charge".tr : charge.description,
+                                      value:
+                                          "${Constant.amountShow(amount: charge.amount.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))} · ${(charge.paid ? 'Paid' : 'Pending').tr}",
                                     ),
-                                    OrderMoneyRow(label: "Extra charge Notes : ".tr, value: controller.onProviderOrder.value?.extraChargesDescription ?? ''),
-                                  ],
-                                ),
+                                  OrderMoneyRow(
+                                    label: "Total Extra Charges : ".tr,
+                                    strongLabel: true,
+                                    value: Constant.amountShow(
+                                      amount: controller.onProviderOrder.value!.extraChargesTotal.toString(),
+                                      currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            )
-                            : SizedBox(),
+                            ),
+                          ),
                         const DsGap(DsSpace.md),
 
                         // Reschedule + cancel.
@@ -501,7 +506,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                           ),
                         ),
                         const DsGap(DsSpace.lg),
-                        controller.onProviderOrder.value?.extraPaymentStatus == false && controller.onProviderOrder.value?.status == Constant.orderOngoing
+                        (controller.onProviderOrder.value?.unpaidExtraChargesTotal ?? 0) > 0 && controller.onProviderOrder.value?.status == Constant.orderOngoing
                             ? Padding(
                               padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
                               child: DsButton.primary(
@@ -510,8 +515,8 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                 size: DsButtonSize.lg,
                                 expand: true,
                                 onPressed: () async {
-                                  double finalTotalAmount = 0.0;
-                                  finalTotalAmount = double.parse(controller.onProviderOrder.value!.extraCharges.toString());
+                                  // Only the charges not paid yet.
+                                  final double finalTotalAmount = controller.onProviderOrder.value!.unpaidExtraChargesTotal;
                                   Get.to(() => OnDemandPaymentScreen(), arguments: {'onDemandOrderModel': controller.onProviderOrder, 'totalAmount': finalTotalAmount, 'isExtra': true});
                                 },
                               ),
@@ -529,9 +534,8 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                   expand: true,
                                   onPressed: () async {
                                     double finalTotalAmount = 0.0;
-                                    finalTotalAmount =
-                                        controller.totalAmount.value +
-                                        double.parse(controller.onProviderOrder.value!.extraCharges!.isNotEmpty ? controller.onProviderOrder.value!.extraCharges.toString() : "0.0");
+                                    // With the extra charges not paid yet (paid ones are not charged twice).
+                                    finalTotalAmount = controller.totalAmount.value + controller.onProviderOrder.value!.unpaidExtraChargesTotal;
                                     controller.onProviderOrder.value?.discount = controller.discountAmount.toString();
                                     controller.onProviderOrder.value?.discountType = controller.discountType.toString();
                                     controller.onProviderOrder.value?.discountLabel = controller.discountLabel.toString();

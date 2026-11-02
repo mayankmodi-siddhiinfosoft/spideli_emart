@@ -114,4 +114,11 @@ const Map<String, String> hiIN = {
   "At least 6 characters.": "कम से कम 6 अक्षर।",
   "Password must be at least 6 characters.": "पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।",
   "Chat": "चैट",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "MP4 फ़ॉर्मेट, अधिकतम @seconds सेकंड",
+  "Please select a video no longer than @seconds seconds.": "कृपया अधिकतम @seconds सेकंड का वीडियो चुनें।",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "अपनी पहचान सत्यापित करने और पंजीकरण पूरा करने के लिए कृपया मान्य @document अपलोड करें।",
+  "Please select a file of @size MB or less.": "कृपया @size MB या उससे छोटी फ़ाइल चुनें।",
+  "Payment processing via @wallet": "@wallet के ज़रिए भुगतान प्रोसेस हो रहा है",
+  "Payment processing...": "भुगतान प्रोसेस हो रहा है...",
 };

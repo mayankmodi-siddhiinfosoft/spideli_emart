@@ -49,6 +49,7 @@ import 'package:http/http.dart' as http;
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 import '../constant/constants.dart' as Constant;
+import 'package:spideliprovider/utils/external_wallet.dart';
 
 class SubscriptionController extends GetxController {
   RxBool isLoading = true.obs;
@@ -285,7 +286,7 @@ class SubscriptionController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via");
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

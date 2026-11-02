@@ -47,6 +47,7 @@ import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/preferences.dart';
 import 'package:vendor/utils/region_service.dart';
+import 'package:vendor/utils/external_wallet.dart';
 
 class SubscriptionController extends GetxController {
   RxList<SubscriptionPlanModel> subscriptionPlanList = <SubscriptionPlanModel>[].obs;
@@ -205,7 +206,7 @@ class SubscriptionController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via");
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

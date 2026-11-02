@@ -110,7 +110,9 @@ class DriverSessions {
     }
   }
 
-  static Future<void> endDeletedAccount() async {
+  /// [message] (a translation key) is what the driver is told: the account
+  /// they deleted themselves says so.
+  static Future<void> endDeletedAccount({String message = "This account no longer exists. Please contact the administrator."}) async {
     await stopAll();
     await NotificationService.onSignOut(clearStoredToken: false);
     DriverAssignmentWatcher.stop();
@@ -119,7 +121,7 @@ class DriverSessions {
     await DriverOnlineStatus.reset();
     await FirebaseAuth.instance.signOut();
     Get.offAll(const LoginScreen());
-    ShowToastDialog.showToast("This account no longer exists. Please contact the administrator.".tr);
+    ShowToastDialog.showToast(message.tr);
   }
 }
 

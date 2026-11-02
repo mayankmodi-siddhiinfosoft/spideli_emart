@@ -45,6 +45,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:uuid/uuid.dart';
+import 'package:driver/utils/external_wallet.dart';
 
 class WalletController extends GetxController {
   RxBool isLoading = true.obs;
@@ -767,7 +768,7 @@ class WalletController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

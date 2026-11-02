@@ -45,8 +45,10 @@ import 'package:spideliprovider/services/customer_notification.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/region_service.dart';
+import 'package:spideliprovider/utils/account_deletion.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/login_validation.dart';
+import 'package:spideliprovider/utils/worker_removal.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -529,74 +531,79 @@ class FireStoreUtils {
     await firestore.collection(PROVIDERS_SERVICES).doc(providerId).delete();
   }
 
-  static Future<bool?> deleteUser() async {
+  /// Deletes the provider's account: its services (and the customers'
+  /// favourites of them), the favourites of the provider, its coupons and its
+  /// chats, then its `users` document, and its Firebase sign-in last
+  /// ([AccountDeletion]) - the data can only be deleted while signed in. Its
+  /// workers are deleted before this, sign-ins and all ([deleteWorkersOf]).
+  /// The `deleteUser` Cloud Function is the fallback for the sign-in. Its
+  /// failure used to be ignored, leaving the email taken, and a provider
+  /// someone had favourited could not be deleted at all: the favourites were
+  /// deleted under a doubled path.
+  static Future<AccountDeletionOutcome> deleteUser() async {
+    final String uid = auth.FirebaseAuth.instance.currentUser!.uid;
     try {
-      await firestore.collection(PROVIDERS_SERVICES).where("author", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          firestore.collection(FAVORITE_SERVICES).where('service_id', isEqualTo: element.id).get().then((value0) {
-            for (var element0 in value0.docs) {
-              firestore.collection(FAVORITE_SERVICES).doc(element0.reference.path).delete();
-            }
-          });
-
-          await firestore.collection(PROVIDERS_SERVICES).doc(element.id).delete();
+      // Awaited, every one: once the sign-in is gone, a delete still under
+      // way would be refused.
+      final services = await firestore.collection(PROVIDERS_SERVICES).where("author", isEqualTo: uid).get();
+      for (var service in services.docs) {
+        await _deleteAll(firestore.collection(FAVORITE_SERVICES).where('service_id', isEqualTo: service.id));
+        await service.reference.delete();
+      }
+      await _deleteAll(firestore.collection(FAVORITE_PROVIDER).where('provider_id', isEqualTo: uid));
+      await _deleteAll(firestore.collection(COUPONS).where("providerId", isEqualTo: uid));
+      for (final String field in ["customerId", "restaurantId"]) {
+        final chats = await firestore.collection(ChatProvider).where(field, isEqualTo: uid).get();
+        for (var chat in chats.docs) {
+          await _deleteAll(chat.reference.collection('thread'));
+          await chat.reference.delete();
         }
+      }
 
-        await firestore.collection(FAVORITE_PROVIDER).where('provider_id', isEqualTo: MyAppState.currentUser!.id).get().then((value0) async {
-          for (var element0 in value0.docs) {
-            await firestore.collection(FAVORITE_PROVIDER).doc(element0.reference.path).delete();
-          }
-        });
-      });
-
-      await firestore.collection(COUPONS).where("providerId", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          await firestore.collection(COUPONS).doc(element.id).delete();
-        }
-      });
-      await firestore.collection(WORKERS).where("providerId", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          await firestore.collection(WORKERS).doc(element.id).delete();
-        }
-      });
-
-      await firestore.collection(ChatProvider).where("customerId", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          firestore.collection(ChatProvider).doc(element.id).collection('thread').get().then((snapshot) {
-            for (DocumentSnapshot doc in snapshot.docs) {
-              doc.reference.delete();
-            }
-          });
-          await firestore.collection(ChatProvider).doc(element.id).delete();
-        }
-      });
-      await firestore.collection(ChatProvider).where("restaurantId", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          firestore.collection(ChatProvider).doc(element.id).collection('thread').get().then((snapshot) {
-            for (DocumentSnapshot doc in snapshot.docs) {
-              doc.reference.delete();
-            }
-          });
-          await firestore.collection(ChatProvider).doc(element.id).delete();
-        }
-      });
-
-      await firestore.collection(USERS).doc(auth.FirebaseAuth.instance.currentUser!.uid).delete();
-
-      await auth.FirebaseAuth.instance.currentUser!.delete();
+      await firestore.collection(USERS).doc(uid).delete();
     } catch (e, s) {
-      print('FireStoreUtils.deleteUser $e $s');
+      log('FireStoreUtils.deleteUser $e $s');
+      return AccountDeletionOutcome.failed;
     }
-    return null;
-    // return isDelete;
+    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => _deleteSignInOnServer(uid));
+    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
+  }
+
+  /// Deletes every document [query] finds.
+  static Future<void> _deleteAll(Query<Map<String, dynamic>> query) async {
+    final QuerySnapshot<Map<String, dynamic>> snapshot = await query.get();
+    await Future.wait(snapshot.docs.map((doc) => doc.reference.delete()));
+  }
+
+  /// The `deleteUser` Cloud Function (the one [deleteWorker] removes a
+  /// worker's sign-in with) removing the sign-in of [uid].
+  static Future<bool> _deleteSignInOnServer(String uid) async {
+    final HttpsCallableResult<dynamic> result = await FirebaseFunctions.instance.httpsCallable('deleteUser').call(<String, dynamic>{'uid': uid});
+    final dynamic data = result.data;
+    return data is Map && data['success'] == true;
   }
 
   static String getCurrentUid() {
     return auth.FirebaseAuth.instance.currentUser!.uid;
   }
 
+  /// Adds one extra charge to booking [orderId], after the ones it already
+  /// has. Read and written in one transaction, so a charge a worker or the
+  /// provider adds at the same moment is never overwritten.
+  static Future<void> addExtraCharge(String orderId, ExtraCharge charge) async {
+    final DocumentReference<Map<String, dynamic>> ref = firestore.collection(PROVIDER_ORDER).doc(orderId);
+    await firestore.runTransaction<void>((transaction) async {
+      final DocumentSnapshot<Map<String, dynamic>> snapshot = await transaction.get(ref);
+      final Map<String, dynamic>? data = snapshot.data();
+      if (data == null) throw StateError('booking $orderId not found');
+      transaction.update(ref, ExtraCharge.addTo(data, charge));
+    });
+  }
+
+  /// Writes the booking back, without its extra charges
+  /// ([OnProviderOrderModel.toJsonWithoutCharges]).
   static Future updateOrder(OnProviderOrderModel onProviderOrderModel) async {
-    await firestore.collection(PROVIDER_ORDER).doc(onProviderOrderModel.id).set(onProviderOrderModel.toJson(), SetOptions(merge: true));
+    await firestore.collection(PROVIDER_ORDER).doc(onProviderOrderModel.id).set(onProviderOrderModel.toJsonWithoutCharges(), SetOptions(merge: true));
   }
 
   /// Writes only the given top-level fields of a booking (a status change
@@ -844,7 +851,8 @@ class FireStoreUtils {
           taxAmount = taxAmount + getTaxValue(amount: totalamount.toString(), taxModel: element);
         }
       }
-      double finalAmount = totalamount + taxAmount + double.parse(orderModel.extraCharges!.isEmpty ? "0.0" : orderModel.extraCharges.toString());
+      // Every extra charge of the booking (an older one: its one charge).
+      double finalAmount = totalamount + taxAmount + orderModel.extraChargesTotal;
 
       if (orderModel.payment_method.toLowerCase() != "cod") {
         TopupTranHistoryModel historyModel = TopupTranHistoryModel(
@@ -1012,12 +1020,23 @@ class FireStoreUtils {
     return User;
   }
 
-  static deleteWorker(String workerId) async {
-    await firestore.collection(WORKERS).doc(workerId).delete();
-    HttpsCallable callable = FirebaseFunctions.instance.httpsCallable('deleteUser');
-    await callable.call(<String, dynamic>{
-      'uid': workerId,
-    });
+  /// Deletes worker [workerId]: their sign-in, then their record
+  /// ([WorkerRemoval]). True when both are gone.
+  static Future<bool> deleteWorker(String workerId) => WorkerRemoval.removeWith(
+        deleteSignIn: () => _deleteSignInOnServer(workerId),
+        deleteRecord: () => firestore.collection(WORKERS).doc(workerId).delete(),
+      );
+
+  /// Deletes every worker of provider [providerId] as [deleteWorker] does.
+  /// True when all of them are gone.
+  static Future<bool> deleteWorkersOf(String providerId) async {
+    try {
+      final QuerySnapshot<Map<String, dynamic>> workers = await firestore.collection(WORKERS).where("providerId", isEqualTo: providerId).get();
+      return await WorkerRemoval.removeAll(workers.docs.map((worker) => worker.id), deleteWorker);
+    } catch (e, s) {
+      log('FireStoreUtils.deleteWorkersOf $e $s');
+      return false;
+    }
   }
 
   static getPlaceHolderImage() async {

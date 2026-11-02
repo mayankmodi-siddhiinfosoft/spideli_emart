@@ -75,6 +75,8 @@ class HomeECommerceController extends GetxController implements StoreMapSource {
   Rx<PageController> pageBottomController = PageController(viewportFraction: 0.877).obs;
   RxInt currentPage = 0.obs;
   RxInt currentBottomPage = 0.obs;
+  Rx<PageController> pageFooterController = PageController(viewportFraction: 0.877).obs;
+  RxInt currentFooterPage = 0.obs;
 
   @override
   void onInit() {
@@ -94,6 +96,9 @@ class HomeECommerceController extends GetxController implements StoreMapSource {
 
   RxList<BannerModel> bannerModel = <BannerModel>[].obs;
   RxList<BannerModel> bannerBottomModel = <BannerModel>[].obs;
+
+  /// The section's "bottom" banners, at the foot of the home screen.
+  RxList<BannerModel> bannerFooterModel = <BannerModel>[].obs;
   RxList<BrandsModel> brandList = <BrandsModel>[].obs;
 
   Future<void> getData() async {
@@ -157,6 +162,10 @@ class HomeECommerceController extends GetxController implements StoreMapSource {
 
     await FireStoreUtils.getHomeBottomBanner().then((value) {
       bannerBottomModel.value = value;
+    });
+
+    await FireStoreUtils.getHomeFooterBanner().then((value) {
+      bannerFooterModel.value = value;
     });
 
     await FireStoreUtils.getBrandList().then((value) {

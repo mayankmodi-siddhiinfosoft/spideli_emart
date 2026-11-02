@@ -15,6 +15,7 @@ import 'package:spideliworker/ui/login/login_screen.dart';
 import 'package:spideliworker/ui/privacyPolicy/privacy_policy.dart';
 import 'package:spideliworker/ui/termsAndCondition/terms_and_codition.dart';
 import 'package:spideliworker/ui/theme_change_screen/theme_change_screen.dart';
+import 'package:spideliworker/utils/account_deletion.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
@@ -112,14 +113,7 @@ class ProfileScreen extends StatelessWidget {
                 title: "Logout".tr,
                 leadingIcon: Icons.logout_rounded,
                 destructive: true,
-                onTap: () async {
-                  // Before signing out (it needs the session): this phone
-                  // stops receiving the worker's pushes. Never throws.
-                  await NotificationService.clearTokenOnSignOut();
-                  MyAppState.currentUser = null;
-                  await FirebaseAuth.instance.signOut();
-                  Get.offAll(const LoginScreen());
-                },
+                onTap: _signOutToLogin,
               ),
             ],
           );
@@ -308,16 +302,59 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
+  /// Signs out on this phone and opens the login screen.
+  Future<void> _signOutToLogin() async {
+    // Before signing out (it needs the session): this phone
+    // stops receiving the worker's pushes. Never throws.
+    await NotificationService.clearTokenOnSignOut();
+    MyAppState.currentUser = null;
+    await FirebaseAuth.instance.signOut();
+    Get.offAll(const LoginScreen());
+  }
+
+  /// Firebase removes only a recent sign-in, so a deletion starts from one:
+  /// nothing is deleted, and the worker signs in again, then deletes from
+  /// there.
+  void _askToSignInAgain() {
+    DsDialog.show(
+      DsDialog(
+        title: "Sign in again to delete your account".tr,
+        message: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
+        icon: Icons.lock_outline_rounded,
+        primaryLabel: "Sign in again".tr,
+        onPrimary: _signOutToLogin,
+        secondaryLabel: "Cancel".tr,
+        onSecondary: () {
+          Get.back();
+        },
+      ),
+    );
+  }
+
   void showDeleteAccountAlertDialog(BuildContext context) {
     // set up the button
     Widget okButton = TextButton(
       child: Text("Ok".tr),
       onPressed: () async {
         ShowToastDialog.showLoader("Please wait".tr);
-        await FireStoreUtils.deleteUser();
-        MyAppState.currentUser = null;
+        // Checked before anything is deleted: an account must never lose its
+        // data and keep its sign-in ([AccountDeletion]).
+        if (!await AccountDeletion.signInIsRecent()) {
+          ShowToastDialog.closeLoader();
+          Get.back();
+          _askToSignInAgain();
+          return;
+        }
+        final AccountDeletionOutcome outcome = await FireStoreUtils.deleteUser();
         ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Account delete".tr);
+        ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
+        if (!AccountDeletion.accountGone(outcome)) {
+          Get.back();
+          return;
+        }
+        // The worker's document is gone, and with it the push token.
+        MyAppState.currentUser = null;
+        await FirebaseAuth.instance.signOut();
         Get.offAll(const LoginScreen());
       },
     );

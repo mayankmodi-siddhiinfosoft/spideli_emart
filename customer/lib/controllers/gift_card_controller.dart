@@ -49,6 +49,7 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import '../themes/show_toast_dialog.dart';
+import '../utils/external_wallet.dart';
 
 class GiftCardController extends GetxController {
   RxBool isLoading = true.obs;
@@ -697,7 +698,7 @@ class GiftCardController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

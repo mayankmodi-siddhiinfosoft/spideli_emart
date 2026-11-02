@@ -17,6 +17,7 @@ import 'package:customer/utils/finance_receipt_pdf.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
+import 'package:customer/utils/website_account_deletion.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -82,12 +83,14 @@ abstract final class FinanceTransferService {
       if ((email ?? '').trim().isNotEmpty) {
         final typed = email!.trim();
         final snap = await _db.collection('users').where('email', whereIn: {typed, typed.toLowerCase()}.toList()).limit(5).get();
-        found.addAll(snap.docs.map((d) => (d.id, d.data())));
+        // Never a profile the admin marked deleted (client point 84).
+        found.addAll(snap.docs.where((d) => !WebsiteAccountDeletion.isMarkedDeleted(d.data())).map((d) => (d.id, d.data())));
       } else if ((phone ?? '').trim().isNotEmpty) {
         final candidates = RecipientMatch.phoneCandidates(phone!);
         if (candidates.isEmpty) throw const FinanceException('recipient_not_found');
         final snap = await _db.collection('users').where('phoneNumber', whereIn: candidates).limit(10).get();
-        found.addAll(RecipientMatch.phoneMatches(snap.docs.map((d) => (d.id, d.data())).toList(), phone, countryCode: Constant.userModel?.countryCode));
+        final live = snap.docs.where((d) => !WebsiteAccountDeletion.isMarkedDeleted(d.data()));
+        found.addAll(RecipientMatch.phoneMatches(live.map((d) => (d.id, d.data())).toList(), phone, countryCode: Constant.userModel?.countryCode));
       }
     } catch (e) {
       throw FinancePaymentService.mapError(e);

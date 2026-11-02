@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/lang/app_ar.dart';
 import 'package:customer/lang/app_en.dart';
+import 'package:customer/controllers/notification_center_controller.dart';
 import 'package:customer/models/customer_notification_model.dart';
 import 'package:customer/screen_ui/notification_center/notification_center_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -285,6 +286,59 @@ void main() {
       expect(find.byType(DsStatusChip), findsNothing);
       expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsOneWidget);
       expect(find.textContaining('01 Sep 2026'), findsOneWidget);
+    });
+  });
+
+  group('search', () {
+    const List<CustomerNotificationModel> inbox = [
+      CustomerNotificationModel(id: 'n1', title: 'Commande livrée', body: 'Votre commande #A12 chez Jay Bhavani est arrivée.'),
+      CustomerNotificationModel(id: 'n2', title: 'New message', body: 'The store replied to your order chat.'),
+      CustomerNotificationModel(id: 'n3', title: '', body: 'Wallet topped up: 5 000 FCFA'),
+      CustomerNotificationModel(id: 'n4', title: 'Order cancelled', body: 'Order #B7 was cancelled by the store.'),
+    ];
+    List<String> ids(String q) => CustomerNotificationRecord.search(inbox, q).map((n) => n.id).toList();
+
+    test('an empty search keeps every notification, in order', () {
+      expect(ids(''), ['n1', 'n2', 'n3', 'n4']);
+      expect(ids('   '), ['n1', 'n2', 'n3', 'n4']);
+    });
+
+    test('matches the title or the text, ignoring case', () {
+      expect(ids('MESSAGE'), ['n2']);
+      expect(ids('jay bhavani'), ['n1']);
+      expect(ids('wallet'), ['n3']);
+    });
+
+    test('every word must match, in any order, across title and text', () {
+      expect(ids('cancelled store'), ['n4']);
+      expect(ids('store order'), ['n2', 'n4']);
+      expect(ids('cancelled message'), isEmpty);
+    });
+
+    test('accents do not matter either way', () {
+      expect(ids('livree'), ['n1']);
+      expect(ids('ARRIVÉE'), ['n1']);
+    });
+
+    test('numbers and order references are text too', () {
+      expect(ids('#a12'), ['n1']);
+      expect(ids('5 000'), ['n3']);
+    });
+
+    test('nothing matching leaves nothing', () {
+      expect(ids('pizza'), isEmpty);
+    });
+
+    test('the centre shows what the search leaves, and clearing it shows all again', () {
+      final NotificationCenterController controller = NotificationCenterController()..notifications.assignAll(inbox);
+      controller.searchController.text = 'order';
+      controller.query.value = 'order';
+      expect(controller.shown.map((n) => n.id), ['n2', 'n4']);
+      controller.clearSearch();
+      expect(controller.searchController.text, isEmpty);
+      expect(controller.shown.length, 4);
+      // Searching filters what is on screen only: the list itself is untouched.
+      expect(controller.notifications.length, 4);
     });
   });
 }

@@ -1,8 +1,9 @@
 import 'dart:developer';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/theme_controller.dart';
-import '../service/fire_store_utils.dart';
 import 'package:customer/utils/preferences.dart';
+import 'package:customer/utils/website_account_deletion.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
@@ -37,15 +38,27 @@ class MyProfileController extends GetxController {
     }
   }
 
-  // Delete user API
-  Future<bool> deleteUserFromServer() async {
-    var url = '${Constant.websiteUrl}/api/delete-user';
+  /// Asks the website to delete the account (client point 84). With the
+  /// customer's ID token it deletes `users/{uid}` and the Firebase sign-in
+  /// itself; without it, it used to delete only its own records, and the
+  /// email stayed taken. After its 200 the sign-in is checked
+  /// ([WebsiteAccountDeletion.signInGone]).
+  Future<WebsiteDeletion> deleteUserFromServer() async {
+    final String base = (Constant.websiteUrl ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (base.isEmpty || user == null) return WebsiteDeletion.notDone;
     try {
-      var response = await http.post(Uri.parse(url), body: {'uuid': FireStoreUtils.getCurrentUid()});
-      log("deleteUserFromServer :: ${response.body}");
-      return response.statusCode == 200;
+      final String? token = await user.getIdToken();
+      final http.Response response = await http
+          .post(Uri.parse('$base/api/delete-user'), headers: {'Authorization': 'Bearer $token'}, body: {'uuid': user.uid})
+          .timeout(const Duration(seconds: 30));
+      log("deleteUserFromServer :: ${response.statusCode} ${response.body}");
+      final WebsiteDeletion answer = WebsiteAccountDeletion.fromStatus(response.statusCode);
+      if (answer != WebsiteDeletion.deleted) return answer;
+      return await WebsiteAccountDeletion.signInGone(() => user.getIdToken(true)) ? WebsiteDeletion.deleted : WebsiteDeletion.notDone;
     } catch (e) {
-      return false;
+      log("deleteUserFromServer :: $e");
+      return WebsiteDeletion.notDone;
     }
   }
 }

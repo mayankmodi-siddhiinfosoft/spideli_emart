@@ -339,21 +339,20 @@ class _JobCard extends StatelessWidget {
                     color: c.success,
                     onPressed: () => JobActions.complete(order),
                   ),
-            order.extraCharges!.isNotEmpty && order.extraCharges != null
-                ? const SizedBox()
-                : Padding(
-                    padding: const EdgeInsets.only(top: DsSpace.sm),
-                    child: DsButton.ghost(
-                      label: 'Add Extra Charges'.tr,
-                      icon: Icons.add_rounded,
-                      expand: true,
-                      onPressed: () {
-                        BookingDetailsController bookingDetailsController = Get.put(BookingDetailsController());
-                        CommonUI.showAddExtraChargesDialog(context, bookingDetailsController, order);
-                        Get.delete<BookingDetailsController>();
-                      },
-                    ),
-                  ),
+            // Always offered while the job is on: a booking takes several extra charges.
+            Padding(
+              padding: const EdgeInsets.only(top: DsSpace.sm),
+              child: DsButton.ghost(
+                label: 'Add Extra Charges'.tr,
+                icon: Icons.add_rounded,
+                expand: true,
+                onPressed: () {
+                  BookingDetailsController bookingDetailsController = Get.put(BookingDetailsController());
+                  CommonUI.showAddExtraChargesDialog(context, bookingDetailsController, order);
+                  Get.delete<BookingDetailsController>();
+                },
+              ),
+            ),
           ],
         ),
       );

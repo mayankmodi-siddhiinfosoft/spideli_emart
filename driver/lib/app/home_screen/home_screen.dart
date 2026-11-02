@@ -79,7 +79,7 @@ class HomeScreen extends StatelessWidget {
                                       tone: DsTone.warning,
                                       icon: Icons.account_balance_wallet_outlined,
                                       message:
-                                          "${'You have to minimum'.tr} ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} ${'wallet amount to receiving Order'.tr}",
+                                          "You need at least @amount in your wallet to receive orders.".trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
                                     ),
                                   )
                                 : const SizedBox();
@@ -199,17 +199,17 @@ class HomeScreen extends StatelessWidget {
   /// Name of the external navigation app the driver chose in settings.
   String _mapName() {
     return Constant.mapType == "google"
-        ? "Google Map"
+        ? "Google Map".tr
         : Constant.mapType == "googleGo"
-            ? "Google Go"
+            ? "Google Go".tr
             : Constant.mapType == "waze"
-                ? "Waze Map"
+                ? "Waze Map".tr
                 : Constant.mapType == "mapswithme"
-                    ? "MapsWithMe Map"
+                    ? "MapsWithMe Map".tr
                     : Constant.mapType == "yandexNavi"
-                        ? "VandexNavi Map"
+                        ? "VandexNavi Map".tr
                         : Constant.mapType == "yandexMaps"
-                            ? "Vandex Map"
+                            ? "Vandex Map".tr
                             : "";
   }
 
@@ -230,16 +230,16 @@ class HomeScreen extends StatelessWidget {
             children: [
               const Center(child: DsIconWell(icon: Icons.near_me_rounded, size: 88, circle: true)),
               const DsGap(DsSpace.xl),
-              Text("${'Navigate with'.tr} $mapName", textAlign: TextAlign.center, style: t.headline),
+              Text("Navigate with @map".trParams({'map': mapName}), textAlign: TextAlign.center, style: t.headline),
               const DsGap(DsSpace.sm),
               Text(
-                "${'Easily find your destination with a single tap redirect to'.tr}  $mapName ${'for seamless navigation.'.tr}",
+                "Find your destination easily: one tap opens @map for seamless navigation.".trParams({'map': mapName}),
                 textAlign: TextAlign.center,
                 style: t.bodySecondary,
               ),
               const DsGap(DsSpace.xxl),
               DsButton.primary(
-                label: "${'Redirect'.tr} $mapName".tr,
+                label: "Open @map".trParams({'map': mapName}),
                 icon: Icons.navigation_rounded,
                 size: DsButtonSize.xl,
                 expand: true,

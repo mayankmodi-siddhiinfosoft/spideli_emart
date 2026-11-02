@@ -114,4 +114,11 @@ const Map<String, String> deGR = {
   "At least 6 characters.": "Mindestens 6 Zeichen.",
   "Password must be at least 6 characters.": "Das Passwort muss mindestens 6 Zeichen lang sein.",
   "Chat": "Chat",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "MP4-Format, bis zu @seconds Sek.",
+  "Please select a video no longer than @seconds seconds.": "Bitte wählen Sie ein Video, das höchstens @seconds Sekunden lang ist.",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "Bitte laden Sie ein gültiges Dokument (@document) hoch, um Ihre Identität zu bestätigen und die Registrierung abzuschließen.",
+  "Please select a file of @size MB or less.": "Bitte wählen Sie eine Datei mit höchstens @size MB.",
+  "Payment processing via @wallet": "Zahlung wird über @wallet verarbeitet",
+  "Payment processing...": "Zahlung wird verarbeitet...",
 };

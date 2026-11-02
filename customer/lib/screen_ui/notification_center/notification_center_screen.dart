@@ -21,6 +21,8 @@ class NotificationCenterScreen extends StatelessWidget {
         final bool loading = controller.isLoading.value;
         final bool failed = controller.hasError.value;
         final List<CustomerNotificationModel> items = controller.notifications.toList();
+        final String query = controller.query.value;
+        final List<CustomerNotificationModel> shown = controller.shown;
         final Set<String> fresh = controller.newThisVisit.toSet();
         final Widget body;
         if (loading) {
@@ -37,22 +39,52 @@ class NotificationCenterScreen extends StatelessWidget {
           );
         } else {
           final DateTime now = DateTime.now();
-          body = ListView.builder(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
-            itemCount: items.length,
-            itemBuilder: (context, index) {
-              final CustomerNotificationModel n = items[index];
-              return DsFadeSlideIn(
-                index: index,
-                child: NotificationRow(
-                  notification: n,
-                  isNew: !n.read || fresh.contains(n.id),
-                  now: now,
-                  onTap: () => controller.open(n),
+          body = Column(
+            children: [
+              // Searches the notifications on screen, by title and text.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.sm, DsSpace.lg, 0),
+                child: DsTextField(
+                  controller: controller.searchController,
+                  hint: "Search notifications".tr,
+                  prefixIcon: Icons.search_rounded,
+                  textInputAction: TextInputAction.search,
+                  bottomSpacing: 0,
+                  onChanged: (value) => controller.query.value = value,
+                  suffix: query.isEmpty
+                      ? null
+                      : DsIconButton(icon: Icons.close_rounded, semanticLabel: "Clear search".tr, variant: DsIconButtonVariant.plain, size: 32, onPressed: controller.clearSearch),
                 ),
-              );
-            },
+              ),
+              Expanded(
+                child: shown.isEmpty
+                    ? Center(
+                        child: DsEmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: "No notifications match your search".tr,
+                          message: "Try other words.".tr,
+                        ),
+                      )
+                    : ListView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
+                        itemCount: shown.length,
+                        itemBuilder: (context, index) {
+                          final CustomerNotificationModel n = shown[index];
+                          return DsFadeSlideIn(
+                            index: index,
+                            child: NotificationRow(
+                              notification: n,
+                              isNew: !n.read || fresh.contains(n.id),
+                              now: now,
+                              onTap: () => controller.open(n),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
           );
         }
         return DsScaffold(title: "Notifications".tr, maxContentWidth: DsLayout.contentMax, body: body);

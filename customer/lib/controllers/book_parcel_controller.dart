@@ -25,6 +25,8 @@ import '../service/fire_store_utils.dart';
 import '../service/parcel_shipping_service.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/parcel_pricing.dart';
+import '../utils/phone_fill.dart';
+import '../widget/contact_list_sheet.dart';
 import '../utils/region_service.dart';
 
 class BookParcelController extends GetxController {
@@ -204,6 +206,44 @@ class BookParcelController extends GetxController {
   }
 
   ParcelCategory? selectedCategory;
+
+  // ---------------- "Myself" / "From contacts" ----------------
+
+  /// Bumped on every fill, so the phone field's country picker is rebuilt on
+  /// the country of the number just filled (it reads its country once).
+  final RxInt phoneFillRevision = 0.obs;
+
+  /// "Myself": the signed-in customer's name and phone into the sender's or
+  /// receiver's fields. The address is left as it is.
+  void fillFromMyself({required bool sender}) {
+    final UserModel? me = Constant.userModel;
+    if (me == null) return;
+    final PhoneFill phone = PhoneFill.parse(me.phoneNumber, dialHint: me.countryCode, isoHint: me.countryISOCode);
+    _fillPerson(sender: sender, name: me.fullName().trim(), phone: phone);
+    if (phone.isEmpty) ShowToastDialog.showToast("Your profile has no phone number".tr);
+  }
+
+  /// "From contacts": a contact's name and the number picked, from the phone's
+  /// own picker. The address is left as it is.
+  Future<void> fillFromContact({required bool sender}) async {
+    final PickedContact? contact = await pickPhoneContact();
+    if (contact == null) return;
+    final String fieldIso = (sender ? senderCountryISOCodeController : receiverISOCountryCodeController).value.text;
+    _fillPerson(sender: sender, name: contact.name, phone: PhoneFill.parse(contact.phone, isoHint: fieldIso));
+  }
+
+  /// Name and phone only - nothing else in the form, and nothing saved.
+  void _fillPerson({required bool sender, required String name, required PhoneFill phone}) {
+    final TextEditingController nameField = (sender ? senderNameController : receiverNameController).value;
+    final TextEditingController mobileField = (sender ? senderMobileController : receiverMobileController).value;
+    if (name.isNotEmpty) nameField.text = name;
+    if (!phone.isEmpty) mobileField.text = phone.national;
+    if (phone.dialCode != null && phone.isoCode != null) {
+      (sender ? senderCountryCodeController : receiverCountryCodeController).value.text = phone.dialCode!;
+      (sender ? senderCountryISOCodeController : receiverISOCountryCodeController).value.text = phone.isoCode!;
+    }
+    phoneFillRevision.value++;
+  }
 
   // UI observables
   RxBool isScheduled = false.obs;

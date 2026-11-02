@@ -41,6 +41,8 @@ class FoodHomeController extends GetxController implements StoreMapSource {
   Rx<PageController> pageBottomController = PageController(viewportFraction: 0.877).obs;
   RxInt currentPage = 0.obs;
   RxInt currentBottomPage = 0.obs;
+  Rx<PageController> pageFooterController = PageController(viewportFraction: 0.877).obs;
+  RxInt currentFooterPage = 0.obs;
 
   late TabController tabController;
 
@@ -103,6 +105,9 @@ class FoodHomeController extends GetxController implements StoreMapSource {
   RxList<StoryModel> storyList = <StoryModel>[].obs;
   RxList<BannerModel> bannerModel = <BannerModel>[].obs;
   RxList<BannerModel> bannerBottomModel = <BannerModel>[].obs;
+
+  /// The section's "bottom" banners, at the foot of the home screen.
+  RxList<BannerModel> bannerFooterModel = <BannerModel>[].obs;
 
   @override
   RxList<FavouriteModel> favouriteList = <FavouriteModel>[].obs;
@@ -201,6 +206,10 @@ class FoodHomeController extends GetxController implements StoreMapSource {
 
     await FireStoreUtils.getHomeBottomBanner().then((value) {
       bannerBottomModel.value = value;
+    });
+
+    await FireStoreUtils.getHomeFooterBanner().then((value) {
+      bannerFooterModel.value = value;
     });
 
     await getFavouriteRestaurant();

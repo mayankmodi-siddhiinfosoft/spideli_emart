@@ -245,4 +245,11 @@ const Map<String, String> trFR = {
   "At least 6 characters.": "Au moins 6 caractères.",
   "Password must be at least 6 characters.": "Le mot de passe doit contenir au moins 6 caractères.",
   "Chat": "Discussion",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "Format MP4, jusqu'à @seconds s",
+  "Please select a video no longer than @seconds seconds.": "Veuillez sélectionner une vidéo de @seconds secondes maximum.",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "Veuillez importer un document valide (@document) pour vérifier votre identité et terminer l'inscription.",
+  "Please select a file of @size MB or less.": "Veuillez sélectionner un fichier de @size Mo maximum.",
+  "Payment processing via @wallet": "Paiement en cours via @wallet",
+  "Payment processing...": "Paiement en cours...",
 };

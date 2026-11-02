@@ -529,8 +529,9 @@ class BookingDetailsScreen extends StatelessWidget {
   // ---------------------------------------------------------------------------
 
   Widget _extraChargesCard(BuildContext context, OnProviderOrderModel onProviderOrder) {
-    if (onProviderOrder.extraCharges.toString() == "") return const SizedBox();
-
+    final List<ExtraCharge> charges = onProviderOrder.extraChargeItems;
+    if (charges.isEmpty) return const SizedBox();
+    final currency = RegionService.currencyForBooking(onProviderOrder.regionId);
     return Padding(
       padding: const EdgeInsets.only(top: DsSpace.md),
       child: DsCard.tinted(
@@ -539,15 +540,17 @@ class BookingDetailsScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // One row per charge, then their total.
+            for (final ExtraCharge charge in charges)
+              OrderMoneyRow(
+                label: charge.description.isEmpty ? "Extra charge".tr : charge.description,
+                value: "${amountShow(currency: currency, amount: charge.amount.toString())} · ${(charge.paid ? 'Paid' : 'Pending').tr}",
+                padding: const EdgeInsets.only(bottom: DsSpace.sm),
+              ),
             OrderMoneyRow(
               label: "Total Extra Charges : ",
-              value: amountShow(currency: RegionService.currencyForBooking(onProviderOrder.regionId), amount: onProviderOrder.extraCharges.toString()),
+              value: amountShow(currency: currency, amount: onProviderOrder.extraChargesTotal.toString()),
               padding: EdgeInsets.zero,
-            ),
-            OrderMoneyRow(
-              label: "Extra charge Notes : ",
-              value: onProviderOrder.extraChargesDescription.toString(),
-              padding: const EdgeInsets.only(top: DsSpace.sm),
             ),
           ],
         ),
@@ -1007,7 +1010,8 @@ class BookingDetailsScreen extends StatelessWidget {
     }
 
     if (onProviderOrder.status == ORDER_STATUS_ONGOING && onProviderOrder.workerId == '') {
-      final bool showExtraCharges = !(onProviderOrder.extraCharges!.isNotEmpty && onProviderOrder.extraCharges != null);
+      // Always offered while the job is on: a booking takes several extra charges.
+      const bool showExtraCharges = true;
       final Widget primary = onProviderOrder.provider.priceUnit.toString() == "Hourly" && onProviderOrder.endTime == null
           ? DsButton.primary(
               label: 'Stop Time'.tr,

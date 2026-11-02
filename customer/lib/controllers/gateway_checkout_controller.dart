@@ -46,6 +46,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:uuid/uuid.dart';
+import 'package:customer/utils/external_wallet.dart';
 
 /// A one-off payment (a subscription purchase) through the app's EXISTING
 /// gateway integrations - the same calls the gift-card / wallet top-up flows
@@ -157,7 +158,7 @@ class GatewayCheckoutController extends GetxController {
       }
       _setRef();
       razorPay.on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse r) => _success());
-      razorPay.on(Razorpay.EVENT_EXTERNAL_WALLET, (ExternalWalletResponse r) => ShowToastDialog.showToast("Payment Processing!! via".tr));
+      razorPay.on(Razorpay.EVENT_EXTERNAL_WALLET, (ExternalWalletResponse r) => ShowToastDialog.showToast(ExternalWallet.processingMessage(r.walletName)));
       razorPay.on(Razorpay.EVENT_PAYMENT_ERROR, (PaymentFailureResponse r) => ShowToastDialog.showToast("Payment Failed!!".tr));
     } catch (e, s) {
       log("GatewayCheckoutController load: $e", stackTrace: s);

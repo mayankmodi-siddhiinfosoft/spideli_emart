@@ -35,6 +35,7 @@ import 'package:vendor/controller/profile_controller.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/themes/custom_dialog_box.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_deletion.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/notification_service.dart';
 import 'package:vendor/utils/network_image_widget.dart';
@@ -371,7 +372,7 @@ class ProfileScreen extends StatelessWidget {
               title: "Share app",
               onPress: () {
                 Share.share(
-                  '${"Check out Foodie, your ultimate food delivery application! \n\nGoogle Play:".tr} ${Constant.googlePlayLink} ${"\n\nApp Store:".tr} ${Constant.appStoreLink}',
+                  '${"Check out Spideli, your ultimate food delivery application! \n\nGoogle Play:".tr} ${Constant.googlePlayLink} ${"\n\nApp Store:".tr} ${Constant.appStoreLink}',
                   subject: 'Look what I made!'.tr,
                 );
               },
@@ -459,21 +460,7 @@ class ProfileScreen extends StatelessWidget {
                       descriptions: "Are you sure you want to log out? You will need to enter your credentials to log back in.".tr,
                       positiveString: "Log out".tr,
                       negativeString: "Cancel".tr,
-                      positiveClick: () async {
-                        ShowToastDialog.showLoader("Please wait".tr);
-                        // Also ends the new-order listener, which outlives the
-                        // home tab and would otherwise ring after sign-out.
-                        await HomeController.stopOrderAlerts();
-                        // Clears the stored token only if it is still this
-                        // phone's. It used to write the whole in-memory user
-                        // back with an empty token, wiping the token of the
-                        // phone the account had since signed in on.
-                        await NotificationService.clearTokenOnSignOut();
-                        Constant.userModel = null;
-                        await FirebaseAuth.instance.signOut();
-                        ShowToastDialog.closeLoader();
-                        Get.offAll(const LoginScreen());
-                      },
+                      positiveClick: _signOutToLogin,
                       negativeClick: () {
                         Get.back();
                       },
@@ -500,16 +487,29 @@ class ProfileScreen extends StatelessWidget {
                       negativeString: "Cancel".tr,
                       positiveClick: () async {
                         ShowToastDialog.showLoader("Please wait".tr);
-                        await controller.deleteUserFromServer();
-                        await FireStoreUtils.deleteUser().then((value) {
+                        // Checked before anything is deleted, here or on the
+                        // store's server: an account must never lose its data
+                        // and keep its sign-in ([AccountDeletion]).
+                        if (!await AccountDeletion.signInIsRecent()) {
                           ShowToastDialog.closeLoader();
-                          if (value == true) {
-                            ShowToastDialog.showToast("Account deleted successfully".tr);
-                            Get.offAll(const LoginScreen());
-                          } else {
-                            ShowToastDialog.showToast("Contact Administrator".tr);
-                          }
-                        });
+                          Get.back();
+                          _askToSignInAgain();
+                          return;
+                        }
+                        await controller.deleteUserFromServer();
+                        final AccountDeletionOutcome outcome = await FireStoreUtils.deleteUser();
+                        ShowToastDialog.closeLoader();
+                        ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
+                        if (!AccountDeletion.accountGone(outcome)) {
+                          Get.back();
+                          return;
+                        }
+                        // Nothing of the account stays signed in on this phone,
+                        // and the new-order listener stops ringing.
+                        await HomeController.stopOrderAlerts();
+                        Constant.userModel = null;
+                        await FirebaseAuth.instance.signOut();
+                        Get.offAll(const LoginScreen());
                       },
                       negativeClick: () {
                         Get.back();
@@ -672,6 +672,40 @@ class ProfileScreen extends StatelessWidget {
       },
     );
   }
+}
+
+/// Signs out on this phone and opens the login screen.
+Future<void> _signOutToLogin() async {
+  ShowToastDialog.showLoader("Please wait".tr);
+  // Also ends the new-order listener, which outlives the home tab and would
+  // otherwise ring after sign-out.
+  await HomeController.stopOrderAlerts();
+  // Clears the stored token only if it is still this phone's. It used to
+  // write the whole in-memory user back with an empty token, wiping the token
+  // of the phone the account had since signed in on.
+  await NotificationService.clearTokenOnSignOut();
+  Constant.userModel = null;
+  await FirebaseAuth.instance.signOut();
+  ShowToastDialog.closeLoader();
+  Get.offAll(const LoginScreen());
+}
+
+/// Firebase removes only a recent sign-in, so a deletion starts from one:
+/// nothing is deleted, and the store signs in again, then deletes from there.
+void _askToSignInAgain() {
+  Get.dialog(
+    CustomDialogBox(
+      title: "Sign in again to delete your account".tr,
+      descriptions: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
+      positiveString: "Sign in again".tr,
+      negativeString: "Cancel".tr,
+      positiveClick: _signOutToLogin,
+      negativeClick: () {
+        Get.back();
+      },
+      img: Image.asset('assets/icons/delete_dialog.gif', height: 50, width: 50),
+    ),
+  );
 }
 
 /// Profile hero: avatar, name, email, role badge and Edit Profile action.

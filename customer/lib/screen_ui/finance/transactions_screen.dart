@@ -332,7 +332,7 @@ class _TransactionListState extends State<TransactionList> {
   bool _matches(Map<String, dynamic> t) {
     final q = widget.query.trim().toLowerCase();
     if (q.isEmpty) return true;
-    return [t['reference'], t['description'], LedgerView.typeLabel(t['type']?.toString()).tr].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+    return [t['reference'], LedgerView.descriptionFor(t), LedgerView.typeLabel(t['type']?.toString()).tr].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
   }
 
   static String _dayLabel(DateTime d) {
@@ -424,7 +424,7 @@ class _TransactionListState extends State<TransactionList> {
     final int signed = LedgerView.signedAmount(lines, _sides, uid: FinanceService.uid);
     final String currency = t['currency']?.toString() ?? '';
     final bool reversed = t['status'] == 'reversed';
-    final String description = (t['description'] ?? '').toString();
+    final String description = LedgerView.descriptionFor(t);
     final d = FinanceGroupService.toDate(t['createdAt']);
     final c = DsColors.of(context);
     final bool income = signed > 0;
@@ -467,7 +467,7 @@ class _TransactionListState extends State<TransactionList> {
               FinStatusChip(status: reversed ? 'reversed' : 'posted', label: (reversed ? "Reversed" : "Completed").tr, icon: true),
             ]),
             const DsGap(DsSpace.md),
-            if ((t['description'] ?? '').toString().isNotEmpty) FinRow("Description".tr, t['description'].toString()),
+            if (LedgerView.descriptionFor(t).isNotEmpty) FinRow("Description".tr, LedgerView.descriptionFor(t)),
             FinRow("Type".tr, LedgerView.typeLabel(t['type']?.toString()).tr),
             FinRow("Date".tr, FinanceUi.date(t['createdAt'])),
             FinRow(

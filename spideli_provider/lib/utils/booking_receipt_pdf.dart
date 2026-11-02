@@ -47,7 +47,7 @@ class BookingTotals {
       if (tax.enable == true) taxes.add(MapEntry(tax, value));
       total += value;
     }
-    return BookingTotals._(unit, price, discount, subTotal, taxes, total, _d(order.extraCharges));
+    return BookingTotals._(unit, price, discount, subTotal, taxes, total, order.extraChargesTotal);
   }
 }
 
@@ -217,9 +217,10 @@ class BookingReceiptPdf {
     }
     w.total('Total Amount'.tr, money(t.total), bold: t.extraCharges <= 0);
     if (t.extraCharges > 0) {
-      final String desc = (order.extraChargesDescription ?? '').trim();
-      w.total('${'Extra charges'.tr}${desc.isNotEmpty ? ' ($desc)' : ''}', money(t.extraCharges));
-      if (order.extraPaymentStatus != null) w.total('Extra charges payment'.tr, order.extraPaymentStatus == true ? 'Paid'.tr : 'Pending'.tr);
+      // One line per extra charge, with whether it is paid.
+      for (final ExtraCharge charge in order.extraChargeItems) {
+        w.total('${'Extra charges'.tr}${charge.description.isNotEmpty ? ' (${charge.description})' : ''}', '${money(charge.amount)} · ${(charge.paid ? 'Paid' : 'Pending').tr}');
+      }
       w.gap(2);
       w.rule();
       w.gap(4);

@@ -23,6 +23,8 @@
 
     <key>NSCameraUsageDescription</key>
     <string>This app needs access to camera permission</string>
+    <key>NSContactsUsageDescription</key>
+    <string>Spideli uses your contacts only to fill in the name and phone number of the person you pick, for a parcel or a ride. They are not uploaded.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
     <string>This app needs access to location when open and in the background.</string>
     <key>NSLocationAlwaysUsageDescription</key>

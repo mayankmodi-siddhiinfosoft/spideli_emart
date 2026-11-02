@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'dart:async';
 
 import 'package:spideliprovider/constant/constants.dart';
@@ -124,19 +125,30 @@ class CommonUI {
                   icon: Icons.add_rounded,
                   expand: true,
                   onPressed: () async {
-                    if (controller.chargesController.value.text.toString().isNotEmpty) {
-                      ShowToastDialog.showLoader('Please wait...'.tr);
-                      onProviderOrder.extraCharges = controller.chargesController.value.text.toString();
-                      onProviderOrder.extraChargesDescription = controller.descriptionController.value.text.toString();
-                      onProviderOrder.extraPaymentStatus = false;
-
-                      await FireStoreUtils.updateOrder(onProviderOrder);
-                      // The write is done: the push never blocks or undoes it.
-                      unawaited(BookingNotifier.notify(ProviderBookingAction.extraCharges, onProviderOrder));
-
-                      ShowToastDialog.closeLoader();
-                      Get.back();
+                    final double amount = double.tryParse(controller.chargesController.value.text.trim().replaceAll(',', '.')) ?? 0;
+                    if (amount <= 0) {
+                      ShowToastDialog.showToast("Please enter an amount above zero".tr);
+                      return;
                     }
+                    ShowToastDialog.showLoader('Please wait...'.tr);
+                    // Added after the booking's other charges (several are allowed).
+                    final ExtraCharge charge = ExtraCharge(amount: amount, description: controller.descriptionController.value.text.trim(), addedAt: Timestamp.now());
+                    try {
+                      await FireStoreUtils.addExtraCharge(onProviderOrder.id, charge);
+                    } catch (e) {
+                      ShowToastDialog.closeLoader();
+                      ShowToastDialog.showToast("Something went wrong, please try again.".tr);
+                      return;
+                    }
+                    onProviderOrder.extraChargesList = [...onProviderOrder.extraChargeItems, charge];
+                    onProviderOrder.extraPaymentStatus = false;
+                    // The write is done: the push never blocks or undoes it.
+                    unawaited(BookingNotifier.notify(ProviderBookingAction.extraCharges, onProviderOrder));
+
+                    ShowToastDialog.closeLoader();
+                    controller.chargesController.value.clear();
+                    controller.descriptionController.value.clear();
+                    Get.back();
                   },
                 ),
               ),

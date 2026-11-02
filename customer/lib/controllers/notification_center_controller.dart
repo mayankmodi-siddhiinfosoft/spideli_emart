@@ -5,6 +5,7 @@ import 'package:customer/models/customer_notification_model.dart';
 import 'package:customer/service/customer_notification_service.dart';
 import 'package:customer/utils/customer_notification_record.dart';
 import 'package:customer/utils/notification_service.dart';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 /// The Notification Center (`.claude/CUSTOMER-NOTIFICATIONS.md` §1, Customer
@@ -18,6 +19,18 @@ class NotificationCenterController extends GetxController {
 
   /// Ids that were unread when shown during this visit.
   final RxSet<String> newThisVisit = <String>{}.obs;
+
+  /// The search box over the notifications (title and text).
+  final TextEditingController searchController = TextEditingController();
+  final RxString query = ''.obs;
+
+  /// The notifications the search leaves (all of them while it is empty).
+  List<CustomerNotificationModel> get shown => CustomerNotificationRecord.search(notifications, query.value);
+
+  void clearSearch() {
+    searchController.clear();
+    query.value = '';
+  }
 
   String? _uid;
   StreamSubscription<List<CustomerNotificationModel>>? _subscription;
@@ -77,6 +90,7 @@ class NotificationCenterController extends GetxController {
   @override
   void onClose() {
     _subscription?.cancel();
+    searchController.dispose();
     super.onClose();
   }
 }

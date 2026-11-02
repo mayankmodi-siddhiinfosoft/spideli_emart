@@ -69,7 +69,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                       child: DsInlineAlert(
                         tone: DsTone.danger,
                         icon: Icons.info_outline_rounded,
-                        message: "Note : Admin commission will be debited from your wallet balance. \n \nAdmin commission will apply on your booking Amount minus Discount(if applicable).",
+                        message: "Note : Admin commission will be debited from your wallet balance. \n \nAdmin commission will apply on your booking Amount minus Discount(if applicable).".tr,
                       ),
                     ),
                 ]),

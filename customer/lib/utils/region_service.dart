@@ -525,6 +525,15 @@ class RegionService {
     return ids.any(customerRegions.contains);
   }
 
+  /// A banner's `regionIds` (client point 82): absent or empty = every
+  /// region, else only the listed ones. Unlike a section, a customer whose
+  /// region is unknown sees only the every-region banners - the website's
+  /// rule (`bannerShownInRegion()`).
+  static bool isBannerShown(dynamic regionIds, List<String> customerRegions) {
+    final ids = toIdList(regionIds);
+    return ids.isEmpty || ids.any(customerRegions.contains);
+  }
+
   static List<String> toIdList(dynamic value) {
     if (value is Iterable) {
       return value.map((e) => e?.toString() ?? '').where((e) => e.isNotEmpty).toList();

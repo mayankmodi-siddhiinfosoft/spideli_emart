@@ -7,6 +7,7 @@ import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/text_field_widget.dart';
 import 'package:customer/utils/utils.dart';
+import 'package:customer/widget/contact_fill_buttons.dart';
 import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/osm_map/place_model.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
@@ -500,6 +501,8 @@ class CabTripOptionsSection extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          Align(alignment: Alignment.centerLeft, child: ContactFillButtons(onFromContacts: controller.fillRiderFromContact)),
+                          const DsGap(DsSpace.md),
                           TextFieldWidget(title: "Rider's name".tr, hintText: "Full name".tr, controller: controller.riderNameController),
                           const DsGap(DsSpace.md),
                           TextFieldWidget(
@@ -508,6 +511,9 @@ class CabTripOptionsSection extends StatelessWidget {
                             controller: controller.riderPhoneController,
                             textInputType: TextInputType.phone,
                             prefix: CountryCodePicker(
+                              // Rebuilt on each contact fill: it reads its
+                              // country once, and the number may carry another.
+                              key: ValueKey('rider-phone-${controller.riderContactRevision.value}'),
                               onInit: (value) {
                                 if (controller.riderCountryCodeController.text.isEmpty) {
                                   controller.riderCountryCodeController.text = value?.dialCode ?? '';

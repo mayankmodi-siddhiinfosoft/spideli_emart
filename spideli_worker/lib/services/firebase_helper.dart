@@ -19,6 +19,7 @@ import 'package:spideliworker/model/sectionModel.dart';
 import 'package:spideliworker/model/topupTranHistory.dart';
 import 'package:spideliworker/model/user.dart';
 import 'package:spideliworker/services/customer_notification.dart';
+import 'package:spideliworker/utils/account_deletion.dart';
 import 'package:spideliworker/utils/chat_unread.dart';
 import 'package:spideliworker/utils/login_validation.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -163,7 +164,8 @@ class FireStoreUtils {
           taxAmount = taxAmount + getTaxValue(amount: totalamount.toString(), taxModel: element);
         }
       }
-      double finalAmount = totalamount + taxAmount + double.parse(orderModel.extraCharges!.isEmpty ? "0.0" : orderModel.extraCharges.toString());
+      // Every extra charge of the booking (an older one: its one charge).
+      double finalAmount = totalamount + taxAmount + orderModel.extraChargesTotal;
 
       if (orderModel.payment_method.toLowerCase() != "cod") {
         TopupTranHistoryModel historyModel = TopupTranHistoryModel(
@@ -285,45 +287,31 @@ class FireStoreUtils {
     return downloadUrl.toString();
   }
 
-  static Future<bool?> deleteUser() async {
-    // bool? isDelete;
+  /// Deletes the worker's account: its chats, then its `providers_workers`
+  /// document, and its Firebase sign-in last ([AccountDeletion]) - the data
+  /// can only be deleted while signed in. A failure to delete the sign-in
+  /// used to be only logged, leaving the email taken.
+  static Future<AccountDeletionOutcome> deleteUser() async {
+    final String uid = auth.FirebaseAuth.instance.currentUser!.uid;
     try {
-      await firestore.collection(ChatWorker).where("customerId", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          firestore.collection(ChatWorker).doc(element.id).collection('thread').get().then((snapshot) {
-            for (DocumentSnapshot doc in snapshot.docs) {
-              doc.reference.delete();
-            }
-          });
-          await firestore.collection(ChatWorker).doc(element.id).delete();
+      // Awaited, every one: once the sign-in is gone, a delete still under
+      // way would be refused.
+      for (final String field in ["customerId", "restaurantId"]) {
+        final chats = await firestore.collection(ChatWorker).where(field, isEqualTo: uid).get();
+        for (var chat in chats.docs) {
+          final QuerySnapshot<Map<String, dynamic>> thread = await chat.reference.collection('thread').get();
+          await Future.wait(thread.docs.map((doc) => doc.reference.delete()));
+          await chat.reference.delete();
         }
-      });
-      await firestore.collection(ChatWorker).where("restaurantId", isEqualTo: MyAppState.currentUser!.id).get().then((value) async {
-        for (var element in value.docs) {
-          firestore.collection(ChatWorker).doc(element.id).collection('thread').get().then((snapshot) {
-            for (DocumentSnapshot doc in snapshot.docs) {
-              doc.reference.delete();
-            }
-          });
-          await firestore.collection(ChatWorker).doc(element.id).delete();
-        }
-      });
+      }
 
-      await firestore.collection(WORKERS).doc(auth.FirebaseAuth.instance.currentUser!.uid).delete();
-
-      await auth.FirebaseAuth.instance.currentUser!.delete();
-      // isDelete = true;
-
-      // delete user  from firebase auth
-      // await auth.FirebaseAuth.instance.currentUser!.delete().then((value) {
-      //   isDelete = true;
-      // });
+      await firestore.collection(WORKERS).doc(uid).delete();
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return false;
+      log('FireStoreUtils.deleteUser $e $s');
+      return AccountDeletionOutcome.failed;
     }
-    return null;
-    //   return isDelete;
+    final bool signInDeleted = await AccountDeletion.deleteSignIn();
+    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
   }
 
   static String getCurrentUid() {
@@ -342,6 +330,19 @@ class FireStoreUtils {
   /// Job status writes: only the given fields of `provider_orders/{id}`, so
   /// every other field (regionId, panel fields, the customer's author map)
   /// is left as it is.
+  /// Adds one extra charge to booking [orderId], after the ones it already
+  /// has. Read and written in one transaction, so a charge the provider or
+  /// another worker adds at the same moment is never overwritten.
+  static Future<void> addExtraCharge(String orderId, ExtraCharge charge) async {
+    final DocumentReference<Map<String, dynamic>> ref = firestore.collection(PROVIDER_ORDER).doc(orderId);
+    await firestore.runTransaction<void>((transaction) async {
+      final DocumentSnapshot<Map<String, dynamic>> snapshot = await transaction.get(ref);
+      final Map<String, dynamic>? data = snapshot.data();
+      if (data == null) throw StateError('booking $orderId not found');
+      transaction.update(ref, ExtraCharge.addTo(data, charge));
+    });
+  }
+
   static Future<void> updateOrderFields(String orderId, Map<String, dynamic> data) async {
     await firestore.collection(PROVIDER_ORDER).doc(orderId).update(data);
   }

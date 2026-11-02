@@ -55,6 +55,7 @@ import '../constant/constant.dart';
 import '../models/tax_model.dart';
 import '../models/user_model.dart';
 import '../service/fire_store_utils.dart';
+import 'package:customer/utils/external_wallet.dart';
 
 class RentalOrderDetailsController extends GetxController {
   Rx<RentalOrderModel> order = RentalOrderModel().obs;
@@ -843,7 +844,7 @@ class RentalOrderDetailsController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

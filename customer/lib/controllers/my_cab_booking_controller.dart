@@ -51,6 +51,7 @@ import 'package:uuid/uuid.dart';
 
 import '../screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../themes/app_them_data.dart';
+import 'package:customer/utils/external_wallet.dart';
 
 class MyCabBookingController extends GetxController {
   RxBool isLoading = true.obs;
@@ -737,7 +738,7 @@ class MyCabBookingController extends GetxController {
 
   void handleExternalWaller(ExternalWalletResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

@@ -66,6 +66,7 @@ import '../service/send_notification.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/platform_fee_charge.dart';
 import '../utils/wallet_checkout.dart';
+import '../utils/external_wallet.dart';
 
 class CartController extends GetxController {
   RxBool isCashbackApply = false.obs;
@@ -552,6 +553,19 @@ class CartController extends GetxController {
     await cartProvider.addToCart(Get.context!, line, line.quantity ?? 0);
     update();
   }
+
+  /// The store this cart is from: the one the bill loaded, or fetched when the
+  /// bill has not loaded it yet. Null for an empty cart.
+  Future<VendorModel?> cartStore() async {
+    if (cartItem.isEmpty) return null;
+    final String vendorId = cartItem.first.vendorID.toString();
+    if (vendorModel.value.id == vendorId) return vendorModel.value;
+    return FireStoreUtils.getVendorById(vendorId);
+  }
+
+  /// Re-reads the cart after it was changed on another screen (checkout's
+  /// "Add more"), and works the bill out again through the cart listener.
+  Future<void> reloadCart() => cartProvider.reload();
 
   List<CartProductModel> tempProduc = [];
 
@@ -1313,7 +1327,7 @@ class CartController extends GetxController {
   }
 
   void handleExternalWaller(ExternalWalletResponse response) {
-    ShowToastDialog.showToast("Payment Processing!! via".tr);
+    ShowToastDialog.showToast(ExternalWallet.processingMessage(response.walletName));
   }
 
   void handlePaymentError(PaymentFailureResponse response) {

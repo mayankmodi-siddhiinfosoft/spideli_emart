@@ -178,6 +178,28 @@ abstract final class CustomerNotificationRecord {
     return '';
   }
 
+  /// The notifications whose title and text hold every word of [query] - in
+  /// any order, ignoring case and accents ("livree" finds "livrée"). An empty
+  /// query keeps them all. Searches what the centre already holds; nothing
+  /// more is read.
+  static List<CustomerNotificationModel> search(Iterable<CustomerNotificationModel> notifications, String query) {
+    final List<String> words = _fold(query).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return notifications.toList();
+    return [
+      for (final n in notifications)
+        if (words.every(_fold('${n.title} ${n.body}').contains)) n,
+    ];
+  }
+
+  static const Map<String, String> _accents = {
+    'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a', 'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
+    'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o',
+    'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y', 'œ': 'oe', 'æ': 'ae',
+  };
+
+  /// Lower case, without the accents of [_accents].
+  static String _fold(String text) => text.toLowerCase().split('').map((ch) => _accents[ch] ?? ch).join();
+
   /// The icon key of a category ([categoryOther] for anything unknown).
   static String normalizeCategory(String category) {
     const Set<String> all = {categoryOrder, categoryChat, categoryBooking, categoryAccount, categoryOther};

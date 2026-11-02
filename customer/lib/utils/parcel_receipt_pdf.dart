@@ -215,7 +215,7 @@ class ParcelReceiptPdf {
         final Directory downloads = Directory('/storage/emulated/0/Download');
         if (await downloads.exists()) {
           await file.copy('${downloads.path}/${file.uri.pathSegments.last}');
-          ShowToastDialog.showToast("$what ${"downloaded in download folder".tr}");
+          ShowToastDialog.showToast("@document downloaded to the Downloads folder".trParams({'document': what}));
           return;
         }
       } catch (e) {

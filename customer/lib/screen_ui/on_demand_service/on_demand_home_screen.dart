@@ -7,9 +7,11 @@ import 'package:customer/screen_ui/location_enable_screens/address_list_screen.d
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/view_all_popular_service_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/view_category_service_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/widgets/service_open_chip.dart';
 import 'package:customer/screen_ui/notification_center/notification_bell.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/service_hours.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
@@ -46,6 +48,7 @@ class OnDemandHomeScreen extends StatelessWidget {
         final bool noZone = Constant.isZoneAvailable == false || controller.providerList.isEmpty;
         final List<CategoryModel> categories = controller.categories.toList();
         final List<BannerModel> banners = controller.bannerTopHome.toList();
+        final List<BannerModel> bottomBanners = controller.bannerBottomHome.toList();
         final List<ProviderServiceModel> providers = controller.providerList.toList();
 
         final List<Widget> slivers;
@@ -107,6 +110,13 @@ class OnDemandHomeScreen extends StatelessWidget {
                     return DsFadeSlideIn(index: index, child: ServiceView(provider: providers[index], controller: controller));
                   },
                 ),
+              ),
+            // The section's "bottom" banners, under the services (client point 86).
+            if (bottomBanners.isNotEmpty)
+              DsSliverResponsive(
+                maxWidth: DsLayout.wideMax,
+                bottom: DsSpace.xl,
+                sliver: SliverToBoxAdapter(child: BannerView(bannerList: bottomBanners)),
               ),
           ];
         }
@@ -429,6 +439,21 @@ class ServiceView extends StatelessWidget {
 
   const ServiceView({super.key, required this.provider, this.controller});
 
+  /// The space of a two-line title at the phone's text size, laid out the
+  /// way the title is (the text engine rounds its lines). Every title takes
+  /// it, one line or two, so every service card is one height.
+  static double titleHeight(BuildContext context) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: 'A\nA', style: DefaultTextStyle.of(context).style.merge(context.dsText.titleSm)),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 2,
+    )..layout();
+    final double height = painter.height;
+    painter.dispose();
+    return height;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.dsColors;
@@ -445,6 +470,8 @@ class ServiceView extends StatelessWidget {
       onTap: () {
         Get.to(() => OnDemandDetailsScreen(), arguments: {'providerModel': provider});
       },
+      // As tall as its text. The photo fills the card but does not set its
+      // height: a tall photo used to make a tall card.
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -452,11 +479,25 @@ class ServiceView extends StatelessWidget {
             // --- Left Image ---
             SizedBox(
               width: 118,
-              child: DsImage(
-                url: provider.photos.isNotEmpty ? provider.photos[0] : Constant.placeHolderImage,
-                radius: 0,
-                fit: BoxFit.cover,
-                heroTag: 'service_${provider.id}',
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: DsImage(
+                      url: provider.photos.isNotEmpty ? provider.photos[0] : Constant.placeHolderImage,
+                      radius: 0,
+                      fit: BoxFit.cover,
+                      heroTag: 'service_${provider.id}',
+                    ),
+                  ),
+                  // Whether it takes bookings right now (Book Now is hidden
+                  // on its details screen while it is closed).
+                  PositionedDirectional(
+                    top: DsSpace.xs,
+                    start: DsSpace.xs,
+                    end: DsSpace.xs,
+                    child: Align(alignment: AlignmentDirectional.topStart, child: ServiceOpenChip(isOpen: ServiceHours.isOpenAt(provider, DateTime.now()))),
+                  ),
+                ],
               ),
             ),
 
@@ -472,7 +513,12 @@ class ServiceView extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: Text(provider.title ?? "", maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                        Expanded(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: titleHeight(context)),
+                            child: Text(provider.title ?? "", maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                          ),
+                        ),
                         if (controller != null)
                           Obx(() {
                             final bool fav = controller!.lstFav.where((element) => element.service_id == provider.id).isNotEmpty;
@@ -491,8 +537,8 @@ class ServiceView extends StatelessWidget {
                     if (controller != null)
                       FutureBuilder<CategoryModel?>(
                         future: controller!.getCategory(provider.categoryId ?? ""),
+                        // Its line is kept while it loads, so the card keeps its height.
                         builder: (ctx, snap) {
-                          if (!snap.hasData) return const SizedBox.shrink();
                           return Padding(
                             padding: const EdgeInsets.only(top: DsSpace.xxs),
                             child: Text(snap.data?.title ?? "", maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),

@@ -87,8 +87,8 @@ class ServiceListController extends GetxController {
     final (List<ServiceGroupModel> groups, Map<String, dynamic>? favouritesConfig, banners) = await (HomeServices.loadGroups(), HomeServices.loadFavouritesConfig(), HomeServices.loadBanners()).wait;
     favouriteList.assignAll(FinanceSection.onCircle(HomeServices.favourites(sections, customerRegions: customerRegions, config: favouritesConfig), sections));
     groupList.assignAll(HomeServices.group(sections, groups));
-    topBanners.assignAll(banners.top);
-    lowerBanners.assignAll(banners.lower);
+    topBanners.assignAll(banners.top.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)));
+    lowerBanners.assignAll(banners.lower.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)));
 
     await getZone();
     isLoading.value = false;

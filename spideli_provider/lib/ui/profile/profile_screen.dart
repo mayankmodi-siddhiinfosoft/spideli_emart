@@ -1,15 +1,17 @@
 import 'package:http/http.dart' as http;
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
+import 'package:spideliprovider/controller/dashboard_controller.dart';
 import 'package:spideliprovider/controller/profile_controller.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
-import 'package:spideliprovider/ui/auth/auth_screen.dart';
 import 'package:spideliprovider/ui/language_screen/language_screen.dart';
 import 'package:spideliprovider/ui/profile/edit_profile_screen.dart';
 import 'package:spideliprovider/ui/theme_change_screen/theme_change_screen.dart';
+import 'package:spideliprovider/utils/account_deletion.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/utils/worker_removal.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -147,30 +149,65 @@ class ProfileScreen extends StatelessWidget {
     }
   }
 
+  /// Firebase removes only a recent sign-in, so a deletion starts from one:
+  /// nothing is deleted, and the provider signs in again, then deletes from
+  /// there.
+  void _askToSignInAgain() {
+    DsDialog.show(
+      DsDialog(
+        title: "Sign in again to delete your account".tr,
+        message: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
+        icon: Icons.lock_outline_rounded,
+        primaryLabel: "Sign in again".tr,
+        onPrimary: () => DashBoardController.signOutToAuth(),
+        secondaryLabel: "Cancel".tr,
+        onSecondary: () {
+          Get.back();
+        },
+      ),
+    );
+  }
+
   void showDeleteAccountAlertDialog(BuildContext context) {
     // set up the AlertDialog
     final alert = DsDialog(
       title: "Account delete".tr,
       message: "Are you sure want to delete Account.".tr,
+      // Deleting the account deletes its workers too, sign-ins and all.
+      content: DsInlineAlert(tone: DsTone.warning, message: WorkerRemoval.alsoDeleted.tr),
       icon: Icons.person_remove_outlined,
       tone: DsTone.danger,
       destructive: true,
       primaryLabel: "Ok".tr,
       onPrimary: () async {
         ShowToastDialog.showLoader("Please wait".tr);
+        // Checked before anything is deleted, here or on the website's
+        // server: an account must never lose its data and keep its sign-in
+        // ([AccountDeletion]).
+        if (!await AccountDeletion.signInIsRecent()) {
+          ShowToastDialog.closeLoader();
+          Get.back();
+          _askToSignInAgain();
+          return;
+        }
+        // Its workers first, sign-ins and all: only the server can delete a
+        // worker's sign-in, and the account is kept while one of them stays.
+        if (!await FireStoreUtils.deleteWorkersOf(FireStoreUtils.getCurrentUid())) {
+          ShowToastDialog.closeLoader();
+          ShowToastDialog.showToast(WorkerRemoval.workersKept.tr);
+          Get.back();
+          return;
+        }
         await deleteUserFromServer();
-        await FireStoreUtils.deleteUser();
-        MyAppState.currentUser = null;
+        final AccountDeletionOutcome outcome = await FireStoreUtils.deleteUser();
         ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Account delete".tr);
-        Get.offAll(AuthScreen());
-        // await FireStoreUtils.deleteUser().then((value) {
-        //   ShowToastDialog.closeLoader();
-        //   if (value == true) {
-        //     ShowToastDialog.showToast("Account delete".tr);
-        //     Get.offAll(const LoginScreen());
-        //   }
-        // });
+        if (!AccountDeletion.accountGone(outcome)) {
+          ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
+          Get.back();
+          return;
+        }
+        MyAppState.currentUser = null;
+        await DashBoardController.signOutToAuth(clearToken: false, done: AccountDeletion.messageFor(outcome).tr);
       },
       secondaryLabel: "Cancel".tr,
       onSecondary: () {

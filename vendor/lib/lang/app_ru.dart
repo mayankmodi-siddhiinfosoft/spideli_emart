@@ -114,4 +114,11 @@ const Map<String, String> ruRU = {
   "At least 6 characters.": "Не менее 6 символов.",
   "Password must be at least 6 characters.": "Пароль должен содержать не менее 6 символов.",
   "Chat": "Чат",
+  // Whole sentences instead of pieces joined in code (30 Oct 2026).
+  "MP4 format, up to @seconds sec.": "Формат MP4, до @seconds сек.",
+  "Please select a video no longer than @seconds seconds.": "Выберите видео длительностью не более @seconds сек.",
+  "Please upload a valid @document to verify your identity and complete the registration process.": "Загрузите действительный документ (@document), чтобы подтвердить личность и завершить регистрацию.",
+  "Please select a file of @size MB or less.": "Выберите файл размером не более @size МБ.",
+  "Payment processing via @wallet": "Платёж обрабатывается через @wallet",
+  "Payment processing...": "Платёж обрабатывается...",
 };

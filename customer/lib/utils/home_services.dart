@@ -5,6 +5,7 @@ import 'package:customer/constant/collection_name.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/models/service_group_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/region_service.dart';
 import 'package:get/get.dart';
 
 /// A group of the "More" panel: a heading and its services, in order.
@@ -21,7 +22,11 @@ class HomeBanner {
   final String imageUrl;
   final String? sectionId;
 
-  HomeBanner({required this.imageUrl, this.sectionId});
+  /// The regions it is shown in; empty = every region (client point 82,
+  /// [RegionService.isBannerShown]).
+  final List<String> regionIds;
+
+  HomeBanner({required this.imageUrl, this.sectionId, this.regionIds = const []});
 
   /// Accepts a plain image URL (what `settings/AppHomeBanners.banners` holds
   /// today) or a map `{photo|image|url, sectionId}`.
@@ -31,7 +36,7 @@ class HomeBanner {
       final String url = (value['photo'] ?? value['image'] ?? value['url'] ?? '').toString().trim();
       if (url.isEmpty || value['is_publish'] == false || value['publish'] == false) return null;
       final String sectionId = (value['sectionId'] ?? value['section_id'] ?? '').toString();
-      return HomeBanner(imageUrl: url, sectionId: sectionId.isEmpty ? null : sectionId);
+      return HomeBanner(imageUrl: url, sectionId: sectionId.isEmpty ? null : sectionId, regionIds: RegionService.toIdList(value['regionIds']));
     }
     return null;
   }

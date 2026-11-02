@@ -203,17 +203,17 @@ class CabHomeScreen extends StatelessWidget {
     }
 
     final String mapName = Constant.mapType == "google"
-        ? "Google Map"
+        ? "Google Map".tr
         : Constant.mapType == "googleGo"
-        ? "Google Go"
+        ? "Google Go".tr
         : Constant.mapType == "waze"
-        ? "Waze Map"
+        ? "Waze Map".tr
         : Constant.mapType == "mapswithme"
-        ? "MapsWithMe Map"
+        ? "MapsWithMe Map".tr
         : Constant.mapType == "yandexNavi"
-        ? "VandexNavi Map"
+        ? "VandexNavi Map".tr
         : Constant.mapType == "yandexMaps"
-        ? "Vandex Map"
+        ? "Vandex Map".tr
         : "";
     return Container(
       color: c.background,
@@ -228,12 +228,12 @@ class CabHomeScreen extends StatelessWidget {
             children: DsFadeSlideIn.stagger([
               SvgPicture.asset("assets/images/ic_location_map.svg"),
               const DsGap(DsSpace.xl),
-              Text("${'Navigate with'.tr} $mapName", textAlign: TextAlign.center, style: t.headline),
+              Text("Navigate with @map".trParams({'map': mapName}), textAlign: TextAlign.center, style: t.headline),
               const DsGap(DsSpace.sm),
-              Text("${'Easily find your destination with a single tap redirect to'.tr}  $mapName ${'for seamless navigation.'.tr}", textAlign: TextAlign.center, style: t.bodySecondary),
+              Text("Find your destination easily: one tap opens @map for seamless navigation.".trParams({'map': mapName}), textAlign: TextAlign.center, style: t.bodySecondary),
               const DsGap(DsSpace.xxxl),
               DsButton.primary(
-                label: "${'Redirect'} $mapName".tr,
+                label: "Open @map".trParams({'map': mapName}),
                 icon: Icons.navigation_rounded,
                 size: DsButtonSize.lg,
                 expand: true,

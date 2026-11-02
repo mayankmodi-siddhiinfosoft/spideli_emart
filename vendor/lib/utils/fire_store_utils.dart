@@ -73,6 +73,9 @@ import 'package:vendor/utils/preferences.dart';
 import 'package:vendor/utils/product_delivery_charges.dart';
 import 'package:vendor/utils/product_image_cleanup.dart';
 import 'package:vendor/utils/push_payload.dart';
+import 'package:vendor/utils/account_deletion.dart';
+import 'package:vendor/utils/customer_refund.dart';
+import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/utils/store_credit_once.dart';
 import 'package:vendor/utils/store_order_write.dart';
 import 'package:video_compress/video_compress.dart';
@@ -1004,6 +1007,38 @@ class FireStoreUtils {
     orderAmount = orderAmount < 0 ? 0 : orderAmount;
     tax = tax < 0 ? 0 : tax;
     return (orderAmount: orderAmount, tax: tax, total: orderAmount + tax);
+  }
+
+  /// Refunds the customer of a prepaid [orderModel] the store rejected or
+  /// cancelled, by the panels' rule ([CustomerRefund]): what they paid from the
+  /// wallet, else the order's bill; nothing for cash on delivery, and nothing
+  /// when the order is already refunded (by a panel, an older build or a
+  /// second tap). The `refund_{orderId}` row and the new `wallet_amount` are
+  /// written in ONE transaction, which re-reads that row first. Returns the
+  /// amount refunded, 0 when nothing was due.
+  static Future<double> refundCustomerForOrder(OrderModel orderModel) async {
+    final String orderId = orderModel.id?.toString() ?? '';
+    final String customerId = (orderModel.author?.id ?? orderModel.authorID ?? '').toString();
+    if (orderId.isEmpty || customerId.isEmpty || !CustomerRefund.appliesTo(orderModel.paymentMethod)) return 0;
+
+    final snapshot = await fireStore.collection(CollectionName.wallet).where('order_id', isEqualTo: orderId).get();
+    final List<(String, Map<String, dynamic>)> rows = [for (final doc in snapshot.docs) (doc.id, doc.data())];
+    if (CustomerRefund.alreadyRefunded(rows, customerId: customerId, orderId: orderId)) return 0;
+    final int decimals = RegionService.currencyForOrder(orderModel.regionId)?.decimalDigits ?? 2;
+    final double amount = CustomerRefund.amountFor(order: orderModel, paidFromWallet: CustomerRefund.paidFromWallet(rows, customerId: customerId), decimals: decimals);
+    if (amount <= 0) return 0;
+
+    final DocumentReference<Map<String, dynamic>> refundRef = fireStore.collection(CollectionName.wallet).doc(CustomerRefund.rowId(orderId));
+    final DocumentReference<Map<String, dynamic>> userRef = fireStore.collection(CollectionName.users).doc(customerId);
+    return fireStore.runTransaction<double>((transaction) async {
+      final DocumentSnapshot<Map<String, dynamic>> refundSnap = await transaction.get(refundRef);
+      if (CustomerRefund.isRefundRow(refundSnap.id, refundSnap.data(), customerId: customerId, orderId: orderId)) return 0;
+      final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
+      if (!userSnap.exists) throw StateError('customer $customerId not found');
+      transaction.update(userRef, {'wallet_amount': CustomerRefund.newBalance(userSnap.data()?['wallet_amount'], amount)});
+      transaction.set(refundRef, CustomerRefund.row(orderId: orderId, customerId: customerId, amount: amount, date: Timestamp.now()));
+      return amount;
+    });
   }
 
   /// Takes back exactly what [orderModel] credited the store — read from its
@@ -2039,7 +2074,15 @@ class FireStoreUtils {
     });
   }
 
-  static Future<bool?> deleteUser() async {
+  /// Deletes the signed-in account: the store's coupons, reviews, products and
+  /// store document, then `users/{uid}`, then its Firebase sign-in
+  /// ([AccountDeletion] - the caller checks first that the sign-in is recent).
+  /// The sign-in goes last: removing it signs the phone out, and the data can
+  /// only be deleted while signed in. The `deleteUser` Cloud Function is the
+  /// fallback; its answer used to be ignored and the account reported deleted
+  /// with its sign-in - and its email - still in place.
+  static Future<AccountDeletionOutcome> deleteUser() async {
+    final String uid = FireStoreUtils.getCurrentUid();
     try {
       if (Constant.userModel?.vendorID != null && Constant.userModel?.vendorID?.isNotEmpty == true) {
         await fireStore.collection(CollectionName.coupons).where('vendorID', isEqualTo: Constant.userModel!.vendorID).get().then((value) async {
@@ -2057,7 +2100,9 @@ class FireStoreUtils {
           for (var doc in value.docs) {
             await fireStore.collection(CollectionName.favoriteItem).where('product_id', isEqualTo: doc.reference.id).get().then((value0) async {
               for (var element0 in value0.docs) {
-                await fireStore.collection(CollectionName.favoriteItem).doc(element0.reference.path).delete();
+                // Its own reference: `doc(reference.path)` doubled the
+                // collection in the path, and the delete always failed.
+                await element0.reference.delete();
               }
             });
             await fireStore.collection(CollectionName.vendorProducts).doc(doc.reference.id).delete();
@@ -2067,15 +2112,13 @@ class FireStoreUtils {
         await fireStore.collection(CollectionName.vendors).doc(Constant.userModel?.vendorID).delete();
       }
 
-      await fireStore.collection(CollectionName.users).doc(FireStoreUtils.getCurrentUid()).delete();
-
-      // delete user  from firebase auth
-      await deleteAuthUser(FireStoreUtils.getCurrentUid());
-      return true;
+      await fireStore.collection(CollectionName.users).doc(uid).delete();
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return false;
+      log('FireStoreUtils.deleteUser $e $s');
+      return AccountDeletionOutcome.failed;
     }
+    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => deleteAuthUser(uid));
+    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
   }
 
   static Future<bool> deleteAuthUser(String uid) async {

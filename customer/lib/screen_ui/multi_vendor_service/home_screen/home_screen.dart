@@ -260,6 +260,18 @@ class HomeScreen extends StatelessWidget {
                                           padding: EdgeInsets.symmetric(horizontal: l.gutter, vertical: DsSpace.xl),
                                           child: controller.isPopular.value ? PopularRestaurant(controller: controller) : AllRestaurant(controller: controller),
                                         ),
+                                        // The section's "bottom" banners, at the foot of the
+                                        // home (client point 86).
+                                        if (controller.bannerFooterModel.isNotEmpty)
+                                          Padding(
+                                            padding: gutter,
+                                            child: BannerBottomView(
+                                              controller: controller,
+                                              banners: controller.bannerFooterModel,
+                                              pageController: controller.pageFooterController.value,
+                                              currentPage: controller.currentFooterPage,
+                                            ),
+                                          ),
                                         // Room for the floating search capsule, so it never
                                         // covers the last stores in the list.
                                         const SizedBox(height: HomeSearchToolBar.reservedHeight),
@@ -966,27 +978,35 @@ class BannerView extends StatelessWidget {
 class BannerBottomView extends StatelessWidget {
   final FoodHomeController controller;
 
-  const BannerBottomView({super.key, required this.controller});
+  /// The banners: the section's "middle" ones unless given - the "bottom"
+  /// ones, at the foot of the home - each with their own paging.
+  final List<BannerModel>? banners;
+  final PageController? pageController;
+  final RxInt? currentPage;
+
+  const BannerBottomView({super.key, required this.controller, this.banners, this.pageController, this.currentPage});
 
   @override
   Widget build(BuildContext context) {
+    final List<BannerModel> list = banners ?? controller.bannerBottomModel;
+    final RxInt page = currentPage ?? controller.currentBottomPage;
     return Column(
       children: [
         SizedBox(
           height: 160,
           child: PageView.builder(
             physics: const BouncingScrollPhysics(),
-            controller: controller.pageBottomController.value,
+            controller: pageController ?? controller.pageBottomController.value,
             scrollDirection: Axis.horizontal,
-            itemCount: controller.bannerBottomModel.length,
+            itemCount: list.length,
             padEnds: false,
             pageSnapping: true,
             allowImplicitScrolling: true,
             onPageChanged: (value) {
-              controller.currentBottomPage.value = value;
+              page.value = value;
             },
             itemBuilder: (BuildContext context, int index) {
-              BannerModel bannerModel = controller.bannerBottomModel[index];
+              BannerModel bannerModel = list[index];
               return _BannerTile(
                 bannerModel: bannerModel,
                 onTap: () async {
@@ -1029,8 +1049,8 @@ class BannerBottomView extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
-            children: List.generate(controller.bannerBottomModel.length, (index) {
-              return Obx(() => _BannerDot(active: controller.currentBottomPage.value == index));
+            children: List.generate(list.length, (index) {
+              return Obx(() => _BannerDot(active: page.value == index));
             }),
           ),
         ),

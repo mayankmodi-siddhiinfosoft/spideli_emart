@@ -12,6 +12,7 @@ import 'package:customer/utils/finance_group_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_security_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/website_account_deletion.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
 /// Savings goals and tontines for the customer app
@@ -774,8 +775,10 @@ abstract final class FinancePeople {
     final String e = email.trim().toLowerCase();
     if (e.isEmpty) return null;
     final s = await _db.collection('users').where('email', isEqualTo: e).limit(5).get();
-    if (s.docs.isEmpty) return null;
-    final d = s.docs.where((d) => (d.data()['role'] ?? 'customer') == 'customer').firstOrNull ?? s.docs.first;
+    // Never a profile the admin marked deleted (client point 84).
+    final docs = s.docs.where((d) => !WebsiteAccountDeletion.isMarkedDeleted(d.data())).toList();
+    if (docs.isEmpty) return null;
+    final d = docs.where((d) => (d.data()['role'] ?? 'customer') == 'customer').firstOrNull ?? docs.first;
     return _cache[d.id] = FinancePerson.of(d.id, d.data());
   }
 
