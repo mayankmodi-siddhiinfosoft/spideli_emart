@@ -10,6 +10,7 @@ library;
 /// shown); Firebase's own text is never shown.
 abstract final class MfaErrors {
   static const String notAvailable = 'Two-step verification is not available yet.';
+  static const String smsBlocked = 'SMS codes cannot be sent to this country yet. Please contact support.';
   static const String fallback = 'Could not complete two-step verification. Please try again.';
 
   /// Codes arrive as 'operation-not-allowed', 'OPERATION_NOT_ALLOWED' or
@@ -20,7 +21,11 @@ abstract final class MfaErrors {
     return c;
   }
 
-  static String messageKey(String code) => switch (normalize(code)) {
+  /// [message] is Firebase's own text, never shown: only it tells a country the
+  /// project's SMS region policy blocks from multi-factor being off, which share
+  /// the code `operation-not-allowed`.
+  static String messageKey(String code, {String? message}) => switch (normalize(code)) {
+        'operation-not-allowed' when (message ?? '').toLowerCase().contains('region') => smsBlocked,
         // Identity Platform's SMS multi-factor is not turned on for the project.
         'operation-not-allowed' || 'admin-restricted-operation' => notAvailable,
         'requires-recent-login' => 'For your security, confirm it is you, then try again.',

@@ -236,7 +236,9 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
     } on FirebaseAuthException catch (e) {
       // The sign-in was not recent enough after all: confirm it is the user, once.
       if (MfaErrors.normalize(e.code) == 'requires-recent-login' && !retried) return _enrollPhone(phone, first: first, retried: true);
-      ShowToastDialog.showToast(MfaErrors.messageKey(e.code).tr);
+      // Which Firebase setting is missing, for whoever reads the device log.
+      debugPrint("Two-step verification not started: ${e.code}: ${e.message}");
+      ShowToastDialog.showToast(MfaErrors.messageKey(e.code, message: e.message).tr);
     } catch (_) {
       ShowToastDialog.showToast(MfaErrors.fallback.tr);
     }

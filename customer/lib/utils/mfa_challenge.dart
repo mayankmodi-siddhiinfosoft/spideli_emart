@@ -260,7 +260,7 @@ class _CodeFormState extends State<_CodeForm> {
     try {
       await widget.sms.send();
     } on FirebaseAuthException catch (e) {
-      error = MfaErrors.messageKey(e.code);
+      error = MfaErrors.messageKey(e.code, message: e.message);
     } catch (_) {
       error = MfaErrors.fallback;
     }

@@ -135,6 +135,13 @@ void main() {
       expect(MfaErrors.messageKey('something-new'), MfaErrors.fallback);
     });
 
+    test("Firebase's message tells a blocked country from multi-factor being off", () {
+      expect(MfaErrors.messageKey('operation-not-allowed', message: 'SMS unable to be sent until this region enabled by the app developer.'), MfaErrors.smsBlocked);
+      expect(MfaErrors.messageKey('OPERATION_NOT_ALLOWED', message: 'SMS unable to be sent until this REGION enabled.'), MfaErrors.smsBlocked);
+      expect(MfaErrors.messageKey('operation-not-allowed', message: 'SMS based MFA not enabled.'), MfaErrors.notAvailable);
+      expect(MfaErrors.messageKey('admin-restricted-operation', message: 'region'), MfaErrors.notAvailable);
+    });
+
     test('phone numbers: E.164 only', () {
       expect(MfaPhone.normalize('+237 6 12-34.56 78'), '+237612345678');
       expect(MfaPhone.normalize('00237612345678'), '+237612345678');

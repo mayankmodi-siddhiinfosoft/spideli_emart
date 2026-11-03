@@ -2580,6 +2580,7 @@ const Map<String, String> enUS = {
   "Two-step verification": "Two-step verification",
   "Two-step verification is for accounts that sign in with an email address, Google, Apple or LinkedIn.": "Two-step verification is for accounts that sign in with an email address, Google, Apple or LinkedIn.",
   "Two-step verification is not available yet.": "Two-step verification is not available yet.",
+  "SMS codes cannot be sent to this country yet. Please contact support.": "SMS codes cannot be sent to this country yet. Please contact support.",
   "Two-step verification is off.": "Two-step verification is off.",
   "Two-step verification is on. Each sign-in will ask for a code sent by SMS.": "Two-step verification is on. Each sign-in will ask for a code sent by SMS.",
   "Two-step verification needs a verified email address. Open the link we send to @email, then come back here.": "Two-step verification needs a verified email address. Open the link we send to @email, then come back here.",

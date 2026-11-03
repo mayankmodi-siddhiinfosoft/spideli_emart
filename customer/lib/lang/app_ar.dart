@@ -2577,6 +2577,7 @@ const Map<String, String> arAR = {
   "Two-step verification": "التحقق بخطوتين",
   "Two-step verification is for accounts that sign in with an email address, Google, Apple or LinkedIn.": "التحقق بخطوتين متاح للحسابات التي تسجّل الدخول بالبريد الإلكتروني أو Google أو Apple أو LinkedIn.",
   "Two-step verification is not available yet.": "التحقق بخطوتين غير متاح بعد.",
+  "SMS codes cannot be sent to this country yet. Please contact support.": "لا يمكن إرسال الرموز عبر الرسائل القصيرة إلى هذا البلد بعد. يرجى الاتصال بالدعم.",
   "Two-step verification is off.": "تم إيقاف التحقق بخطوتين.",
   "Two-step verification is on. Each sign-in will ask for a code sent by SMS.": "تم تفعيل التحقق بخطوتين. سيطلب كل تسجيل دخول رمزًا يُرسل برسالة نصية.",
   "Two-step verification needs a verified email address. Open the link we send to @email, then come back here.": "يتطلب التحقق بخطوتين بريدًا إلكترونيًا مؤكَّدًا. افتح الرابط الذي نرسله إلى @email، ثم عد إلى هنا.",
