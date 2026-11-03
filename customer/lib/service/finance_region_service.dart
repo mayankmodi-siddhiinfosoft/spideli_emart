@@ -13,13 +13,14 @@ import 'package:customer/utils/region_service.dart';
 /// Spideli Finance follows the customer's region (the admin panel's
 /// APP-SPEC-FINANCE-REGION-SETTINGS; the rules are FinanceRegionRules):
 ///
-/// * **The region** is the one the app resolved for the customer
-///   ([RegionService]: an explicit choice, else the delivery zone around
-///   them, else their country, else `settings/RegionDefaults`), never
-///   widened to the rest of the country, as for every amount of money. Only
-///   a region with `financeEnabled == true` offers Finance. Where several
-///   regions serve the same place, the most specific one is used and the
-///   customer may switch ([choose]).
+/// * **The region** is the one the customer chose on the Profile tab ([choose],
+///   client point 97), wherever they are. Without a choice it is the one the
+///   app resolved for them ([RegionService]: an explicit choice, else the
+///   delivery zone around them, else their country, else
+///   `settings/RegionDefaults`), never widened to the rest of the country, as
+///   for every amount of money, and where several regions serve the same place,
+///   the most specific one. Only a region with `financeEnabled == true` offers
+///   Finance.
 /// * **The settings** are `finance_settings/{regionId}_{module}`
 ///   ([settings]); a record already made keeps the settings of its own
 ///   region (`regionId`). Never `platform_settings`.
@@ -34,7 +35,7 @@ import 'package:customer/utils/region_service.dart';
 abstract final class FinanceRegion {
   static FirebaseFirestore get _db => FirebaseFirestore.instance;
 
-  /// Preferences key of the region the customer chose among several.
+  /// Preferences key of the region the customer chose on the Profile tab.
   static const String choiceKey = 'financeRegionId';
 
   static int _sessions = 0;
@@ -116,9 +117,27 @@ abstract final class FinanceRegion {
   /// The region's name, for the screens.
   static String nameOf(String id) => _region(id)?.name ?? RegionService.regionById(id)?.name ?? id;
 
-  /// The regions the app resolved for the customer, on the first rung of
-  /// RegionService's ladder that found any (never bridged to the country).
+  /// The regions the customer can choose on the Profile tab, by name.
+  static List<RegionModel> get regions {
+    if (!_regionsLive) return RegionService.publishedRegions;
+    final list = _regions.values.where((r) => r.publish).toList();
+    list.sort((a, b) => (a.name ?? '').toLowerCase().compareTo((b.name ?? '').toLowerCase()));
+    return list;
+  }
+
+  /// The region the customer chose on the Profile tab, while it is still
+  /// published; null when they go by where they are.
+  static String? get chosenId {
+    final String? id = _remembered;
+    return id != null && _region(id)?.publish == true ? id : null;
+  }
+
+  /// The customer's own choice, then the regions the app resolved for them, on
+  /// the first rung of RegionService's ladder that found any (never bridged to
+  /// the country).
   static List<String> _candidates() {
+    final String? own = chosenId;
+    if (own != null) return [own];
     final String? chosen = RegionService.selectedRegionId;
     if (chosen != null) return [chosen];
     final List<String> zone = RegionService.zoneRegionIds.where((id) => RegionService.regionById(id)?.publish != false).toList();
@@ -166,7 +185,7 @@ abstract final class FinanceRegion {
     final first = _regionsFirst;
     if (_sessions > 0 && first != null && !first.isCompleted) await first.future.timeout(const Duration(seconds: 8), onTimeout: () {});
     // The country rung needs the country; nothing waits for it when a zone answers.
-    if (RegionService.selectedRegionId == null && RegionService.zoneRegionIds.isEmpty) await RegionService.ensureCustomerCountry();
+    if (chosenId == null && RegionService.selectedRegionId == null && RegionService.zoneRegionIds.isEmpty) await RegionService.ensureCustomerCountry();
     final next = _pick();
     final bool changed = _last != null && next != _last;
     _last = next;
@@ -195,9 +214,10 @@ abstract final class FinanceRegion {
         run();
       });
 
-  /// The customer chose [regionId] among [FinanceRegionPick.choices].
-  static Future<void> choose(String regionId) async {
-    await Preferences.setString(choiceKey, regionId);
+  /// The customer chose [regionId] on the Profile tab; null goes back to where
+  /// they are. The wallet and the open screens follow through [changes].
+  static Future<void> choose(String? regionId) async {
+    await Preferences.setString(choiceKey, regionId ?? '');
     await current();
   }
 

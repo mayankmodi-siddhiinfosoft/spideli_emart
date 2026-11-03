@@ -8,7 +8,8 @@ import 'package:get/get.dart';
 
 /// Spideli Finance where the customer's region does not offer it
 /// ([FinanceRegionStatus.notOffered]), or where the app cannot tell the
-/// region ([FinanceRegionStatus.unresolved]); [onRetry] resolves it again.
+/// region ([FinanceRegionStatus.unresolved]); [onRetry] resolves it again, and
+/// the customer can choose another region.
 class FinanceRegionUnavailable extends StatelessWidget {
   final FinanceRegionPick pick;
   final VoidCallback onRetry;
@@ -30,14 +31,14 @@ class FinanceRegionUnavailable extends StatelessWidget {
           actionLabel: "Try again".tr,
           onAction: onRetry,
         ),
+        if (FinanceRegion.regions.isNotEmpty) DsButton.ghost(label: "Change region".tr, expand: true, onPressed: chooseFinanceRegion),
       ]),
     );
   }
 }
 
-/// The Finance region in use (its settings, limits and fees apply), on the
-/// Profile tab; where several regions serve the customer's place, a tap
-/// switches between them.
+/// The Finance region in use (its settings, limits and fees apply, and the
+/// wallet shows its currency), on the Profile tab; a tap changes it.
 class FinanceRegionTile extends StatelessWidget {
   const FinanceRegionTile({super.key});
 
@@ -50,46 +51,61 @@ class FinanceRegionTile extends StatelessWidget {
         final String? id = pick?.regionId;
         if (pick == null || id == null) return const SizedBox.shrink();
         final String currency = RegionService.currencyForRegion(id)?.code ?? '';
-        final bool canSwitch = pick.choices.length > 1;
+        final bool canSwitch = FinanceRegion.regions.length > 1;
         return FinListTile(
           icon: Icons.public_rounded,
           iconTone: DsTone.brand,
           title: "Region".tr,
           subtitle: [FinanceRegion.nameOf(id), if (currency.isNotEmpty) currency].join(' · '),
           chevron: canSwitch,
-          onTap: canSwitch ? () => _choose(pick) : null,
+          onTap: canSwitch ? chooseFinanceRegion : null,
         );
       },
     );
   }
+}
 
-  static Future<void> _choose(FinanceRegionPick pick) async {
-    final String? chosen = await finSheet<String>(
-      title: "Region".tr,
-      child: Builder(builder: (context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: DsSpace.sm),
-              child: Text(
-                "Several regions serve where you are. The services, limits and fees of the one you choose apply.".tr,
-                style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary),
-              ),
+/// The customer chooses the region Spideli Finance works in (client point 97):
+/// any published region, or where they are. A region without Finance says so
+/// ([FinanceRegionUnavailable]), with this same choice to come back.
+Future<void> chooseFinanceRegion() async {
+  final String? own = FinanceRegion.chosenId;
+  // A region's id, or '' for where the customer is.
+  final String? chosen = await finSheet<String>(
+    title: "Region".tr,
+    child: Builder(builder: (context) {
+      Widget option({required bool on, required String title, String? subtitle, required String result}) => FinListTile(
+            icon: on ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
+            iconTone: on ? DsTone.brand : DsTone.neutral,
+            title: title,
+            subtitle: subtitle,
+            onTap: () => Get.back(result: result),
+          );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: DsSpace.sm),
+            child: Text(
+              "The services, limits and fees of the region you choose apply, and your wallet shows its currency.".tr,
+              style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary),
             ),
-            for (final id in pick.choices)
-              FinListTile(
-                icon: id == pick.regionId ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
-                iconTone: id == pick.regionId ? DsTone.brand : DsTone.neutral,
-                title: FinanceRegion.nameOf(id),
-                subtitle: RegionService.currencyForRegion(id)?.code,
-                onTap: () => Get.back(result: id),
-              ),
-          ],
-        );
-      }),
-    );
-    if (chosen != null && chosen != pick.regionId) await FinanceRegion.choose(chosen);
-  }
+          ),
+          option(on: own == null, title: "Use my location".tr, result: ''),
+          for (final r in FinanceRegion.regions)
+            option(
+              on: r.id == own,
+              title: FinanceRegion.nameOf(r.id!),
+              subtitle: [
+                RegionService.currencyForRegion(r.id)?.code ?? '',
+                if (!FinanceRegion.offersFinance(r.id!)) "Spideli Finance is not available".tr,
+              ].where((s) => s.isNotEmpty).join(' · '),
+              result: r.id!,
+            ),
+        ],
+      );
+    }),
+  );
+  if (chosen != null && chosen != (own ?? '')) await FinanceRegion.choose(chosen.isEmpty ? null : chosen);
 }
