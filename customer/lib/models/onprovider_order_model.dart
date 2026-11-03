@@ -3,6 +3,8 @@ import 'package:customer/models/cancellation_fields.dart';
 import 'package:customer/models/provider_serivce_model.dart';
 import 'package:customer/models/tax_model.dart';
 import 'package:customer/models/user_model.dart';
+import 'package:customer/utils/product_service_commission.dart';
+import 'package:customer/utils/task_job_rules.dart';
 
 class OnProviderOrderModel with CancellationFields {
   String authorID, payment_method;
@@ -42,6 +44,42 @@ class OnProviderOrderModel with CancellationFields {
   /// The provider's region (spec 18.12). History amounts use its currency.
   String? regionId;
 
+  /// The Admin Product & Service Commission as placed
+  /// ([ProductServiceCommission.orderFields]), written on a new booking only.
+  /// The customer never sees it: the provider pays it.
+  Map<String, dynamic>? productServiceCommissionFields;
+
+  /// The document as read. The task job fields ([TaskJob]) are read from it and
+  /// never written back through this model: their own writes keep them in step.
+  Map<String, dynamic> stored = const {};
+
+  /// A job over several days, made of tasks (client point 88).
+  bool get hasTasks => TaskJob.isTaskJob(stored);
+
+  int get tasksDone => TaskJob.count(stored[TaskJob.tasksDone]);
+
+  int get tasksCount => TaskJob.count(stored[TaskJob.tasksCount]);
+
+  /// The tasks' total, added to the service's price and paid separately.
+  double get tasksTotal => TaskJob.number(stored[TaskJob.tasksTotal]);
+
+  double get tasksPaid => TaskJob.number(stored[TaskJob.tasksPaid]);
+
+  /// What cancelling gives the customer back for the service, of a booking whose
+  /// bill is [total]: only what they really paid through the app. An hourly
+  /// booking is marked `paymentStatus: true` with no payment method before
+  /// anything is paid, and cash is paid at the end. Tasks: [TaskJob.refundOf].
+  double refundOnCancel(double total) {
+    final String method = payment_method.trim().toLowerCase();
+    return paymentStatus != false && method.isNotEmpty && method != 'cod' ? total : 0;
+  }
+
+  /// The service's price by quantity, before tax and discount.
+  double get jobPrice {
+    final String offer = provider.disPrice ?? '';
+    return (double.tryParse(offer == '' || offer == '0' ? provider.price.toString() : offer) ?? 0) * quantity;
+  }
+
   OnProviderOrderModel({
     this.sectionId = '',
     this.authorID = '',
@@ -76,6 +114,7 @@ class OnProviderOrderModel with CancellationFields {
     this.platformFee,
     this.platformTax,
     this.regionId,
+    this.productServiceCommissionFields,
   }) : author = author ?? UserModel(),
        createdAt = createdAt ?? Timestamp.now(),
        provider = provider ?? ProviderServiceModel(),
@@ -132,6 +171,7 @@ class OnProviderOrderModel with CancellationFields {
       regionId: (parsedJson['regionId'] == null || parsedJson['regionId'].toString().isEmpty) ? null : parsedJson['regionId'].toString(),
     );
     model.readCancellation(parsedJson);
+    model.stored = parsedJson;
     return model;
   }
 
@@ -188,6 +228,8 @@ class OnProviderOrderModel with CancellationFields {
       'platformFee': platformFee,
       'platformTax': platformTax?.map((v) => v.toJson()).toList(),
       if (regionId != null) 'regionId': regionId,
+      ...?productServiceCommissionFields,
+      if (provider.tasksEnabled) TaskJob.hasTasks: true,
     };
     writeCancellation(data);
     return data;

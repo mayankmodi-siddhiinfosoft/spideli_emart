@@ -741,4 +741,7 @@ const Map<String, String> lnAr = {
   "Open @map": "فتح @map",
   "Payment processing via @wallet": "جارٍ معالجة الدفع عبر @wallet",
   "Payment processing...": "جارٍ معالجة الدفع...",
+  "I accept the @terms and the @privacy": "أوافق على @terms و@privacy",
+  "Please accept the Terms and Conditions and the Privacy Policy.": "يرجى قبول الشروط والأحكام وسياسة الخصوصية.",
+  "Not available right now.": "غير متاح حاليًا.",
 };

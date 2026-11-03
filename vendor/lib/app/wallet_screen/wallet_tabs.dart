@@ -204,7 +204,7 @@ class WalletEarningsTab extends StatelessWidget {
           isDark: isDark,
           label: "Earnings".tr,
           value: Constant.amountShow(amount: controller.periodEarnings.toString(), currency: controller.periodEarningsCurrency),
-          caption: "@count orders, net of tax and reversals".trParams({'count': count.toString()}),
+          caption: (count == 1 ? "1 order, tax included, after commission and reversals" : "@count orders, tax included, after commission and reversals").trParams({'count': count.toString()}),
         ),
         itemCount: rows.length,
         emptyMessage: "Transaction history not found".tr,
@@ -377,6 +377,13 @@ class WalletCommissionsTab extends StatelessWidget {
                   row.commissionAmount > 0 ? "-${money(row.commissionAmount)}" : money(0),
                   color: row.commissionAmount > 0 ? c.dangerStrong : null,
                 ),
+                if (row.productServiceCommission > 0)
+                  _line(
+                    context,
+                    row.order.productServiceRule(money).isEmpty ? "Admin Product & Service Commission".tr : "${"Admin Product & Service Commission".tr} (${row.order.productServiceRule(money)})",
+                    "-${money(row.productServiceCommission)}",
+                    color: c.dangerStrong,
+                  ),
                 if (row.taxAmount != 0) _line(context, "Tax".tr, money(row.taxAmount)),
               ],
             ),

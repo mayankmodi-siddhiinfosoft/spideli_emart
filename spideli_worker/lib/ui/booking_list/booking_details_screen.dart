@@ -1,3 +1,4 @@
+import 'package:spideliworker/main.dart';
 import 'package:spideliworker/widgets/cancellation_block.dart';
 import 'package:spideliworker/constant/constants.dart';
 import 'package:spideliworker/constant/show_toast_dialog.dart';
@@ -8,6 +9,7 @@ import 'package:spideliworker/model/user.dart';
 import 'package:spideliworker/services/firebase_helper.dart';
 import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/ui/booking_list/job_actions.dart';
+import 'package:spideliworker/ui/booking_list/task_job_section.dart';
 import 'package:spideliworker/ui/chat_screen/full_screen_image_viewer.dart';
 import 'package:spideliworker/utils/booking_amount.dart';
 import 'package:spideliworker/utils/region_service.dart';
@@ -90,12 +92,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                         }
                         OnProviderOrderModel onProviderOrder = OnProviderOrderModel.fromJson(orderData);
                         _publish(onProviderOrder);
-                        double total = 0.0;
-                        if (onProviderOrder.provider.disPrice == "" || onProviderOrder.provider.disPrice == "0") {
-                          total += onProviderOrder.quantity * double.parse(onProviderOrder.provider.price.toString());
-                        } else {
-                          total += onProviderOrder.quantity * double.parse(onProviderOrder.provider.disPrice.toString());
-                        }
+                        double total = onProviderOrder.jobPrice;
 
                         if (onProviderOrder.taxModel != null) {
                           for (var element in onProviderOrder.taxModel!) {
@@ -112,6 +109,10 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                             const DsGap(DsSpace.lg),
                           ],
                           lifecycleCard(context, onProviderOrder),
+                          if (onProviderOrder.hasTasks) ...[
+                            const DsGap(DsSpace.lg),
+                            TaskJobSection(order: onProviderOrder),
+                          ],
                         ]));
 
                         final Widget secondaryColumn = Column(crossAxisAlignment: CrossAxisAlignment.start, children: DsFadeSlideIn.stagger([
@@ -691,6 +692,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   /// thumb reach in a sticky bar.
   Widget jobActionsWidget(BuildContext context, OnProviderOrderModel onProviderOrder) {
     final c = context.dsColors;
+    // A job where the worker only does a task: the booking is its worker's to run.
+    if (onProviderOrder.workerId != MyAppState.currentUser?.id) return const SizedBox.shrink();
     if (onProviderOrder.status == ORDER_STATUS_ASSIGNED) {
       return DsStickyBar(
         child: DsButton.primary(

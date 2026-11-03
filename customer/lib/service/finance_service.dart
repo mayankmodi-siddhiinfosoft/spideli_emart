@@ -147,9 +147,11 @@ abstract final class FinanceService {
         final settings = await kycSettings(regionId: regionId);
         if (settings == null) throw const FinanceException('kyc_not_configured');
         final apps = await _db.collection('kyc_applications').where('userId', isEqualTo: uid).get();
-        final same = apps.docs.where((d) => d.data()['level'] == level && d.data()['accountType'] == accountType && KycStatus.isOpen(d.data()['status']?.toString()));
+        final String? kycLevel = (await _db.collection('users').doc(uid).get()).data()?['kycLevel']?.toString();
+        final String held = KycWrites.heldLevel([for (final d in apps.docs) d.data()], kycLevel);
+        final same = apps.docs.where((d) => d.data()['level'] == level && d.data()['accountType'] == accountType && KycStatus.isOpen(d.data()['status']?.toString()) && !KycLevels.leftBehind(d.data(), held));
         if (same.isNotEmpty) return same.first.id;
-        final String? blocker = KycWrites.createBlocker([for (final d in apps.docs) d.data()], settings, level, accountType);
+        final String? blocker = KycWrites.createBlocker([for (final d in apps.docs) d.data()], settings, level, accountType, kycLevel: kycLevel);
         if (blocker != null) throw FinanceException(blocker);
         final String id = _db.collection('kyc_applications').doc().id;
         await _kycCommit(FinanceRegion.stamp(KycWrites.create(applicationId: id, uid: uid, level: level, accountType: accountType), regionId));

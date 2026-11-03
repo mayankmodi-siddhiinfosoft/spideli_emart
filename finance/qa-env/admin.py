@@ -262,6 +262,13 @@ def loan_open_vote(loan_id, hours=48):
     patch(f'loan_applications/{loan_id}', {'status': 'voting', 'votingEndsAt': now() + datetime.timedelta(hours=hours), 'updatedAt': now()})
 
 
+def loan_open_funding(loan_id):
+    """A Loan Centre request has no vote: from review straight to funding."""
+    l = get(f'loan_applications/{loan_id}')
+    assert l and l['status'] == 'under_review' and l.get('visibility') == 'public', l
+    patch(f'loan_applications/{loan_id}', {'status': 'funding', 'updatedAt': now()})
+
+
 def loan_assess(loan_id):
     l = get(f'loan_applications/{loan_id}')
     put(f'credit_assessments/{loan_id}', {'loanId': loan_id, 'borrowerId': l['borrowerId'], 'score': 712, 'band': 'good', 'assessedAt': now(),
@@ -384,6 +391,7 @@ if __name__ == '__main__':
         'subscription-execute': lambda: subscription_execute(args[0]),
         'loan-review': lambda: loan_review(args[0]),
         'loan-open-vote': lambda: loan_open_vote(args[0]),
+        'loan-open-funding': lambda: loan_open_funding(args[0]),
         'loan-assess': lambda: loan_assess(args[0]),
         'tontine-payout-approve': lambda: tontine_payout_approve(args[0]),
         'savings-withdrawal-complete': lambda: savings_withdrawal_complete(args[0]),

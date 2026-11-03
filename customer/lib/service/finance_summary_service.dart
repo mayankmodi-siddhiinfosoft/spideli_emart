@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_summary_builder.dart';
@@ -59,6 +60,7 @@ abstract final class FinanceSummaryService {
         uid: uid,
         now: DateTime.now(),
         toDate: toDate,
+        regionCurrency: FinanceRegion.currency,
       );
       out.add(FinanceSummary.parse(raw, toDate: toDate));
     }
@@ -139,6 +141,8 @@ abstract final class FinanceSummaryService {
               .limit(500)),
           (v) => ledger = v,
         );
+        // Another region: the totals, and the screens built on them, follow its currency.
+        subs.add(FinanceRegion.changes.listen((_) => emit()));
         fallback = Timer(const Duration(seconds: 5), () => emit(force: true));
       },
       onCancel: () {

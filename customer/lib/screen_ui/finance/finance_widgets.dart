@@ -305,7 +305,7 @@ class FinanceKycGate extends StatelessWidget {
     return StreamBuilder<Map<String, dynamic>>(
       stream: FinanceService.myProfile(),
       builder: (context, snap) {
-        final bool verified = (snap.data?['kycLevel']?.toString() ?? '').isNotEmpty;
+        final bool verified = KycLevels.verified(snap.data);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

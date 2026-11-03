@@ -259,6 +259,7 @@ class OrderReceiptPdf {
         if (extra > 0)
           for (final ExtraCharge charge in order.extraChargeItems)
             ReceiptTotal(charge.description.isNotEmpty ? '${'Extra charges'.tr} (${charge.description})' : 'Extra charges'.tr, charge.amount),
+        if (order.tasksTotal > 0) ReceiptTotal('Tasks total'.tr, order.tasksTotal),
       ],
       totalPaid: c.totalAmount.value + extra,
       currency: currency,

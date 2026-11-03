@@ -21,6 +21,10 @@ class UserModel {
   bool? isActive;
   bool? isDocumentVerify;
   Timestamp? createdAt;
+
+  /// When they accepted the Terms and the Privacy Policy at registration
+  /// (client point 103). Absent on accounts older than that.
+  Timestamp? termsAcceptedAt;
   String? role;
   UserLocation? location;
   UserBankDetails? userBankDetails;
@@ -196,6 +200,7 @@ class UserModel {
     phoneNumber = _text(json['phoneNumber']);
     walletAmount = _num(json['wallet_amount']) ?? 0;
     createdAt = _timestamp(json['createdAt']);
+    termsAcceptedAt = _timestamp(json['termsAcceptedAt']);
     active = _bool(json['active']);
     isActive = _bool(json['isActive']);
     isDocumentVerify = _bool(json['isDocumentVerify']) ?? false;
@@ -336,6 +341,7 @@ class UserModel {
     data['phoneNumber'] = phoneNumber;
     data['wallet_amount'] = walletAmount ?? 0;
     data['createdAt'] = createdAt;
+    if (termsAcceptedAt != null) data['termsAcceptedAt'] = termsAcceptedAt;
     data['active'] = active;
     data['isActive'] = isActive;
     data['role'] = role;

@@ -162,6 +162,18 @@ class HomeScreenTwo extends StatelessWidget {
                                               ),
                                       ),
                                       controller.allNearestRestaurant.isEmpty ? const SizedBox() : Column(children: [const DsGap(DsSpace.xl), RestaurantView(controller: controller)]),
+                                      // The section's "bottom" banners, at the foot of the
+                                      // home (client point 86).
+                                      if (controller.bannerFooterModel.isNotEmpty)
+                                        Padding(
+                                          padding: gutter,
+                                          child: BannerBottomView(
+                                            controller: controller,
+                                            banners: controller.bannerFooterModel,
+                                            pageController: controller.pageFooterController.value,
+                                            currentPage: controller.currentFooterPage,
+                                          ),
+                                        ),
                                       // Room for the floating search capsule, so it never
                                       // covers the last stores in the list.
                                       const SizedBox(height: HomeSearchToolBar.reservedHeight),

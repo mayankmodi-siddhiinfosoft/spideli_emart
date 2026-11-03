@@ -399,6 +399,16 @@ class FireStoreUtils {
     }
   }
 
+  /// The Terms or the Privacy Policy, read when they are opened if the settings
+  /// did not bring them: registration opens them before anything else is sure to
+  /// have loaded, and a legal link must not show a blank page.
+  static Future<String> legalDocument({required bool privacy}) async {
+    final String known = privacy ? Constant.privacyPolicy : Constant.termsAndConditions;
+    if (known.trim().isNotEmpty) return known;
+    final doc = await fireStore.collection(CollectionName.settings).doc(privacy ? "privacyPolicy" : "termsAndConditions").get();
+    return doc.data()?[privacy ? "privacy_policy" : "terms_and_condition"]?.toString() ?? '';
+  }
+
   static Future<void> getSettings() async {
     listenNotificationSettings();
     try {

@@ -8,6 +8,7 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/finance_kyc_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/tax_country.dart';
 import 'package:flutter/material.dart';
@@ -38,6 +39,7 @@ class KycScreen extends StatefulWidget {
 
 class _KycScreenState extends State<KycScreen> {
   late Stream<List<Map<String, dynamic>>> _apps = FinanceService.myApplications();
+  final Stream<Map<String, dynamic>> _profile = FinanceService.myProfile();
 
   Widget _page(Widget body) => FinScaffold(title: "Identity verification".tr, body: body);
 
@@ -75,13 +77,30 @@ class _KycScreenState extends State<KycScreen> {
               ]));
             }
             if (!snap.hasData) return _page(FinBody(children: [FinState.loading(rows: 4)]));
-            final apps = snap.data!;
-            final open = apps.where((a) => KycStatus.isOpen(a['status']?.toString())).toList();
-            // Its own page: the submit bar sits in the scaffold's bottom bar.
-            if (open.isNotEmpty) return _openApplication(open.first, settings);
-            final latest = apps.isEmpty ? null : apps.first;
-            final approvedLevels = apps.where((a) => a['status'] == KycStatus.approved).map((a) => a['level'].toString()).toSet();
-            return _page(_StartView(settings: settings, latest: latest, approvedLevels: approvedLevels));
+            return StreamBuilder<Map<String, dynamic>>(
+              stream: _profile,
+              builder: (context, profile) {
+                // The level decides what is offered: nothing until it is known.
+                if (!profile.hasData && !profile.hasError) return _page(FinBody(children: [FinState.loading(rows: 4)]));
+                final apps = snap.data!;
+                final String held = KycWrites.heldLevel(apps, profile.data?['kycLevel']?.toString());
+                final live = apps.where((a) => !KycLevels.leftBehind(a, held)).toList();
+                final open = live.where((a) => KycStatus.isOpen(a['status']?.toString())).toList();
+                // Its own page: the submit bar sits in the scaffold's bottom bar.
+                if (open.isNotEmpty) return _openApplication(open.first, settings);
+                final approved = apps.where((a) => a['status'] == KycStatus.approved).toList();
+                final bool verified = KycLevels.verified(profile.data) || approved.isNotEmpty;
+                return _page(_StartView(
+                  settings: settings,
+                  latest: live.isEmpty ? null : live.first,
+                  approvedLevels: approved.map((a) => a['level'].toString()).toSet(),
+                  held: held,
+                  verified: verified,
+                  // A verified customer stays the account type they were verified as.
+                  accountType: !verified ? null : (approved.firstOrNull?['accountType']?.toString() ?? (profile.data?['accountType'] == 'business' ? 'business' : 'individual')),
+                ));
+              },
+            );
           },
         );
       },
@@ -89,35 +108,45 @@ class _KycScreenState extends State<KycScreen> {
   }
 }
 
-/// No open application: the last outcome (if any) and the levels the user can start.
+/// No open application: the last outcome (if any) and the levels the user can
+/// start. Once verified ([verified], [held]): that, and only the higher levels
+/// of their account type ([accountType]), as an upgrade.
 class _StartView extends StatefulWidget {
   final KycSettings settings;
   final Map<String, dynamic>? latest;
   final Set<String> approvedLevels;
+  final String held;
+  final bool verified;
+  final String? accountType;
 
-  const _StartView({required this.settings, required this.latest, required this.approvedLevels});
+  const _StartView({required this.settings, required this.latest, required this.approvedLevels, required this.held, required this.verified, required this.accountType});
 
   @override
   State<_StartView> createState() => _StartViewState();
 }
 
 class _StartViewState extends State<_StartView> {
-  String _accountType = 'individual';
+  late String _accountType = widget.accountType ?? 'individual';
 
   @override
   Widget build(BuildContext context) {
     final latest = widget.latest;
-    final approved = [for (final id in widget.approvedLevels) ?widget.settings.levels[id]];
-    // A level already approved, or covered by an approved one, is not offered again.
-    final levels = widget.settings
-        .levelsFor(_accountType)
-        .where((l) => !widget.approvedLevels.contains(l.id) && !approved.any((a) => l.coveredBy(a)))
-        .toList();
-    final bool hasBusiness = widget.settings.levelsFor('business').isNotEmpty;
+    final bool verified = widget.verified;
+    final levels = KycLevels.offered(widget.settings, _accountType, widget.held, widget.approvedLevels);
+    final bool hasBusiness = widget.accountType == null && widget.settings.levelsFor('business').isNotEmpty;
     return FinBody(
       children: [
-        if (latest != null)
+        // Verified: only an upgrade's own outcome replaces saying so.
+        if (latest != null && (!verified || (latest['status'] != KycStatus.approved && KycLevels.isUpgrade(latest['level']?.toString() ?? '', widget.held))))
           _StatusHeader(app: latest)
+        else if (verified)
+          FinHeader(
+            overline: widget.held.isEmpty ? null : KycLabels.level(widget.held).tr,
+            title: KycStatus.label(KycStatus.approved).tr,
+            subtitle: "Your identity is verified.".tr,
+            status: KycStatus.approved,
+            icon: Icons.verified_rounded,
+          )
         else
           FinHeader(
             icon: Icons.verified_user_outlined,
@@ -140,7 +169,7 @@ class _StartViewState extends State<_StartView> {
           )
         else
           FinSection(
-            title: "Verification levels".tr,
+            title: (verified ? "Upgrade your verification" : "Verification levels").tr,
             top: hasBusiness ? DsSpace.lg : FinSpace.section,
             divided: true,
             children: [
@@ -148,6 +177,7 @@ class _StartViewState extends State<_StartView> {
                 _LevelTile(
                   level: level,
                   primary: i == 0,
+                  upgrade: verified,
                   onStart: () => FinanceUi.run(() => FinanceService.createApplication(level: level.id, accountType: _accountType)),
                 ),
             ],
@@ -162,9 +192,10 @@ class _StartViewState extends State<_StartView> {
 class _LevelTile extends StatelessWidget {
   final KycLevel level;
   final bool primary;
+  final bool upgrade;
   final VoidCallback onStart;
 
-  const _LevelTile({required this.level, required this.primary, required this.onStart});
+  const _LevelTile({required this.level, required this.primary, required this.upgrade, required this.onStart});
 
   @override
   Widget build(BuildContext context) {
@@ -211,8 +242,8 @@ class _LevelTile extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: primary
-                ? DsButton.primary(label: "Start verification".tr, icon: Icons.arrow_forward_rounded, onPressed: onStart)
-                : DsButton.secondary(label: "Start verification".tr, icon: Icons.arrow_forward_rounded, onPressed: onStart),
+                ? DsButton.primary(label: (upgrade ? "Upgrade" : "Start verification").tr, icon: Icons.arrow_forward_rounded, onPressed: onStart)
+                : DsButton.secondary(label: (upgrade ? "Upgrade" : "Start verification").tr, icon: Icons.arrow_forward_rounded, onPressed: onStart),
           ),
         ],
       ),
@@ -225,7 +256,10 @@ class _LevelTile extends StatelessWidget {
 class _StatusHeader extends StatelessWidget {
   final Map<String, dynamic> app;
 
-  const _StatusHeader({required this.app});
+  /// The reviewer accepted every document it needs ([KycSettings.allAccepted]).
+  final bool documentsAccepted;
+
+  const _StatusHeader({required this.app, this.documentsAccepted = false});
 
   @override
   Widget build(BuildContext context) {
@@ -233,6 +267,7 @@ class _StatusHeader extends StatelessWidget {
     final String reason = app['reason']?.toString() ?? '';
     final String note = switch (status) {
       KycStatus.draft => "Add your details and documents, then submit.",
+      KycStatus.submitted || KycStatus.underReview when documentsAccepted => "All your documents are accepted. Our team will confirm your verification shortly.",
       KycStatus.submitted => "Submitted. Our team will review it shortly.",
       KycStatus.underReview => "Our team is reviewing your documents.",
       KycStatus.additionalInfo => "Our team needs more information. Please update your verification and submit it again.",
@@ -346,7 +381,8 @@ class _ApplicationViewState extends State<_ApplicationView> {
                 ),
           body: FinBody(
             children: [
-              _StatusHeader(app: app),
+              _StatusHeader(app: app, documentsAccepted: !editable && settings.allAccepted(app['level'].toString(), refs)),
+              if (!editable) _DocumentsDecided(settings: settings, docs: docs),
               if (editable) ...[
                 _DetailsForm(key: _form, app: app, onChanged: () => setState(() {})),
                 if (docsSnap.hasError)
@@ -717,6 +753,45 @@ class _DocumentsSection extends StatelessWidget {
         semanticLabel: (replace ? 'Replace' : 'Add').tr,
         onPressed: upload,
       ),
+    );
+  }
+}
+
+/// While the reviewer has the application: each document and their decision
+/// on it, to read only.
+class _DocumentsDecided extends StatelessWidget {
+  final KycSettings settings;
+  final List<Map<String, dynamic>> docs;
+
+  const _DocumentsDecided({required this.settings, required this.docs});
+
+  @override
+  Widget build(BuildContext context) {
+    final live = docs.where((d) => d['status'] != 'superseded').toList()..sort((a, b) => '${a['type']}/${a['side']}'.compareTo('${b['type']}/${b['side']}'));
+    if (live.isEmpty) return const SizedBox.shrink();
+    return FinSection(
+      title: "Your documents".tr,
+      divided: true,
+      children: [
+        for (final d in live)
+          Builder(builder: (context) {
+            final String type = d['type'].toString();
+            final String status = d['status'].toString();
+            // An upload waiting for review reads as "in progress" in the status catalogue.
+            final String chip = status == 'uploaded' ? 'submitted' : status;
+            final bool multiSide = (settings.documentSides[type]?.length ?? 1) > 1;
+            // The reviewer's note on a refused photo.
+            final String note = status == 'rejected' ? (d['note'] ?? '').toString().trim() : '';
+            return FinListTile(
+              icon: type == 'selfie' ? Icons.face_retouching_natural_outlined : Icons.badge_outlined,
+              iconTone: FinStatus.tone(chip),
+              title: multiSide ? '${KycLabels.documentType(type).tr} · ${KycLabels.side(d['side']?.toString()).tr}' : KycLabels.documentType(type).tr,
+              subtitle: note.isEmpty ? null : note,
+              status: chip,
+              statusLabel: switch (status) { 'accepted' => 'Accepted', 'rejected' => 'Rejected', _ => 'Added' }.tr,
+            );
+          }),
+      ],
     );
   }
 }

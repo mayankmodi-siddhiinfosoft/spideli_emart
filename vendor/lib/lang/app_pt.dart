@@ -121,4 +121,9 @@ const Map<String, String> ptPO = {
   "Please select a file of @size MB or less.": "Selecione um arquivo de até @size MB.",
   "Payment processing via @wallet": "Processando pagamento via @wallet",
   "Payment processing...": "Processando pagamento...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "Comissão de administração sobre produtos e serviços",
+  "Admin Product & Service Commission Deducted": "Comissão de administração sobre produtos e serviços deduzida",
+  "Admin Product & Service Commission refund": "Reembolso da comissão de administração sobre produtos e serviços",
 };

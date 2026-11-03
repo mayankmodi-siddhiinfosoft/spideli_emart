@@ -93,6 +93,7 @@ void main() {
       expect(LoanActions.canFund(loan('funding'), 'm1'), isTrue);
       expect(LoanActions.canFund(loan('funding', funded: 50000), 'm1'), isFalse);
       expect(LoanActions.canFund(loan('funding'), 'b'), isFalse);
+      expect(LoanActions.canFund(loan('funding'), 'outsider'), isFalse);
     });
     test('borrower steps', () {
       expect(LoanActions.canAcceptAgreement(loan('agreement_pending'), 'b'), isTrue);
@@ -102,8 +103,62 @@ void main() {
       expect(LoanActions.canRepay(loan('active', outstanding: 0), 'b'), isFalse);
       expect(LoanActions.canCancel(loan('voting'), 'b'), isTrue);
       expect(LoanActions.canCancel(loan('funding'), 'b'), isFalse);
+      expect(LoanActions.canCancel(loan('guarantor_pending'), 'b'), isTrue, reason: 'a guarantor may never answer');
+      expect(LoanActions.canCancel(loan('guarantor_pending'), 'm1'), isFalse);
       expect(loan('funding', funded: 20000).fundingRemaining, 30000);
       expect(loan('funding', funded: 20000).fundingProgress, 0.4);
+    });
+  });
+
+  group('the Loan Centre', () {
+    Loan request(String status, {int funded = 0}) => Loan.fromMap({
+          'id': 'l',
+          'borrowerId': 'b',
+          'visibility': 'public',
+          'groupId': '',
+          'status': status,
+          'currency': 'XAF',
+          'amount': 50000,
+          'fundedAmount': funded,
+          'eligibleVoterIds': const <String>[],
+        }, _d);
+
+    test('any member but the borrower lends, while it is being funded', () {
+      expect(LoanActions.canFund(request('funding'), 'anyone'), isTrue);
+      expect(LoanActions.canFund(request('funding'), 'b'), isFalse);
+      expect(LoanActions.canFund(request('funding'), ''), isFalse);
+      expect(LoanActions.canFund(request('funding', funded: 50000), 'anyone'), isFalse);
+      for (final s in ['guarantor_pending', 'submitted', 'under_review', 'agreement_pending', 'active', 'rejected', 'cancelled']) {
+        expect(LoanActions.canFund(request(s), 'anyone'), isFalse, reason: s);
+      }
+      expect(LoanChecks.fund(request('funding'), 'anyone', 1000, restricted: false, walletBalance: 1000), isNull);
+      expect(LoanChecks.fund(request('funding'), 'anyone', 1000, restricted: true), 'finance_restricted');
+    });
+
+    test('newest first, a request still being written on top', () {
+      Loan at(String id, DateTime? t) => Loan.fromMap({'id': id, 'createdAt': t}, _d);
+      final loans = LoanActions.newestFirst([at('old', DateTime(2026, 1, 1)), at('new', DateTime(2026, 3, 1)), at('writing', null), at('mid', DateTime(2026, 2, 1))]);
+      expect(loans.map((l) => l.id), ['writing', 'new', 'mid', 'old']);
+    });
+  });
+
+  group('the guarantor', () {
+    Loan waiting({String status = 'guarantor_pending', String answer = 'invited'}) => Loan.fromMap({
+          'id': 'l',
+          'borrowerId': 'b',
+          'status': status,
+          'guarantor': {'userId': 'g', 'status': answer},
+        }, _d);
+
+    test('only the invited guarantor answers, and only while the request waits', () {
+      expect(LoanChecks.respondGuarantor(waiting(), 'g'), isNull);
+      expect(LoanChecks.respondGuarantor(waiting(), 'someone'), 'permission_denied');
+      expect(LoanChecks.respondGuarantor(waiting(status: 'cancelled'), 'g'), 'state_changed', reason: 'the borrower withdrew it');
+      expect(LoanChecks.respondGuarantor(waiting(status: 'submitted', answer: 'accepted'), 'g'), 'state_changed');
+    });
+
+    test('the status reads as words, not as its code', () {
+      expect(LoanActions.statusLabel('guarantor_pending'), 'Waiting for the guarantor');
     });
   });
 

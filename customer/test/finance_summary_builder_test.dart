@@ -12,6 +12,22 @@ void main() {
     expect(summary(const FinanceSummarySources()), isNull);
   });
 
+  test('the region\'s currency comes first, even with no wallet in it yet (client point 97)', () {
+    const sources = FinanceSummarySources(
+      accounts: [
+        {'id': 'w2', 'kind': 'wallet', 'status': 'active', 'currency': 'XAF', 'balance': 50000},
+      ],
+      goals: [
+        {'status': 'active', 'currency': 'XAF', 'savedAmount': 3000, 'targetAmount': 10000},
+      ],
+    );
+    expect(FinanceSummaryBuilder.currencyOf(sources, regionCurrency: 'INR'), 'INR');
+    expect(FinanceSummaryBuilder.currencyOf(sources, regionCurrency: ''), 'XAF');
+    final FinanceSummary s = FinanceSummary.parse(FinanceSummaryBuilder.build(sources, uid: 'u', now: now, toDate: toDate, regionCurrency: 'INR'), toDate: toDate)!;
+    expect(s.currency, 'INR');
+    expect(s.savings?['savedAmount'] ?? 0, 0, reason: 'XAF records are left out, not mixed in');
+  });
+
   test('the currency is the largest wallet\'s; other currencies are left out', () {
     final s = summary(const FinanceSummarySources(
       accounts: [

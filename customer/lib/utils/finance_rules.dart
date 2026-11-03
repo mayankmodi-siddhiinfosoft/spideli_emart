@@ -25,6 +25,7 @@ String financeReasonText(String reason) {
   final String r = reason.trim();
   const known = {
     'vote': 'The members of your group did not approve the request.',
+    'guarantor_declined': 'Your guarantor declined this request.',
     'cancelled_by_sender': 'Cancelled at your request.',
   };
   if (known.containsKey(r)) return known[r]!;
@@ -118,6 +119,48 @@ abstract final class KycStatus {
 }
 
 /// KYC requirements from `finance_settings/{regionId}_kyc` (server `parseKycConfig`).
+/// The verification levels in order (client point 99): basic < full = business,
+/// the order the admin's approval keeps (`users/{uid}.kycLevel` never goes
+/// down). Never `isDocumentVerify`, which is false on every customer.
+abstract final class KycLevels {
+  static const Map<String, int> _ranks = {'basic': 1, 'full': 2, 'business': 2};
+
+  /// The customer is verified: a level on the profile, or their latest
+  /// application approved.
+  static bool verified(Map<String, dynamic>? profile) => (profile?['kycLevel']?.toString() ?? '').trim().isNotEmpty || profile?['kycStatus']?.toString() == KycStatus.approved;
+
+  /// The highest of [kycLevel] and the levels of the [approved] applications.
+  static String highest(String? kycLevel, Iterable<String> approved) {
+    String best = (kycLevel ?? '').trim();
+    for (final level in approved) {
+      if (best.isEmpty || (_ranks[level] ?? 0) > (_ranks[best] ?? 0)) best = level;
+    }
+    return best;
+  }
+
+  /// [level] ranks above [current]. Anything is above no level; nothing is
+  /// above a level this order does not know (the customer is verified).
+  static bool isUpgrade(String level, String? current) {
+    final String now = (current ?? '').trim();
+    if (now.isEmpty) return true;
+    final int? have = _ranks[now];
+    return have != null && (_ranks[level] ?? 0) > have;
+  }
+
+  /// A draft the customer can still edit, at or below the level they now
+  /// hold: left behind, so neither shown nor in the way of an upgrade. One a
+  /// reviewer already has stays open.
+  static bool leftBehind(Map<String, dynamic> application, String? current) =>
+      KycStatus.ownerMayEdit(application['status']?.toString()) && !isUpgrade(application['level']?.toString() ?? '', current);
+
+  /// The levels to offer [accountType]: above [current], not approved yet, nor
+  /// proved by an approved one.
+  static List<KycLevel> offered(KycSettings settings, String accountType, String? current, Set<String> approved) {
+    final held = [for (final id in approved) ?settings.levels[id]];
+    return settings.levelsFor(accountType).where((l) => isUpgrade(l.id, current) && !approved.contains(l.id) && !held.any((a) => l.coveredBy(a))).toList();
+  }
+}
+
 class KycSettings {
   final Map<String, List<String>> documentSides;
   final Map<String, KycLevel> levels;
@@ -171,6 +214,17 @@ class KycSettings {
     final live = docs.where((d) => d.status == 'uploaded' || d.status == 'accepted').toList();
     bool complete(String type) => (documentSides[type] ?? const []).every((side) => live.any((d) => d.type == type && d.side == side));
     return lvl.requiredDocuments.where((g) => !g.any(complete)).toList();
+  }
+
+  /// Every requirement of [level] is met by documents the reviewer accepted
+  /// (what the panel's review screen says). The application is still not
+  /// approved: only the reviewer's approval sets `users/{uid}.kycLevel`.
+  bool allAccepted(String level, List<KycDocumentRef> docs) {
+    final lvl = levels[level];
+    if (lvl == null || lvl.requiredDocuments.isEmpty) return false;
+    final accepted = docs.where((d) => d.status == 'accepted').toList();
+    bool complete(String type) => (documentSides[type] ?? const []).every((side) => accepted.any((d) => d.type == type && d.side == side));
+    return lvl.requiredDocuments.every((g) => g.any(complete));
   }
 }
 
@@ -231,7 +285,7 @@ abstract final class FinanceErrors {
     'gateway_unavailable': 'This payment method cannot be used right now. Choose another one.',
     'network': 'Could not reach Spideli Finance. Check your connection and try again.',
     'service_unavailable': 'This service is not available right now.',
-    'finance_region_unavailable': 'Spideli Finance is not available in your region yet.',
+    'finance_region_unavailable': 'Spideli Finance is not available in this region.',
     'rate_unavailable': 'No exchange rate is available for these currencies right now.',
     'recipient_ambiguous': 'Several accounts use this number. Enter it with the country code.',
     'not_cancellable': 'This transfer can no longer be cancelled.',

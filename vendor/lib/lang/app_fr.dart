@@ -252,4 +252,9 @@ const Map<String, String> trFR = {
   "Please select a file of @size MB or less.": "Veuillez sélectionner un fichier de @size Mo maximum.",
   "Payment processing via @wallet": "Paiement en cours via @wallet",
   "Payment processing...": "Paiement en cours...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "Commission d'administration sur produits et services",
+  "Admin Product & Service Commission Deducted": "Commission d'administration sur produits et services déduite",
+  "Admin Product & Service Commission refund": "Remboursement de la commission d'administration sur produits et services",
 };

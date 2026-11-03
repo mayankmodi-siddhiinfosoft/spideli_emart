@@ -40,6 +40,12 @@ abstract final class OnDemandNotifier {
     return _send(order, event: OnDemandPush.extraChargesPaid, toWorker: true);
   }
 
+  /// A comment on a task of a job: the provider and the task's worker (else the
+  /// booking's), template `task_comment`.
+  static Future<void> taskComment(OnProviderOrderModel order, {String? taskWorkerId}) {
+    return _send(order, event: OnDemandPush.taskComment, toWorker: true, taskWorkerId: taskWorkerId);
+  }
+
   /// The contract payload of [order] for [event].
   static Map<String, String> payloadFor(OnProviderOrderModel order, String event) {
     return OnDemandPush.payload(
@@ -58,7 +64,7 @@ abstract final class OnDemandNotifier {
   /// one to the worker, with the title and body of the Firestore template of
   /// [event] ([OnDemandPush.templateFor], `dynamic_notification`); no text is
   /// written in the app.
-  static Future<void> _send(OnProviderOrderModel order, {required String event, required bool toWorker}) async {
+  static Future<void> _send(OnProviderOrderModel order, {required String event, required bool toWorker, String? taskWorkerId}) async {
     final String? template = OnDemandPush.templateFor[event];
     if (template == null) {
       log('push "$event" not sent: no template for it');
@@ -72,7 +78,7 @@ abstract final class OnDemandNotifier {
     // wait, and may change the model afterwards.
     final Map<String, String> payload = payloadFor(order, event);
     final String providerId = order.provider.author?.trim() ?? '';
-    final String workerId = order.workerId?.trim() ?? '';
+    final String workerId = (taskWorkerId ?? '').trim().isNotEmpty ? taskWorkerId!.trim() : order.workerId?.trim() ?? '';
 
     Future<void> deliver(String token, PushRecipient recipient) async {
       final bool sent = await SendNotification.sendFcmMessage(template, token, payload, recipient: recipient);

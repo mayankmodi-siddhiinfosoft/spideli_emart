@@ -121,4 +121,9 @@ const Map<String, String> zhCH = {
   "Please select a file of @size MB or less.": "请选择不超过 @size MB 的文件。",
   "Payment processing via @wallet": "正在通过 @wallet 处理付款",
   "Payment processing...": "正在处理付款...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "商品和服务管理佣金",
+  "Admin Product & Service Commission Deducted": "已扣除商品和服务管理佣金",
+  "Admin Product & Service Commission refund": "商品和服务管理佣金退款",
 };

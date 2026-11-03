@@ -10,42 +10,54 @@ import 'package:customer/widget/live_unread_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-/// The home screen's menu bar (client point 86): AI Assistant, Wallet, Help &
-/// Support, Profile and Notifications, under the first lower banner as in the
-/// client's mock-up. Neutral like the rest of the home, which also shows
-/// after leaving a service, while the brand colour is still that service's.
+/// The home screen's menu bar (client points 86, 94): AI Assistant, Wallet,
+/// Help & Support, Profile and Notifications, fixed to the bottom of the
+/// screen (the Scaffold's `bottomNavigationBar`) like the services' own bars.
+/// Neutral like the rest of the home, which also shows after leaving a
+/// service, while the brand colour is still that service's.
 class HomeMenuBar extends StatelessWidget {
   const HomeMenuBar({super.key});
 
   @override
   Widget build(BuildContext context) {
     final bool signedIn = Constant.userModel != null;
-    return DsResponsive(
-      maxWidth: DsLayout.contentMax,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: context.dsLayout.gutter),
-        child: DsCard(
-          padding: const EdgeInsets.symmetric(vertical: DsSpace.md, horizontal: DsSpace.xs),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              HomeMenuItem(icon: Icons.auto_awesome_outlined, label: "AI Assistant".tr, onTap: () => Get.to(() => const AiAssistantScreen())),
-              HomeMenuItem(icon: Icons.account_balance_wallet_outlined, label: "Wallet".tr, onTap: () => Get.to(() => const WalletScreen(showBack: true))),
-              HomeMenuItem(icon: Icons.support_agent_rounded, label: "Help & Support".tr, onTap: () => Get.to(() => HelpSupportScreen(isNavigateViaNotification: false))),
-              HomeMenuItem(
-                icon: Icons.person_outline_rounded,
-                label: "Profile".tr,
-                // The profile tab of the services, here with a way back.
-                onTap: () => Get.to(() => Scaffold(appBar: DsAppBar(title: "Profile".tr), body: const ProfileScreen())),
+    final c = context.dsColors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.divider)),
+        boxShadow: [BoxShadow(color: c.shadow.withValues(alpha: c.isDark ? 0.3 : 0.05), blurRadius: 16, offset: const Offset(0, -4))],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: DsLayout.contentMax),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: DsSpace.sm, horizontal: DsSpace.xs),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  HomeMenuItem(icon: Icons.auto_awesome_outlined, label: "AI Assistant".tr, onTap: () => Get.to(() => const AiAssistantScreen())),
+                  HomeMenuItem(icon: Icons.account_balance_wallet_outlined, label: "Wallet".tr, onTap: () => Get.to(() => const WalletScreen(showBack: true))),
+                  HomeMenuItem(icon: Icons.support_agent_rounded, label: "Help & Support".tr, onTap: () => Get.to(() => HelpSupportScreen(isNavigateViaNotification: false))),
+                  HomeMenuItem(
+                    icon: Icons.person_outline_rounded,
+                    label: "Profile".tr,
+                    // The profile tab of the services, here with a way back.
+                    onTap: () => Get.to(() => Scaffold(appBar: DsAppBar(title: "Profile".tr), body: const ProfileScreen())),
+                  ),
+                  HomeMenuItem(
+                    icon: Icons.notifications_none_rounded,
+                    label: "Notifications".tr,
+                    badge: signedIn ? LiveUnreadBadge.notifications() : null,
+                    // A signed-in customer's own; signed out, there are none to show.
+                    onTap: () => signedIn ? Get.to(() => const NotificationCenterScreen()) : Get.offAll(const LoginScreen()),
+                  ),
+                ],
               ),
-              HomeMenuItem(
-                icon: Icons.notifications_none_rounded,
-                label: "Notifications".tr,
-                badge: signedIn ? LiveUnreadBadge.notifications() : null,
-                // A signed-in customer's own; signed out, there are none to show.
-                onTap: () => signedIn ? Get.to(() => const NotificationCenterScreen()) : Get.offAll(const LoginScreen()),
-              ),
-            ],
+            ),
           ),
         ),
       ),

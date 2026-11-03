@@ -24,8 +24,12 @@ class WalletController extends GetxController {
 
   RxList<WithdrawHistoryModel> withdrawHistoryQuery = <WithdrawHistoryModel>[].obs;
   RxList<TopupTranHistoryModel> topupHistoryQuery = <TopupTranHistoryModel>[].obs;
-  Stream<DocumentSnapshot<Map<String, dynamic>>>? userQuery;
   RxString userId = "".obs;
+
+  /// A new listener on the provider's document. The balance holds its own: a
+  /// stream shared across rebuilds does not replay its last value, so the
+  /// balance stayed on its placeholder until the document next changed.
+  Stream<DocumentSnapshot<Map<String, dynamic>>> userSnapshots() => fireStore.collection(USERS).doc(MyAppState.currentUser!.id).snapshots();
 
   /// `provider_orders.regionId` of the bookings the wallet rows refer to.
   RxMap<String, String> bookingRegionIds = <String, String>{}.obs;
@@ -52,15 +56,11 @@ class WalletController extends GetxController {
 
   getData() async {
     userId.value = MyAppState.currentUser!.id;
-    try {
-      userQuery = fireStore.collection(USERS).doc(userId.value).snapshots();
-      print(userQuery!.isEmpty);
-    } catch (e) {
-      print(e);
-    }
     await getPaymentSettings();
 
     await RegionService.apply(MyAppState.currentUser);
+    // Before the rows are read, so the balance and its history agree.
+    await FireStoreUtils.reverseCancelledCredits(userId.value);
     await FireStoreUtils.getTopUpTransaction(userId.value).then((value) {
       topupHistoryQuery.clear();
       topupHistoryQuery.addAll(value);

@@ -45,7 +45,14 @@ class CabHomeScreen extends StatelessWidget {
                 maxWidth: DsLayout.wideMax,
                 top: DsSpace.xl,
                 bottom: DsSpace.xxl,
-                sliver: SliverList.list(children: DsFadeSlideIn.stagger([BannerView(bannerList: controller.bannerTopHome), const _SafetyBlock()])),
+                sliver: SliverList.list(
+                  children: DsFadeSlideIn.stagger([
+                    BannerView(bannerList: controller.bannerTopHome),
+                    const _SafetyBlock(),
+                    // The section's "bottom" banners, at the foot of its home (client point 86).
+                    if (controller.bannerBottomHome.isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.xl), child: BannerView(bannerList: controller.bannerBottomHome)),
+                  ]),
+                ),
               ),
           ],
         );

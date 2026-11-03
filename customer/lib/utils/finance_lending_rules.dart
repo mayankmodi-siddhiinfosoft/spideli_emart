@@ -370,91 +370,6 @@ class Loan {
   double get fundingProgress => amount <= 0 ? 0 : (fundedAmount / amount).clamp(0, 1).toDouble();
 }
 
-/// The anonymous copy members see (`loan_offers/{loanId}`, spec section 4):
-/// contains no borrower uid or name.
-class LoanOffer {
-  final String loanId;
-  final String groupId;
-  final String visibility;
-  final int amount;
-  final String currency;
-  final int durationMonths;
-  final String repaymentFrequency;
-  final double interestPercent;
-  final String purpose;
-  final String scoreBand;
-  final String status;
-  final int fundedAmount;
-  final int votesYes;
-  final int votesNo;
-  final DateTime? votingEndsAt;
-  final DateTime? createdAt;
-
-  const LoanOffer({
-    required this.loanId,
-    required this.groupId,
-    required this.visibility,
-    required this.amount,
-    required this.currency,
-    required this.durationMonths,
-    required this.repaymentFrequency,
-    required this.interestPercent,
-    required this.purpose,
-    required this.scoreBand,
-    required this.status,
-    required this.fundedAmount,
-    required this.votesYes,
-    required this.votesNo,
-    required this.votingEndsAt,
-    required this.createdAt,
-  });
-
-  int get fundingRemaining => amount - fundedAmount > 0 ? amount - fundedAmount : 0;
-  double get fundingProgress => amount <= 0 ? 0 : (fundedAmount / amount).clamp(0, 1).toDouble();
-
-  static LoanOffer fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) {
-    final votes = m['votes'] is Map ? Map<String, dynamic>.from(m['votes'] as Map) : const <String, dynamic>{};
-    return LoanOffer(
-      loanId: m['loanId']?.toString() ?? m['id']?.toString() ?? '',
-      groupId: m['groupId']?.toString() ?? '',
-      visibility: m['visibility']?.toString() ?? 'group',
-      amount: _int(m['amount']),
-      currency: m['currency']?.toString() ?? '',
-      durationMonths: _int(m['durationMonths']),
-      repaymentFrequency: m['repaymentFrequency']?.toString() ?? Frequency.monthly,
-      interestPercent: _num(m['interestPercent']),
-      purpose: m['purpose']?.toString() ?? 'other',
-      scoreBand: m['scoreBand']?.toString() ?? 'fair',
-      status: m['status']?.toString() ?? 'submitted',
-      fundedAmount: _int(m['fundedAmount']),
-      votesYes: _int(votes['yes']),
-      votesNo: _int(votes['no']),
-      votingEndsAt: toDate(m['votingEndsAt']),
-      createdAt: toDate(m['createdAt']),
-    );
-  }
-
-  Loan toLoan({String groupName = ''}) => Loan(
-        id: loanId,
-        borrowerId: '',
-        groupId: groupId,
-        groupName: groupName.isNotEmpty ? groupName : (visibility == 'public' ? 'Loan Centre' : ''),
-        amount: amount,
-        currency: currency,
-        purpose: purpose,
-        durationMonths: durationMonths,
-        frequency: repaymentFrequency,
-        status: status,
-        fundedAmount: fundedAmount,
-        visibility: visibility,
-        anonymous: true,
-        scoreBand: scoreBand,
-        interestPercent: interestPercent,
-        createdAt: createdAt,
-      );
-}
-
-
 /// A member's credit score (`credit_scores/{uid}`, spec section 5).
 class CreditScore {
   final String userId;
@@ -578,14 +493,24 @@ abstract final class LoanActions {
       !alreadyVoted &&
       (l.votingEndsAt == null || now.isBefore(l.votingEndsAt!));
 
-  static bool canFund(Loan l, String uid) => l.status == 'funding' && uid != l.borrowerId && l.eligibleVoterIds.contains(uid) && l.fundingRemaining > 0;
+  /// The group's voters lend to a group's request; a Loan Centre request has no
+  /// voters and is open to every member but the borrower.
+  static bool canFund(Loan l, String uid) =>
+      l.status == 'funding' && uid.isNotEmpty && uid != l.borrowerId && (l.isPublic || l.eligibleVoterIds.contains(uid)) && l.fundingRemaining > 0;
 
   static bool canAcceptAgreement(Loan l, String uid) => l.status == 'agreement_pending' && uid == l.borrowerId;
 
   static bool canRepay(Loan l, String uid) => (l.status == 'active' || l.status == 'overdue') && uid == l.borrowerId && l.outstandingAmount > 0;
 
-  /// The borrower may withdraw the request until money is committed.
-  static bool canCancel(Loan l, String uid) => uid == l.borrowerId && const ['submitted', 'under_review', 'voting'].contains(l.status);
+  /// The borrower may withdraw the request until money is committed, also
+  /// while a guarantor has not answered (they may never answer).
+  static bool canCancel(Loan l, String uid) => uid == l.borrowerId && const ['guarantor_pending', 'submitted', 'under_review', 'voting'].contains(l.status);
+
+  /// Newest first; a request still being written (no date yet) on top.
+  static List<Loan> newestFirst(Iterable<Loan> loans) {
+    int at(Loan l) => l.createdAt?.millisecondsSinceEpoch ?? (1 << 62);
+    return loans.toList()..sort((a, b) => at(b).compareTo(at(a)));
+  }
 
   /// The voting period is over (a vote without an end date closes when
   /// every eligible member has voted).
@@ -604,6 +529,7 @@ abstract final class LoanActions {
   static bool canCollect(Loan l, String uid, int available) => uid.isNotEmpty && uid != l.borrowerId && l.lenderIds.contains(uid) && available > 0;
 
   static String statusLabel(String? s) => const {
+        'guarantor_pending': 'Waiting for the guarantor',
         'submitted': 'Submitted',
         'under_review': 'Under review',
         'voting': 'Members are voting',
@@ -747,6 +673,13 @@ abstract final class LoanChecks {
   }
 
   static String? cancel(Loan l, String uid) => LoanActions.canCancel(l, uid) ? null : 'state_changed';
+
+  /// Only the invited guarantor answers, once, while the request waits for them
+  /// (the borrower may have withdrawn it since).
+  static String? respondGuarantor(Loan l, String uid) {
+    if (l.guarantorUserId != uid) return 'permission_denied';
+    return l.status == 'guarantor_pending' && l.isGuarantorPending ? null : 'state_changed';
+  }
 }
 
 // ----------------------------------------------------------------- plans
@@ -756,8 +689,8 @@ abstract final class LoanChecks {
 /// can never write twice: `loan_votes/{loanId}_{uid}`,
 /// `loan_fundings/{loanId}_{uid}_{n}`, `loan_repayments/{loanId}_{requestKey}`,
 /// `loan_disbursements/{loanId}`, `loan_agreements/{loanId}`,
-/// `loan_schedules/{loanId}`, `loan_offers/{loanId}`,
-/// `loan_extension_requests/{id}`; the loan's money sits in `loan_{loanId}`.
+/// `loan_schedules/{loanId}`, `loan_extension_requests/{id}`; the loan's
+/// money sits in `loan_{loanId}`.
 abstract final class LoanPlans {
   static Object get _now => FieldValue.serverTimestamp();
 
@@ -778,7 +711,6 @@ abstract final class LoanPlans {
   static String extensionId(String loanId, int installmentNumber) => '${loanId}_$installmentNumber';
 
   /// A new request in [groupId] (a tontine the borrower belongs to) or Loan Centre (visibility: "public").
-  /// Writes BOTH `loan_applications/$loanId` AND the anonymous copy `loan_offers/$loanId` (spec section 4).
   static List<FinanceWrite> apply({
     required String loanId,
     required String uid,
@@ -836,26 +768,32 @@ abstract final class LoanPlans {
         'createdAt': _now,
         'updatedAt': _now,
       }),
-      FinanceWrite('loan_offers/$loanId', 'create', {
-        'loanId': loanId,
-        'groupId': groupId,
-        'visibility': visibility,
-        'amount': amount,
-        'currency': currency,
-        'durationMonths': durationMonths,
-        'repaymentFrequency': repaymentFrequency,
-        'interestPercent': interestPercent,
-        'purpose': purpose,
-        'scoreBand': scoreBand ?? 'fair',
-        'status': initialStatus,
-        'fundedAmount': 0,
-        'votes': {'yes': 0, 'no': 0},
-        'votingEndsAt': null,
-        'createdAt': _now,
-        'updatedAt': _now,
-      }),
     ];
   }
+
+  /// The anonymous copy of [l] (`loan_offers/{id}`, spec section 4): no
+  /// borrower id or name. It is written apart from the loan's
+  /// steps, whole, from the loan as it now is: only for display, so a loan
+  /// without a copy (requested before copies existed) never stops a vote or
+  /// a payment, and each step repairs it.
+  static Map<String, dynamic> offerCopy(Loan l) => {
+        'loanId': l.id,
+        'groupId': l.groupId,
+        'visibility': l.visibility,
+        'amount': l.amount,
+        'currency': l.currency,
+        'durationMonths': l.durationMonths,
+        'repaymentFrequency': l.frequency,
+        'interestPercent': l.interestPercent,
+        'purpose': l.purpose,
+        'scoreBand': l.scoreBand ?? 'fair',
+        'status': l.status,
+        'fundedAmount': l.fundedAmount,
+        'votes': {'yes': l.votesYes, 'no': l.votesNo},
+        'votingEndsAt': l.votingEndsAt == null ? null : Timestamp.fromDate(l.votingEndsAt!),
+        'createdAt': l.createdAt == null ? _now : Timestamp.fromDate(l.createdAt!),
+        'updatedAt': _now,
+      };
 
   /// A supporting document already uploaded to [storagePath]
   /// (`loan_documents/{uid}/{loanId}/…`).
@@ -881,14 +819,10 @@ abstract final class LoanPlans {
           approve ? 'votes.yes' : 'votes.no': FieldValue.increment(1),
           'updatedAt': _now,
         }),
-        FinanceWrite('loan_offers/${l.id}', 'update', {
-          approve ? 'votes.yes' : 'votes.no': FieldValue.increment(1),
-          'updatedAt': _now,
-        }),
       ];
 
   /// Closes the vote: `funding` with the quorum and the approval, else
-  /// `rejected` (`reason: "vote"`). Updates both application and anonymous offer.
+  /// `rejected` (`reason: "vote"`).
   static ({String status, List<FinanceWrite> writes}) closeVote(Loan l, {required int quorumPercent, required int approvalPercent}) {
     final tally = VoteTally(eligible: l.eligibleVoterIds.length, yes: l.votesYes, no: l.votesNo, quorumPercent: quorumPercent, approvalPercent: approvalPercent);
     final String status = tally.wouldApprove ? 'funding' : 'rejected';
@@ -899,10 +833,6 @@ abstract final class LoanPlans {
           'status': status,
           if (status == 'rejected') 'reason': 'vote',
           'votingClosedAt': _now,
-          'updatedAt': _now,
-        }),
-        FinanceWrite('loan_offers/${l.id}', 'update', {
-          'status': status,
           'updatedAt': _now,
         }),
       ],
@@ -916,10 +846,6 @@ abstract final class LoanPlans {
           if (accept) 'guarantor.acceptedAt': _now,
           'status': accept ? 'submitted' : 'rejected',
           if (!accept) 'reason': 'guarantor_declined',
-          'updatedAt': _now,
-        }),
-        FinanceWrite('loan_offers/$loanId', 'update', {
-          'status': accept ? 'submitted' : 'rejected',
           'updatedAt': _now,
         }),
       ];
@@ -1049,11 +975,6 @@ abstract final class LoanPlans {
         if (last) 'fundedAt': _now,
         'updatedAt': _now,
       }),
-      FinanceWrite('loan_offers/${loan.id}', 'update', {
-        'fundedAmount': loan.fundedAmount + amount,
-        if (last) 'status': 'agreement_pending',
-        'updatedAt': _now,
-      }),
       if (last && agreement != null) FinanceWrite('loan_agreements/${loan.id}', 'create', agreement),
     ]);
   }
@@ -1150,10 +1071,6 @@ abstract final class LoanPlans {
         'repaidAmount': 0,
         'updatedAt': _now,
       }),
-      FinanceWrite('loan_offers/${loan.id}', 'update', {
-        'status': 'active',
-        'updatedAt': _now,
-      }),
       FinanceWrite('loan_schedules/${loan.id}', 'create', {
         'loanId': loan.id,
         'borrowerId': uid,
@@ -1241,11 +1158,6 @@ abstract final class LoanPlans {
         if (outstanding == 0) 'repaidAt': _now,
         'updatedAt': _now,
       }),
-      if (outstanding == 0)
-        FinanceWrite('loan_offers/${loan.id}', 'update', {
-          'status': 'repaid',
-          'updatedAt': _now,
-        }),
       if (installments != null && installments.isNotEmpty)
         FinanceWrite('loan_schedules/${loan.id}', 'update', {
           'installments': allocate(installments, amount, settled: outstanding == 0),
@@ -1295,7 +1207,6 @@ abstract final class LoanPlans {
   /// The borrower withdraws the request (no money is committed yet).
   static List<FinanceWrite> cancel(Loan l) => [
         FinanceWrite(_loan(l.id), 'update', {'status': 'cancelled', 'cancelledAt': _now, 'updatedAt': _now}),
-        FinanceWrite('loan_offers/${l.id}', 'update', {'status': 'cancelled', 'updatedAt': _now}),
       ];
 }
 
@@ -1315,4 +1226,13 @@ abstract final class LoanErrors {
   };
 
   static String? message(String? reason) => messages[reason];
+
+  /// The reason to show for a Firestore error no step expected: a lost
+  /// connection says so, a document gone says the step is over, and anything
+  /// else stays the general message.
+  static String? reasonOf(String? firestoreCode) => switch (firestoreCode) {
+    'unavailable' || 'deadline-exceeded' => 'network',
+    'not-found' => 'state_changed',
+    _ => null,
+  };
 }

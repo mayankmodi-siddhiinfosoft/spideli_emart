@@ -15,8 +15,9 @@
 ///    `wallet/{creditRowId}`; if [alreadyCredited], write nothing. Otherwise
 ///    write the credit row and the tax row under their deterministic ids, add
 ///    the credit to the owner's `users/{ownerId}.wallet_amount` and to the
-///    store's `vendors/{storeId}.wallet_amount`, and set the order's
-///    [orderFlag] to true.
+///    store's `vendors/{storeId}.wallet_amount`, less the Admin Product &
+///    Service Commission and with its own row, and set the order's [orderFlag]
+///    to true.
 ///
 /// Two apps racing each other both read the credit row as missing; Firestore
 /// lets one commit and re-runs the other, which then finds the row and pays

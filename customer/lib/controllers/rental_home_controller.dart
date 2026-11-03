@@ -1,3 +1,6 @@
+import 'dart:developer';
+
+import 'package:customer/models/banner_model.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -56,6 +59,17 @@ class RentalHomeController extends GetxController {
   final Rx<gmaps.LatLng> departureLatLong = gmaps.LatLng(0.0, 0.0).obs;
   final Rx<latlong.LatLng> departureLatLongOsm = latlong.LatLng(0.0, 0.0).obs;
 
+  /// The section's "bottom" banners, at the foot of its home (client point 86).
+  RxList<BannerModel> bannerBottomHome = <BannerModel>[].obs;
+
+  Future<void> getBottomBanners() async {
+    try {
+      bannerBottomHome.value = await FireStoreUtils.getHomeFooterBanner();
+    } catch (e) {
+      log('Rental home: bottom banners not read: $e');
+    }
+  }
+
   @override
   void onInit() {
     super.onInit();
@@ -63,6 +77,7 @@ class RentalHomeController extends GetxController {
       userModel.value = Constant.userModel!;
     }
     getVehicleType();
+    getBottomBanners();
     fetchCurrentLocation();
   }
 

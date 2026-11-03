@@ -59,6 +59,9 @@ android {
             isShrinkResources = false
         }
         getByName("debug") {
+            // A QA build beside the normal app, whose sign-in it then leaves alone
+            // (finance/qa-env/build_customer_qa.sh).
+            (project.findProperty("qaSuffix") as String?)?.let { applicationIdSuffix = it }
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }

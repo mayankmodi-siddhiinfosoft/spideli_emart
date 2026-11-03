@@ -87,14 +87,13 @@ class _VerificationNotice extends StatelessWidget {
       builder: (context, snap) {
         if (!snap.hasData) return const SizedBox.shrink();
         final String? status = snap.data?['kycStatus']?.toString();
-        final bool verified = (snap.data?['kycLevel']?.toString() ?? '').isNotEmpty;
-        if (verified) return const SizedBox.shrink();
+        if (KycLevels.verified(snap.data)) return const SizedBox.shrink();
         final (String text, String action, DsTone tone) = switch (status) {
           null => ("Verify your identity to use Spideli Finance services.", "Verify my identity", DsTone.warning),
           KycStatus.additionalInfo => ("Your verification needs more information.", "Open verification", DsTone.warning),
           KycStatus.rejected => ("Your verification was not approved. You can submit it again.", "Open verification", DsTone.danger),
           KycStatus.draft => ("Finish your verification and submit it.", "Open verification", DsTone.warning),
-          _ => ("Your documents are being reviewed.", "Open verification", DsTone.info),
+          _ => ("Your verification is with our team. We will let you know when it is done.", "Open verification", DsTone.info),
         };
         return Padding(
           padding: const EdgeInsets.only(bottom: DsSpace.lg),
@@ -125,7 +124,7 @@ class _BalanceHero extends StatelessWidget {
         // balance on screen.
         final bool failed = snap.hasError;
         final wallets = activeWallets(snap.data ?? const []);
-        // The wallet in the region's currency first; with none, the region's currency.
+        // The wallet in the region's currency; with none, 0 in that currency.
         final String? regionCur = FinanceRegion.currency;
         final preferred = FinanceRegionRules.walletShown(wallets, regionCurrency: regionCur, fallbackCurrency: s?.currency);
         final String cur = preferred?['currency']?.toString() ?? FinanceRegionRules.emptyCurrency(regionCurrency: regionCur, fallback: s?.currency);
@@ -144,11 +143,12 @@ class _BalanceHero extends StatelessWidget {
               ? "Could not load your balances.".tr
               : !snap.hasData
                   ? null
-                  : preferred == null
-                      ? "Your wallet opens with your first deposit.".tr
-                      : others.isEmpty
-                          ? "Spideli Finance wallet".tr
-                          : '${"Also".tr}: ${others.map((w) => FinanceMoney.format((w['balance'] as num?) ?? 0, w['currency']?.toString() ?? '')).join(' · ')}',
+                  : FinanceRegionRules.walletCaption(
+                      opensWithDeposit: preferred == null,
+                      opens: "Your wallet opens with your first deposit.".tr,
+                      wallet: "Spideli Finance wallet".tr,
+                      also: others.isEmpty ? null : '${"Also".tr}: ${others.map((w) => FinanceMoney.format((w['balance'] as num?) ?? 0, w['currency']?.toString() ?? '')).join(' · ')}',
+                    ),
           stats: stats,
         );
         // The actions sit under the card, as round buttons on the page.

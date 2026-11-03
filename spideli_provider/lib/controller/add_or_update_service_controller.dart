@@ -46,6 +46,9 @@ class AddOrUpdateServiceController extends GetxController {
   /// unless the provider happened to notice the toggle. The model's own default
   /// is true; match it.
   RxBool publish = true.obs;
+
+  /// This service's bookings are planned as tasks.
+  RxBool tasksEnabled = false.obs;
   RxDouble latValue = 0.0.obs, longValue = 0.0.obs;
 
   RxString? startTime = ''.obs, endTime = ''.obs;
@@ -199,6 +202,7 @@ class AddOrUpdateServiceController extends GetxController {
     description.value.text = _clean(serviceModel.value.description);
     disprice.value.text = _clean(serviceModel.value.disPrice);
     publish.value = serviceModel.value.publish ?? true;
+    tasksEnabled.value = serviceModel.value.tasksEnabled;
     isDiscountedPriceOk.value = false;
     startTime!.value = _clean(serviceModel.value.startTime);
     endTime!.value = _clean(serviceModel.value.endTime);

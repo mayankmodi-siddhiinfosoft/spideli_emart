@@ -140,14 +140,30 @@ void main() {
     final xaf = {'id': 'wallet_u_XAF', 'currency': 'XAF', 'balance': 245000};
     final inr = {'id': 'wallet_u_INR', 'currency': 'INR', 'balance': 500};
 
-    test('the wallet in the region\'s currency comes first', () {
+    test('the wallet in the region\'s currency', () {
       expect(FinanceRegionRules.walletShown([xaf, inr], regionCurrency: 'INR', fallbackCurrency: 'XAF'), same(inr));
+      // Moving back shows the old wallet again.
+      expect(FinanceRegionRules.walletShown([xaf, inr], regionCurrency: 'XAF', fallbackCurrency: 'INR'), same(xaf));
     });
 
-    test('without one: the summary\'s currency, else the first wallet the customer holds', () {
-      expect(FinanceRegionRules.walletShown([inr, xaf], regionCurrency: 'EUR', fallbackCurrency: 'XAF'), same(xaf));
-      expect(FinanceRegionRules.walletShown([xaf], regionCurrency: 'INR'), same(xaf));
+    test('none in that currency yet: no wallet shown, never an old one in another currency (client point 97)', () {
+      expect(FinanceRegionRules.walletShown([xaf], regionCurrency: 'INR'), isNull);
+      expect(FinanceRegionRules.walletShown([inr, xaf], regionCurrency: 'EUR', fallbackCurrency: 'XAF'), isNull);
       expect(FinanceRegionRules.walletShown(const [], regionCurrency: 'INR'), isNull);
+    });
+
+    test('the region\'s currency unknown: the summary\'s currency, else the first wallet', () {
+      expect(FinanceRegionRules.walletShown([inr, xaf], fallbackCurrency: 'XAF'), same(xaf));
+      expect(FinanceRegionRules.walletShown([inr, xaf], regionCurrency: '', fallbackCurrency: 'EUR'), same(inr));
+      expect(FinanceRegionRules.walletShown(const []), isNull);
+    });
+
+    test('the line under the balance says the wallet opens with a deposit, and keeps the other wallets in view', () {
+      String caption({bool opens = false, String? also}) => FinanceRegionRules.walletCaption(opensWithDeposit: opens, opens: 'opens', wallet: 'wallet', also: also);
+      expect(caption(), 'wallet');
+      expect(caption(also: 'Also: 5 XAF'), 'Also: 5 XAF');
+      expect(caption(opens: true), 'opens');
+      expect(caption(opens: true, also: 'Also: 5 XAF'), 'opens Also: 5 XAF');
     });
 
     test('no wallet yet: 0 in the region\'s currency (never a fixed XAF)', () {

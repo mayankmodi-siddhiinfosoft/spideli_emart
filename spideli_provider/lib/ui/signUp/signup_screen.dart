@@ -2,7 +2,10 @@ import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/controller/signup_controller.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/auth/auth_layout.dart';
+import 'package:spideliprovider/ui/privacyPolicy/privacy_policy.dart';
+import 'package:spideliprovider/ui/termsAndCondition/terms_and_codition.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/widgets/terms_acceptance.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -182,6 +185,14 @@ class SignupScreen extends StatelessWidget {
                       onChanged: (value) => controller.selectedRegionId.value = value ?? '',
                     ),
                 ],
+              ),
+              const DsGap(DsSpace.lg),
+              TermsAcceptanceBox(
+                accepted: controller.termsAccepted.value,
+                onChanged: (value) => controller.termsAccepted.value = value,
+                // The documents have no bar of their own: inside the dashboard, the drawer's.
+                onOpenTerms: () => Get.to(() => DsScaffold(title: TermsAcceptance.terms.tr, body: const TermsAndCondition())),
+                onOpenPrivacy: () => Get.to(() => DsScaffold(title: TermsAcceptance.privacy.tr, body: const PrivacyPolicy())),
               ),
               const DsGap(DsSpace.xxl),
             ],

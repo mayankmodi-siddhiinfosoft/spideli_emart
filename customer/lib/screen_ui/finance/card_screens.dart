@@ -847,7 +847,7 @@ class _NoTransaction extends StatelessWidget {
     if (onTopUp == null) return empty(false);
     return StreamBuilder<Map<String, dynamic>>(
       stream: FinanceService.myProfile(),
-      builder: (context, snap) => empty((snap.data?['kycLevel']?.toString() ?? '').isNotEmpty),
+      builder: (context, snap) => empty(KycLevels.verified(snap.data)),
     );
   }
 }

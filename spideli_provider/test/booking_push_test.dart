@@ -285,4 +285,40 @@ void main() {
       expect(isOpenableOrderId('..'), isFalse);
     });
   });
+  group('pushes about a task', () {
+    const BookingPushFacts facts = BookingPushFacts(orderId: 'b1', status: BookingStatus.ongoing, customerId: 'c1', providerId: 'p1', workerId: 'w1');
+
+    test('a new task and a comment go to the customer and the worker', () {
+      for (final String event in const [BookingEvent.taskAdded, BookingEvent.taskComment]) {
+        final List<BookingPush> pushes = planTaskPushes(event, facts);
+        expect(pushes.map((p) => p.recipient), [PushApp.customer, PushApp.worker], reason: event);
+        expect(pushes.map((p) => p.template).toSet(), {event});
+        expect(pushes.first.data['type'], bookingPushType);
+        expect(pushes.first.data['event'], event);
+      }
+    });
+
+    test('they go to the task\'s worker when it has one, not the booking\'s', () {
+      for (final String event in const [BookingEvent.taskAdded, BookingEvent.taskComment]) {
+        final List<BookingPush> pushes = planTaskPushes(event, facts, taskWorkerId: 'w2');
+        expect(pushes.map((p) => p.recipientId), ['c1', 'w2'], reason: event);
+      }
+    });
+
+    test('the provider marking it done tells the customer', () {
+      expect(planTaskPushes(BookingEvent.taskDone, facts, taskWorkerId: 'w2').map((p) => p.recipient), [PushApp.customer]);
+    });
+
+    test('a reminder to pay goes to the customer alone', () {
+      expect(planTaskPushes(BookingEvent.taskPaymentDue, facts).map((p) => p.recipient), [PushApp.customer]);
+    });
+
+    test('with no worker on the job, only the customer', () {
+      expect(planTaskPushes(BookingEvent.taskAdded, const BookingPushFacts(orderId: 'b1', status: BookingStatus.placed, customerId: 'c1')).map((p) => p.recipient), [PushApp.customer]);
+    });
+
+    test('a tap opens the booking', () {
+      expect(providerTapTarget({'type': bookingPushType, 'event': BookingEvent.taskComment, 'orderId': 'b1'}), const ProviderTapTarget(ProviderTapKind.bookingDetails, 'b1'));
+    });
+  });
 }

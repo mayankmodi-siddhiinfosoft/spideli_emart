@@ -13,6 +13,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 
 class SplashController extends GetxController {
+  static const Duration _retryDelay = Duration(seconds: 5);
+  bool _offlineToastShown = false;
+
   @override
   void onInit() {
     Timer(const Duration(seconds: 3), () => redirectScreen());
@@ -20,16 +23,20 @@ class SplashController extends GetxController {
   }
 
   Future<void> redirectScreen() async {
+    bool routed = true;
     try {
-      await _redirect();
+      routed = await _redirect();
     } finally {
       // A notification tap that opened the app is handled after this
       // navigation, or this navigation would replace the screen it opened.
-      NotificationService.onAppRouted();
+      if (routed) NotificationService.onAppRouted();
     }
+    if (!routed && !isClosed) Timer(_retryDelay, () => redirectScreen());
   }
 
-  Future<void> _redirect() async {
+  /// False when nothing opened yet: the profile could not be read, and the
+  /// driver stays signed in while the app tries again.
+  Future<bool> _redirect() async {
     bool maintenance = false;
     try {
       maintenance = await FireStoreUtils.isMaintenanceMode() == true;
@@ -39,27 +46,35 @@ class SplashController extends GetxController {
     }
     if (maintenance) {
       Get.offAll(() => MaintenanceModeScreen());
-      return;
+      return true;
     }
     if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
       Get.offAll(const OnboardingScreen());
-      return;
+      return true;
     }
     final String uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     if (uid.isEmpty) {
       Get.offAll(const LoginScreen());
-      return;
+      return true;
     }
     // The same path as every sign-in (token and topics included). It never
     // throws: a profile that is missing, not a driver's, not approved or
     // unreadable goes back to login. A profile that failed to parse used to
     // leave this screen up for ever.
-    final AccountResult result = await DriverSignIn.open(uid);
-    if (result.outcome == AccountOutcome.opened) return;
+    final AccountResult result = await DriverSignIn.open(uid, atLaunch: true);
+    if (result.outcome == AccountOutcome.opened) return true;
+    if (result.outcome == AccountOutcome.unreachable) {
+      if (!_offlineToastShown) {
+        _offlineToastShown = true;
+        ShowToastDialog.showToast("No internet connection. Please check your connection and try again.".tr);
+      }
+      return false;
+    }
     if (result.outcome == AccountOutcome.missing) await DriverSignIn.signOutQuietly();
     Get.offAll(const LoginScreen());
     if (result.outcome == AccountOutcome.inactive && result.message != null) {
       ShowToastDialog.showToast(result.message!.tr);
     }
+    return true;
   }
 }

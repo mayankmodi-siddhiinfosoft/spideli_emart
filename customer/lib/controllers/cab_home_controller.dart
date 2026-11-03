@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 class CabHomeController extends GetxController {
   RxBool isLoading = true.obs;
   RxList<BannerModel> bannerTopHome = <BannerModel>[].obs;
+  RxList<BannerModel> bannerBottomHome = <BannerModel>[].obs;
 
   @override
   void onInit() {
@@ -16,6 +17,9 @@ class CabHomeController extends GetxController {
   Future<void> getData() async {
     await FireStoreUtils.getHomeTopBanner().then((value) {
       bannerTopHome.value = value;
+    });
+    await FireStoreUtils.getHomeFooterBanner().then((value) {
+      bannerBottomHome.value = value;
     });
     isLoading.value = false;
   }

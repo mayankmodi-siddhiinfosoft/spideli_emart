@@ -25,6 +25,9 @@ class ProviderServiceModel {
   String? startTime;
   String? endTime;
   String? priceUnit;
+
+  /// This service's bookings use tasks (client point 88).
+  bool tasksEnabled;
   List<dynamic> days;
   String? phoneNumber;
 
@@ -58,6 +61,7 @@ class ProviderServiceModel {
     this.startTime,
     this.endTime,
     this.priceUnit,
+    this.tasksEnabled = false,
     this.subscriptionPlanId,
     this.subscriptionExpiryDate,
     this.subscriptionPlan,
@@ -100,6 +104,7 @@ class ProviderServiceModel {
       startTime: parsedJson['startTime'],
       endTime: parsedJson['endTime'],
       priceUnit: parsedJson['priceUnit'],
+      tasksEnabled: parsedJson['tasksEnabled'] == true,
       days: parsedJson['days'] ?? [],
       phoneNumber: parsedJson['phoneNumber'],
       subscriptionPlanId: parsedJson['subscriptionPlanId'],
@@ -137,6 +142,7 @@ class ProviderServiceModel {
       'startTime': startTime,
       'endTime': endTime,
       'priceUnit': priceUnit,
+      'tasksEnabled': tasksEnabled,
       'days': days,
       'phoneNumber': phoneNumber,
       'subscriptionPlanId': subscriptionPlanId,

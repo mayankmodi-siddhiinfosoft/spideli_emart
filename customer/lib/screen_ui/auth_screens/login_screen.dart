@@ -50,7 +50,7 @@ class LoginScreen extends StatelessWidget {
                 children: [
                   DsTextField(
                     label: "Email Address*".tr,
-                    hint: "jerome014@gmail.com",
+                    hint: "Enter email address".tr,
                     controller: controller.emailController.value,
                     focusNode: controller.emailFocusNode,
                     prefixIcon: Icons.mail_outline_rounded,

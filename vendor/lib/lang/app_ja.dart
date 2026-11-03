@@ -121,4 +121,9 @@ const Map<String, String> jaJP = {
   "Please select a file of @size MB or less.": "@size MB以下のファイルを選択してください。",
   "Payment processing via @wallet": "@walletで支払いを処理しています",
   "Payment processing...": "支払いを処理しています...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "商品・サービスの管理手数料",
+  "Admin Product & Service Commission Deducted": "商品・サービスの管理手数料を差し引きました",
+  "Admin Product & Service Commission refund": "商品・サービスの管理手数料の返金",
 };

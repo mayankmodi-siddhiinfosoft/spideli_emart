@@ -298,6 +298,12 @@ class OnDemandEvent {
   static const String workerAccepted = 'worker_accepted'; // 12
   static const String workerRejected = 'worker_rejected'; // 13
 
+  // Task jobs (client point 88).
+  static const String taskAdded = 'task_added';
+  static const String taskDone = 'task_done';
+  static const String taskComment = 'task_comment';
+  static const String taskPaymentDue = 'task_payment_due';
+
   /// Every code above: a push whose `type` is one of them (older senders put
   /// the template type there) is an on-demand booking push too.
   static const Set<String> all = <String>{
@@ -314,6 +320,10 @@ class OnDemandEvent {
     serviceCompleted,
     workerAccepted,
     workerRejected,
+    taskAdded,
+    taskDone,
+    taskComment,
+    taskPaymentDue,
   };
 }
 

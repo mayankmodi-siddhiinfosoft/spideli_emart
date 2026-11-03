@@ -121,4 +121,9 @@ const Map<String, String> ruRU = {
   "Please select a file of @size MB or less.": "Выберите файл размером не более @size МБ.",
   "Payment processing via @wallet": "Платёж обрабатывается через @wallet",
   "Payment processing...": "Платёж обрабатывается...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "Комиссия администратора за товары и услуги",
+  "Admin Product & Service Commission Deducted": "Удержана комиссия администратора за товары и услуги",
+  "Admin Product & Service Commission refund": "Возврат комиссии администратора за товары и услуги",
 };

@@ -70,6 +70,10 @@ Templates used: `booking_placed`, `service_cancelled`, `booking_paid`,
 | 14b | Customer | pays an hourly booking ("Pay Now", booking already exists) | `booking_paid` | Provider (and Worker if assigned) | `booking_paid` |
 | 14c | Customer | pays extra charges | `extra_charges_paid` | Provider (and Worker if assigned) | `extra_charges_paid` |
 | 14 | any | any other status change found in the code | an event code named after it | the other parties | its template (none: not sent; never app text) |
+| 15 | Provider | adds a task to a job (client point 88) | `task_added` | Customer, and the task's worker (the booking's when it names none) | `task_added` |
+| 16 | Provider or Worker | marks a task done | `task_done` | Customer, and the Provider when the Worker marks it | `task_done` |
+| 17 | Customer, Provider or Worker | comments on a task | `task_comment` | the other parties of the task: Customer, Provider, the task's worker | `task_comment` |
+| 18 | Provider or Worker | marks done a task not yet paid, on a job paid task by task | `task_payment_due` | Customer | `task_payment_due` |
 
 Rules: one push per recipient per action (a screen and a list that both offer
 the action must not both send); a failed push never blocks or undoes the
@@ -101,5 +105,7 @@ list and never crashes.
   (one call per action, 30 s de-duplication); customer through
   `customer/lib/service/on_demand_notifier.dart`; worker through
   `spideli_worker/lib/ui/booking_list/job_actions.dart` `JobActions.notifyCustomer`.
+- Task pushes (2 Nov 2026) are not de-duplicated, so two comments in a row are
+  two pushes. Their templates are the panel's to add: until then nothing is sent.
 - Fixed: the customer's cancel flow used to send the `booking_placed`
   template ("New Booking Received") to the provider.

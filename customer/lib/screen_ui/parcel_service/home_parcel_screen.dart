@@ -34,6 +34,7 @@ class HomeParcelScreen extends StatelessWidget {
       builder: (controller) {
         final bool loading = controller.isLoading.value;
         final List<BannerModel> banners = controller.bannerTopHome.toList();
+        final List<BannerModel> bottomBanners = controller.bannerBottomHome.toList();
         final List<ParcelCategory> categories = controller.parcelCategory.toList();
         return DsScaffold.hero(
           onBack: () {
@@ -59,6 +60,8 @@ class HomeParcelScreen extends StatelessWidget {
                   children: DsFadeSlideIn.stagger([
                     if (banners.isNotEmpty) BannerView(bannerList: banners),
                     _CategoryBlock(categories: categories),
+                    // The section's "bottom" banners, at the foot of its home (client point 86).
+                    if (bottomBanners.isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.xl), child: BannerView(bannerList: bottomBanners)),
                   ]),
                 ),
               ),

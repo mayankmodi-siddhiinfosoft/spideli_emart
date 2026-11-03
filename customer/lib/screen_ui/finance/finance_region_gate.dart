@@ -23,7 +23,7 @@ class FinanceRegionUnavailable extends StatelessWidget {
       body: FinBody(children: [
         FinState.empty(
           unresolved ? Icons.location_searching_rounded : Icons.public_off_rounded,
-          unresolved ? "We could not tell which region you are in.".tr : "Spideli Finance is not available in your region yet.".tr,
+          unresolved ? "We could not tell which region you are in.".tr : "Spideli Finance is not available in this region.".tr,
           message: unresolved
               ? "Choose your delivery location, then try again.".tr
               : "It will appear here as soon as it opens where you are.".tr,

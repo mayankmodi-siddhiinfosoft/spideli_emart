@@ -316,7 +316,11 @@ void main() {
       expect(OnDemandEvent.workerUnassigned, 'worker_unassigned');
       expect(OnDemandEvent.bookingCancelledByCustomer, 'booking_cancelled_by_customer');
       expect(OnDemandEvent.providerRejected, 'provider_rejected');
-      expect(OnDemandEvent.all.length, 13);
+      expect(OnDemandEvent.taskAdded, 'task_added');
+      expect(OnDemandEvent.taskDone, 'task_done');
+      expect(OnDemandEvent.taskComment, 'task_comment');
+      expect(OnDemandEvent.taskPaymentDue, 'task_payment_due');
+      expect(OnDemandEvent.all.length, 17);
     });
   });
 

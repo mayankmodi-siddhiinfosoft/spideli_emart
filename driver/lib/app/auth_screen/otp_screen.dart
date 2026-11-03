@@ -168,6 +168,7 @@ class OtpScreen extends StatelessWidget {
                             break;
                           case AccountOutcome.inactive:
                           case AccountOutcome.failed:
+                          case AccountOutcome.unreachable:
                             Get.offAll(const LoginScreen());
                             ShowToastDialog.showToast((result.message ?? "Something went wrong. Please try again.").tr);
                             break;

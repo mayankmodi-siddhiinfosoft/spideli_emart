@@ -1,3 +1,4 @@
+import 'package:customer/utils/product_service_commission.dart';
 import 'package:customer/models/admin_commission_model.dart';
 import 'package:customer/models/platform_fee_model.dart';
 import 'package:customer/utils/product_delivery_charge.dart';
@@ -19,6 +20,10 @@ class SectionModel {
   String? theme;
   int? nearByRadius;
   AdminCommission? adminCommision;
+
+  /// The Admin Product & Service Commission set on this section, as stored
+  /// ([ProductServiceCommission.fromConfig]). Read only.
+  Object? productServiceCommission;
   PlatformFeeModel? platformFee;
   bool? packagingChargeEnable;
 
@@ -84,6 +89,7 @@ class SectionModel {
     markerIcon = _text(json['markerIcon']);
     id = _text(json['id']);
     adminCommision = json['adminCommision'] is Map ? _tryParse(() => AdminCommission.fromJson(Map<String, dynamic>.from(json['adminCommision']))) : null;
+    productServiceCommission = json[ProductServiceCommission.configField];
     isActive = json['isActive'] is bool ? json['isActive'] as bool : json['isActive']?.toString() == 'true';
     theme = _text(json['theme']) ?? "theme_2";
     dineInActive = json['dine_in_active'] == true;

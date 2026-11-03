@@ -282,19 +282,24 @@ class DsDropdown<T> extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (label != null) DsFieldLabel(label!, required: requiredMark),
-          DropdownButtonFormField<T>(
-            // Re-key so an externally changed value is reflected.
-            key: ValueKey<T?>(value),
-            initialValue: value,
-            items: items,
-            onChanged: onChanged,
-            validator: validator,
-            isExpanded: isExpanded,
-            icon: Icon(Icons.keyboard_arrow_down_rounded, color: c.textMuted),
-            borderRadius: DsRadius.brMd,
-            dropdownColor: c.surfaceRaised,
-            style: DsTypography.bodyStrong.copyWith(color: c.textPrimary),
-            decoration: DsInputDecoration.of(context, hint: hint, prefixIcon: prefixIcon, enabled: onChanged != null),
+          // The field is rebuilt when its value changes, and focus would fall back to
+          // the last text field: the keyboard would come back over whatever follows.
+          Listener(
+            onPointerDown: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            child: DropdownButtonFormField<T>(
+              // Re-key so an externally changed value is reflected.
+              key: ValueKey<T?>(value),
+              initialValue: value,
+              items: items,
+              onChanged: onChanged,
+              validator: validator,
+              isExpanded: isExpanded,
+              icon: Icon(Icons.keyboard_arrow_down_rounded, color: c.textMuted),
+              borderRadius: DsRadius.brMd,
+              dropdownColor: c.surfaceRaised,
+              style: DsTypography.bodyStrong.copyWith(color: c.textPrimary),
+              decoration: DsInputDecoration.of(context, hint: hint, prefixIcon: prefixIcon, enabled: onChanged != null),
+            ),
           ),
         ],
       ),

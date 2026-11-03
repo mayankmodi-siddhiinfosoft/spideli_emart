@@ -108,7 +108,7 @@ abstract final class FinStatus {
     'submitted', 'under_review', 'processing', 'settling', 'pending_activation', 'requested', 'disbursing', 'quoted', 'frozen', 'reversed', 'collecting', 'uploaded', 'forming',
   };
   static const Set<String> _warning = {
-    'pending', 'pending_payment', 'awaiting_confirmation', 'due', 'voting', 'funding', 'agreement_pending', 'info_requested', 'additional_info_required',
+    'pending', 'pending_payment', 'awaiting_confirmation', 'due', 'guarantor_pending', 'voting', 'funding', 'agreement_pending', 'info_requested', 'additional_info_required',
     'renewal_due', 'cancellation_requested', 'partially_paid', 'draft', 'payout_pending', 'pending_approval', 'invited', 'open',
   };
   static const Set<String> _danger = {

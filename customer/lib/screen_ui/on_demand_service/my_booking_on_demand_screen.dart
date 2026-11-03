@@ -186,6 +186,8 @@ class _BookingCard extends StatelessWidget {
           const DsDivider(spacing: DsSpace.sm),
           detailRow(context, "Provider", order.provider.authorName.toString()),
 
+          if (order.hasTasks) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "Tasks", "@done of @count done".trParams({'done': '${order.tasksDone}', 'count': '${order.tasksCount}'}))],
+
           if (order.provider.priceUnit == "Hourly") ...[
             if (order.startTime != null) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "Start Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.startTime!.toDate()))],
             if (order.endTime != null) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "End Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.endTime!.toDate()))],

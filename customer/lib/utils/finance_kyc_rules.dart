@@ -37,14 +37,21 @@ abstract final class KycWrites {
     return s == null || s.isEmpty ? null : s;
   }
 
-  /// Why a new application of [level] cannot be started: an open one exists
-  /// (one at a time), the level is approved, or it is not offered to
-  /// [accountType]. Null when it can.
-  static String? createBlocker(List<Map<String, dynamic>> apps, KycSettings settings, String level, String accountType) {
+  /// The level the customer holds: the higher of [kycLevel] and what [apps]
+  /// approved.
+  static String heldLevel(List<Map<String, dynamic>> apps, String? kycLevel) =>
+      KycLevels.highest(kycLevel, [for (final a in apps) if (a['status'] == KycStatus.approved) a['level']?.toString() ?? '']);
+
+  /// Why a new application of [level] cannot be started: it is not offered to
+  /// [accountType], it does not rank above the level already held ([kycLevel],
+  /// `users/{uid}.kycLevel`), or an open one exists (one at a time). Null when
+  /// it can.
+  static String? createBlocker(List<Map<String, dynamic>> apps, KycSettings settings, String level, String accountType, {String? kycLevel}) {
     final lvl = settings.levels[level];
     if (lvl == null || !lvl.accountTypes.contains(accountType)) return 'kyc_not_configured';
-    if (apps.any((a) => KycStatus.isOpen(a['status']?.toString()))) return 'kyc_application_open';
-    if (apps.any((a) => a['level'] == level && a['status'] == KycStatus.approved)) return 'kyc_level_approved';
+    final String held = heldLevel(apps, kycLevel);
+    if (!KycLevels.isUpgrade(level, held) || apps.any((a) => a['level'] == level && a['status'] == KycStatus.approved)) return 'kyc_level_approved';
+    if (apps.any((a) => KycStatus.isOpen(a['status']?.toString()) && !KycLevels.leftBehind(a, held))) return 'kyc_application_open';
     return null;
   }
 

@@ -15,7 +15,8 @@ It is **never widened to the rest of the country**, as for every amount of money
 
 - Only a published region with `regions/{id}.financeEnabled == true` offers Finance.
 - When a zone serves several Finance regions (a country region and a city region), the app uses the most specific one: the region the fewest zones serve. The customer can switch on **Finance › Profile › Region**, and the choice is remembered.
-- Where no region offers Finance, the Finance dashboard says "Spideli Finance is not available in your region yet". Where the region cannot be told, it asks the customer to choose a delivery location. The service list itself is unchanged.
+- Where no region offers Finance, the Finance dashboard says "Spideli Finance is not available in this region", never the old wallet. Where the region cannot be told, it asks the customer to choose a delivery location. The service list itself is unchanged.
+- **The wallet follows the region (client point 97).** The balance card shows `financial_accounts/wallet_{uid}_{CUR}` for the region's currency, and never a wallet in another one. With none yet it reads 0 in that currency, and the first deposit opens it, as for any first wallet. Older wallets keep their balances, show under "Also", and come back first when the customer returns to a region in their currency. The dashboard totals use the region's currency too.
 - Before the first request of a session, the region is added to `users/{uid}.regionIds` with `arrayUnion`, because the rules check it (spec 3.1).
 
 Code: `customer/lib/service/finance_region_service.dart` (`FinanceRegion`) and `customer/lib/utils/finance_region_rules.dart` (pure, unit tested).

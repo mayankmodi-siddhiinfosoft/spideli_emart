@@ -22,6 +22,7 @@ import 'package:spideliprovider/ui/booking_list/booking_details_screen.dart';
 import 'package:spideliprovider/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/utils/task_job_rules.dart';
 import 'package:spideliprovider/widgets/common_ui.dart';
 import 'package:spideliprovider/widgets/order_ui.dart';
 import 'package:flutter/material.dart';
@@ -361,6 +362,15 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                   label: "Customer".tr,
                   value: onProviderOrder.author.fullName().toString(),
                 ),
+                if (onProviderOrder.hasTasks) ...[
+                  _detailDivider(context),
+                  _detailRow(
+                    context,
+                    icon: Icons.checklist_rounded,
+                    label: "Tasks".tr,
+                    value: "@done of @count done".trParams({'done': '${onProviderOrder.tasksDone}', 'count': '${onProviderOrder.tasksCount}'}),
+                  ),
+                ],
                 if (onProviderOrder.provider.priceUnit == "Hourly") ...[
                   if (onProviderOrder.startTime != null) ...[
                     _detailDivider(context),
@@ -622,7 +632,10 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
               icon: Icons.check_circle_outline_rounded,
               expand: true,
               onPressed: () async {
-                if (onProviderOrder.extraPaymentStatus == false || (onProviderOrder.paymentStatus == false && onProviderOrder.payment_method != "cod")) {
+                final String? taskProblem = TaskJob.completionProblem(onProviderOrder.stored);
+                if (taskProblem != null) {
+                  ShowToastDialog.showToast(taskProblem.tr);
+                } else if ((onProviderOrder.extraPaymentStatus == false || (onProviderOrder.paymentStatus == false && onProviderOrder.payment_method != "cod"))) {
                   ShowToastDialog.showToast('Payment is pending.'.tr);
                 } else {
                   completePickUp(onProviderOrder);
@@ -799,9 +812,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
       if (isComplete == true) {
         ShowToastDialog.showLoader('Please wait...');
         onProviderOrder.status = ORDER_STATUS_COMPLETED;
-        if (onProviderOrder.provider.priceUnit != "Fixed") {
-          await FireStoreUtils.providerWalletSet(onProviderOrder, true);
-        }
+        await FireStoreUtils.creditCompletedBooking(onProviderOrder);
 
         await FireStoreUtils.updateOrder(onProviderOrder);
         // The write is done: the push never blocks or undoes it.

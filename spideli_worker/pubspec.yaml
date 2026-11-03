@@ -62,6 +62,7 @@ dependencies:
   path_provider: ^2.1.6
   photo_view: ^0.15.0
   image_picker: ^1.2.3
+  file_picker: ^13.1.0
   flutter_otp_text_field: ^1.5.1+1
   url_launcher: ^6.3.2
   provider: ^6.1.5+1
@@ -86,6 +87,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  fake_cloud_firestore: ^4.3.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

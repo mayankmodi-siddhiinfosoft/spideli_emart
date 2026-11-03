@@ -121,4 +121,9 @@ const Map<String, String> hiIN = {
   "Please select a file of @size MB or less.": "कृपया @size MB या उससे छोटी फ़ाइल चुनें।",
   "Payment processing via @wallet": "@wallet के ज़रिए भुगतान प्रोसेस हो रहा है",
   "Payment processing...": "भुगतान प्रोसेस हो रहा है...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "उत्पाद और सेवा पर एडमिन कमीशन",
+  "Admin Product & Service Commission Deducted": "उत्पाद और सेवा पर एडमिन कमीशन काटा गया",
+  "Admin Product & Service Commission refund": "उत्पाद और सेवा पर एडमिन कमीशन की वापसी",
 };

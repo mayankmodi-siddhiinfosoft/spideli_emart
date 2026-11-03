@@ -1,4 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/lang/app_ar.dart';
+import 'package:customer/lang/app_en.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/utils/finance_kyc_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
@@ -68,6 +70,101 @@ void main() {
       expect(KycWrites.createBlocker([{'status': 'rejected', 'level': 'basic'}], settings, 'basic', 'individual'), isNull);
       expect(KycWrites.createBlocker(const [], settings, 'basic', 'business'), 'kyc_not_configured', reason: 'a level is offered to its account types only');
       expect(KycWrites.createBlocker(const [], settings, 'gold', 'individual'), 'kyc_not_configured');
+    });
+
+    test('only a level above the one held: basic < full = business (client point 99)', () {
+      final ranked = KycSettings.parse({
+        'documentTypes': {
+          'national_id': {'sides': ['front']},
+          'proof_of_address': {'sides': ['front']},
+          'business_registration': {'sides': ['front']},
+        },
+        'levels': {
+          'basic': {'accountTypes': ['individual'], 'requiredDocuments': [{'anyOf': ['national_id']}]},
+          'full': {'accountTypes': ['individual'], 'requiredDocuments': [{'anyOf': ['national_id']}, {'anyOf': ['proof_of_address']}]},
+          'business': {'accountTypes': ['business'], 'requiredDocuments': [{'anyOf': ['business_registration']}]},
+        },
+        'allowedContentTypes': ['image/jpeg'],
+        'maxFileBytes': 1000,
+      })!;
+      // Not verified: anything can be started.
+      expect(KycWrites.createBlocker(const [], ranked, 'basic', 'individual'), isNull);
+      // Verified at basic: full is the upgrade, basic is not offered again.
+      expect(KycWrites.createBlocker(const [], ranked, 'full', 'individual', kycLevel: 'basic'), isNull);
+      expect(KycWrites.createBlocker(const [], ranked, 'basic', 'individual', kycLevel: 'basic'), 'kyc_level_approved');
+      // Verified at full or business: nothing ranks above them.
+      expect(KycWrites.createBlocker(const [], ranked, 'basic', 'individual', kycLevel: 'full'), 'kyc_level_approved');
+      expect(KycWrites.createBlocker(const [], ranked, 'full', 'individual', kycLevel: 'full'), 'kyc_level_approved');
+      expect(KycWrites.createBlocker(const [], ranked, 'full', 'individual', kycLevel: 'business'), 'kyc_level_approved');
+      // The live case: approved business, then the panel set kycLevel back to basic.
+      final approved = [{'status': 'approved', 'level': 'business'}, {'status': 'approved', 'level': 'basic'}];
+      expect(KycWrites.heldLevel(approved, 'basic'), 'business');
+      expect(KycWrites.createBlocker(approved, ranked, 'full', 'individual', kycLevel: 'basic'), 'kyc_level_approved');
+      // A draft left at a level already held neither blocks nor shows; a review in progress does block.
+      final behind = {'status': 'draft', 'level': 'basic'};
+      expect(KycLevels.leftBehind(behind, 'basic'), isTrue);
+      expect(KycLevels.leftBehind({'status': 'draft', 'level': 'full'}, 'basic'), isFalse);
+      expect(KycLevels.leftBehind({'status': 'submitted', 'level': 'basic'}, 'basic'), isFalse);
+      expect(KycWrites.createBlocker([behind], ranked, 'full', 'individual', kycLevel: 'basic'), isNull);
+      expect(KycWrites.createBlocker([{'status': 'submitted', 'level': 'basic'}], ranked, 'full', 'individual', kycLevel: 'basic'), 'kyc_application_open');
+    });
+
+    test('what a customer is offered follows their level and account type', () {
+      final ranked = KycSettings.parse({
+        'documentTypes': {
+          'national_id': {'sides': ['front']},
+          'proof_of_address': {'sides': ['front']},
+          'business_registration': {'sides': ['front']},
+        },
+        'levels': {
+          'basic': {'accountTypes': ['individual'], 'requiredDocuments': [{'anyOf': ['national_id']}]},
+          'full': {'accountTypes': ['individual'], 'requiredDocuments': [{'anyOf': ['national_id']}, {'anyOf': ['proof_of_address']}]},
+          'business': {'accountTypes': ['business'], 'requiredDocuments': [{'anyOf': ['business_registration']}]},
+        },
+        'allowedContentTypes': ['image/jpeg'],
+        'maxFileBytes': 1000,
+      })!;
+      List<String> offered(String type, String held, [Set<String> approved = const {}]) => KycLevels.offered(ranked, type, held, approved).map((l) => l.id).toList();
+      expect(offered('individual', ''), ['basic', 'full']);
+      expect(offered('business', ''), ['business']);
+      expect(offered('individual', 'basic', {'basic'}), ['full']);
+      expect(offered('individual', 'full', {'full'}), isEmpty);
+      expect(offered('business', 'business', {'business'}), isEmpty);
+    });
+
+    test('verified: a level on the profile or an approved latest application; never isDocumentVerify', () {
+      expect(KycLevels.verified({'kycLevel': 'basic'}), isTrue);
+      expect(KycLevels.verified({'kycStatus': 'approved'}), isTrue);
+      expect(KycLevels.verified({'kycStatus': 'draft'}), isFalse);
+      expect(KycLevels.verified({'isDocumentVerify': true}), isFalse);
+      expect(KycLevels.verified({'kycLevel': '', 'kycStatus': 'rejected'}), isFalse);
+      expect(KycLevels.verified(null), isFalse);
+      expect(KycLevels.isUpgrade('full', 'premium'), isFalse, reason: 'above a level the order does not know: nothing');
+    });
+
+    test('every requirement met by accepted documents: what the panel says before it approves', () {
+      KycDocumentRef ref(String type, String side, String status) => KycDocumentRef(type, side, status);
+      // 'basic' here: a national ID (both sides) or a passport, and a selfie.
+      final accepted = [ref('passport', 'front', 'accepted'), ref('selfie', 'front', 'accepted')];
+      expect(settings.allAccepted('basic', accepted), isTrue);
+      expect(settings.allAccepted('basic', [ref('national_id', 'front', 'accepted'), ref('national_id', 'back', 'accepted'), ref('selfie', 'front', 'accepted')]), isTrue);
+      expect(settings.allAccepted('basic', [ref('national_id', 'front', 'accepted'), ref('selfie', 'front', 'accepted')]), isFalse, reason: 'one side of the ID');
+      expect(settings.allAccepted('basic', [ref('passport', 'front', 'uploaded'), ref('selfie', 'front', 'accepted')]), isFalse, reason: 'not decided yet');
+      expect(settings.allAccepted('basic', [ref('passport', 'front', 'rejected'), ref('selfie', 'front', 'accepted')]), isFalse);
+      expect(settings.allAccepted('basic', [ref('passport', 'front', 'superseded'), ref('selfie', 'front', 'accepted')]), isFalse);
+      expect(settings.allAccepted('basic', const []), isFalse);
+      expect(settings.allAccepted('gold', accepted), isFalse, reason: 'a level not configured');
+      // Accepted documents do not verify the customer: only the approval does.
+      expect(KycLevels.verified({'kycStatus': 'submitted'}), isFalse);
+      expect(KycLevels.verified({'kycStatus': 'under_review'}), isFalse);
+    });
+
+    test('the wording of this state is translated', () {
+      for (final Map<String, String> map in [enUS, arAR]) {
+        for (final String key in ['All your documents are accepted. Our team will confirm your verification shortly.', 'Your verification is with our team. We will let you know when it is done.', 'Your documents']) {
+          expect(map[key], isNotEmpty, reason: key);
+        }
+      }
     });
 
     test('a draft, revision 1, owned by the user', () {

@@ -7,6 +7,7 @@ void main() {
   test('known codes read as their sentence', () {
     expect(financeReasonText('cancelled_by_sender'), 'Cancelled at your request.');
     expect(financeReasonText('vote'), 'The members of your group did not approve the request.');
+    expect(financeReasonText('guarantor_declined'), 'Your guarantor declined this request.');
   });
 
   test('other codes read as words', () {

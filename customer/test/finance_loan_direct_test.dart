@@ -78,7 +78,7 @@ void main() {
         repaymentFrequency: 'monthly',
         description: 'Stock',
       );
-      expect(w, hasLength(2));
+      expect(w, hasLength(1));
       final app = w.firstWhere((x) => x.path == 'loan_applications/l1');
       expect(app.op, 'create');
       final m = app.data;
@@ -92,10 +92,7 @@ void main() {
       expect(m['lenderIds'], isEmpty);
       expect(m['documents'], isEmpty);
 
-      final offer = w.firstWhere((x) => x.path == 'loan_offers/l1');
-      expect(offer.op, 'create');
-      expect(offer.data['status'], 'submitted');
-      expect(offer.data.containsKey('borrowerId'), isFalse);
+      expect(w.map((x) => x.path), ['loan_applications/l1']);
     });
 
     test('checks: restricted, not a member, alone in the group, limits', () {
@@ -164,7 +161,6 @@ void main() {
       final approved = LoanPlans.closeVote(loan('voting', yes: 2), quorumPercent: 50, approvalPercent: 60);
       expect(approved.status, 'funding');
       expect(approved.writes.firstWhere((x) => x.path.startsWith('loan_applications')).data['status'], 'funding');
-      expect(approved.writes.firstWhere((x) => x.path.startsWith('loan_offers')).data['status'], 'funding');
       expect(approved.writes.firstWhere((x) => x.path.startsWith('loan_applications')).data.containsKey('reason'), isFalse);
       // 1 of 3 voted: below the quorum (100 < 150).
       final noQuorum = LoanPlans.closeVote(loan('voting', yes: 1), quorumPercent: 50, approvalPercent: 60);
@@ -421,7 +417,73 @@ void main() {
     expect(LoanChecks.cancel(loan('funding'), 'b'), 'state_changed');
     final w = LoanPlans.cancel(loan('submitted'));
     expect(w.firstWhere((x) => x.path.startsWith('loan_applications')).data['status'], 'cancelled');
-    expect(w.firstWhere((x) => x.path.startsWith('loan_offers')).data['status'], 'cancelled');
+  });
+
+  group('the anonymous copy (client points 98, 100)', () {
+    test('no step writes it atomically: a loan without a copy can still be voted on and funded', () {
+      final now = DateTime(2026, 11, 2);
+      final pending = loan('agreement_pending', funded: 100000, lenders: ['m1']);
+      final steps = <List<FinanceWrite>>[
+        LoanPlans.apply(
+          loanId: 'l1',
+          uid: 'b',
+          groupId: 't1',
+          groupName: 'Family',
+          memberIds: const ['b', 'm1'],
+          amount: 100000,
+          currency: 'XAF',
+          purpose: 'business',
+          durationMonths: 3,
+          repaymentFrequency: 'monthly',
+          description: '',
+        ),
+        LoanPlans.vote(loan('voting'), 'm1', approve: true),
+        LoanPlans.closeVote(loan('voting', yes: 2), quorumPercent: 50, approvalPercent: 60).writes,
+        LoanPlans.respondGuarantor('l1', 'g', true),
+        LoanPlans.cancel(loan('submitted')),
+        // A part of the amount, then what is left (the last funder issues the agreement).
+        LoanPlans.fund(loan: loan('funding'), uid: 'm1', amount: 40000, n: 1, requestKey: 'k1', funding: const FinanceFunding.wallet(), walletId: 'wallet_m1_XAF', loanAccountExists: false).writes,
+        LoanPlans.fund(
+          loan: loan('funding', funded: 40000),
+          uid: 'm1',
+          amount: 60000,
+          n: 2,
+          requestKey: 'k2',
+          funding: const FinanceFunding.wallet(),
+          walletId: 'wallet_m1_XAF',
+          loanAccountExists: true,
+          agreement: LoanPlans.agreement(loan('funding', funded: 40000), cfg, now),
+        ).writes,
+        LoanPlans.accept(loan: pending, agreement: LoanPlans.agreement(pending, cfg, now), uid: 'b', walletId: 'wallet_b_XAF', walletExists: false, now: now).writes,
+        LoanPlans.repay(
+          loan: loan('active', funded: 100000, outstanding: 40000, lenders: ['m1']),
+          uid: 'b',
+          amount: 40000,
+          requestKey: 'r1',
+          funding: const FinanceFunding.wallet(),
+          walletId: 'wallet_b_XAF',
+          installments: const [],
+        ).writes,
+      ];
+      for (final writes in steps) {
+        expect(writes.where((x) => x.path.startsWith('loan_offers')), isEmpty);
+      }
+    });
+
+    test('the copy is the whole offer, from the loan as it now is, and never names the borrower', () {
+      final copy = LoanPlans.offerCopy(loan('funding', funded: 40000, yes: 2, no: 1, ends: DateTime(2026, 11, 3)));
+      expect(copy['loanId'], 'l1');
+      expect(copy['status'], 'funding');
+      expect(copy['fundedAmount'], 40000);
+      expect(copy['votes'], {'yes': 2, 'no': 1});
+      expect(copy['votingEndsAt'], Timestamp.fromDate(DateTime(2026, 11, 3)));
+      expect(copy['amount'], 100000);
+      expect(copy['repaymentFrequency'], 'monthly');
+      expect(copy['scoreBand'], 'fair');
+      for (final hidden in ['borrowerId', 'borrowerName', 'groupName', 'description', 'eligibleVoterIds', 'lenderIds']) {
+        expect(copy.containsKey(hidden), isFalse, reason: hidden);
+      }
+    });
   });
 
   test('error messages for the new reasons', () {
@@ -429,5 +491,27 @@ void main() {
       expect(LoanErrors.message(k), isNotNull);
     }
     expect(LoanErrors.message('insufficient_funds'), isNull, reason: 'the shared finance messages cover it');
+  });
+
+  test('an unexpected Firestore error says what it can, not always "something went wrong"', () {
+    expect(LoanErrors.reasonOf('unavailable'), 'network');
+    expect(LoanErrors.reasonOf('deadline-exceeded'), 'network');
+    expect(LoanErrors.reasonOf('not-found'), 'state_changed');
+    expect(LoanErrors.reasonOf('aborted'), isNull);
+    expect(LoanErrors.reasonOf(null), isNull);
+  });
+
+  test('a vote writes the vote and its count, and nothing that may not exist', () {
+    final Loan l = Loan.fromMap({
+      'id': 'l1',
+      'status': 'voting',
+      'borrowerId': 'b',
+      'eligibleVoterIds': ['m1'],
+      'votes': {'yes': 0, 'no': 0},
+    }, (v) => v is DateTime ? v : null);
+    for (final bool approve in [true, false]) {
+      final writes = LoanPlans.vote(l, 'm1', approve: approve);
+      expect(writes.map((w) => '${w.op} ${w.path}'), ['create loan_votes/l1_m1', 'update loan_applications/l1']);
+    }
   });
 }

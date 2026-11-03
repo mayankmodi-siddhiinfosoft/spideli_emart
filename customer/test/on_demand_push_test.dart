@@ -140,6 +140,7 @@ void main() {
       'booking_cancelled_by_customer': 'service_cancelled',
       'booking_paid': 'booking_paid',
       'extra_charges_paid': 'extra_charges_paid',
+      'task_comment': 'task_comment',
     });
   });
 }

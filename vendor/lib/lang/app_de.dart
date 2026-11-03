@@ -121,4 +121,9 @@ const Map<String, String> deGR = {
   "Please select a file of @size MB or less.": "Bitte wählen Sie eine Datei mit höchstens @size MB.",
   "Payment processing via @wallet": "Zahlung wird über @wallet verarbeitet",
   "Payment processing...": "Zahlung wird verarbeitet...",
+
+  // Client point 87 (2 Nov 2026).
+  "Admin Product & Service Commission": "Admin-Provision für Produkte und Dienstleistungen",
+  "Admin Product & Service Commission Deducted": "Admin-Provision für Produkte und Dienstleistungen abgezogen",
+  "Admin Product & Service Commission refund": "Erstattung der Admin-Provision für Produkte und Dienstleistungen",
 };

@@ -169,18 +169,31 @@ abstract final class FinanceRegionRules {
     return data;
   }
 
-  /// The wallet the balance card shows first: the one in the region's
-  /// currency ([regionCurrency]), else the one in [fallbackCurrency] (the
-  /// summary's), else the first. Null when the customer holds none.
+  /// The wallet the balance card shows: the one in the region's currency
+  /// ([regionCurrency]), and never a wallet in another one (client point 97):
+  /// with none yet, null, so the card reads 0 in that currency until the first
+  /// deposit opens the wallet. The other wallets keep their balances. Only
+  /// when the region's currency is not known: the one in [fallbackCurrency]
+  /// (the summary's), else the first. Null when the customer holds none.
   static Map<String, dynamic>? walletShown(List<Map<String, dynamic>> wallets, {String? regionCurrency, String? fallbackCurrency}) {
-    for (final c in [regionCurrency, fallbackCurrency]) {
-      if (c == null || c.isEmpty) continue;
+    final bool known = regionCurrency != null && regionCurrency.isNotEmpty;
+    final String? wanted = known ? regionCurrency : fallbackCurrency;
+    if (wanted != null && wanted.isNotEmpty) {
       for (final w in wallets) {
-        if (w['currency'] == c) return w;
+        if (w['currency'] == wanted) return w;
       }
     }
-    return wallets.isEmpty ? null : wallets.first;
+    return known || wallets.isEmpty ? null : wallets.first;
   }
+
+  /// The line under the balance: that the wallet opens with the first deposit
+  /// when the region has none yet, and the customer's other wallets ([also]),
+  /// which keep their money.
+  static String walletCaption({required bool opensWithDeposit, required String opens, required String wallet, String? also}) => [
+        if (opensWithDeposit) opens,
+        if (also != null) also,
+        if (!opensWithDeposit && also == null) wallet,
+      ].join(' ');
 
   /// The currency an empty balance reads in: the region's, else [fallback].
   static String emptyCurrency({String? regionCurrency, String? fallback}) =>

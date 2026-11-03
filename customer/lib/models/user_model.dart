@@ -1,3 +1,4 @@
+import 'package:customer/utils/product_service_commission.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/cab_order_model.dart';
@@ -20,6 +21,10 @@ class UserModel {
   bool? isActive;
   bool? isDocumentVerify;
   Timestamp? createdAt;
+
+  /// When they accepted the Terms and the Privacy Policy at registration
+  /// (client point 103). Absent on accounts older than that.
+  Timestamp? termsAcceptedAt;
   String? role;
   UserLocation? location;
   UserBankDetails? userBankDetails;
@@ -41,6 +46,10 @@ class UserModel {
   String? reviewsCount;
   String? reviewsSum;
   AdminCommission? adminCommissionModel;
+
+  /// The Admin Product & Service Commission set on this provider, as stored
+  /// ([ProductServiceCommission.fromConfig]). Read only: never written back.
+  Object? productServiceCommission;
   CabOrderModel? orderCabRequestData;
   String? rideType;
   String? ownerId;
@@ -147,6 +156,7 @@ class UserModel {
     phoneNumber = json['phoneNumber'];
     walletAmount = json['wallet_amount'] ?? 0;
     createdAt = json['createdAt'];
+    termsAcceptedAt = json['termsAcceptedAt'] is Timestamp ? json['termsAcceptedAt'] : null;
     active = json['active'];
     isActive = json['isActive'];
     isDocumentVerify = json['isDocumentVerify'] ?? false;
@@ -183,6 +193,7 @@ class UserModel {
     reviewsCount = json['reviewsCount'] == null ? '0' : json['reviewsCount'].toString();
     reviewsSum = json['reviewsSum'] == null ? '0' : json['reviewsSum'].toString();
     adminCommissionModel = json['adminCommission'] != null ? AdminCommission.fromJson(json['adminCommission']) : null;
+    productServiceCommission = json[ProductServiceCommission.configField];
     orderCabRequestData = json['ordercabRequestData'] != null ? CabOrderModel.fromJson(json['ordercabRequestData']) : null;
     rideType = json['rideType'];
     ownerId = json['ownerId'];
@@ -214,6 +225,7 @@ class UserModel {
     data['phoneNumber'] = phoneNumber;
     data['wallet_amount'] = walletAmount ?? 0;
     data['createdAt'] = createdAt;
+    if (termsAcceptedAt != null) data['termsAcceptedAt'] = termsAcceptedAt;
     data['active'] = active;
     data['isActive'] = isActive ?? false;
     data['role'] = role;

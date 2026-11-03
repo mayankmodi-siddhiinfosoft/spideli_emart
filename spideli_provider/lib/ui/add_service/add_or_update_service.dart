@@ -135,6 +135,7 @@ class AddOrUpdateServiceScreen extends StatelessWidget {
           providerModel.price = controller.rprice.value.text.toString();
           providerModel.disPrice = controller.disprice.value.text.toString().isEmpty ? "0" : controller.disprice.value.text.toString();
           providerModel.publish = controller.publish.value;
+          providerModel.tasksEnabled = controller.tasksEnabled.value;
           providerModel.photos = mediaFilesURLs;
           // Read `.value`, not `.toString()` on the Rx itself: a null or unset
           // observable used to be written to Firestore as the string "null",
@@ -304,7 +305,9 @@ class _ServiceForm extends StatelessWidget {
                   hint: 'Select Category'.tr,
                   prefixIcon: Icons.category_outlined,
                   validator: (value) => value == null ? 'field required'.tr : null,
-                  value: controller.selectedCategory.value.id == null ? null : controller.selectedCategory.value,
+                  // Only what is on the list: a category removed since, or a list read
+                  // again, leaves the value empty rather than failing the dropdown.
+                  value: controller.categoryVal.firstWhereOrNull((item) => item.id == controller.selectedCategory.value.id),
                   onChanged: (value) async {
                     controller.selectedCategory.value = value!;
                     print(controller.selectedCategory.value.title);
@@ -333,7 +336,7 @@ class _ServiceForm extends StatelessWidget {
                   label: "Select Sub Category".tr,
                   hint: 'Select Sub Category'.tr,
                   prefixIcon: Icons.account_tree_outlined,
-                  value: controller.selectedSubCategory.value,
+                  value: controller.subCategoryList.firstWhereOrNull((item) => item.id == controller.selectedSubCategory.value.id),
                   validator: (value) => value == null ? 'field required'.tr : null,
                   onChanged: (value) {
                     controller.selectedSubCategory.value = value!;
@@ -634,6 +637,34 @@ class _ServiceForm extends StatelessWidget {
                     value: controller.publish.value,
                     onChanged: (bool newValue) {
                       controller.publish.value = newValue;
+                      controller.update();
+                    },
+                  ),
+                ],
+              ),
+            ),
+            DsCard.outlined(
+              margin: const EdgeInsets.only(bottom: DsSpace.lg),
+              padding: const EdgeInsets.all(DsSpace.lg),
+              child: Row(
+                children: [
+                  DsIconWell(icon: Icons.checklist_rounded, tone: controller.tasksEnabled.value ? DsTone.success : DsTone.neutral, size: 40),
+                  const DsGap(DsSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Use tasks for this service'.tr, style: t.titleSm),
+                        const DsGap(DsSpace.xxs),
+                        Text("Plan its bookings as tasks, each with a date and a price, added to the service's price.".tr, style: t.bodySm),
+                      ],
+                    ),
+                  ),
+                  Switch.adaptive(
+                    value: controller.tasksEnabled.value,
+                    onChanged: (bool newValue) {
+                      controller.tasksEnabled.value = newValue;
                       controller.update();
                     },
                   ),

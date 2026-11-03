@@ -7,6 +7,7 @@ class HomeParcelController extends GetxController {
   RxBool isLoading = true.obs;
 
   RxList<BannerModel> bannerTopHome = <BannerModel>[].obs;
+  RxList<BannerModel> bannerBottomHome = <BannerModel>[].obs;
   RxList<ParcelCategory> parcelCategory = <ParcelCategory>[].obs;
 
   @override
@@ -23,6 +24,9 @@ class HomeParcelController extends GetxController {
       await FireStoreUtils.getHomeTopBanner().then((value) {
         bannerTopHome.value = value;
       });
+      await FireStoreUtils.getHomeFooterBanner().then((value) {
+        bannerBottomHome.value = value;
+      });
 
       // Load parcel categories
       await FireStoreUtils.getParcelServiceCategory().then((value) {
@@ -31,6 +35,7 @@ class HomeParcelController extends GetxController {
 
     } catch (e) {
       bannerTopHome.clear();
+      bannerBottomHome.clear();
       parcelCategory.clear();
     } finally {
       isLoading.value = false;

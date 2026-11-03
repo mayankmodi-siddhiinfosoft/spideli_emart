@@ -76,6 +76,7 @@ import 'package:vendor/utils/push_payload.dart';
 import 'package:vendor/utils/account_deletion.dart';
 import 'package:vendor/utils/customer_refund.dart';
 import 'package:vendor/utils/region_service.dart';
+import 'package:vendor/utils/product_service_commission.dart';
 import 'package:vendor/utils/store_credit_once.dart';
 import 'package:vendor/utils/store_order_write.dart';
 import 'package:video_compress/video_compress.dart';
@@ -119,16 +120,6 @@ class FireStoreUtils {
 
   void init(FirebaseApp app, {String? databaseId}) {
     fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
-  }
-
-  static Future<bool> isLogin() async {
-    bool isLogin = false;
-    if (FirebaseAuth.instance.currentUser?.uid != null) {
-      isLogin = await userExistOrNot(FirebaseAuth.instance.currentUser!.uid);
-    } else {
-      isLogin = false;
-    }
-    return isLogin;
   }
 
   static Future<bool> userExistOrNot(String uid) async {
@@ -622,6 +613,16 @@ class FireStoreUtils {
     );
   }
 
+  /// The Terms or the Privacy Policy, read when they are opened if the settings
+  /// did not bring them: registration opens them before anything else is sure to
+  /// have loaded, and a legal link must not show a blank page.
+  static Future<String> legalDocument({required bool privacy}) async {
+    final String known = privacy ? Constant.privacyPolicy : Constant.termsAndConditions;
+    if (known.trim().isNotEmpty) return known;
+    final doc = await fireStore.collection(CollectionName.settings).doc(privacy ? "privacyPolicy" : "termsAndConditions").get();
+    return doc.data()?[privacy ? "privacy_policy" : "terms_and_condition"]?.toString() ?? '';
+  }
+
   static Future<void> getSettings() async {
     listenNotificationSettings();
     try {
@@ -1109,6 +1110,7 @@ class FireStoreUtils {
     bool commissionApplied,
     double adminCommissionPercent,
     double commissionAmount,
+    double productServiceBase,
   })
   vendorOrderCredit(OrderModel orderModel) {
     double subTotal = 0.0;
@@ -1205,6 +1207,7 @@ class FireStoreUtils {
       adminCommissionPercent: commissionApplied ? adminCommission : 0.0,
       // The part of the item subtotal the base price leaves out: the commission.
       commissionAmount: commissionApplied ? subTotal - (subTotal / (1 + (adminCommission / 100))) : 0.0,
+      productServiceBase: ProductServiceCommission.storeBase(subTotal: subTotal, discount: couponAmount + specialDiscountAmount, adminCommission: commissionApplied ? adminCommission : 0),
     );
   }
 
@@ -1218,7 +1221,8 @@ class FireStoreUtils {
   /// store and its delivery man completing the same order at the same moment
   /// can no longer both pay it. Amounts, rows and wallets are the same as
   /// before: the order amount and its tax, to the owner `vendor.author` and to
-  /// the store that took the order.
+  /// the store that took the order, less the Admin Product & Service Commission
+  /// ([ProductServiceCommission]), whose row goes in the same transaction.
   ///
   /// Never throws - the caller already wrote the order, and a throw here
   /// aborted its notifications half-way. Returns true when it credited now.
@@ -1251,7 +1255,6 @@ class FireStoreUtils {
       final credit = vendorOrderCredit(orderModel);
       final double basePrice = credit.basePrice;
       final double totalTaxAmount = credit.totalTaxAmount;
-      final num amount = basePrice + totalTaxAmount;
 
       final Map<String, dynamic> creditRow = WalletTransactionModel(
         amount: basePrice,
@@ -1293,9 +1296,20 @@ class FireStoreUtils {
         if (StoreCreditOnce.alreadyCredited(creditRowExists: creditSnap.exists, order: orderSnap.data())) return false;
         final userSnap = await transaction.get(userRef);
         final storeSnap = storeRef == null ? null : await transaction.get(storeRef);
+        final Map<String, dynamic>? order = orderSnap.data();
+        // What the order's rule comes to on what it credits; nothing when a
+        // panel took it already, or the order records no rule.
+        final double productServiceCommission = ProductServiceCommission.dueOn(order, base: credit.productServiceBase, items: ProductServiceCommission.storeItems(order));
+        final num amount = basePrice + totalTaxAmount - productServiceCommission;
 
         transaction.set(creditRef, creditRow);
         transaction.set(taxRef, taxRow);
+        if (productServiceCommission > 0) {
+          transaction.set(
+            fireStore.collection(CollectionName.wallet).doc(ProductServiceCommission.walletRowId(orderId)),
+            ProductServiceCommission.walletRow(orderId: orderId, userId: ownerId, amount: productServiceCommission, transactionUser: 'vendor', date: Timestamp.now()),
+          );
+        }
         if (userSnap.exists) {
           ownerTotal = parse(userSnap.data()?['wallet_amount']) + amount;
           transaction.update(userRef, {'wallet_amount': ownerTotal});
@@ -1304,7 +1318,10 @@ class FireStoreUtils {
           transaction.update(storeRef, {'wallet_amount': parse(storeSnap.data()?['wallet_amount']) + amount});
         }
         if (orderSnap.exists) {
-          transaction.update(orderRef, {StoreCreditOnce.orderFlag: true});
+          transaction.update(orderRef, {
+            StoreCreditOnce.orderFlag: true,
+            if (productServiceCommission > 0) ProductServiceCommission.amountField: productServiceCommission,
+          });
         }
         return true;
       });

@@ -1022,7 +1022,8 @@ const Map<String, String> enUS = {
   "00:00": "00:00",
   "1 subscriber": "1 subscriber",
   "@count completed orders": "@count completed orders",
-  "@count orders, net of tax and reversals": "@count orders, net of tax and reversals",
+  "@count orders, tax included, after commission and reversals": "@count orders, tax included, after commission and reversals",
+  "1 order, tax included, after commission and reversals": "1 order, tax included, after commission and reversals",
   "@count subscribers": "@count subscribers",
   "A bigger wholesale tier must have a lower price": "A bigger wholesale tier must have a lower price",
   "A weekly plan delivers on exactly one day": "A weekly plan delivers on exactly one day",
@@ -1376,4 +1377,13 @@ const Map<String, String> enUS = {
   "Please select a file of @size MB or less.": "Please select a file of @size MB or less.",
   "Payment processing via @wallet": "Payment processing via @wallet",
   "Payment processing...": "Payment processing...",
+
+  // Client points 87-88 (2 Nov 2026).
+  "Admin Product & Service Commission": "Admin Product & Service Commission",
+  "Admin Product & Service Commission Deducted": "Admin Product & Service Commission Deducted",
+  "Admin Product & Service Commission refund": "Admin Product & Service Commission refund",
+  "I accept the @terms and the @privacy": "I accept the @terms and the @privacy",
+  "Please accept the Terms and Conditions and the Privacy Policy.": "Please accept the Terms and Conditions and the Privacy Policy.",
+  "Not available right now.": "Not available right now.",
+  "Your account could not be saved. Please check your connection and try again.": "Your account could not be saved. Please check your connection and try again.",
 };

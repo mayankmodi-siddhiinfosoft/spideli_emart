@@ -1083,7 +1083,82 @@ service cloud.firestore {
 
     // Orders and bookings (vendor_orders, rides, parcel_orders and
     // rental_orders are above, with the driver-dispatch guards).
-    match /provider_orders/{id} { allow read, write: if signedIn(); }
+    match /provider_orders/{id} {
+      allow read, write: if signedIn();
+
+      // The tasks of a job over several days (client point 88) and their
+      // comments, for the parties of the booking and the provider's workers (a
+      // task can have its own worker). The provider creates them and edits or
+      // removes one not yet done or paid; a task's worker (the booking's when it
+      // names none) and the provider move its status and add files; the customer
+      // only marks a done task paid, in the payment's own transaction, and
+      // comments. Tasks change while the booking is open and are read only after
+      // that. The counts on the booking move in the same transaction as each task
+      // (TaskJob.fieldsAfterWrite).
+      function taskBooking() { return get(/databases/$(database)/documents/provider_orders/$(id)).data; }
+      function bookingCustomer() { return txt(taskBooking(), 'authorID') == uid(); }
+      function bookingProvider() { return val(taskBooking(), 'provider') is map && txt(taskBooking().provider, 'author') == uid(); }
+      function bookingWorker() { return txt(taskBooking(), 'workerId') == uid(); }
+      function bookingProvidersWorker() {
+        return exists(workerDoc(uid())) && val(taskBooking(), 'provider') is map
+          && txt(get(workerDoc(uid())).data, 'providerId') == txt(taskBooking().provider, 'author');
+      }
+      function bookingParty() { return bookingCustomer() || bookingProvider() || bookingWorker() || bookingProvidersWorker(); }
+      function bookingOpen() { return txt(taskBooking(), 'status') in ['Order Placed', 'Order Accepted', 'Order Assigned', 'Order Ongoing']; }
+      function bookingPayable() { return txt(taskBooking(), 'status') in ['Order Accepted', 'Order Assigned', 'Order Ongoing']; }
+
+      match /tasks/{taskId} {
+        function taskChanged() { return request.resource.data.diff(resource.data).affectedKeys(); }
+        function taskDone() { return val(resource.data, 'status') == 'done'; }
+        function taskPaid() { return val(resource.data, 'paid') == true; }
+        function statusStaysDone() { return !taskDone() || !taskChanged().hasAny(['status', 'doneAt', 'doneBy']); }
+        function taskWorker() {
+          return txt(resource.data, 'workerId') == uid() || (txt(resource.data, 'workerId') == '' && bookingWorker());
+        }
+
+        function providerTaskUpdateOk() {
+          return !taskChanged().hasAny(['paid', 'paidAt', 'paidMethod', 'createdBy', 'createdAt', 'id'])
+            && statusStaysDone()
+            && ((!taskDone() && !taskPaid()) || taskChanged().hasOnly(['files', 'updatedAt', 'status', 'doneAt', 'doneBy']));
+        }
+
+        function workerTaskUpdateOk() {
+          return taskChanged().hasOnly(['status', 'doneAt', 'doneBy', 'files', 'updatedAt']) && statusStaysDone();
+        }
+
+        // Only a done task is ever paid, whichever way the provider chose.
+        function customerTaskUpdateOk() {
+          return bookingPayable() && taskDone() && !taskPaid()
+            && taskChanged().hasOnly(['paid', 'paidAt', 'paidMethod', 'updatedAt'])
+            && request.resource.data.paid == true;
+        }
+
+        allow read: if signedIn() && (bookingParty() || isAdmin());
+        allow create: if signedIn() && (isAdmin() || (bookingProvider() && bookingOpen() && val(request.resource.data, 'paid') != true && val(request.resource.data, 'status') != 'done'));
+        allow update: if signedIn() && (isAdmin()
+          || (bookingProvider() && bookingOpen() && providerTaskUpdateOk())
+          || (taskWorker() && bookingOpen() && workerTaskUpdateOk())
+          || (bookingCustomer() && customerTaskUpdateOk()));
+        allow delete: if signedIn() && (isAdmin() || (bookingProvider() && bookingOpen() && !taskDone() && !taskPaid()));
+
+        match /comments/{commentId} {
+          function commentTextOk() {
+            let text = request.resource.data.text;
+            return text is string && text.size() > 0 && text.size() <= 2000;
+          }
+          function commentRoleOk() {
+            let role = request.resource.data.role;
+            return (role == 'customer' && bookingCustomer()) || (role == 'provider' && bookingProvider()) || (role == 'worker' && (bookingWorker() || bookingProvidersWorker()));
+          }
+
+          allow read: if signedIn() && (bookingParty() || isAdmin());
+          allow create: if signedIn() && commentTextOk() && (isAdmin() || (request.resource.data.userId == uid() && commentRoleOk()));
+          // Nobody rewrites a comment; they go with a task the provider removes.
+          allow update: if false;
+          allow delete: if signedIn() && (bookingProvider() || isAdmin());
+        }
+      }
+    }
     match /booked_table/{id} { allow read, write: if signedIn(); }
 
     // Store product subscriptions (website / customer app buy, store reads).
@@ -2196,8 +2271,8 @@ service cloud.firestore {
     }
 
     match /tontines/{tontineId} {
-      allow get: if signedIn() && (resource == null || uid() in resource.data.memberIds);
-      allow list: if signedIn() && uid() in resource.data.memberIds;
+      allow get: if signedIn() && (resource == null || uid() in resource.data.memberIds || uid() in resource.data.get('adminIds', []));
+      allow list: if signedIn() && (uid() in resource.data.memberIds || uid() in resource.data.adminIds);
       allow create: if signedIn() && fTontineCreateOk(tontineId);
       allow update: if signedIn() && fTontineUpdateOk(tontineId);
     }
@@ -2244,7 +2319,12 @@ service cloud.firestore {
     // repayments. The admin reviews (under_review, credit_assessments,
     // voting + votingEndsAt), and handles penalties and defaults.
 
-    function fLoanParty(l) { return uid() == l.borrowerId || uid() in l.get('lenderIds', []) || uid() in l.get('eligibleVoterIds', []); }
+    function fLoanParty(l) { return uid() == l.borrowerId || uid() in l.get('lenderIds', []) || uid() in l.get('eligibleVoterIds', []) || uid() == l.get('guarantor', {}).get('userId', ''); }
+    // Who may lend: a group's voters; a Loan Centre request has no voters and is
+    // open to every member but the borrower.
+    function fLoanLender(l) { return l.borrowerId != uid() && (uid() in l.eligibleVoterIds || l.get('visibility', 'group') == 'public'); }
+    // A Loan Centre request while it is being funded: lenders read it to lend.
+    function fLoanOpenToLenders(l) { return l.get('visibility', 'group') == 'public' && l.status == 'funding'; }
     function fLoanBorrowerOrLender(loanId) {
       let l = fGet('loan_applications', loanId);
       return uid() == l.borrowerId || uid() in l.get('lenderIds', []);
@@ -2254,16 +2334,27 @@ service cloud.firestore {
     function fLoanTx(loanId) { return fTx(fAcct('loan_' + loanId).get('lastTxId', '')); }
     function fLoanTxNow(loanId) { return fTxNow(fAcct('loan_' + loanId).get('lastTxId', '')); }
 
+    // A request to a group: voted on by the group's other members.
+    function fLoanGroupOk(d) {
+      let g = fGet('tontines', d.groupId);
+      return fIdOk(d.groupId) && uid() in g.memberIds
+        && d.eligibleVoterIds is list && d.eligibleVoterIds.size() > 0 && d.eligibleVoterIds.size() == g.memberIds.size() - 1
+        && d.eligibleVoterIds.toSet() == g.memberIds.toSet().difference([uid()].toSet());
+    }
+
     function fLoanApplyOk(id) {
       let d = request.resource.data;
-      let g = fGet('tontines', d.groupId);
       let cfg = fRegionSettings(d.regionId, 'lending');
-      return d.keys().hasOnly(['id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'visibility', 'anonymous', 'interestPercent', 'salaryCap', 'guarantor', 'liablePartyId', 'scoreBand', 'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null))
-        && d.get('id', id) == id && d.borrowerId == uid() && d.status == 'submitted' && fIdOk(d.groupId) && fOptStr(d, 'groupName', 200)
-        && uid() in g.memberIds
-        && d.eligibleVoterIds is list && d.eligibleVoterIds.size() > 0 && d.eligibleVoterIds.size() == g.memberIds.size() - 1
-        && d.eligibleVoterIds.toSet() == g.memberIds.toSet().difference([uid()].toSet())
+        && d.get('id', id) == id && d.borrowerId == uid() && fOptStr(d, 'groupName', 200)
+        // With a guarantor it waits for their answer.
+        && ('guarantor' in d
+              ? d.status == 'guarantor_pending' && d.guarantor.status == 'invited' && d.guarantor.userId is string && d.guarantor.userId != uid()
+              : d.status == 'submitted')
+        // The Loan Centre has no group and no voters.
+        && (d.get('visibility', 'group') == 'public' ? (d.groupId == '' && d.eligibleVoterIds == []) : (d.get('visibility', 'group') == 'group' && fLoanGroupOk(d)))
+        && d.get('anonymous', true) is bool && d.get('interestPercent', 0) is number && d.get('interestPercent', 0) >= 0
         && d.currency in cfg.get('currencies', []) && fPos(d.amount)
         && d.amount >= fPerCur(cfg.get('minAmount', null), d.currency, 1) && d.amount <= fPerCur(cfg.get('maxAmount', null), d.currency, 1000000000000)
         && d.durationMonths in cfg.get('durationsMonths', []) && d.repaymentFrequency in cfg.get('repaymentFrequencies', [])
@@ -2283,8 +2374,13 @@ service cloud.firestore {
         (ch.hasOnly(['documents', 'updatedAt']) && o.borrowerId == uid() && o.status in ['submitted', 'under_review', 'voting']
           && n.documents is list && n.documents.size() == o.get('documents', []).size() + 1 && n.documents.size() <= 20)
         // the borrower cancels before any money is committed
-        || (ch.hasOnly(['status', 'cancelledAt', 'updatedAt']) && o.borrowerId == uid() && o.status in ['submitted', 'under_review', 'voting']
+        || (ch.hasOnly(['status', 'cancelledAt', 'updatedAt']) && o.borrowerId == uid() && o.status in ['guarantor_pending', 'submitted', 'under_review', 'voting']
           && n.status == 'cancelled' && fStampCh(ch, n, 'cancelledAt'))
+        // the invited guarantor accepts or declines
+        || (ch.hasOnly(['guarantor', 'status', 'reason', 'updatedAt']) && o.status == 'guarantor_pending' && o.guarantor.userId == uid() && o.guarantor.status == 'invited'
+          && n.guarantor.userId == uid()
+          && ((n.status == 'submitted' && n.guarantor.status == 'accepted' && !('reason' in ch))
+            || (n.status == 'rejected' && n.guarantor.status == 'declined' && n.reason == 'guarantor_declined')))
         // a vote counted (+1 with the voter's own new vote)
         || (ch.hasOnly(['votes', 'updatedAt']) && fVoteCountOk(id, o, n))
         // a participant closes the vote (ended, or everyone voted)
@@ -2362,7 +2458,7 @@ service cloud.firestore {
         && !fRestricted('loans');
     }
 
-    // An eligible member (never the borrower) funds what is left, while funding.
+    // A lender (fLoanLender, never the borrower) funds what is left, while funding.
     function fFundingOk(id) {
       let d = request.resource.data;
       let l = fGet('loan_applications', d.loanId);
@@ -2370,7 +2466,7 @@ service cloud.firestore {
       return d.keys().hasOnly(['id', 'loanId', 'lenderId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'reference', 'txId', 'requestKey', 'collected', 'createdAt'])
         && fIdOk(d.loanId) && id.matches('^' + d.loanId + '_' + uid() + '_[0-9]{1,4}$') && d.get('id', id) == id && d.lenderId == uid()
         && d.get('borrowerId', l.borrowerId) == l.borrowerId
-        && uid() in l.eligibleVoterIds && l.borrowerId != uid() && l.status == 'funding'
+        && fLoanLender(l) && l.status == 'funding'
         && fPos(d.amount) && l.fundedAmount + d.amount <= l.amount && d.currency == l.currency
         && d.status == 'succeeded' && d.get('collected', 0) == 0 && d.createdAt == request.time && fStr(d.reference, 1, 40)
         && fAfter('loan_applications', d.loanId).fundedAmount == l.fundedAmount + d.amount
@@ -2389,7 +2485,7 @@ service cloud.firestore {
       let cfg = fRegionSettings(fRegionOf(l), 'lending');
       return d.keys().hasOnly(['loanId', 'borrowerId', 'version', 'principal', 'currency', 'interestMethod', 'annualInterestPercent', 'fee', 'totalRepayable', 'latePenaltyPercent', 'durationMonths', 'repaymentFrequency', 'terms', 'installments', 'createdAt', 'acceptedAt'])
         && d.loanId == loanId && d.version == 1 && d.get('borrowerId', l.borrowerId) == l.borrowerId
-        && l.status == 'funding' && fAfter('loan_applications', loanId).status == 'agreement_pending' && uid() in l.eligibleVoterIds
+        && l.status == 'funding' && fAfter('loan_applications', loanId).status == 'agreement_pending' && fLoanLender(l)
         && d.principal == l.amount && d.currency == l.currency
         && d.get('durationMonths', l.durationMonths) == l.durationMonths && d.get('repaymentFrequency', l.repaymentFrequency) == l.repaymentFrequency
         && d.interestMethod == cfg.get('interest', {}).get('method', '') && d.annualInterestPercent == cfg.get('interest', {}).get('annualPercent', -1)
@@ -2426,10 +2522,34 @@ service cloud.firestore {
     }
 
     match /loan_applications/{loanId} {
-      allow get: if signedIn() && (resource == null || fLoanParty(resource.data));
-      allow list: if signedIn() && (resource.data.borrowerId == uid() || uid() in resource.data.eligibleVoterIds || uid() in resource.data.lenderIds);
+      allow get: if signedIn() && (resource == null || fLoanParty(resource.data) || fLoanOpenToLenders(resource.data));
+      allow list: if signedIn() && (resource.data.borrowerId == uid() || uid() in resource.data.eligibleVoterIds || uid() in resource.data.lenderIds || resource.data.guarantor.userId == uid()
+        || (resource.data.visibility == 'public' && resource.data.status == 'funding'));
       allow create: if signedIn() && fLoanApplyOk(loanId);
       allow update: if signedIn() && fLoanUpdateOk(loanId);
+    }
+
+    // A member's own credit score (the admin writes it).
+    match /credit_scores/{userId} {
+      allow get: if signedIn() && userId == uid();
+    }
+
+    // The borrower asks for more time on an installment; the admin decides.
+    match /loan_extension_requests/{id} {
+      allow get, list: if signedIn() && fLoanParty(fGet('loan_applications', resource.data.loanId));
+      allow create: if signedIn() && request.resource.data.get('id', id) == id && request.resource.data.borrowerId == uid() && fGet('loan_applications', request.resource.data.loanId).borrowerId == uid()
+        && request.resource.data.status == 'requested' && request.resource.data.createdAt == request.time;
+    }
+
+    // The anonymous copy of a loan (LoanPlans.offerCopy): no borrower id or name.
+    // Written apart from the loan's steps, from the loan as it now is, by whoever
+    // took part in it. The Customer app no longer reads it: the Loan Centre lists
+    // the requests being funded from loan_applications.
+    match /loan_offers/{loanId} {
+      allow get, list: if signedIn();
+      allow create, update: if signedIn() && fLoanParty(fGet('loan_applications', loanId))
+        && request.resource.data.keys().hasOnly(['loanId', 'groupId', 'visibility', 'amount', 'currency', 'durationMonths', 'repaymentFrequency', 'interestPercent', 'purpose', 'scoreBand', 'status', 'fundedAmount', 'votes', 'votingEndsAt', 'createdAt', 'updatedAt'])
+        && request.resource.data.loanId == loanId;
     }
 
     // A vote: its voter only.
@@ -2864,7 +2984,16 @@ service cloud.firestore {
         && fFinanceRegion(d.get('regionId', null))
         && d.get('id', id) == id && d.userId == uid() && d.status == 'draft' && d.revision == 1 && d.get('reason', null) == null
         && lv is map && d.accountType in lv.get('accountTypes', []) && d.createdAt == request.time && fStamp(d, 'updatedAt')
+        && fKycAbove(d.level)
         && fKycDetailsOk(d);
+    }
+
+    // A new application only above the level the admin approved: basic < full
+    // = business (the customer never writes users.kycLevel).
+    function fKycRank(level) { return level == 'basic' ? 1 : ((level == 'full' || level == 'business') ? 2 : 0); }
+    function fKycAbove(level) {
+      let have = hasProfile() ? myProfile().get('kycLevel', '') : '';
+      return have == null || have == '' || (fKycRank(have) > 0 && fKycRank(level) > fKycRank(have));
     }
 
     function fKycUpdateOk() {

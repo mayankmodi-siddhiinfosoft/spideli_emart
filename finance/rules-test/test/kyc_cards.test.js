@@ -3,7 +3,7 @@
 
 import { describe, it, beforeEach } from 'node:test';
 import {
-  setUp, as, stale, ALICE, BOB, MALLORY, plan, batchOf, create, update, patch, read, newKey, walletId, platformId, SERVER_TIME, seed, DELETE,
+  setUp, as, stale, ALICE, BOB, MALLORY, REGION, plan, batchOf, create, update, patch, read, newKey, walletId, platformId, SERVER_TIME, seed, DELETE,
 } from '../lib/fixtures.js';
 import { allowed, denied, assert } from '../lib/expect.js';
 
@@ -57,6 +57,18 @@ describe('identity verification (KYC)', () => {
     denied(await as(MALLORY).query('kyc_applications', { where: [['userId', '==', ALICE]] }));
   });
 
+  it('a new application only above the level the admin approved: basic < full = business (client point 99)', async () => {
+    const levels = { basic: { accountTypes: ['individual'], requiredDocuments: [{ anyOf: ['national_id'] }] }, full: { accountTypes: ['individual'], requiredDocuments: [{ anyOf: ['national_id'] }] }, business: { accountTypes: ['business'], requiredDocuments: [{ anyOf: ['national_id'] }] } };
+    await seed({ [`finance_settings/${REGION}_kyc`]: { ...(await read(`finance_settings/${REGION}_kyc`)), levels } });
+    const holds = async (uid, kycLevel) => seed({ [`users/${uid}`]: { ...(await read(`users/${uid}`)), kycLevel } });
+    await holds(ALICE, 'basic');
+    denied(await as(ALICE).commit(batchOf([kycApplication(ALICE, { level: 'basic' })])), 'the level already held');
+    allowed(await as(ALICE).commit(batchOf([kycApplication(ALICE, { level: 'full' })])), 'the upgrade');
+    await holds(BOB, 'full');
+    const bob = create('kyc_applications/app2', { id: 'app2', userId: BOB, level: 'business', accountType: 'business', status: 'draft', revision: 1, personal: {}, reason: null, createdAt: SERVER_TIME, updatedAt: SERVER_TIME });
+    denied(await as(BOB).commit(batchOf([bob])), 'full = business');
+  });
+
   it('kycLevel / kycStatus / financeRestriction are never written by the user; notification preferences are', async () => {
     for (const f of ['kycLevel', 'kycStatus']) denied(await as(ALICE).commit(batchOf([update(`users/${ALICE}`, { [f]: 'basic' })])), f);
     denied(await as('eve').commit(batchOf([update('users/eve', { financeRestriction: DELETE })])), 'lifting one\'s own restriction');
@@ -67,6 +79,7 @@ describe('identity verification (KYC)', () => {
     denied(await as(BOB).commit(batchOf([update(`users/${ALICE}`, { financeNotificationPrefs: { push: { payments: false } } })])), 'someone else\'s preferences');
     denied(await new (await import('../lib/firestore-rest.js')).Client('newbie').commit(batchOf([create('users/newbie', { role: 'customer', active: true, wallet_amount: 0, kycLevel: 'full' })])), 'sign-up with a KYC level');
     allowed(await new (await import('../lib/firestore-rest.js')).Client('newbie2').commit(batchOf([create('users/newbie2', { role: 'customer', active: true, wallet_amount: 0 })])), 'ordinary sign-up still works');
+    allowed(await new (await import('../lib/firestore-rest.js')).Client('newbie3').commit(batchOf([create('users/newbie3', { role: 'customer', active: true, wallet_amount: 0, termsAcceptedAt: SERVER_TIME })])), 'registration records the Terms (client point 103)');
   });
 });
 

@@ -6,7 +6,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import {
   setUp, as, ALICE, BOB, CAROL, EVE, MALLORY, plan, batchOf, create, update, patch, without, read, newKey,
-  walletId, platformId, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl,
+  walletId, platformId, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl, admin,
 } from '../lib/fixtures.js';
 import { allowed, denied, assert } from '../lib/expect.js';
 
@@ -137,6 +137,82 @@ describe('member loans', () => {
     denied(await as(CAROL).get(`loan_votes/${L}_${BOB}`), 'another voter\'s vote');
   });
 
+  it('what the app writes when applying: group or Loan Centre, anonymous, rate, score band', async () => {
+    const appFields = { visibility: 'group', anonymous: true, interestPercent: dbl(0), scoreBand: 'fair' };
+    allowed(await as(ALICE).commit(batchOf([application(ALICE, newKey(), appFields)])), 'to the group');
+    allowed(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { ...appFields, visibility: 'public', groupId: '', groupName: 'Loan Centre', eligibleVoterIds: [] })])), 'to the Loan Centre');
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { ...appFields, visibility: 'public', groupId: '', eligibleVoterIds: [BOB] })])), 'the Loan Centre has no voters');
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { ...appFields, visibility: 'secret' })])), 'an unknown visibility');
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { ...appFields, somethingElse: 1 })])), 'a field the app does not write');
+    denied(await as(MALLORY).commit(batchOf([application(MALLORY, newKey(), appFields)])), 'not in the group');
+  });
+
+  it('a group admin and its members list it; a stranger does not', async () => {
+    await seed({ 'tontines/hr': { id: 'hr', name: 'HR', currency: 'XAF', status: 'active', adminIds: [MALLORY], memberIds: [BOB], createdBy: MALLORY, createdAt: new Date() } });
+    allowed(await as(MALLORY).query('tontines', { where: [['adminIds', 'array-contains', MALLORY]] }), 'its HR admin, not a member');
+    allowed(await as(BOB).query('tontines', { where: [['memberIds', 'array-contains', BOB]] }), 'a member');
+    denied(await as(CAROL).query('tontines', { where: [['adminIds', 'array-contains', MALLORY]] }), 'someone else\'s');
+    allowed(await as(MALLORY).get('tontines/hr'));
+    denied(await as(CAROL).get('tontines/hr'));
+  });
+
+  it('a guarantor finds the request and answers it once', async () => {
+    const invited = { guarantor: { userId: CAROL, status: 'invited' }, status: 'guarantor_pending' };
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { guarantor: { userId: ALICE, status: 'invited' }, status: 'guarantor_pending' })])), 'herself');
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { guarantor: { userId: CAROL, status: 'invited' } })])), 'not waiting for them');
+    allowed(await as(ALICE).commit(batchOf([application(ALICE, newKey(), invited)])));
+    await seedLoan('guarantor_pending', { guarantor: { userId: CAROL, status: 'invited' } });
+    allowed(await as(CAROL).query('loan_applications', { where: [['guarantor.userId', '==', CAROL], ['guarantor.status', '==', 'invited'], ['status', '==', 'guarantor_pending']] }));
+    denied(await as(MALLORY).query('loan_applications', { where: [['guarantor.userId', '==', CAROL]] }), 'someone else\'s');
+    allowed(await as(CAROL).get(`loan_applications/${L}`));
+    denied(await as(BOB).commit(batchOf([update(`loan_applications/${L}`, { 'guarantor.status': 'accepted', status: 'submitted', updatedAt: SERVER_TIME })])), 'not the guarantor');
+    allowed(await as(CAROL).commit(batchOf([update(`loan_applications/${L}`, { 'guarantor.status': 'accepted', 'guarantor.acceptedAt': SERVER_TIME, status: 'submitted', updatedAt: SERVER_TIME })])));
+    denied(await as(CAROL).commit(batchOf([update(`loan_applications/${L}`, { 'guarantor.status': 'declined', status: 'rejected', reason: 'guarantor_declined', updatedAt: SERVER_TIME })])), 'already answered');
+    await seedLoan('guarantor_pending', { guarantor: { userId: CAROL, status: 'invited' } });
+    allowed(await as(CAROL).commit(batchOf([update(`loan_applications/${L}`, { 'guarantor.status': 'declined', status: 'rejected', reason: 'guarantor_declined', updatedAt: SERVER_TIME })])));
+    await seedLoan('guarantor_pending', { guarantor: { userId: CAROL, status: 'invited' } });
+    denied(await as(BOB).commit(batchOf([update(`loan_applications/${L}`, { status: 'cancelled', cancelledAt: SERVER_TIME, updatedAt: SERVER_TIME })])), 'only the borrower withdraws');
+    allowed(await as(ALICE).commit(batchOf([update(`loan_applications/${L}`, { status: 'cancelled', cancelledAt: SERVER_TIME, updatedAt: SERVER_TIME })])), 'a guarantor may never answer: the borrower withdraws');
+    denied(await as(CAROL).commit(batchOf([update(`loan_applications/${L}`, { 'guarantor.status': 'accepted', status: 'submitted', updatedAt: SERVER_TIME })])), 'too late: it was withdrawn');
+  });
+
+  it('a credit score is read by its owner only; extension requests by the loan\'s parties', async () => {
+    await seed({ [`credit_scores/${ALICE}`]: { userId: ALICE, score: 712 } });
+    allowed(await as(ALICE).get(`credit_scores/${ALICE}`));
+    denied(await as(BOB).get(`credit_scores/${ALICE}`));
+    await seedLoan('active');
+    const ask = (id, by, extra = {}) => create(`loan_extension_requests/${id}`, { id, loanId: L, borrowerId: by, installmentNumber: 1, requestedDays: 7, reason: 'Late salary', status: 'requested', extraInterestPercent: dbl(0), createdAt: SERVER_TIME, ...extra });
+    allowed(await as(ALICE).commit(batchOf([ask('e1', ALICE)])));
+    denied(await as(BOB).commit(batchOf([ask('e2', BOB)])), 'not the borrower');
+    denied(await as(ALICE).commit(batchOf([ask('e3', ALICE, { status: 'approved' })])), 'approving it herself');
+    allowed(await as(ALICE).query('loan_extension_requests', { where: [['loanId', '==', L]] }));
+    denied(await as(MALLORY).query('loan_extension_requests', { where: [['loanId', '==', L]] }), 'not part of the loan');
+  });
+
+  it('a loan with no anonymous copy: a vote tied to the copy is lost whole, and the vote alone goes through', async () => {
+    await seedLoan('voting');
+    // Builds before 2 Nov 2026 updated the copy in the vote's own write. A loan
+    // without a copy then fails as not found (here past the rules, which differ
+    // on live), which the app shows as its general error, not as a refusal.
+    const tied = await admin.commit(batchOf(vote(BOB, true), [update(`loan_offers/${L}`, { 'votes.yes': inc(1), updatedAt: SERVER_TIME })]));
+    assert.equal(tied.status, 404, `expected NOT FOUND, got ${tied.status} ${tied.body}`);
+    assert.deepEqual((await read(`loan_applications/${L}`)).votes, { yes: 0, no: 0 }, 'nothing was written');
+    allowed(await as(BOB).commit(batchOf(vote(BOB, true))));
+    assert.deepEqual((await read(`loan_applications/${L}`)).votes, { yes: 1, no: 0 });
+  });
+
+  it('a vote and a funding pass without the anonymous copy; a loan party writes the copy, nobody else, and it names no borrower', async () => {
+    const copy = { loanId: L, groupId: G, visibility: 'group', amount: 20000, currency: 'XAF', durationMonths: 3, repaymentFrequency: 'monthly', interestPercent: 0, purpose: 'business', scoreBand: 'fair', status: 'voting', fundedAmount: 0, votes: { yes: 1, no: 0 }, votingEndsAt: null, createdAt: new Date(), updatedAt: SERVER_TIME };
+    await seedLoan('voting');
+    // No copy exists: the vote is its own write, then the copy follows.
+    allowed(await as(BOB).commit(batchOf(vote(BOB, true))));
+    allowed(await as(BOB).commit(batchOf([create(`loan_offers/${L}`, copy)])));
+    allowed(await as(ALICE).commit(batchOf([update(`loan_offers/${L}`, { status: 'cancelled', updatedAt: SERVER_TIME })])), 'the borrower');
+    denied(await as(MALLORY).commit(batchOf([update(`loan_offers/${L}`, { status: 'cancelled', updatedAt: SERVER_TIME })])), 'not part of the loan');
+    denied(await as(CAROL).commit(batchOf([update(`loan_offers/${L}`, { borrowerId: ALICE, updatedAt: SERVER_TIME })])), 'naming the borrower');
+    allowed(await as(MALLORY).get(`loan_offers/${L}`), 'anonymous: any member may read it');
+  });
+
   it('a vote after votingEndsAt is refused; the close follows the quorum and approval', async () => {
     await seedLoan('voting', { votingEndsAt: new Date(Date.now() - 1000), votes: { yes: 2, no: 0 } });
     denied(await as(BOB).commit(batchOf(vote(BOB, true))), 'after the end');
@@ -144,6 +220,43 @@ describe('member loans', () => {
     denied(await as(BOB).commit(batchOf(close('rejected'))), 'rejecting an approved vote');
     denied(await as(MALLORY).commit(batchOf(close('funding'))), 'not a participant');
     allowed(await as(BOB).commit(batchOf(close('funding'))));
+  });
+
+  it('the Loan Centre: any member but the borrower reads and lists a request while it is being funded, and only then', async () => {
+    const open = [['visibility', '==', 'public'], ['status', '==', 'funding']];
+    await seedLoan('funding', { visibility: 'public', groupId: '', eligibleVoterIds: [] });
+    allowed(await as(MALLORY).get(`loan_applications/${L}`));
+    allowed(await as(MALLORY).query('loan_applications', { where: open }));
+    denied(await as(MALLORY).query('loan_applications', { where: [['visibility', '==', 'public']] }), 'every status');
+    denied(await as(MALLORY).query('loan_applications', { where: [['status', '==', 'funding']] }), 'group requests too');
+    for (const status of ['guarantor_pending', 'submitted', 'under_review', 'agreement_pending', 'active', 'rejected', 'cancelled']) {
+      await seedLoan(status, { visibility: 'public', groupId: '', eligibleVoterIds: [] });
+      denied(await as(MALLORY).get(`loan_applications/${L}`), status);
+    }
+    await seedLoan('funding');
+    denied(await as(MALLORY).get(`loan_applications/${L}`), 'a group request');
+  });
+
+  it('the Loan Centre: any member but the borrower lends; the last funder issues the agreement', async () => {
+    await seedLoan('funding', { visibility: 'public', groupId: '', eligibleVoterIds: [] });
+    await seed({ [`financial_accounts/${walletId(MALLORY)}`]: { id: walletId(MALLORY), kind: 'wallet', userId: MALLORY, currency: 'XAF', balance: 50000, normalSide: 'credit', status: 'active', lastTxId: 'seed' } });
+    denied(await as(ALICE).commit(batchOf(await fund(ALICE, 5000))), 'the borrower');
+    allowed(await as(MALLORY).commit(batchOf(await fund(MALLORY, 15000))));
+    assert.equal((await read(`financial_accounts/loan_${L}`)).balance, 15000);
+    denied(await as(BOB).commit(batchOf(await fund(BOB, 10000))), 'beyond the amount');
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 5000))));
+    const l = await read(`loan_applications/${L}`);
+    assert.equal(l.status, 'agreement_pending');
+    assert.deepEqual(l.lenderIds, [MALLORY, BOB]);
+    // The borrower carries on as with a group's loan.
+    allowed(await as(ALICE).commit(batchOf(accept())));
+    assert.equal((await read(`loan_applications/${L}`)).status, 'active');
+  });
+
+  it('a group request stays with its voters: nobody else lends to it', async () => {
+    await seedLoan('funding');
+    denied(await as(MALLORY).commit(batchOf(await fund(MALLORY, 5000))));
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 5000))));
   });
 
   it('funding: an eligible member, never beyond the amount, never the borrower; the last funder issues the agreement', async () => {

@@ -1,4 +1,5 @@
 import 'package:customer/utils/platform_fee_charge.dart';
+import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -156,6 +157,17 @@ class OnDemandBookingController extends GetxController {
     totalAmount.value = (subTotal.value) + platformFee.value + taxAmount.value;
   }
 
+  /// The rule of the Admin Product & Service Commission for this booking: paid
+  /// by the provider out of their earnings, so nothing here changes what the
+  /// customer pays or sees.
+  Future<Map<String, dynamic>> _productServiceCommissionFields(UserModel? providerUser) async => ProductServiceCommission.orderFields(
+    ProductServiceCommission.resolve(
+      master: await FireStoreUtils.productServiceCommissionSwitch(),
+      own: providerUser?.productServiceCommission,
+      section: Constant.sectionConstantModel?.productServiceCommission,
+    ),
+  );
+
   Future<void> confirmBooking(BuildContext context) async {
     if (selectedAddress.value.getFullAddress().isEmpty) {
       ShowToastDialog.showToast("Please enter address".tr);
@@ -171,6 +183,7 @@ class OnDemandBookingController extends GetxController {
         return;
       }
       UserModel? providerUser = await FireStoreUtils.getUserProfile(providerAuthorId);
+      final Map<String, dynamic> commissionFields = await _productServiceCommissionFields(providerUser);
 
       if (provider.value?.priceUnit == "Fixed") {
         OnProviderOrderModel onDemandOrderModel = OnProviderOrderModel(
@@ -199,6 +212,7 @@ class OnDemandBookingController extends GetxController {
           // Recorded as charged: "0.0" / [] while the fee is disabled.
           platformFee: PlatformFeeCharge.current().feeField,
           platformTax: PlatformFeeCharge.current().taxes,
+          productServiceCommissionFields: commissionFields,
         );
         print('totalAmount ::::::: ${double.tryParse(Constant.amountShow(amount: totalAmount.value.toString())) ?? 0.0}');
         print('totalAmount value ::::::: ${totalAmount.value}');
@@ -230,6 +244,7 @@ class OnDemandBookingController extends GetxController {
           // Recorded as charged: "0.0" / [] while the fee is disabled.
           platformFee: PlatformFeeCharge.current().feeField,
           platformTax: PlatformFeeCharge.current().taxes,
+          productServiceCommissionFields: commissionFields,
         );
 
         await FireStoreUtils.onDemandOrderPlace(onDemandOrder, 0.0);

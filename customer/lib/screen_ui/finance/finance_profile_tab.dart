@@ -62,7 +62,7 @@ class FinanceProfileTab extends StatelessWidget {
           builder: (context, snap) {
             final bool signedIn = Constant.userModel != null;
             final String? status = snap.data?['kycStatus']?.toString();
-            final bool verified = (snap.data?['kycLevel']?.toString() ?? '').isNotEmpty;
+            final bool verified = KycLevels.verified(snap.data);
             final String shown = verified ? KycStatus.approved : (status ?? 'none');
             // No verification status until the profile has loaded (not a
             // "not started" flash), nor when it could not be read.

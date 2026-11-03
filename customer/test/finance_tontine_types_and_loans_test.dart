@@ -137,7 +137,7 @@ void main() {
       groupGuarantorRequired: true,
     );
 
-    test('apply in Loan Centre (visibility: public) writes both loan_applications and anonymous loan_offers', () {
+    test('apply in Loan Centre (visibility: public) writes loan_applications; the anonymous copy leaves the borrower out', () {
       final writes = LoanPlans.apply(
         loanId: 'loan_pub_1',
         uid: 'borrower_1',
@@ -156,7 +156,7 @@ void main() {
         scoreBand: 'good',
       );
 
-      expect(writes, hasLength(2));
+      expect(writes, hasLength(1));
       final app = writes.firstWhere((w) => w.path == 'loan_applications/loan_pub_1');
       expect(app.data['borrowerId'], 'borrower_1');
       expect(app.data['visibility'], 'public');
@@ -164,11 +164,13 @@ void main() {
       expect(app.data['guarantor']['userId'], 'guarantor_1');
       expect(app.data['guarantor']['status'], 'invited');
 
-      final offer = writes.firstWhere((w) => w.path == 'loan_offers/loan_pub_1');
-      expect(offer.data['visibility'], 'public');
-      expect(offer.data['status'], 'guarantor_pending');
-      expect(offer.data['scoreBand'], 'good');
-      expect(offer.data.containsKey('borrowerId'), isFalse);
+      final offer = LoanPlans.offerCopy(Loan.fromMap({...app.data, 'createdAt': null}, (_) => null));
+      expect(offer['visibility'], 'public');
+      expect(offer['status'], 'guarantor_pending');
+      expect(offer['scoreBand'], 'good');
+      expect(offer.containsKey('borrowerId'), isFalse);
+      expect(offer.containsKey('borrowerName'), isFalse);
+      expect(offer.containsKey('groupName'), isFalse);
     });
 
     test('guarantor required check in LoanChecks.apply', () {
@@ -252,21 +254,17 @@ void main() {
 
     test('guarantor responds: accept transitions to submitted, decline transitions to rejected', () {
       final acceptWrites = LoanPlans.respondGuarantor('loan_1', 'g1', true);
-      expect(acceptWrites, hasLength(2));
+      expect(acceptWrites, hasLength(1));
       final appAccept = acceptWrites.firstWhere((w) => w.path == 'loan_applications/loan_1');
       expect(appAccept.data['guarantor.status'], 'accepted');
       expect(appAccept.data['status'], 'submitted');
-      final offerAccept = acceptWrites.firstWhere((w) => w.path == 'loan_offers/loan_1');
-      expect(offerAccept.data['status'], 'submitted');
 
       final declineWrites = LoanPlans.respondGuarantor('loan_1', 'g1', false);
-      expect(declineWrites, hasLength(2));
+      expect(declineWrites, hasLength(1));
       final appDecline = declineWrites.firstWhere((w) => w.path == 'loan_applications/loan_1');
       expect(appDecline.data['guarantor.status'], 'declined');
       expect(appDecline.data['status'], 'rejected');
       expect(appDecline.data['reason'], 'guarantor_declined');
-      final offerDecline = declineWrites.firstWhere((w) => w.path == 'loan_offers/loan_1');
-      expect(offerDecline.data['status'], 'rejected');
     });
 
     test('requestExtension writes to loan_extension_requests', () {

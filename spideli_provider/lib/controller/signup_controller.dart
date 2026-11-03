@@ -11,6 +11,7 @@ import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/ui/documents/provider_documents_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_plan_screen.dart';
+import 'package:spideliprovider/widgets/terms_acceptance.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../constant/constants.dart';
@@ -30,6 +31,9 @@ class SignUpController extends GetxController {
 
   RxBool passwordVisible = true.obs;
   RxBool conformPasswordVisible = true.obs;
+
+  /// The registration's Terms and Privacy checkbox (client point 103).
+  RxBool termsAccepted = false.obs;
 
   RxString type = "".obs;
 
@@ -77,15 +81,18 @@ class SignUpController extends GetxController {
   /// A management zone is mandatory as soon as the admin panel defines some.
   bool get regionRequired => regions.isNotEmpty;
 
-  /// Writes `users.regionId` (+ company name) on the new account. Separate
-  /// from the model's toJson, which never writes regionId.
+  /// Writes `users.regionId` (+ company name, and when the Terms were accepted)
+  /// on the new account. Separate from the model's toJson, which never writes
+  /// regionId.
   Future<void> writeRegistrationFields(User user) async {
     final String companyName = companyNameEditingController.value.text.trim();
+    user.termsAcceptedAt = Timestamp.now();
     final Map<String, dynamic> data = {
       if (selectedRegionId.value.isNotEmpty) 'regionId': selectedRegionId.value,
       if (companyName.isNotEmpty) 'companyName': companyName,
+      'termsAcceptedAt': user.termsAcceptedAt,
     };
-    if (user.id.isEmpty || data.isEmpty) return;
+    if (user.id.isEmpty) return;
     try {
       await FireStoreUtils.writeUserFields(user.id, data);
       if (selectedRegionId.value.isNotEmpty) user.regionId = selectedRegionId.value;
@@ -116,6 +123,10 @@ class SignUpController extends GetxController {
   /// if the fields are validated and location is enabled we create a new user
   /// and navigate to [ContainerScreen] else we show error
   signUpWithEmailAndPassword(BuildContext context) async {
+    if (!termsAccepted.value) {
+      ShowToastDialog.showToast(TermsAcceptance.required.tr);
+      return;
+    }
     if (type.value == "google" || type.value == "apple" || type.value == "mobileNumber") {
       userModel.value.firstName = firstNameEditingController.value.text.toString();
       userModel.value.lastName = lastNameEditingController.value.text.toString();

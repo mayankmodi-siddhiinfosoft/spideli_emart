@@ -1,9 +1,11 @@
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:customer/screen_ui/auth_screens/widgets/auth_shell.dart';
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
+import 'package:customer/screen_ui/multi_vendor_service/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/social_sign_in.dart';
+import 'package:customer/widget/terms_acceptance.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -84,7 +86,7 @@ class SignUpScreen extends StatelessWidget {
                   ...nameFields,
                 DsTextField(
                   label: "Email Address*".tr,
-                  hint: "jerome014@gmail.com",
+                  hint: "Enter email address".tr,
                   enabled: !isSocial,
                   controller: controller.emailEditingController.value,
                   focusNode: controller.emailFocusNode,
@@ -175,6 +177,13 @@ class SignUpScreen extends StatelessWidget {
                   bottomSpacing: 0,
                 ),
               ],
+            ),
+            const DsGap(DsSpace.lg),
+            TermsAcceptanceBox(
+              accepted: controller.termsAccepted.value,
+              onChanged: (value) => controller.termsAccepted.value = value,
+              onOpenTerms: () => Get.to(() => const TermsAndConditionScreen()),
+              onOpenPrivacy: () => Get.to(() => const TermsAndConditionScreen(type: "privacy")),
             ),
             const DsGap(DsSpace.xl),
             DsButton.primary(

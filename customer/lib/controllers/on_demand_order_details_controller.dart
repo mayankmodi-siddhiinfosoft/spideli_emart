@@ -11,7 +11,9 @@ import '../models/wallet_transaction_model.dart';
 import '../models/worker_model.dart';
 import '../service/fire_store_utils.dart';
 import '../service/on_demand_notifier.dart';
+import '../service/task_job_service.dart';
 import '../themes/show_toast_dialog.dart';
+import '../utils/task_job_rules.dart';
 import '../widget/cancel_reason_sheet.dart';
 
 class OnDemandOrderDetailsController extends GetxController {
@@ -47,6 +49,27 @@ class OnDemandOrderDetailsController extends GetxController {
       onProviderOrder.value = args;
     }
     getData();
+    _watchTaskJob();
+  }
+
+  StreamSubscription<Map<String, dynamic>?>? _taskJobWatch;
+
+  /// A task job changes while the customer looks at it (progress, new tasks,
+  /// what is left to pay). Other bookings are read once, as before.
+  void _watchTaskJob() {
+    final String id = onProviderOrder.value?.id ?? '';
+    if (id.isEmpty) return;
+    _taskJobWatch = TaskJobService.bookingStream(id).listen((Map<String, dynamic>? data) {
+      if (data == null || (!TaskJob.isTaskJob(data) && onProviderOrder.value?.hasTasks != true)) return;
+      onProviderOrder.value = OnProviderOrderModel.fromJson(data);
+      calculatePrice();
+    }, onError: (Object e) => log("Task job watch failed: $e"));
+  }
+
+  @override
+  void onClose() {
+    _taskJobWatch?.cancel();
+    super.onClose();
   }
 
   Future<void> getData() async {
@@ -120,6 +143,7 @@ class OnDemandOrderDetailsController extends GetxController {
             ? double.tryParse(onProviderOrder.value?.provider.price.toString() ?? "0") ?? 0
             : double.tryParse(onProviderOrder.value?.provider.disPrice.toString() ?? "0") ?? 0;
 
+    // A task job's price is the tasks' total.
     price.value = basePrice * (onProviderOrder.value?.quantity ?? 0.0);
 
     // discount
@@ -199,22 +223,16 @@ class OnDemandOrderDetailsController extends GetxController {
 
       totalAmount = (price - discountAmount) + double.parse(order.platformFee ?? '0.0') + taxAmount;
 
-      // Admin commission
-      double adminComm = 0.0;
-      if ((order.adminCommission ?? '0') != '0' && (order.adminCommissionType ?? '').isNotEmpty) {
-        if (order.adminCommissionType!.toLowerCase() == 'percentage' || order.adminCommissionType!.toLowerCase() == 'percent') {
-          adminComm = (totalAmount * (double.tryParse(order.adminCommission!) ?? 0)) / 100;
-        } else {
-          adminComm = double.tryParse(order.adminCommission!) ?? 0;
-        }
-      }
-      // Refund customer wallet if not COD
-      if ((order.payment_method).toLowerCase() != 'cod') {
+      // Only what they really paid (never an hourly booking not paid yet). A
+      // provider credited at Accept gives it back through the Provider app
+      // (`reverseCancelledCredits`): this app may not move someone else's balance.
+      final double refund = order.refundOnCancel(totalAmount) + (order.hasTasks ? TaskJob.refundOf(await TaskJobService.tasksOnce(order.id)) : 0);
+      if (refund > 0) {
         await FireStoreUtils.setWalletTransaction(
           WalletTransactionModel(
             id: Constant.getUuid(),
             serviceType: 'ondemand-service',
-            amount: totalAmount,
+            amount: refund,
             date: Timestamp.now(),
             paymentMethod: 'wallet',
             transactionUser: 'customer',
@@ -226,47 +244,7 @@ class OnDemandOrderDetailsController extends GetxController {
             paymentStatus: "success".tr,
           ),
         );
-
-        // Deduct from provider if accepted
-        if (order.status == Constant.orderAccepted) {
-          await FireStoreUtils.setWalletTransaction(
-            WalletTransactionModel(
-              id: Constant.getUuid(),
-              serviceType: 'ondemand-service',
-              amount: totalAmount,
-              date: Timestamp.now(),
-              paymentMethod: 'wallet',
-              transactionUser: 'provider',
-              userId: order.provider.author ?? '',
-              isTopup: false,
-              orderId: order.id,
-            regionId: order.regionId,
-              note: 'Booking Amount Refund',
-              paymentStatus: "success".tr,
-            ),
-          );
-        }
-        await FireStoreUtils.updateUserWallet(amount: totalAmount.toString(), userId: FireStoreUtils.getCurrentUid());
-      }
-
-      // Refund admin commission
-      if (order.status == Constant.orderAccepted && adminComm > 0) {
-        await FireStoreUtils.setWalletTransaction(
-          WalletTransactionModel(
-            id: Constant.getUuid(),
-            serviceType: 'ondemand-service',
-            amount: adminComm,
-            date: Timestamp.now(),
-            paymentMethod: 'wallet',
-            transactionUser: 'provider',
-            userId: order.provider.author ?? '',
-            isTopup: true,
-            orderId: order.id,
-            regionId: order.regionId,
-            note: 'Admin commission refund',
-            paymentStatus: "success".tr,
-          ),
-        );
+        await FireStoreUtils.updateUserWallet(amount: refund.toString(), userId: FireStoreUtils.getCurrentUid());
       }
 
       // Update order status & reason

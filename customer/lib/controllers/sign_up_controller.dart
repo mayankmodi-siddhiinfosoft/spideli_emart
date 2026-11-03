@@ -16,6 +16,7 @@ import '../themes/show_toast_dialog.dart';
 import '../utils/push_token.dart';
 import '../utils/push_token_sync.dart';
 import '../utils/social_sign_in.dart';
+import '../widget/terms_acceptance.dart';
 
 class SignUpController extends GetxController {
   Rx<TextEditingController> firstNameEditingController = TextEditingController().obs;
@@ -33,13 +34,16 @@ class SignUpController extends GetxController {
 
   // State
   final RxBool isLoading = false.obs;
-  final auth.FirebaseAuth firebaseAuth = auth.FirebaseAuth.instance;
+  late final auth.FirebaseAuth firebaseAuth = auth.FirebaseAuth.instance;
 
   RxString type = "email".obs;
   Rx<UserModel> userModel = UserModel().obs;
 
   RxBool passwordVisible = true.obs;
   RxBool conformPasswordVisible = true.obs;
+
+  /// The registration's Terms and Privacy checkbox (client point 103).
+  RxBool termsAccepted = false.obs;
 
   @override
   void onInit() {
@@ -82,6 +86,10 @@ class SignUpController extends GetxController {
   }
 
   Future<void> signUpWithEmailAndPassword() async {
+    if (!termsAccepted.value) {
+      ShowToastDialog.showToast(TermsAcceptance.required.tr);
+      return;
+    }
     if (referralCodeEditingController.value.text.toString().isNotEmpty) {
       await FireStoreUtils.checkReferralCodeValidOrNot(referralCodeEditingController.value.text.toString()).then((value) async {
         if (value == true) {
@@ -110,6 +118,7 @@ class SignUpController extends GetxController {
       userModel.value.countryCode = countryCodeEditingController.value.text;
       userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
       userModel.value.createdAt = Timestamp.now();
+      userModel.value.termsAcceptedAt = Timestamp.now();
       userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
 
       await FireStoreUtils.getReferralUserByCode(referralCodeEditingController.value.text).then((value) async {
@@ -123,6 +132,10 @@ class SignUpController extends GetxController {
       });
 
       await FireStoreUtils.updateUser(userModel.value).then((value) {
+        if (!value) {
+          ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
+          return;
+        }
         unawaited(PushTokenSync.syncForCurrentUser());
         if (userModel.value.shippingAddress != null && userModel.value.shippingAddress!.isNotEmpty) {
           if (userModel.value.shippingAddress!.where((element) => element.isDefault == true).isNotEmpty) {
@@ -151,6 +164,7 @@ class SignUpController extends GetxController {
           userModel.value.countryCode = countryCodeEditingController.value.text;
           userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
           userModel.value.createdAt = Timestamp.now();
+          userModel.value.termsAcceptedAt = Timestamp.now();
           userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
           userModel.value.provider = 'email';
 
@@ -165,6 +179,13 @@ class SignUpController extends GetxController {
           });
 
           await FireStoreUtils.updateUser(userModel.value).then((value) async {
+            if (!value) {
+              // No account without its profile: the login goes too, so trying
+              // again does not meet "email already in use".
+              await credential.user!.delete().catchError((Object e) => debugPrint("Sign-up: the new login stayed: $e"));
+              ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
+              return;
+            }
             unawaited(PushTokenSync.syncForCurrentUser());
             if (userModel.value.shippingAddress != null && userModel.value.shippingAddress!.isNotEmpty) {
               if (userModel.value.shippingAddress!.where((element) => element.isDefault == true).isNotEmpty) {

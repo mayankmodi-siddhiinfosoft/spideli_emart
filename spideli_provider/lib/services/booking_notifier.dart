@@ -49,6 +49,16 @@ class BookingNotifier {
     }
   }
 
+  /// The pushes about a task of [order] (already written), [planTaskPushes].
+  /// Not de-duplicated: two comments in a row are two pushes.
+  static Future<void> notifyTask(String event, OnProviderOrderModel order, {String taskWorkerId = ''}) async {
+    try {
+      await Future.wait(planTaskPushes(event, factsOf(order), taskWorkerId: taskWorkerId).map((push) => SendNotification.sendFcmMessage(push.template, push.fallbackToken, push.data, recipientId: push.recipientId, recipient: push.recipient)));
+    } catch (e) {
+      log("Task push '$event' not sent: $e");
+    }
+  }
+
   static Future<void> _sendOne(BookingPush push) async {
     if (!_deduper.claim(push.dedupeKey)) {
       log("Booking push ${push.event} skipped: already sent for this action.");

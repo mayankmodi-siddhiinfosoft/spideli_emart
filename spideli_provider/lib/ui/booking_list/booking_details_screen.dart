@@ -20,11 +20,13 @@ import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/assign_worker_list.dart';
+import 'package:spideliprovider/ui/booking_list/task_job_section.dart';
 import 'package:spideliprovider/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliprovider/ui/chat_screen/chat_screen.dart';
 import 'package:spideliprovider/utils/booking_receipt_pdf.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/utils/task_job_rules.dart';
 import 'package:spideliprovider/widgets/common_ui.dart';
 import 'package:spideliprovider/widgets/order_ui.dart';
 import 'package:flutter/material.dart';
@@ -115,6 +117,7 @@ class BookingDetailsScreen extends StatelessWidget {
                                     ],
                                     _timelineCard(context, onProviderOrder),
                                     DsGap.lg,
+                                    TaskJobSection(order: onProviderOrder),
                                     _workerSection(context, controller, onProviderOrder),
                                     _customerSection(context, onProviderOrder, themeChange),
                                     DsGap.lg,
@@ -122,6 +125,7 @@ class BookingDetailsScreen extends StatelessWidget {
                                     priceTotalRow(controller, onProviderOrder, context),
                                     _extraChargesCard(context, onProviderOrder),
                                     _adminCommissionCard(context, controller, onProviderOrder),
+                                    _productServiceCommissionCard(context, onProviderOrder),
                                     receiptAndAssignmentSection(context, onProviderOrder, themeChange),
                                     _reviewsSection(context, controller),
                                   ]),
@@ -590,6 +594,35 @@ class BookingDetailsScreen extends StatelessWidget {
     );
   }
 
+  /// The Admin Product & Service Commission: paid out of the provider's
+  /// earnings. The customer's price does not change.
+  Widget _productServiceCommissionCard(BuildContext context, OnProviderOrderModel onProviderOrder) {
+    final double amount = onProviderOrder.productServiceCommission;
+    if (amount <= 0 || onProviderOrder.status == ORDER_STATUS_CANCELLED || onProviderOrder.status == ORDER_STATUS_REJECTED) return const SizedBox();
+    final t = context.dsText;
+    final c = context.dsColors;
+    return Padding(
+      padding: const EdgeInsets.only(top: DsSpace.md),
+      child: DsCard.tinted(
+        tone: DsTone.danger,
+        padding: const EdgeInsets.all(DsSpace.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            OrderMoneyRow(
+              label: onProviderOrder.productServiceRule.isEmpty ? "Admin Product & Service Commission".tr : "${"Admin Product & Service Commission".tr} (${onProviderOrder.productServiceRule})",
+              value: "(-${amountShow(currency: RegionService.currencyForBooking(onProviderOrder.regionId), amount: amount.toString())})",
+              valueColor: c.dangerStrong,
+              padding: EdgeInsets.zero,
+            ),
+            const DsGap(DsSpace.sm),
+            Text("Note : This commission is taken from your earnings when the booking is credited.".tr, style: t.bodySm.withColor(c.dangerStrong)),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Reviews
   // ---------------------------------------------------------------------------
@@ -752,11 +785,7 @@ class BookingDetailsScreen extends StatelessWidget {
       return parsed ?? defaultValue;
     }
 
-    if (onProviderOrder.provider.disPrice == "" || onProviderOrder.provider.disPrice == "0") {
-      controller.price.value = safeDouble(onProviderOrder.provider.price) * onProviderOrder.quantity;
-    } else {
-      controller.price.value = safeDouble(onProviderOrder.provider.disPrice) * onProviderOrder.quantity;
-    }
+    controller.price.value = onProviderOrder.jobPrice;
 
     if (onProviderOrder.discountType == 'Percentage' || onProviderOrder.discountType == 'Percent') {
       controller.discount.value = controller.price.value * safeDouble(onProviderOrder.discountLabel) / 100;
@@ -768,7 +797,7 @@ class BookingDetailsScreen extends StatelessWidget {
     controller.totalAmount.value = controller.subTotal.value;
 
     controller.adminComm.value =
-        (onProviderOrder.adminCommissionType == 'Percent') ? (controller.totalAmount.value * safeDouble(onProviderOrder.adminCommission)) / 100 : safeDouble(onProviderOrder.adminCommission);
+        (onProviderOrder.adminCommissionType == 'Percent' || onProviderOrder.adminCommissionType == 'percentage') ? (controller.totalAmount.value * safeDouble(onProviderOrder.adminCommission)) / 100 : safeDouble(onProviderOrder.adminCommission);
 
     if (onProviderOrder.taxModel != null) {
       for (var element in onProviderOrder.taxModel!) {
@@ -1036,7 +1065,10 @@ class BookingDetailsScreen extends StatelessWidget {
               icon: Icons.check_circle_outline_rounded,
               expand: true,
               onPressed: () async {
-                if (onProviderOrder.extraPaymentStatus == false || (onProviderOrder.paymentStatus == false && onProviderOrder.payment_method != "cod")) {
+                final String? taskProblem = TaskJob.completionProblem(onProviderOrder.stored);
+                if (taskProblem != null) {
+                  ShowToastDialog.showToast(taskProblem.tr);
+                } else if ((onProviderOrder.extraPaymentStatus == false || (onProviderOrder.paymentStatus == false && onProviderOrder.payment_method != "cod"))) {
                   ShowToastDialog.showToast('Payment is pending.'.tr);
                 } else {
                   completePickUp(onProviderOrder);
@@ -1208,9 +1240,7 @@ class BookingDetailsScreen extends StatelessWidget {
         ShowToastDialog.showLoader('Please wait...');
         onProviderOrder.status = ORDER_STATUS_COMPLETED;
 
-        if (onProviderOrder.provider.priceUnit != "Fixed") {
-          await FireStoreUtils.providerWalletSet(onProviderOrder, true);
-        }
+        await FireStoreUtils.creditCompletedBooking(onProviderOrder);
 
         await FireStoreUtils.getFirestOrderOrNOt(onProviderOrder).then((value) async {
           if (value == true) {

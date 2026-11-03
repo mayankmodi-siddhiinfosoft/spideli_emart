@@ -43,9 +43,11 @@ import '../screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../screen_ui/on_demand_service/on_demand_dashboard_screen.dart';
 import '../service/fire_store_utils.dart';
 import '../service/on_demand_notifier.dart';
+import '../service/task_job_service.dart';
 import '../themes/app_them_data.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/preferences.dart';
+import '../utils/task_job_rules.dart';
 import '../utils/wallet_checkout.dart';
 import 'on_demand_dashboard_controller.dart';
 import '../utils/external_wallet.dart';
@@ -54,6 +56,9 @@ class OnDemandPaymentController extends GetxController {
   Rx<OnProviderOrderModel?> onDemandOrderModel = Rx<OnProviderOrderModel?>(null);
   RxDouble totalAmount = 0.0.obs;
   late bool isExtra;
+
+  /// A task job: the tasks being paid.
+  List<String> payingTaskIds = const [];
 
   RxBool isLoading = false.obs;
 
@@ -69,6 +74,7 @@ class OnDemandPaymentController extends GetxController {
     totalAmount = (args['totalAmount'] as double).obs;
     print("payment totalAmount ::::::::: $totalAmount");
     isExtra = args['isExtra'];
+    payingTaskIds = (args['payingTaskIds'] as List<String>?) ?? const [];
 
     _loadPaymentSettings();
   }
@@ -80,7 +86,59 @@ class OnDemandPaymentController extends GetxController {
     await getPaymentSettings(regionId: region);
   }
 
+  /// Pays the tasks of a task job: the wallet debit (if any), the tasks and the
+  /// booking in ONE transaction. Back on the booking afterwards, where the job
+  /// goes on.
+  Future<void> _payTaskJob() async {
+    ShowToastDialog.showLoader("Please wait...".tr);
+    final OnProviderOrderModel order = onDemandOrderModel.value!;
+    final String method = selectedPaymentMethod.value;
+    final bool byWallet = method == PaymentGateway.wallet.name;
+    final List<WalletOrderWrite> writes = TaskJobService.paymentWrites(bookingId: order.id, taskIds: payingTaskIds, method: method, refuseIfPaid: byWallet);
+    try {
+      if (byWallet) {
+        final WalletPayOutcome outcome = await WalletCheckout.pay(
+          commit: () => FireStoreUtils.payFromWallet(
+            amount: totalAmount.value,
+            userId: FireStoreUtils.getCurrentUid(),
+            walletTransaction: WalletTransactionModel(
+              id: Constant.getUuid(),
+              amount: totalAmount.value,
+              date: Timestamp.now(),
+              paymentMethod: PaymentGateway.wallet.name,
+              transactionUser: "customer",
+              userId: FireStoreUtils.getCurrentUid(),
+              isTopup: false,
+              orderId: order.id,
+              regionId: order.regionId,
+              note: TaskJob.debitedNote,
+              paymentStatus: "success".tr,
+            ),
+            orderWrites: writes,
+          ),
+        );
+        if (outcome != WalletPayOutcome.paid) {
+          ShowToastDialog.closeLoader();
+          ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
+          return;
+        }
+      } else {
+        await FireStoreUtils.commitOrderWrites(writes);
+      }
+    } catch (e) {
+      log("Task job payment not recorded: $e");
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
+      return;
+    }
+    unawaited(OnDemandNotifier.bookingPaid(order));
+    ShowToastDialog.closeLoader();
+    ShowToastDialog.showToast("Payment successfully".tr);
+    Get.back();
+  }
+
   Future<void> placeOrder() async {
+    if (payingTaskIds.isNotEmpty) return _payTaskJob();
     final bool byWallet = selectedPaymentMethod.value == PaymentGateway.wallet.name;
     if (!isExtra) {
       // Normal Order

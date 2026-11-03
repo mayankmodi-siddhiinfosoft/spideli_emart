@@ -41,14 +41,16 @@ class FinanceSummarySources {
 /// records (.claude/FINANCE-DIRECT-FIRESTORE.md section 4): no server keeps
 /// `finance_summaries` any more. Pure and tested
 /// (test/finance_summary_builder_test.dart). Amounts in one currency only
-/// (the main wallet's): records in another currency are left out rather
-/// than mixed.
+/// (the region's, else the main wallet's): records in another currency are
+/// left out rather than mixed.
 abstract final class FinanceSummaryBuilder {
   static int _i(dynamic v) => v is num ? v.round() : int.tryParse('${v ?? ''}') ?? 0;
 
-  /// The currency of the totals: the user's largest active wallet, else the
-  /// most common currency of their records, else [fallback].
-  static String currencyOf(FinanceSummarySources s, {String fallback = 'XAF'}) {
+  /// The currency of the totals: the customer's Finance region's
+  /// ([regionCurrency]), else the user's largest active wallet, else the most
+  /// common currency of their records, else [fallback].
+  static String currencyOf(FinanceSummarySources s, {String fallback = 'XAF', String? regionCurrency}) {
+    if (regionCurrency != null && regionCurrency.isNotEmpty) return regionCurrency;
     final wallets = s.accounts.where((a) => a['status'] == 'active' && (a['kind'] ?? 'wallet') == 'wallet' && '${a['currency'] ?? ''}'.length == 3).toList()
       ..sort((a, b) => _i(b['balance']).compareTo(_i(a['balance'])));
     if (wallets.isNotEmpty) return wallets.first['currency'].toString();
@@ -69,10 +71,11 @@ abstract final class FinanceSummaryBuilder {
     required DateTime now,
     required DateTime? Function(dynamic) toDate,
     String fallbackCurrency = 'XAF',
+    String? regionCurrency,
   }) {
     final bool anything = [s.accounts, s.holdings, s.goals, s.tontines, s.borrowed, s.lentLoans, s.policies, s.claims].any((l) => l.isNotEmpty);
     if (!anything) return null;
-    final String cur = currencyOf(s, fallback: fallbackCurrency);
+    final String cur = currencyOf(s, fallback: fallbackCurrency, regionCurrency: regionCurrency);
     bool inCur(Map<String, dynamic> r) => (r['currency'] ?? cur) == cur;
     final raw = <String, dynamic>{'currency': cur, 'updatedAt': now};
 

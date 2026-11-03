@@ -19,6 +19,7 @@ import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/widget/terms_acceptance.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -37,6 +38,9 @@ class SignupController extends GetxController {
 
   RxBool passwordVisible = true.obs;
   RxBool conformPasswordVisible = true.obs;
+
+  /// The registration's Terms and Privacy checkbox (client point 103).
+  RxBool termsAccepted = false.obs;
 
   RxString type = "".obs;
   Rx<UserModel> userModel = UserModel().obs;
@@ -327,6 +331,10 @@ class SignupController extends GetxController {
   }
 
   Future<void> signUp() async {
+    if (!termsAccepted.value) {
+      ShowToastDialog.showToast(TermsAcceptance.required.tr);
+      return;
+    }
     if (selectedSections.isEmpty) {
       ShowToastDialog.showToast("Please select at least one section.".tr);
       return;
@@ -442,6 +450,7 @@ class SignupController extends GetxController {
     userModel.value.countryCode = countryCodeEditingController.value.text;
     userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
     userModel.value.createdAt = Timestamp.now();
+    userModel.value.termsAcceptedAt = Timestamp.now();
     if (isCompany) {
       // Report Doc 43: every zone the company serves, and the first one in
       // `zoneId` for the readers of the single field.

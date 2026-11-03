@@ -88,24 +88,22 @@ abstract final class FinanceLendingService {
   /// The user's profile (`users/{uid}`), for the restriction shown on the screens.
   static Stream<Map<String, dynamic>> profile() => FinanceService.myProfile();
 
-  /// Anonymous loan offers visible to members and the loan centre (`loan_offers/{loanId}`).
-  static Stream<List<LoanOffer>> loanOffers({String? groupId, bool publicOnly = false}) {
-    Query<Map<String, dynamic>> q = _db.collection('loan_offers');
-    if (publicOnly) {
-      q = q.where('visibility', isEqualTo: 'public');
-    } else if (groupId != null && groupId.isNotEmpty) {
-      q = q.where('groupId', isEqualTo: groupId);
-    }
-    return q.orderBy('createdAt', descending: true).limit(50).snapshots().map((s) => s.docs.map((d) => LoanOffer.fromMap({...d.data(), 'id': d.id}, FinanceGroupService.toDate)).toList());
-  }
+  /// [q] (equality filters only, so no composite index is needed), sorted here.
+  static Stream<List<Loan>> _newestFirst(Query<Map<String, dynamic>> q) =>
+      q.limit(50).snapshots().map((s) => LoanActions.newestFirst(s.docs.map((d) => Loan.fromMap({...d.data(), 'id': d.id}, FinanceGroupService.toDate))));
 
-  /// Public requests in the Loan Centre (`loan_offers` where visibility == 'public').
-  static Stream<List<Loan>> loanCentreRequests() => loanOffers(publicOnly: true).map((list) => list.map((o) => o.toLoan()).toList());
-
+  /// The Loan Centre: public requests open for lending. Read from the requests,
+  /// not their anonymous copies, which the admin's steps do not update.
+  static Stream<List<Loan>> loanCentreRequests() =>
+      _newestFirst(_db.collection('loan_applications').where('visibility', isEqualTo: 'public').where('status', isEqualTo: 'funding'));
 
   /// Pending requests for the user to be a guarantor (`loan_applications`).
-  static Stream<List<Loan>> guarantorRequests() => _query(
-        _db.collection('loan_applications').where('guarantor.userId', isEqualTo: _uid).where('guarantor.status', isEqualTo: 'invited'),
+  static Stream<List<Loan>> guarantorRequests() => _newestFirst(
+        _db
+            .collection('loan_applications')
+            .where('guarantor.userId', isEqualTo: _uid)
+            .where('guarantor.status', isEqualTo: 'invited')
+            .where('status', isEqualTo: 'guarantor_pending'),
       );
 
   /// The member's credit score (`credit_scores/{uid}`).
@@ -129,7 +127,6 @@ abstract final class FinanceLendingService {
   static String newLoanId() => _db.collection('loan_applications').doc().id;
 
   /// Creates the request [loanId] in the tontine [groupId] or Loan Centre (`visibility: "public"`).
-  /// Writes BOTH `loan_applications/$loanId` AND the anonymous copy `loan_offers/$loanId` (spec section 4).
   static Future<void> apply({
     required String loanId,
     required LendingConfig config,
@@ -152,8 +149,8 @@ abstract final class FinanceLendingService {
     // A retry after a lost answer: the request is there already.
     final existing = await _existing('loan_applications/$loanId');
     if (existing != null) {
-      if (existing['borrowerId'] == uid) return;
-      throw const FinanceException('state_changed');
+      if (existing['borrowerId'] != uid) throw const FinanceException('state_changed');
+      return _syncOffer(loanId);
     }
     final bool isPublic = visibility == 'public';
     Map<String, dynamic>? group;
@@ -207,6 +204,8 @@ abstract final class FinanceLendingService {
       ),
       regionId,
     ));
+    // Waited for: this is where a request gets its anonymous copy.
+    await _syncOffer(loanId);
     if (guarantorUserId != null && guarantorUserId.isNotEmpty) {
       unawaited(_notify('loan_guarantor_request', [guarantorUserId], Loan(
         id: loanId,
@@ -231,8 +230,10 @@ abstract final class FinanceLendingService {
     final String uid = _signedIn();
     final loan = await _loanOnce(loanId);
     if (loan == null) throw const FinanceException('state_changed');
-    if (loan.guarantorUserId != uid || loan.guarantorStatus != 'invited') throw const FinanceException('permission_denied');
+    final String? problem = LoanChecks.respondGuarantor(loan, uid);
+    if (problem != null) throw FinanceException(problem);
     await _commit(FinanceRegion.stamp(LoanPlans.respondGuarantor(loanId, uid, accept), _regionOf(loan)));
+    unawaited(_syncOffer(loanId));
     unawaited(_notify(accept ? 'loan_guarantor_accepted' : 'loan_guarantor_declined', [loan.borrowerId], loan, {
       'guarantorName': await _name(uid),
       'amount': FinanceMoney.format(loan.amount, loan.currency),
@@ -293,6 +294,7 @@ abstract final class FinanceLendingService {
     final String? problem = LoanChecks.cancel(loan, uid);
     if (problem != null) throw FinanceException(problem);
     await _commit(LoanPlans.cancel(loan));
+    unawaited(_syncOffer(loanId));
   });
 
   /// One vote of an eligible member (`loan_votes/{loanId}_{uid}`, once).
@@ -311,6 +313,7 @@ abstract final class FinanceLendingService {
       if (e.code == 'permission-denied' && await _existing(path) != null) return;
       rethrow;
     }
+    unawaited(_syncOffer(loanId));
   });
 
   /// Closes the vote (a participant, once it ended or everyone voted):
@@ -331,6 +334,7 @@ abstract final class FinanceLendingService {
       _write(tx, plan.writes);
       return (loan, plan.status, true);
     });
+    unawaited(_syncOffer(loanId));
     if (r.$3) unawaited(_afterVote(r.$1, r.$2, uid));
     return r.$2;
   });
@@ -404,6 +408,7 @@ abstract final class FinanceLendingService {
       }
       rethrow;
     }
+    unawaited(_syncOffer(loanId));
     if (r.last) unawaited(_afterFunded(r.loan));
     return {'status': 'succeeded', 'reference': r.posting.reference};
   }
@@ -428,6 +433,7 @@ abstract final class FinanceLendingService {
       _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
       return loan;
     });
+    unawaited(_syncOffer(loanId));
     if (r != null) unawaited(_notify('loan_disbursed', r.lenderIds, r, {'amount': FinanceMoney.format(r.fundedAmount, r.currency)}, except: uid));
   });
 
@@ -479,6 +485,7 @@ abstract final class FinanceLendingService {
       }
       rethrow;
     }
+    unawaited(_syncOffer(loanId));
     unawaited(_afterRepaid(r.loan, amount, uid));
     return {'status': 'succeeded', 'reference': r.posting.reference};
   }
@@ -633,6 +640,17 @@ abstract final class FinanceLendingService {
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return null;
       rethrow;
+    }
+  }
+
+  /// Brings the anonymous copy of the loan up to date once a step went
+  /// through ([LoanPlans.offerCopy]). A failure stays here: the step is done.
+  static Future<void> _syncOffer(String loanId) async {
+    try {
+      final loan = await _loanOnce(loanId);
+      if (loan != null) await _db.collection('loan_offers').doc(loanId).set(LoanPlans.offerCopy(loan), SetOptions(merge: true));
+    } catch (e) {
+      log('finance: loan offer $loanId not updated (${e.runtimeType})');
     }
   }
 

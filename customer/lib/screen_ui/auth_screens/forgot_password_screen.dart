@@ -33,7 +33,7 @@ class ForgotPasswordScreen extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.lg, DsSpace.lg, DsSpace.xs),
               child: DsTextField(
                 label: "Email Address*".tr,
-                hint: "jerome014@gmail.com",
+                hint: "Enter email address".tr,
                 controller: controller.emailEditingController.value,
                 prefixIcon: Icons.mail_outline_rounded,
                 keyboardType: TextInputType.emailAddress,

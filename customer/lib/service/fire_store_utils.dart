@@ -1,3 +1,4 @@
+import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
@@ -169,14 +170,15 @@ class FireStoreUtils {
     return auth.FirebaseAuth.instance.currentUser!.uid;
   }
 
-  static Future<bool> isLogin() async {
-    bool isLogin = false;
-    if (auth.FirebaseAuth.instance.currentUser != null) {
-      isLogin = await userExistOrNot(auth.FirebaseAuth.instance.currentUser!.uid);
-    } else {
-      isLogin = false;
-    }
-    return isLogin;
+  /// The signed-in user's profile when the app opens: null when they have none
+  /// (no document, or one the admin marked deleted). Unlike [userExistOrNot] and
+  /// [getUserProfile] a failed read throws, so being offline never reads as "no
+  /// account", which signed people out (LaunchSession).
+  static Future<UserModel?> launchProfile(String uid) async {
+    final value = await fireStore.collection(CollectionName.users).doc(uid).get();
+    final Map<String, dynamic>? data = value.data();
+    if (!value.exists || data == null || WebsiteAccountDeletion.isMarkedDeleted(data)) return null;
+    return UserModel.fromJson(data);
   }
 
   static Future<bool> userExistOrNot(String uid) async {
@@ -2835,6 +2837,32 @@ class FireStoreUtils {
           }
         });
     return coupon;
+  }
+
+  /// `settings/AdminProductServiceCommission`, the master switch of the Admin
+  /// Product & Service Commission. Null when it is not there or cannot be read:
+  /// that is off, and checkout is never held up by it.
+  static Future<Map<String, dynamic>?> productServiceCommissionSwitch() async {
+    try {
+      final snapshot = await fireStore.collection(CollectionName.settings).doc(ProductServiceCommission.settingsDoc).get().timeout(const Duration(seconds: 4));
+      return snapshot.data();
+    } catch (e) {
+      log("Product & Service Commission switch not read: $e");
+      return null;
+    }
+  }
+
+  /// Commits [writes] (the paid state of a booking and its task) without a
+  /// wallet debit: a gateway or cash payment. One transaction, as [payFromWallet].
+  static Future<void> commitOrderWrites(List<WalletOrderWrite> writes) {
+    return fireStore.runTransaction<void>((transaction) async {
+      final List<Map<String, dynamic>?> stored = [
+        for (final WalletOrderWrite w in writes) w.fromStored == null ? null : (await transaction.get(w.ref)).data(),
+      ];
+      for (int i = 0; i < writes.length; i++) {
+        writes[i].applyTo(transaction, stored: stored[i]);
+      }
+    });
   }
 
   /// The write of [onDemandOrderPlace] (a new booking gets its id and the

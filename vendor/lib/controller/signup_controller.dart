@@ -15,6 +15,7 @@ import 'package:vendor/models/user_model.dart';
 import 'package:vendor/utils/account_verification.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/notification_service.dart';
+import 'package:vendor/widget/terms_acceptance.dart';
 
 class SignupController extends GetxController {
   Rx<TextEditingController> firstNameEditingController = TextEditingController().obs;
@@ -28,6 +29,9 @@ class SignupController extends GetxController {
 
   RxBool passwordVisible = true.obs;
   RxBool conformPasswordVisible = true.obs;
+
+  /// The registration's Terms and Privacy checkbox (client point 103).
+  RxBool termsAccepted = false.obs;
 
   RxString type = "".obs;
 
@@ -58,6 +62,10 @@ class SignupController extends GetxController {
   }
 
   Future<void> signUpWithEmailAndPassword() async {
+    if (!termsAccepted.value) {
+      ShowToastDialog.showToast(TermsAcceptance.required.tr);
+      return;
+    }
     signUp();
   }
 
@@ -73,6 +81,7 @@ class SignupController extends GetxController {
       userModel.value.countryCode = countryCodeEditingController.value.text;
       userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
       userModel.value.createdAt = Timestamp.now();
+      userModel.value.termsAcceptedAt = Timestamp.now();
       userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
       // Report Doc 37: never "verified" before the administrator approved
       // anything; verification switched off is `isAutoVerify`.
@@ -81,6 +90,10 @@ class SignupController extends GetxController {
       userModel.value.isAutoVerify = verification.isAutoVerify;
 
       await FireStoreUtils.updateUser(userModel.value, isNew: true).then((value) async {
+        if (!value) {
+          ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
+          return;
+        }
         // Once the profile exists: the token is saved field by field.
         unawaited(NotificationService.syncToken());
         if (Constant.autoApproveVendor == true) {
@@ -130,6 +143,7 @@ class SignupController extends GetxController {
           userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
           userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
           userModel.value.createdAt = Timestamp.now();
+          userModel.value.termsAcceptedAt = Timestamp.now();
           userModel.value.provider = 'email';
           // Report Doc 37: see the branch above.
           final verification = AccountVerification.newStoreOwner(storeVerificationOn: Constant.isStoreVerification);
@@ -137,6 +151,13 @@ class SignupController extends GetxController {
           userModel.value.isAutoVerify = verification.isAutoVerify;
 
           await FireStoreUtils.updateUser(userModel.value, isNew: true).then((value) async {
+            if (!value) {
+              // No account without its profile: the login goes too, so trying
+              // again does not meet "email already in use".
+              await credential.user!.delete().catchError((Object e) => debugPrint("Sign-up: the new login stayed: $e"));
+              ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
+              return;
+            }
             // Once the profile exists: the token is saved field by field.
             unawaited(NotificationService.syncToken());
             if (Constant.autoApproveVendor == true) {

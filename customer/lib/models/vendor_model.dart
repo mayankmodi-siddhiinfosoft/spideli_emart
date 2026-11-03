@@ -1,3 +1,4 @@
+import 'package:customer/utils/product_service_commission.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/models/subscription_plan_model.dart';
 import 'package:customer/utils/address_format.dart';
@@ -21,6 +22,10 @@ class VendorModel {
   bool? reststatus;
   Filters? filters;
   AdminCommission? adminCommission;
+
+  /// The Admin Product & Service Commission set on this store, as stored
+  /// ([ProductServiceCommission.fromConfig]). Read only: never written back.
+  Object? productServiceCommission;
   String? photo;
   String? description;
   num? walletAmount;
@@ -134,6 +139,7 @@ class VendorModel {
     restaurantCost = json['restaurantCost']?.toString();
     deliveryCharge = json['DeliveryCharge'] != null ? DeliveryCharge.fromJson(json['DeliveryCharge']) : null;
     adminCommission = json['adminCommission'] != null ? AdminCommission.fromJson(json['adminCommission']) : null;
+    productServiceCommission = json[ProductServiceCommission.configField];
     authorProfilePic = json['authorProfilePic'];
     authorName = json['authorName'];
     phonenumber = json['phonenumber'];

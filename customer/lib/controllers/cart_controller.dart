@@ -1,3 +1,4 @@
+import 'package:customer/utils/product_service_commission.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'dart:convert';
 import 'dart:developer';
@@ -72,7 +73,7 @@ class CartController extends GetxController {
   RxBool isCashbackApply = false.obs;
   Rx<CashbackModel> bestCashback = CashbackModel().obs;
 
-  final CartProvider cartProvider = CartProvider();
+  late final CartProvider cartProvider = CartProvider();
   Rx<TextEditingController> reMarkController = TextEditingController().obs;
   Rx<TextEditingController> couponCodeController = TextEditingController().obs;
   Rx<TextEditingController> tipsController = TextEditingController().obs;
@@ -285,7 +286,25 @@ class CartController extends GetxController {
   /// Live prices in the cart / checkout: the store's region currency.
   CurrencyModel? get storeCurrency => RegionService.currencyForVendor(vendorModel.value.id == null ? null : vendorModel.value);
 
+  /// True only once the bill below was worked out to its end. It starts by
+  /// setting the total to 0, and a wallet order at 0 takes no money, so nothing
+  /// may be paid after a failure: a store with no delivery setup got its orders
+  /// for free.
+  bool billWorkedOut = false;
+
   Future<void> calculatePrice() async {
+    billWorkedOut = false;
+    try {
+      _workOutBill();
+    } catch (e, s) {
+      log("CartController.calculatePrice: $e", stackTrace: s);
+      return;
+    }
+    billWorkedOut = true;
+    getCashback();
+  }
+
+  void _workOutBill() {
     // Reset values
     deliveryCharges.value = 0.0;
     productDeliveryBreakdown.clear();
@@ -333,12 +352,12 @@ class CartController extends GetxController {
           deliveryCharges.value = 0.0;
         } else if (deliveryChargeModel.value.vendorCanModify == false) {
           deliveryCharges.value =
-              totalDistance.value > deliveryChargeModel.value.minimumDeliveryChargesWithinKm!
-                  ? totalDistance.value * deliveryChargeModel.value.deliveryChargesPerKm!
-                  : deliveryChargeModel.value.minimumDeliveryCharges!.toDouble();
+              totalDistance.value > (deliveryChargeModel.value.minimumDeliveryChargesWithinKm ?? 0)
+                  ? totalDistance.value * (deliveryChargeModel.value.deliveryChargesPerKm ?? 0)
+                  : (deliveryChargeModel.value.minimumDeliveryCharges ?? 0).toDouble();
         } else {
           final charge = vendorModel.value.deliveryCharge ?? deliveryChargeModel.value;
-          deliveryCharges.value = totalDistance.value > charge.minimumDeliveryChargesWithinKm! ? totalDistance.value * charge.deliveryChargesPerKm! : charge.minimumDeliveryCharges!.toDouble();
+          deliveryCharges.value = totalDistance.value > (charge.minimumDeliveryChargesWithinKm ?? 0) ? totalDistance.value * (charge.deliveryChargesPerKm ?? 0) : (charge.minimumDeliveryCharges ?? 0).toDouble();
         }
       }
     }
@@ -450,8 +469,6 @@ class CartController extends GetxController {
     log("totalTaxAmount.value :: ${productTaxAmount.value} + ${orderTaxAmount.value} + ${driverDeliveryTaxAmount.value} + ${packagingTaxAmount.value} + ${platformTaxAmount.value}");
     log("totalAmount.value :: ${(subTotal.value - totalDiscount)} + ${totalTaxAmount.value} + ${deliveryCharges.value} + ${deliveryTips.value} + ${packagingCharge.value} + ${platformFee.value}");
     totalAmount.value = (subTotal.value - totalDiscount) + totalTaxAmount.value + deliveryCharges.value + deliveryTips.value + packagingCharge.value + platformFee.value;
-
-    getCashback();
   }
 
   Future<void> getCashback() async {
@@ -649,6 +666,10 @@ class CartController extends GetxController {
     }
     ShowToastDialog.closeLoader();
     calculatePrice();
+    if (!billWorkedOut) {
+      ShowToastDialog.showToast(billFailedMessage.tr);
+      return false;
+    }
     // The amount charged must be the amount shown: when the fresh tiers /
     // section flag change the delivery charge, show the new total first.
     if (selectedFoodType.value == OrderTypeMode.delivery && (deliveryCharges.value - shownDeliveryCharge).abs() > 0.004) {
@@ -665,7 +686,14 @@ class CartController extends GetxController {
     return false;
   }
 
+  static const String billFailedMessage = "We could not work out your total. Please try again.";
+
   Future<void> placeOrder() async {
+    if (!billWorkedOut) {
+      isOrderPlaced.value = false;
+      ShowToastDialog.showToast(billFailedMessage.tr);
+      return;
+    }
     if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
       if (double.parse(userModel.value.walletAmount.toString()) >= totalAmount.value) {
         setOrder();
@@ -759,6 +787,19 @@ class CartController extends GetxController {
     final Map<String, dynamic> scheduledFields = ScheduledOrderNotice.orderFields(scheduleTime: orderModel.scheduleTime?.toDate(), now: DateTime.now());
     final bool scheduledForLater = scheduledFields.isNotEmpty;
 
+    // The rule of the Admin Product & Service Commission: paid by the store out
+    // of its earnings, so nothing here changes what the customer pays or sees.
+    final Map<String, dynamic> orderFields = {
+      ...scheduledFields,
+      ...ProductServiceCommission.orderFields(
+        ProductServiceCommission.resolve(
+          master: await FireStoreUtils.productServiceCommissionSwitch(),
+          own: vendorModel.value.productServiceCommission,
+          section: Constant.sectionConstantModel?.productServiceCommission,
+        ),
+      ),
+    };
+
     if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
       // Wallet: the debit, its wallet row and the order in ONE transaction
       // (WalletCheckout): the money is never taken without the saved order.
@@ -781,7 +822,7 @@ class CartController extends GetxController {
           amount: totalAmount.value,
           userId: FireStoreUtils.getCurrentUid(),
           walletTransaction: transactionModel,
-          orderWrites: [await FireStoreUtils.vendorOrderWrite(orderModel, extraFields: scheduledFields)],
+          orderWrites: [await FireStoreUtils.vendorOrderWrite(orderModel, extraFields: orderFields)],
         ),
         afterPaid: () async {
           await FireStoreUtils.addCustomerRegion(orderModel.regionId);
@@ -798,7 +839,7 @@ class CartController extends GetxController {
       return;
     }
 
-    await FireStoreUtils.setOrder(orderModel, extraFields: scheduledFields);
+    await FireStoreUtils.setOrder(orderModel, extraFields: orderFields);
     await _afterOrderSaved(orderModel, scheduledForLater: scheduledForLater);
     tempProduc.clear();
     ShowToastDialog.closeLoader();

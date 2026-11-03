@@ -1,6 +1,8 @@
+import 'dart:developer';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart' show FinanceRestrictionNotice;
 import 'package:customer/screen_ui/finance/finance_ui.dart';
@@ -51,9 +53,11 @@ Future<bool> _run(Future<void> Function() action, {String? success}) async {
     ShowToastDialog.closeLoader();
     ShowToastDialog.showToast(_error(e.reason));
     return false;
-  } catch (_) {
+  } catch (e) {
+    // The screen can only say something went wrong: the logs keep what did.
+    log('finance: loan step failed: ${e is FirebaseException ? e.code : e.runtimeType}');
     ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(_error(null));
+    ShowToastDialog.showToast(_error(LoanErrors.reasonOf(e is FirebaseException ? e.code : null)));
     return false;
   }
 }
@@ -970,6 +974,7 @@ class _LoanHeader extends StatelessWidget {
           FinProgress(value: (scheduleTotal - l.outstandingAmount) / scheduleTotal, label: "Repaid".tr),
         ],
       ],
+      if (l.status == 'guarantor_pending') FinNotice("Your guarantor has been asked to confirm. The request moves on once they accept.".tr, tone: FinStatus.tone(l.status)),
       if ((l.reason ?? '').isNotEmpty) FinNotice(_reason(l.reason!), title: "Reason".tr, tone: FinStatus.tone(l.status)),
     ];
     return FinHeader(

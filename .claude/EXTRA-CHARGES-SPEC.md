@@ -242,6 +242,7 @@ not one of those two.
 | Placing a fixed-price booking | booking total (no charges exist yet; any present are paid with it) | Customer |
 | Booking completed, payment method not `cod` | (subtotal − discount − special discount) + tax + **`extraChargesTotal`**, to the provider's wallet, note `Booking Amount` | Provider or worker app, whichever completes it |
 | Admin commission (note `Admin commission Deducted`) | on (subtotal − discount − special discount) only: **extra charges carry no commission** | The same app |
+| Fixed-price booking: credited at Accept, before there are any charges. At completion, not `cod` | the **paid** charges not credited yet, note `Booking Extra charges`, tracked by `provider_orders.extraChargesCredited` (amount) | The same app |
 
 After a payment, every charge in the amount is `paid: true` and
 `extraPaymentStatus` is `true`.
@@ -368,7 +369,10 @@ totals, paying).
    every change. A panel not yet updated would then total correctly, though
    still without the rows. The client asked for the two fields to be
    *replaced*, so this is not done.
-3. **Crediting unpaid charges.** On completion, the provider is credited
+3. **Crediting unpaid charges.** (Apps, 2 Nov 2026: completion is refused while a
+   charge is unpaid, and a fixed-price booking credits paid charges only. A
+   charge a `cod` booking pays through the app is still not credited: the
+   booking does not record how each charge was paid.) On completion, the provider is credited
    **every** charge, paid or not, as the single charge always was. A charge
    added after the customer's last payment is credited without the customer
    having paid it. Should completion wait for it, or credit paid charges only?

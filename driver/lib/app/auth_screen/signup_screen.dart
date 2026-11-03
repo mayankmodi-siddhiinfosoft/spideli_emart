@@ -2,6 +2,7 @@ import 'package:country_code_picker/country_code_picker.dart';
 import 'package:driver/app/auth_screen/login_screen.dart';
 import 'package:driver/app/auth_screen/phone_number_screen.dart';
 import 'package:driver/app/auth_screen/widgets/auth_shell.dart';
+import 'package:driver/app/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/signup_controller.dart';
 import 'package:driver/models/car_makes.dart';
@@ -11,6 +12,7 @@ import 'package:driver/models/section_model.dart';
 import 'package:driver/models/vehicle_type.dart';
 import 'package:driver/models/zone_model.dart';
 import 'package:driver/themes/ds/ds.dart';
+import 'package:driver/widget/terms_acceptance.dart';
 import 'package:driver/widget/zone_multi_select.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -457,6 +459,15 @@ class SignupScreen extends StatelessWidget {
                       ),
                     ],
                   ),
+                const DsGap(DsSpace.lg),
+                TermsAcceptanceBox(
+                  accepted: controller.termsAccepted.value,
+                  onChanged: (value) => controller.termsAccepted.value = value,
+                  // The documents have no bar of their own: inside the dashboards, the drawer's.
+                  onOpenTerms: () => Get.to(() => DsScaffold(title: TermsAcceptance.terms.tr, body: const TermsAndConditionScreen())),
+                  onOpenPrivacy: () => Get.to(() => DsScaffold(title: TermsAcceptance.privacy.tr, body: const TermsAndConditionScreen(type: "privacy"))),
+                ),
+                const DsGap(DsSpace.lg),
               ],
             ),
             bottomBar: DsStickyBar(

@@ -1,3 +1,6 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
+import 'package:firebase_storage/firebase_storage.dart' show FirebaseStorage;
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -20,6 +23,17 @@ import 'package:vendor/utils/preferences.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   FirebaseApp firebaseApp = await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  // Local test environment (QA and client demos): compiled in only with
+  // --dart-define=USE_FIREBASE_EMULATOR=true. Every sign-in, read, write and
+  // upload then goes to the Firebase emulators on the developer's computer
+  // (finance/qa-env), never to the live project. On a real phone pass
+  // FIREBASE_EMULATOR_HOST=127.0.0.1 with `adb reverse` on the three ports.
+  if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) {
+    const String host = String.fromEnvironment('FIREBASE_EMULATOR_HOST', defaultValue: '10.0.2.2');
+    await FirebaseAuth.instance.useAuthEmulator(host, 9099, automaticHostMapping: false);
+    FirebaseFirestore.instance.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+    await FirebaseStorage.instance.useStorageEmulator(host, 9199, automaticHostMapping: false);
+  }
 
   if (currentEnv == FirebaseEnv.defaultDb) {
     FireStoreUtils.instance.init(firebaseApp);

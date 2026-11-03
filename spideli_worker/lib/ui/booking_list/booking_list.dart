@@ -11,6 +11,7 @@ import 'package:spideliworker/ui/booking_list/job_actions.dart';
 import 'package:spideliworker/ui/booking_list/orders_export_sheet.dart';
 import 'package:spideliworker/ui/documents/verification_notice_banner.dart';
 import 'package:spideliworker/utils/booking_amount.dart';
+import 'package:spideliworker/services/task_job_service.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:spideliworker/utils/region_service.dart';
 import 'package:spideliworker/widgets/common_ui.dart';
@@ -239,25 +240,58 @@ class _JobList extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const DsSkeletonList(itemCount: 4, leading: true, trailing: false);
         }
-        final List<OnProviderOrderModel> orders = snapshot.data!.docs
+        final List<OnProviderOrderModel> own = snapshot.data!.docs
             .map((doc) => OnProviderOrderModel.fromJson(doc.data()))
             // No region filter here: these jobs were assigned to this worker by
             // name by their provider, so hiding one would leave it assigned to
             // nobody who can see it. Region-bound dispatch belongs where a job
             // is offered, not where it is already assigned.
             .toList();
-        _report(orders.length);
-        if (orders.isEmpty) {
-          return DsEmptyState(icon: Icons.event_available_outlined, title: emptyMessage.tr);
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.only(top: DsSpace.sm, bottom: DsSpace.xxxl),
-          itemCount: orders.length,
-          itemBuilder: (context, index) => DsFadeSlideIn(index: index, child: _JobCard(order: orders[index], dark: themeChange.getTheme())),
+        // And the task jobs where the worker only does a task.
+        return _WithTaskJobs(
+          statuses: statuses,
+          builder: (context, taskJobs) {
+            final List<OnProviderOrderModel> orders = [...own, ...taskJobs]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+            _report(orders.length);
+            if (orders.isEmpty) {
+              return DsEmptyState(icon: Icons.event_available_outlined, title: emptyMessage.tr);
+            }
+            return ListView.builder(
+              padding: const EdgeInsets.only(top: DsSpace.sm, bottom: DsSpace.xxxl),
+              itemCount: orders.length,
+              itemBuilder: (context, index) => DsFadeSlideIn(index: index, child: _JobCard(order: orders[index], dark: themeChange.getTheme())),
+            );
+          },
         );
       },
     );
   }
+}
+
+/// The task jobs in [statuses] where the worker only does a task, listened to
+/// once for as long as the list is up.
+class _WithTaskJobs extends StatefulWidget {
+  const _WithTaskJobs({required this.statuses, required this.builder});
+
+  final List<String> statuses;
+  final Widget Function(BuildContext context, List<OnProviderOrderModel> jobs) builder;
+
+  @override
+  State<_WithTaskJobs> createState() => _WithTaskJobsState();
+}
+
+class _WithTaskJobsState extends State<_WithTaskJobs> {
+  late final Stream<List<OnProviderOrderModel>> _jobs = TaskJobService.taskJobsOf(
+    providerId: MyAppState.currentUser?.providerId ?? '',
+    workerId: MyAppState.currentUser?.id ?? '',
+    statuses: widget.statuses,
+  );
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<OnProviderOrderModel>>(
+    stream: _jobs,
+    builder: (context, snapshot) => widget.builder(context, snapshot.data ?? const []),
+  );
 }
 
 class _JobCard extends StatelessWidget {
@@ -267,12 +301,7 @@ class _JobCard extends StatelessWidget {
   const _JobCard({required this.order, required this.dark});
 
   double get _total {
-    double total = 0.0;
-    if (order.provider.disPrice == "" || order.provider.disPrice == "0") {
-      total += order.quantity * double.parse(order.provider.price.toString());
-    } else {
-      total += order.quantity * double.parse(order.provider.disPrice.toString());
-    }
+    double total = order.jobPrice;
     if (order.taxModel != null) {
       for (var element in order.taxModel!) {
         total = total + getTaxValue(amount: (total).toString(), taxModel: element);
@@ -305,6 +334,8 @@ class _JobCard extends StatelessWidget {
 
   Widget _actions(BuildContext context) {
     final c = context.dsColors;
+    // A job where the worker only does a task: the booking is its worker's to run.
+    if (order.workerId != MyAppState.currentUser?.id) return const SizedBox.shrink();
     if (order.status == ORDER_STATUS_ASSIGNED) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(DsSpace.md, DsSpace.md, DsSpace.md, DsSpace.md),
@@ -429,6 +460,7 @@ class _JobCard extends StatelessWidget {
                       .format(order.newScheduleDateTime == null ? order.scheduleDateTime!.toDate() : order.newScheduleDateTime!.toDate()),
                   divider: fullAddress.isNotEmpty),
               _row(context, Icons.person_outline, "Customer", order.author.fullName().toString()),
+              if (order.hasTasks) _row(context, Icons.checklist_rounded, "Tasks", "@done of @count done".trParams({'done': '${order.tasksDone}', 'count': '${order.tasksCount}'})),
               if (order.provider.priceUnit == "Hourly" && order.startTime != null)
                 _row(context, Icons.play_circle_outline, "Start Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.startTime!.toDate())),
               if (order.provider.priceUnit == "Hourly" && order.endTime != null)

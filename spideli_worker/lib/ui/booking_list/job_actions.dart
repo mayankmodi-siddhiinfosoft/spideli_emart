@@ -20,6 +20,7 @@ import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliworker/ui/documents/verification_gate.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
+import 'package:spideliworker/utils/task_job_rules.dart';
 
 /// Job status flow (spec 11), shared by the job list and the job detail:
 /// Assigned ("Order Assigned" / "Order Accepted") -> Start -> In progress
@@ -76,6 +77,30 @@ class JobActions {
     }
   }
 
+  /// A push about a task of the job, after its write and without holding it
+  /// up: to the customer and, with [toProvider], the provider. The template's
+  /// name is the event's; with no template set up, nothing is sent.
+  static void notifyTask(OnProviderOrderModel order, String event, {bool toProvider = false}) {
+    unawaited(_notifyTask(order, event, toProvider: toProvider));
+  }
+
+  static Future<void> _notifyTask(OnProviderOrderModel order, String event, {required bool toProvider}) async {
+    final Map<String, String> data = pushData(order, event, currentWorkerId: auth.FirebaseAuth.instance.currentUser?.uid);
+    try {
+      final String token = await SendNotification.tokenForUser(order.authorID, fallback: order.author.fcmToken);
+      await SendNotification.sendFcmMessage(event, token, data, recipient: PushRecipient.customer, customerId: order.authorID);
+    } catch (e) {
+      debugPrint('push "$event" to the customer not sent: $e');
+    }
+    if (!toProvider) return;
+    try {
+      final String token = await SendNotification.tokenForUser(order.provider.author);
+      await SendNotification.sendFcmMessage(event, token, data, recipient: PushRecipient.provider);
+    } catch (e) {
+      debugPrint('push "$event" to the provider not sent: $e');
+    }
+  }
+
   /// Starting a job needs approved documents (spec 3.6), checked from the
   /// list, the details and a details screen opened from a push alike.
   static Future<void> start(OnProviderOrderModel order) async {
@@ -113,6 +138,11 @@ class JobActions {
   }
 
   static Future<void> complete(OnProviderOrderModel order) async {
+    final String? taskProblem = TaskJob.completionProblem(order.stored);
+    if (taskProblem != null) {
+      ShowToastDialog.showToast(taskProblem.tr);
+      return;
+    }
     if (order.extraPaymentStatus == false || (order.paymentStatus == false && order.payment_method != "cod")) {
       ShowToastDialog.showToast('Payment is pending.'.tr);
       return;
@@ -147,9 +177,7 @@ class JobActions {
       // Right after the status write: a failed wallet or referral credit below
       // must not cost the customer the "completed" push.
       notifyCustomer(order, OnDemandEvent.serviceCompleted, status: ORDER_STATUS_COMPLETED);
-      if (order.provider.priceUnit != "Fixed") {
-        await FireStoreUtils.providerWalletSet(order, true);
-      }
+      await FireStoreUtils.creditCompletedBooking(order);
       try {
         await FireStoreUtils.getFirestOrderOrNOt(order).then((value) async {
           if (value == true) {

@@ -196,6 +196,7 @@ class DashBoardController extends GetxController {
     // Provider's management zone -> live currency for services, wallet, plans.
     await RegionService.apply(MyAppState.currentUser);
     FireStoreUtils.getPlaceHolderImage();
+    unawaited(FireStoreUtils.reverseCancelledCredits(user.value.id));
     isLoading.value = false;
   }
 

@@ -29,12 +29,14 @@ void main() async {
   // --dart-define=USE_FIREBASE_EMULATOR=true. Every sign-in, read, write and
   // upload then goes to the Firebase emulators on the developer's computer
   // (finance/qa-env), never to the live project. 10.0.2.2 is that computer
-  // as seen from an Android emulator; pass FIREBASE_EMULATOR_HOST otherwise.
+  // as seen from an Android emulator; on a real phone pass
+  // FIREBASE_EMULATOR_HOST=127.0.0.1 with `adb reverse` on the three ports
+  // (the host is used as given: the plugins would turn it into 10.0.2.2).
   if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) {
     const String host = String.fromEnvironment('FIREBASE_EMULATOR_HOST', defaultValue: '10.0.2.2');
-    await FirebaseAuth.instance.useAuthEmulator(host, 9099);
-    FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
-    await FirebaseStorage.instance.useStorageEmulator(host, 9199);
+    await FirebaseAuth.instance.useAuthEmulator(host, 9099, automaticHostMapping: false);
+    FirebaseFirestore.instance.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+    await FirebaseStorage.instance.useStorageEmulator(host, 9199, automaticHostMapping: false);
   }
   // App Check: the Spideli Finance functions refuse calls without a valid
   // token (finance/README.md). Debug builds use the debug provider (register

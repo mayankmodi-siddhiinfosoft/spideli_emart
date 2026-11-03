@@ -1,3 +1,4 @@
+import 'package:spideliworker/utils/task_job_rules.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:spideliworker/model/cancellation_info.dart';
 import 'package:spideliworker/model/address_model.dart';
@@ -101,7 +102,7 @@ class OnProviderOrderModel {
         taxList!.add(TaxModel.fromJson(v));
       });
     }
-    return OnProviderOrderModel(
+    final OnProviderOrderModel model = OnProviderOrderModel(
       author: parsedJson.containsKey('author') ? User.fromJson(parsedJson['author']) : User(),
       authorID: parsedJson['authorID'] ?? '',
       address: parsedJson.containsKey('address') ? AddressModel.fromJson(parsedJson['address']) : AddressModel(),
@@ -137,6 +138,30 @@ class OnProviderOrderModel {
       completionSignature: (parsedJson['completionSignature'] ?? '').toString().isEmpty ? null : parsedJson['completionSignature'].toString(),
       completionPhotos: parsedJson['completionPhotos'] is List ? (parsedJson['completionPhotos'] as List).map((e) => e.toString()).toList() : const [],
     );
+    model.stored = parsedJson;
+    return model;
+  }
+
+  /// The document as read. The task job and commission fields are read from it
+  /// and never written back through this model: their own writes keep them.
+  Map<String, dynamic> stored = const {};
+
+  /// A job over several days, made of tasks (client point 88).
+  bool get hasTasks => TaskJob.isTaskJob(stored);
+
+  int get tasksDone => TaskJob.count(stored[TaskJob.tasksDone]);
+
+  int get tasksCount => TaskJob.count(stored[TaskJob.tasksCount]);
+
+  /// The tasks' total, added to the service's price and paid separately.
+  double get tasksTotal => TaskJob.number(stored[TaskJob.tasksTotal]);
+
+  double get tasksPaid => TaskJob.number(stored[TaskJob.tasksPaid]);
+
+  /// The service's price by quantity, before tax and discount.
+  double get jobPrice {
+    final String offer = provider.disPrice ?? '';
+    return (double.tryParse(offer == '' || offer == '0' ? provider.price.toString() : offer) ?? 0) * quantity;
   }
 
   /// This booking's extra charges ([ExtraCharge.ofBooking]).

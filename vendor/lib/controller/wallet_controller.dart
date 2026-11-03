@@ -32,6 +32,9 @@ class OrderCommissionRow {
   final double commissionAmount;
   final double commissionPercent;
   final bool commissionApplied;
+
+  /// The Admin Product & Service Commission the store pays on this order.
+  final double productServiceCommission;
   final double taxAmount;
 
   /// What the store was credited for the order: base price + tax.
@@ -48,6 +51,7 @@ class OrderCommissionRow {
     required this.commissionAmount,
     required this.commissionPercent,
     required this.commissionApplied,
+    this.productServiceCommission = 0,
     required this.taxAmount,
     required this.storeReceived,
     this.storeReceivedFromCredit = false,
@@ -371,8 +375,9 @@ class WalletController extends GetxController {
             commissionAmount: credit.commissionAmount,
             commissionPercent: credit.adminCommissionPercent,
             commissionApplied: credit.commissionApplied,
+            productServiceCommission: order.productServiceCommissionOn(credit.productServiceBase),
             taxAmount: credit.totalTaxAmount,
-            storeReceived: credited[order.id] ?? (credit.basePrice + credit.totalTaxAmount),
+            storeReceived: credited[order.id] ?? (credit.basePrice + credit.totalTaxAmount - order.productServiceCommissionOn(credit.productServiceBase)),
             storeReceivedFromCredit: credited.containsKey(order.id),
           ),
         );
@@ -400,7 +405,8 @@ class WalletController extends GetxController {
 
   bool _inPeriod(Timestamp? ts) => ts != null && !ts.toDate().isBefore(periodStart);
 
-  /// Net order earnings (order amount + tax, less reversals) in the period.
+  /// Net order earnings (order amount + tax, less the Admin Product & Service
+  /// Commission and reversals) in the period.
   double get periodEarnings {
     double total = 0;
     for (final row in walletTransactionList) {
@@ -414,7 +420,7 @@ class WalletController extends GetxController {
 
   List<OrderCommissionRow> get periodCommissionRows => commissionList.where((r) => _inPeriod(r.order.createdAt)).toList();
 
-  double get periodCommission => periodCommissionRows.fold(0.0, (total, r) => total + r.commissionAmount);
+  double get periodCommission => periodCommissionRows.fold(0.0, (total, r) => total + r.commissionAmount + r.productServiceCommission);
 
   /// The currency the period's orders share, or null (store default) when mixed.
   CurrencyModel? get periodCommissionCurrency {

@@ -118,14 +118,17 @@ Status lists are those of the contract. "C:" = the customer app writes it; "A:" 
 
 ### 3.8 Member loans
 - C apply: `loan_applications {status: "submitted", borrowerId, groupId, groupName, eligibleVoterIds: the group's memberIds − borrower, votes: {yes: 0, no: 0}, fundedAmount: 0, outstandingAmount: 0, lenderIds: [], …}`; documents to Storage `loan_documents/{uid}/{loanId}/…` + `documents` arrayUnion. Not when `users/{uid}.financeRestriction` is set.
-- A review: `under_review`, `credit_assessments/{loanId}`, then `voting` with `votingEndsAt` (or `rejected` + `reason`).
+- C apply with a guarantor: `status: "guarantor_pending"`, `guarantor {userId, status: "invited", invitedAt}`. C the guarantor answers: accept `guarantor.status: "accepted"`, `guarantor.acceptedAt`, `status: "submitted"`; decline `guarantor.status: "declined"`, `status: "rejected"`, `reason: "guarantor_declined"`.
+- C apply to the Loan Centre: as above with `visibility: "public"`, `groupId: ""`, `groupName: "Loan Centre"`, `eligibleVoterIds: []`.
+- A review: `under_review`, `credit_assessments/{loanId}`, then `voting` with `votingEndsAt` (or `rejected` + `reason`). **A Loan Centre request has no vote: from `under_review` straight to `funding`.**
 - C vote (eligible voter, `voting`, before `votingEndsAt`): `loan_votes/{loanId}_{uid}` (create-only) + `votes.yes` or `votes.no` + 1.
 - C close the vote (any participant, after `votingEndsAt` or when everyone voted): `funding` when quorum (`cast × 100 ≥ eligible × quorumPercent`) and approval (`yes × 100 ≥ cast × approvalPercent`), else `rejected` (`reason: "vote"`).
-- C fund (eligible member, not the borrower, `funding`): `loan_fundings/{loanId}_{uid}_{n}` `{amount, status: "succeeded", txId}` + posting `→ loan_{loanId}` + `fundedAmount` += amount (≤ `amount`) + `lenderIds` arrayUnion. The last funder's batch also sets `agreement_pending` and creates `loan_agreements/{loanId}` from the loan's region's lending settings (version 1, the schedule of `LoanCalculator`).
+- C fund (an eligible voter, or any member for a Loan Centre request; never the borrower; `funding`): `loan_fundings/{loanId}_{uid}_{n}` `{amount, status: "succeeded", txId}` + posting `→ loan_{loanId}` + `fundedAmount` += amount (≤ `amount`) + `lenderIds` arrayUnion. The last funder's batch also sets `agreement_pending` and creates `loan_agreements/{loanId}` from the loan's region's lending settings (version 1, the schedule of `LoanCalculator`).
 - C accept (borrower): `acceptedAt`, `agreementVersion`, then in the same batch disbursement: posting `loan_{loanId} → borrower wallet` (`loan_disbursement`, the whole funded amount), `status: "active"`, `outstandingAmount = totalRepayable`, `loan_schedules/{loanId}`.
 - C repay (borrower): `loan_repayments {status: "succeeded", amount, txId}` + posting `→ loan_{loanId}` + `outstandingAmount` −= amount (≥ 0; 0 → `repaid`), installments marked `paid` / `partially_paid` in `loan_schedules`.
 - C collect (lender): posting `loan_{loanId} → own wallet` (`loan_lender_payout`) of at most `floor(repaid × lent / amount) − collected`, with `loan_fundings` `collected` += amount.
-- C cancel (borrower): `submitted | under_review | voting → cancelled`.
+- C cancel (borrower): `guarantor_pending | submitted | under_review | voting → cancelled`.
+- The Loan Centre lists `loan_applications where visibility == "public" and status == "funding"` (equality only, no composite index), and every member reads and lists those requests while they are in `funding`, so that they can lend. `loan_offers` is still written by the app but no longer read by it: the admin's steps do not update it.
 - A: penalties (`overdue`, `penalty` on installments), `defaulted` after a documented review, restrictions (blacklist).
 
 ### 3.9 Investments

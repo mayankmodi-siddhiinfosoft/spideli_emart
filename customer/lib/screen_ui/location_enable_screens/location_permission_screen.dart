@@ -49,7 +49,7 @@ class LocationPermissionScreen extends StatelessWidget {
                   Text("Enable Location for a Personalized Experience".tr, style: t.display.w700, textAlign: TextAlign.center),
                   const DsGap(DsSpace.md),
                   Text(
-                    "Allow location access to discover beauty stores and services near you.".tr,
+                    "Allow location access to discover stores and services near you.".tr,
                     style: t.bodyLg.withColor(c.textSecondary),
                     textAlign: TextAlign.center,
                   ),

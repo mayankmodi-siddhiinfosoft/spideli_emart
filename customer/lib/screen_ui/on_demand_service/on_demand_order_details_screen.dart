@@ -17,6 +17,8 @@ import '../../widget/cancel_reason_sheet.dart';
 import '../../widget/cancellation_info_view.dart';
 import 'on_demand_payment_screen.dart';
 import 'on_demand_review_screen.dart';
+import 'task_job_section.dart';
+import 'package:customer/utils/task_job_rules.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
 
 /// Archetype F – booking detail: status hero, service recap, the people on
@@ -406,6 +408,9 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                           ),
                         ),
 
+                        // The tasks of a job over several days.
+                        if (controller.onProviderOrder.value != null) TaskJobSection(order: controller.onProviderOrder.value!),
+
                         // Bill.
                         (controller.onProviderOrder.value?.status != Constant.orderCompleted || controller.onProviderOrder.value?.status != Constant.orderCancelled) &&
                                 controller.onProviderOrder.value?.provider.priceUnit == "Fixed"
@@ -733,6 +738,15 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
             // Total Amount
             const DsDivider(spacing: DsSpace.xs),
             rowText(context, "Total Amount".tr, Constant.amountShow(amount: controller.totalAmount.value.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId)), total: true),
+            // A task job: its tasks, paid separately from the service.
+            if (controller.onProviderOrder.value?.hasTasks == true) ...[
+              const DsDivider(spacing: DsSpace.xs),
+              rowText(context, "Tasks total".tr, Constant.amountShow(amount: controller.onProviderOrder.value!.tasksTotal.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))),
+              rowText(context, "Tasks paid".tr, Constant.amountShow(amount: controller.onProviderOrder.value!.tasksPaid.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))),
+              rowText(context, "Tasks left to pay".tr, Constant.amountShow(amount: TaskJob.leftToPay(controller.onProviderOrder.value!.stored).toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))),
+              const DsDivider(spacing: DsSpace.xs),
+              rowText(context, "Job total".tr, Constant.amountShow(amount: (controller.totalAmount.value + controller.onProviderOrder.value!.tasksTotal).toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId)), total: true),
+            ],
           ],
         ),
       );

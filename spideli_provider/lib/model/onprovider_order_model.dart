@@ -4,6 +4,8 @@ import 'package:spideliprovider/model/address_model.dart';
 import 'package:spideliprovider/model/provider_service_model.dart';
 import 'package:spideliprovider/model/tax_model.dart';
 import 'package:spideliprovider/model/user.dart';
+import 'package:spideliprovider/utils/product_service_commission.dart';
+import 'package:spideliprovider/utils/task_job_rules.dart';
 
 class OnProviderOrderModel {
   String authorID, payment_method;
@@ -100,7 +102,7 @@ class OnProviderOrderModel {
         taxList!.add(TaxModel.fromJson(v));
       });
     }
-    return OnProviderOrderModel(
+    final OnProviderOrderModel model = OnProviderOrderModel(
       author: parsedJson.containsKey('author')
           ? User.fromJson(parsedJson['author'])
           : User(),
@@ -143,6 +145,47 @@ class OnProviderOrderModel {
           ? (parsedJson['assignmentLog'] as List).whereType<Map>().map((e) => AssignmentLogEntry.fromJson(Map<String, dynamic>.from(e))).toList()
           : const [],
     );
+    model.stored = parsedJson;
+    return model;
+  }
+
+  /// The document as read. The task job and commission fields are read from it
+  /// and never written back through this model: their own writes keep them.
+  Map<String, dynamic> stored = const {};
+
+  /// A job over several days, made of tasks (client point 88).
+  bool get hasTasks => TaskJob.isTaskJob(stored);
+
+  int get tasksDone => TaskJob.count(stored[TaskJob.tasksDone]);
+
+  int get tasksCount => TaskJob.count(stored[TaskJob.tasksCount]);
+
+  /// The tasks' total, added to the service's price and paid separately.
+  double get tasksTotal => TaskJob.number(stored[TaskJob.tasksTotal]);
+
+  double get tasksPaid => TaskJob.number(stored[TaskJob.tasksPaid]);
+
+  /// The service's price by quantity, before tax and discount.
+  double get jobPrice {
+    final String offer = provider.disPrice ?? '';
+    return (double.tryParse(offer == '' || offer == '0' ? provider.price.toString() : offer) ?? 0) * quantity;
+  }
+
+  /// The Admin Product & Service Commission of this booking: what was taken, else
+  /// what its rule will take on the service, plus what it will take on the tasks
+  /// until they are credited.
+  double get productServiceCommission {
+    final double taken = ProductServiceCommission.amountOf(stored);
+    final double service = taken > 0 ? taken : ProductServiceCommission.dueOn(stored, base: jobPrice - (double.tryParse(discount ?? '') ?? 0), items: ProductServiceCommission.bookingItems(stored));
+    if (!hasTasks || stored[TaskJob.tasksCredited] == true) return service;
+    return service + ProductServiceCommission.dueOnTasks(stored, tasksPrice: tasksTotal);
+  }
+
+  /// The rule as it reads next to its amount: "5%", or empty for a fixed amount.
+  String get productServiceRule {
+    final ProductServiceCommission? rate = ProductServiceCommission.rateOf(stored);
+    if (rate == null || rate.type != ProductServiceCommission.percentage) return '';
+    return '${rate.value.toStringAsFixed(rate.value % 1 == 0 ? 0 : 2)}%';
   }
 
   /// This booking's extra charges ([ExtraCharge.ofBooking]).

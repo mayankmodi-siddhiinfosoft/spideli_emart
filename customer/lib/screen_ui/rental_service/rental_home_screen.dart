@@ -19,6 +19,7 @@ import '../../widget/place_picker/location_picker_screen.dart';
 import '../../widget/place_picker/selected_location_model.dart';
 import '../auth_screens/login_screen.dart';
 import '../multi_vendor_service/wallet_screen/wallet_screen.dart';
+import '../parcel_service/home_parcel_screen.dart' show BannerView;
 
 import 'package:google_maps_flutter/google_maps_flutter.dart' as latlong;
 
@@ -78,6 +79,7 @@ class RentalHomeScreen extends StatelessWidget {
                           },
                         ),
                       ),
+                    if (controller.bannerBottomHome.isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.lg), child: BannerView(bannerList: controller.bannerBottomHome)),
                   ],
                 ),
               ),

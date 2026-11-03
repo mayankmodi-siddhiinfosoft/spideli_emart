@@ -1,0 +1,78 @@
+import 'package:customer/constant/constant.dart';
+import 'package:customer/controllers/cart_controller.dart';
+import 'package:customer/lang/app_en.dart';
+import 'package:customer/models/cart_product_model.dart';
+import 'package:customer/models/section_model.dart';
+import 'package:customer/models/user_model.dart';
+import 'package:customer/models/vendor_model.dart';
+import 'package:customer/service/fire_store_utils.dart';
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+
+/// The cart's bill: the total starts at 0 while it is worked out, and a wallet
+/// order at 0 takes no money, so a bill that fails must never be paid.
+void main() {
+  late FakeFirebaseFirestore db;
+
+  CartController cart({bool withAddress = true, DeliveryCharge? storeCharge}) {
+    final CartController controller = CartController();
+    controller.selectedFoodType.value = 'Delivery';
+    controller.selectedPaymentMethod.value = 'wallet';
+    controller.vendorModel.value = VendorModel(id: 'v1', latitude: 4.05, longitude: 9.7, deliveryCharge: storeCharge);
+    controller.userModel.value = UserModel(id: 'u1', walletAmount: 100000);
+    if (withAddress) controller.selectedAddress.value = ShippingAddress(location: UserLocation(latitude: 4.05, longitude: 9.7));
+    return controller;
+  }
+
+  setUp(() async {
+    db = FakeFirebaseFirestore();
+    FireStoreUtils.fireStore = db;
+    Constant.sectionConstantModel = SectionModel(id: 's1');
+    cartItem.clear();
+    cartItem.add(CartProductModel(id: 'p1', name: 'Rice', price: '1100', discountPrice: '0', quantity: 2, extrasPrice: '0'));
+  });
+
+  tearDown(cartItem.clear);
+
+  test('a store with no delivery setup still has its bill: the products, no delivery', () async {
+    final CartController controller = cart();
+    await controller.calculatePrice();
+    expect(controller.billWorkedOut, isTrue);
+    expect(controller.deliveryCharges.value, 0);
+    expect(controller.totalAmount.value, 2200);
+  });
+
+  test('a store\'s delivery setup is charged as ever', () async {
+    final CartController controller = cart(storeCharge: DeliveryCharge(minimumDeliveryChargesWithinKm: 5, minimumDeliveryCharges: 500, deliveryChargesPerKm: 100, vendorCanModify: true));
+    await controller.calculatePrice();
+    expect(controller.deliveryCharges.value, 500);
+    expect(controller.totalAmount.value, 2700);
+  });
+
+  test('a bill that fails is not worked out, and says so', () async {
+    final CartController controller = cart(withAddress: false);
+    await controller.calculatePrice();
+    expect(controller.billWorkedOut, isFalse);
+    expect(controller.totalAmount.value, 0);
+  });
+
+  testWidgets('an order on a failed bill is refused: nothing is saved, no money moves', (tester) async {
+    await tester.pumpWidget(GetMaterialApp(translationsKeys: const {'en_US': enUS}, locale: const Locale('en', 'US'), builder: EasyLoading.init(), home: const Scaffold()));
+    final CartController controller = cart(withAddress: false);
+    await tester.runAsync(() async {
+      await controller.calculatePrice();
+      controller.isOrderPlaced.value = true;
+      await controller.placeOrder();
+    });
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(CartController.billFailedMessage), findsOneWidget);
+    expect(controller.isOrderPlaced.value, isFalse, reason: 'Pay Now works again');
+    expect((await tester.runAsync(() => db.collection('vendor_orders').get()))!.docs, isEmpty);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    Get.reset();
+  });
+}

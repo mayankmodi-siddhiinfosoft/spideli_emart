@@ -1247,6 +1247,16 @@ class HomeScreen extends StatelessWidget {
                     valueColor: c.dangerStrong,
                     padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
                   ),
+                // Paid by the store out of its earnings; the customer's total does not change.
+                if (_productServiceCommission(orderModel) > 0 && !CancellationDetails.isEndedStatus(orderModel.status))
+                  OrderMoneyRow(
+                    label: orderModel.productServiceRule((_) => '').isEmpty
+                        ? "Admin Product & Service Commission".tr
+                        : "${"Admin Product & Service Commission".tr} (${orderModel.productServiceRule((amount) => Constant.amountShow(currency: orderCurrency, amount: amount.toString()))})",
+                    value: "-${Constant.amountShow(currency: orderCurrency, amount: _productServiceCommission(orderModel).toString())}",
+                    valueColor: c.dangerStrong,
+                    padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
+                  ),
                 if (orderModel.scheduleTime != null)
                   OrderMoneyRow(
                     label: "Schedule Time".tr,
@@ -2614,3 +2624,6 @@ class _NewTabOnRequestState extends State<_NewTabOnRequest> {
   @override
   Widget build(BuildContext context) => widget.child;
 }
+
+/// What this order's Admin Product & Service Commission was or will be.
+double _productServiceCommission(OrderModel order) => order.productServiceCommissionOn(FireStoreUtils.vendorOrderCredit(order).productServiceBase);

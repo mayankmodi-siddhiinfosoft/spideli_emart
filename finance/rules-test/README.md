@@ -20,7 +20,8 @@ be downloaded. Each test file loads `../../firestore.rules.draft` into the
 emulator through its rules API (`firebase.json` cannot point at a file outside
 this folder) and re-seeds the data before every test.
 
-Last run (16 Oct 2026): **85 tests, 85 pass** (~40 s).
+Last run (3 Nov 2026): **106 tests, 106 pass**. `test/task_jobs.test.js` covers the
+On Demand task jobs' block, beside the Finance one.
 
 The Firebase CLI puts its own Node first on the PATH; when `node --test` is
 refused there, give the system Node's full path (`$(which node) --test ...`).
@@ -111,7 +112,10 @@ eligible voter (twice, +2, a no counted as yes, a count without its vote, the
 borrower: refused) and only before `votingEndsAt`; closing follows quorum and
 approval; funding never beyond the amount, never by the borrower, with
 `fundedAmount` equal to the postings and the agreement capped by the
-configured interest; the pay-out is the borrower's, the whole funded amount,
+configured interest; a group's request is funded by its voters only, a Loan
+Centre request by any member but the borrower, who may read and list it only
+while it is in `funding`; a guarantor answers once, while the request waits
+for them, and the borrower may withdraw it meanwhile; the pay-out is the borrower's, the whole funded amount,
 once; repayments lower `outstandingAmount` exactly; lenders collect at most
 `floor(repaid x lent / amount) - collected` per funding (6001 of a 6000
 share refused; 4000 + 2000 allowed, then +1 refused).

@@ -41,7 +41,9 @@ class SectionModel {
     dineInActive = json['dine_in_active'] ?? false;
     serviceTypeFlag = json['serviceTypeFlag'] ?? '';
     delivery_charge = json['delivery_charge'] ?? '';
-    nearByRadius = json['nearByRadius'] ?? '50000';
+    // Stored as a number or as text; a text default here failed the sign-in.
+    final rawRadius = json['nearByRadius'];
+    nearByRadius = rawRadius is num && rawRadius.isFinite ? rawRadius.toInt() : int.tryParse(rawRadius?.toString() ?? '') ?? 50000;
   }
 
   Map<String, dynamic> toJson() {

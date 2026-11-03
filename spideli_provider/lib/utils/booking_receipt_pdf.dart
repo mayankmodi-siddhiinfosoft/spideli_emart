@@ -28,16 +28,19 @@ class BookingTotals {
   final double total;
   final double extraCharges;
 
-  BookingTotals._(this.unitPrice, this.price, this.discount, this.subTotal, this.taxes, this.total, this.extraCharges);
+  /// The job's tasks; paid apart from the service, with no tax on them.
+  final double tasks;
 
-  double get grandTotal => total + extraCharges;
+  BookingTotals._(this.unitPrice, this.price, this.discount, this.subTotal, this.taxes, this.total, this.extraCharges, this.tasks);
+
+  double get grandTotal => total + extraCharges + tasks;
 
   static double _d(dynamic v) => double.tryParse(v?.toString() ?? '') ?? 0.0;
 
   factory BookingTotals.of(OnProviderOrderModel order) {
     final bool noDiscountPrice = order.provider.disPrice == "" || order.provider.disPrice == "0" || order.provider.disPrice == null;
+    final double price = order.jobPrice;
     final double unit = noDiscountPrice ? _d(order.provider.price) : _d(order.provider.disPrice);
-    final double price = unit * order.quantity;
     final double discount = (order.discountType == 'Percentage' || order.discountType == 'Percent') ? price * _d(order.discountLabel) / 100 : _d(order.discountLabel);
     final double subTotal = price - discount;
     final List<MapEntry<TaxModel, double>> taxes = [];
@@ -47,7 +50,7 @@ class BookingTotals {
       if (tax.enable == true) taxes.add(MapEntry(tax, value));
       total += value;
     }
-    return BookingTotals._(unit, price, discount, subTotal, taxes, total, order.extraChargesTotal);
+    return BookingTotals._(unit, price, discount, subTotal, taxes, total, order.extraChargesTotal, order.tasksTotal);
   }
 }
 
@@ -215,12 +218,14 @@ class BookingReceiptPdf {
       final String label = '${tax.title ?? 'Tax'.tr} (${tax.type == "fix" ? money(_d(tax.tax)) : "${tax.tax}%"})';
       w.total(label, money(entry.value));
     }
-    w.total('Total Amount'.tr, money(t.total), bold: t.extraCharges <= 0);
-    if (t.extraCharges > 0) {
+    final bool moreThanTheService = t.extraCharges > 0 || t.tasks > 0;
+    w.total('Total Amount'.tr, money(t.total), bold: !moreThanTheService);
+    if (moreThanTheService) {
       // One line per extra charge, with whether it is paid.
       for (final ExtraCharge charge in order.extraChargeItems) {
         w.total('${'Extra charges'.tr}${charge.description.isNotEmpty ? ' (${charge.description})' : ''}', '${money(charge.amount)} · ${(charge.paid ? 'Paid' : 'Pending').tr}');
       }
+      if (t.tasks > 0) w.total('Tasks total'.tr, money(t.tasks));
       w.gap(2);
       w.rule();
       w.gap(4);

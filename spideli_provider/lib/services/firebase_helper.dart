@@ -46,6 +46,9 @@ import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/utils/account_deletion.dart';
+import 'package:spideliprovider/utils/product_service_commission.dart';
+import 'package:spideliprovider/utils/provider_credit_reversal.dart';
+import 'package:spideliprovider/utils/task_job_rules.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/login_validation.dart';
 import 'package:spideliprovider/utils/worker_removal.dart';
@@ -804,113 +807,282 @@ class FireStoreUtils {
     return paymentId;
   }
 
-  /// Claims the provider credit for a booking exactly once (marker
-  /// `providerCredited`, set in a transaction). Shared with the Worker app, so
-  /// the provider accepting/completing and the worker completing can never
-  /// both pay the provider.
-  static Future<bool> claimProviderCredit(String orderId) async {
-    try {
-      return await firestore.runTransaction<bool>((transaction) async {
-        final ref = firestore.collection(PROVIDER_ORDER).doc(orderId);
-        final snap = await transaction.get(ref);
-        if (!snap.exists || snap.data()?['providerCredited'] == true) return false;
-        transaction.update(ref, {'providerCredited': true});
-        return true;
-      });
-    } catch (e) {
-      log("claimProviderCredit failed: $e");
-      return false;
+  /// Credits the provider for a booking: what it earns, less the current admin
+  /// commission and the Admin Product & Service Commission, each with its
+  /// `wallet` row. Once per booking, whichever app or screen gets here first
+  /// (shared with the Worker app).
+  static Future providerWalletSet(OnProviderOrderModel orderModel, bool isSent) async {
+    if (isSent != true) return;
+    double taxAmount = 0.0;
+    final double totalamount = orderModel.jobPrice - (double.tryParse(orderModel.discount.toString()) ?? 0);
+    final double adminRate = double.tryParse(orderModel.adminCommission ?? '') ?? 0;
+    final double adminComm = (orderModel.adminCommissionType == 'Percent' || orderModel.adminCommissionType == 'percentage') ? (totalamount * adminRate) / 100 : adminRate;
+
+    if (orderModel.taxModel != null) {
+      for (var element in orderModel.taxModel!) {
+        taxAmount = taxAmount + getTaxValue(amount: totalamount.toString(), taxModel: element);
+      }
     }
+    // Every extra charge of the booking (an older one: its one charge).
+    final double finalAmount = totalamount + taxAmount + orderModel.extraChargesTotal;
+    await _payProvider(
+      orderModel,
+      credit: orderModel.payment_method.toLowerCase() != "cod" ? finalAmount : 0,
+      adminCommission: adminComm,
+      commissionBase: totalamount,
+      extrasInCredit: orderModel.payment_method.toLowerCase() != "cod" ? orderModel.extraChargesTotal : 0,
+    );
   }
 
-  static Future providerWalletSet(OnProviderOrderModel orderModel, bool isSent) async {
-    // Once per booking, whichever app or screen gets here first.
-    if (isSent == true && await claimProviderCredit(orderModel.id.toString())) {
-      double total = 0.0;
-      double discount = 0.0;
-      double specialDiscount = 0.0;
-      double taxAmount = 0.0;
+  /// What completing a booking credits: an hourly booking now, a fixed-price one
+  /// its extra charges (the rest at Accept), and a task job's paid tasks. Nothing
+  /// else credits the provider for tasks.
+  static Future<void> creditCompletedBooking(OnProviderOrderModel order) async {
+    if (order.provider.priceUnit == "Fixed") {
+      await _creditExtraCharges(order);
+    } else {
+      await providerWalletSet(order, true);
+    }
+    if (order.hasTasks) await _creditTasks(order);
+  }
 
-      if (orderModel.provider.disPrice == "" || orderModel.provider.disPrice == "0") {
-        total += orderModel.quantity * double.parse(orderModel.provider.price.toString());
-      } else {
-        total += orderModel.quantity * double.parse(orderModel.provider.disPrice.toString());
-      }
-
-      if (orderModel.discount != null) {
-        discount = double.parse(orderModel.discount.toString());
-      }
-      var totalamount = total - discount - specialDiscount;
-
-      double adminComm = (orderModel.adminCommissionType == 'Percent' || orderModel.adminCommissionType == 'percentage')
-          ? (totalamount * double.parse(orderModel.adminCommission!)) / 100
-          : double.parse(orderModel.adminCommission!);
-
-      if (orderModel.taxModel != null) {
-        for (var element in orderModel.taxModel!) {
-          taxAmount = taxAmount + getTaxValue(amount: totalamount.toString(), taxModel: element);
-        }
-      }
-      // Every extra charge of the booking (an older one: its one charge).
-      double finalAmount = totalamount + taxAmount + orderModel.extraChargesTotal;
-
-      if (orderModel.payment_method.toLowerCase() != "cod") {
-        TopupTranHistoryModel historyModel = TopupTranHistoryModel(
-            amount: finalAmount,
-            id: Uuid().v4(),
-            orderId: orderModel.id,
-            userId: orderModel.provider.author.toString(),
+  /// A completed job's paid tasks: their price, with no current admin commission,
+  /// as for extra charges, and the Admin Product & Service Commission on it.
+  /// `tasksCredited` keeps it to once. Whatever the service was paid with: what
+  /// came through the app for tasks is the provider's, cash they already hold.
+  static Future<void> _creditTasks(OnProviderOrderModel order) async {
+    final String providerId = order.provider.author.toString();
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
+    try {
+      // Read outside the transaction: a completed booking's tasks no longer change.
+      final QuerySnapshot<Map<String, dynamic>> tasks = await bookingRef.collection(TaskJob.tasks).get();
+      final TaskSettlement settlement = TaskSettlement.of(tasks.docs.map((doc) => BookingTask.fromJson(doc.data(), id: doc.id)).toList());
+      num? newBalance;
+      await firestore.runTransaction<void>((transaction) async {
+        newBalance = null;
+        final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
+        if (booking == null || booking[TaskJob.tasksCredited] == true) return;
+        final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
+        final double productService = ProductServiceCommission.dueOnTasks(booking, tasksPrice: settlement.commissionBase);
+        if (settlement.credit > 0) {
+          final TopupTranHistoryModel history = TopupTranHistoryModel(
+            amount: settlement.credit,
+            id: const Uuid().v4(),
+            orderId: order.id,
+            userId: providerId,
             date: Timestamp.now(),
             isTopup: true,
             paymentMethod: "Wallet",
             paymentStatus: "success",
             serviceType: 'ondemand-service',
-            note: 'Booking Amount',
-            transactionUser: "provider");
-
-        await firestore.collection(WALLET).doc(historyModel.id).set(historyModel.toJson());
-        await updateProviderWalletAmount(amount: finalAmount, userId: orderModel.provider.author.toString());
-      }
-      if (orderModel.adminCommission != '0') {
-        TopupTranHistoryModel adminCommission = TopupTranHistoryModel(
-            amount: adminComm,
-            id: Uuid().v4(),
-            orderId: orderModel.id,
-            userId: orderModel.provider.author.toString(),
-            date: Timestamp.now(),
-            isTopup: false,
-            paymentMethod: "Wallet",
-            paymentStatus: "success",
-            serviceType: 'ondemand-service',
-            note: 'Admin commission Deducted',
-            transactionUser: "provider");
-
-        await firestore.collection(WALLET).doc(adminCommission.id).set(adminCommission.toJson());
-        await updateProviderWalletAmount(amount: -adminComm, userId: orderModel.provider.author.toString());
-      }
+            note: TaskJob.creditedNote,
+            transactionUser: "provider",
+          );
+          transaction.set(firestore.collection(WALLET).doc(history.id), history.toJson());
+        }
+        if (productService > 0) {
+          transaction.set(
+            firestore.collection(WALLET).doc(ProductServiceCommission.walletRowId(order.id, suffix: TaskJob.tasks)),
+            ProductServiceCommission.walletRow(orderId: order.id, userId: providerId, amount: productService, transactionUser: 'provider', date: Timestamp.now(), serviceType: 'ondemand-service', suffix: TaskJob.tasks),
+          );
+        }
+        if (userSnap.exists) {
+          final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
+          newBalance = balance + settlement.credit - productService;
+          transaction.update(userRef, {'wallet_amount': newBalance});
+        }
+        transaction.update(bookingRef, {
+          TaskJob.tasksCredited: true,
+          if (productService > 0) ProductServiceCommission.amountField: ProductServiceCommission.amountOf(booking) + productService,
+        });
+      });
+      if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
+    } catch (e) {
+      log("Tasks credit failed for ${order.id}: $e");
     }
   }
 
-  static Future updateProviderWalletAmount({required double amount, required String userId}) async {
-    await firestore.collection(USERS).doc(userId).get().then((value) async {
-      DocumentSnapshot<Map<String, dynamic>> userDocument = value;
-      if (userDocument.data() != null && userDocument.exists) {
-        try {
-          User user = User.fromJson(userDocument.data()!);
-          user.walletAmount = user.walletAmount + amount;
-          await firestore.collection(USERS).doc(user.id).update({'wallet_amount': user.walletAmount}).then((value) => print("north"));
-          MyAppState.currentUser?.walletAmount = user.walletAmount;
-        } catch (error) {
-          if (error.toString() == "Bad state: field does not exist within the DocumentSnapshotPlatform") {
-            log("does not exist");
-          } else {
-            print("went wrong!!");
-          }
+  /// The extra charges of a fixed-price booking, credited at Accept before the
+  /// job added any: the paid ones not credited yet, at completion, without
+  /// commission (`.claude/EXTRA-CHARGES-SPEC.md` section 5). Cash stays with the
+  /// provider. `extraChargesCredited` keeps it to once per charge.
+  static Future<void> _creditExtraCharges(OnProviderOrderModel order) async {
+    if (order.payment_method.toLowerCase() == "cod") return;
+    final String providerId = order.provider.author.toString();
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
+    try {
+      num? newBalance;
+      await firestore.runTransaction<void>((transaction) async {
+        newBalance = null;
+        final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
+        if (booking == null) return;
+        final double paid = OnProviderOrderModel.fromJson(booking).extraChargeItems.where((e) => e.paid).fold(0.0, (total, e) => total + e.amount);
+        final double due = paid - (double.tryParse('${booking['extraChargesCredited'] ?? 0}') ?? 0);
+        if (due <= 0) return;
+        final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
+        final TopupTranHistoryModel history = TopupTranHistoryModel(
+          amount: due,
+          id: const Uuid().v4(),
+          orderId: order.id,
+          userId: providerId,
+          date: Timestamp.now(),
+          isTopup: true,
+          paymentMethod: "Wallet",
+          paymentStatus: "success",
+          serviceType: 'ondemand-service',
+          note: 'Booking Extra charges',
+          transactionUser: "provider",
+        );
+        transaction.set(firestore.collection(WALLET).doc(history.id), history.toJson());
+        if (userSnap.exists) {
+          final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
+          newBalance = balance + due;
+          transaction.update(userRef, {'wallet_amount': newBalance});
         }
-      } else {
-        return 0.111;
+        transaction.update(bookingRef, {'extraChargesCredited': paid});
+      });
+      if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
+    } catch (e) {
+      log("Extra charges credit failed for ${order.id}: $e");
+    }
+  }
+
+  /// Takes back what the customer's cancellation after Accept left with this
+  /// provider: the customer was refunded, but their app may not move someone
+  /// else's balance. Runs when the provider opens the app or their wallet, once
+  /// per booking ([ProviderCreditReversal]). Never throws.
+  static Future<void> reverseCancelledCredits(String providerId) async {
+    try {
+      final QuerySnapshot<Map<String, dynamic>> bookings = await firestore
+          .collection(PROVIDER_ORDER)
+          .where('provider.author', isEqualTo: providerId)
+          .where('status', isEqualTo: ORDER_STATUS_CANCELLED)
+          .where('providerCredited', isEqualTo: true)
+          .get();
+      for (final doc in bookings.docs.where((doc) => ProviderCreditReversal.isDue(doc.data()))) {
+        final QuerySnapshot<Map<String, dynamic>> rows = await firestore.collection(WALLET).where('order_id', isEqualTo: doc.id).where('user_id', isEqualTo: providerId).get();
+        await _reverseProviderCredit(doc.id, providerId, ProviderCreditReversal.netOf(rows.docs.map((row) => row.data()), providerId));
       }
+    } catch (e) {
+      log("reverseCancelledCredits failed: $e");
+    }
+  }
+
+  static Future<void> _reverseProviderCredit(String orderId, String providerId, ProviderCreditNet net) async {
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(orderId);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
+    num? newBalance;
+    await firestore.runTransaction<void>((transaction) async {
+      newBalance = null;
+      final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
+      if (booking == null || !ProviderCreditReversal.isDue(booking)) return;
+      final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
+      final Timestamp now = Timestamp.now();
+
+      void row(double amount, {required String id, required bool topUp, required String note}) {
+        final TopupTranHistoryModel history = TopupTranHistoryModel(
+          amount: amount,
+          id: id,
+          orderId: orderId,
+          userId: providerId,
+          date: now,
+          isTopup: topUp,
+          paymentMethod: "Wallet",
+          paymentStatus: "success",
+          serviceType: 'ondemand-service',
+          note: note,
+          transactionUser: "provider",
+        );
+        transaction.set(firestore.collection(WALLET).doc(id), history.toJson());
+      }
+
+      if (net.credit > 0) row(net.credit, id: ProviderCreditReversal.creditRowId(orderId), topUp: false, note: 'Booking Amount Refund');
+      if (net.adminCommission > 0) row(net.adminCommission, id: ProviderCreditReversal.adminRowId(orderId), topUp: true, note: 'Admin commission refund');
+      if (net.productService > 0) {
+        transaction.set(
+          firestore.collection(WALLET).doc(ProductServiceCommission.walletRowId(orderId, suffix: ProviderCreditReversal.rowSuffix)),
+          ProductServiceCommission.walletRow(orderId: orderId, userId: providerId, amount: -net.productService, transactionUser: 'provider', date: now, serviceType: 'ondemand-service', suffix: ProviderCreditReversal.rowSuffix),
+        );
+      }
+      if (userSnap.exists) {
+        final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
+        newBalance = balance + net.balanceChange;
+        transaction.update(userRef, {'wallet_amount': newBalance});
+      }
+      transaction.update(bookingRef, {ProviderCreditReversal.marker: true});
     });
+    if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
+  }
+
+  /// One transaction: the `wallet` rows, the provider's balance and
+  /// `providerCredited` on the booking, so a retry, the worker's app or a second
+  /// device can't pay twice, and the commissions are never taken without the
+  /// credit. The Admin Product & Service Commission is what the booking's rule
+  /// comes to on [commissionBase]; nothing when a panel took it already, or the
+  /// booking records no rule.
+  static Future<void> _payProvider(
+    OnProviderOrderModel order, {
+    required double credit,
+    required double adminCommission,
+    required double commissionBase,
+    double extrasInCredit = 0,
+  }) async {
+    final String providerId = order.provider.author.toString();
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
+    try {
+      num? newBalance;
+      await firestore.runTransaction<void>((transaction) async {
+        newBalance = null;
+        // All reads first, as Firestore requires.
+        final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
+        if (booking == null || booking['providerCredited'] == true) return;
+        final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
+        final double productService = ProductServiceCommission.dueOn(booking, base: commissionBase, items: ProductServiceCommission.bookingItems(booking));
+
+        void row(double amount, {required bool topUp, required String note}) {
+          final TopupTranHistoryModel history = TopupTranHistoryModel(
+            amount: amount,
+            id: const Uuid().v4(),
+            orderId: order.id,
+            userId: providerId,
+            date: Timestamp.now(),
+            isTopup: topUp,
+            paymentMethod: "Wallet",
+            paymentStatus: "success",
+            serviceType: 'ondemand-service',
+            note: note,
+            transactionUser: "provider",
+          );
+          transaction.set(firestore.collection(WALLET).doc(history.id), history.toJson());
+        }
+
+        if (credit > 0) row(credit, topUp: true, note: 'Booking Amount');
+        if (adminCommission > 0) row(adminCommission, topUp: false, note: 'Admin commission Deducted');
+        if (productService > 0) {
+          transaction.set(
+            firestore.collection(WALLET).doc(ProductServiceCommission.walletRowId(order.id)),
+            ProductServiceCommission.walletRow(orderId: order.id, userId: providerId, amount: productService, transactionUser: 'provider', date: Timestamp.now(), serviceType: 'ondemand-service'),
+          );
+        }
+        // A balance stored as text (older panel writes) reads as its number.
+        if (userSnap.exists) {
+          final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
+          newBalance = balance + credit - adminCommission - productService;
+          transaction.update(userRef, {'wallet_amount': newBalance});
+        }
+        transaction.update(bookingRef, {
+          'providerCredited': true,
+          if (extrasInCredit > 0) 'extraChargesCredited': extrasInCredit,
+          if (productService > 0) ProductServiceCommission.amountField: productService,
+        });
+      });
+      if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
+    } catch (e) {
+      log("Provider credit failed for ${order.id}: $e");
+    }
   }
 
   static Future<List<WithdrawHistoryModel>> getWithdrawTransaction(String userId) async {

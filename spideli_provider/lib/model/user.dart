@@ -17,6 +17,10 @@ class User with ChangeNotifier {
   String role;
 
   Timestamp? createdAt;
+
+  /// When they accepted the Terms and the Privacy Policy at registration
+  /// (client point 103). Absent on accounts older than that.
+  Timestamp? termsAcceptedAt;
   Timestamp lastOnlineTimestamp;
 
   num reviewsCount;
@@ -78,6 +82,7 @@ class User with ChangeNotifier {
       this.role = '',
       Timestamp? lastOnlineTimestamp,
       this.createdAt,
+      this.termsAcceptedAt,
       this.reviewsCount = 0,
       this.reviewsSum = 0,
       this.latitude = 0.1,
@@ -131,6 +136,7 @@ class User with ChangeNotifier {
       active: json['active'] ?? json['isActive'] ?? false,
       role: json['role'] ?? '',
       createdAt: json['createdAt'],
+      termsAcceptedAt: json['termsAcceptedAt'] is Timestamp ? json['termsAcceptedAt'] : null,
       lastOnlineTimestamp: json['lastOnlineTimestamp'] ?? Timestamp.now(),
       reviewsCount: json['reviewsCount'] == null ? 0 : (json['reviewsCount'] is String ? int.tryParse(json['reviewsCount']) ?? 0 : json['reviewsCount']),
       reviewsSum: json['reviewsSum'] == null ? 0 : (json['reviewsSum'] is String ? int.tryParse(json['reviewsSum']) ?? 0 : json['reviewsSum']),
@@ -190,6 +196,7 @@ class User with ChangeNotifier {
       'role': role,
       'appIdentifier': appIdentifier,
       'createdAt': createdAt,
+      if (termsAcceptedAt != null) 'termsAcceptedAt': termsAcceptedAt,
       'lastOnlineTimestamp': lastOnlineTimestamp,
       'reviewsCount': reviewsCount,
       'reviewsSum': reviewsSum,

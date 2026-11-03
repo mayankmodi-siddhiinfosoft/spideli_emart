@@ -9,10 +9,10 @@ class TermsConditionController extends GetxController {
   @override
   void onInit() {
     FireStoreUtils.firestore.collection(Setting).doc("termsAndConditions").get().then((value) {
-      termsAndCondition.value = value['terms_and_condition'].toString();
+      termsAndCondition.value = value.data()?['terms_and_condition']?.toString() ?? '';
     });
     FireStoreUtils.firestore.collection(Setting).doc("privacyPolicy").get().then((value) {
-      privacyPolicy.value = value['privacy_policy'].toString();
+      privacyPolicy.value = value.data()?['privacy_policy']?.toString() ?? '';
     });
     update();
     super.onInit();

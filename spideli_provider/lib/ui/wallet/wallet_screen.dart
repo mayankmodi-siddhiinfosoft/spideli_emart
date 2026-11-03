@@ -11,6 +11,8 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/booking_details_screen.dart';
 import 'package:spideliprovider/ui/wallet/withdraw_history.dart';
+import 'package:spideliprovider/utils/product_service_commission.dart';
+import 'package:spideliprovider/utils/task_job_rules.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -206,7 +208,15 @@ class WalletScreen extends StatelessWidget {
                         const DsGap(DsSpace.md),
                         Text(amount, textAlign: TextAlign.center, style: t.metric.tabular.withColor(c.tone(tone).strong)),
                         const DsGap(DsSpace.xs),
-                        Text(topupTranHistory.isTopup ? "Order Amount".tr : "Admin commission Deducted".tr, textAlign: TextAlign.center, style: t.bodySecondary),
+                        Text(
+                          const {ProductServiceCommission.deductedNote, ProductServiceCommission.refundNote, TaskJob.creditedNote, 'Booking Amount Refund', 'Admin commission refund'}.contains(topupTranHistory.note)
+                              ? topupTranHistory.note.toString().tr
+                              : topupTranHistory.isTopup
+                              ? "Order Amount".tr
+                              : "Admin commission Deducted".tr,
+                          textAlign: TextAlign.center,
+                          style: t.bodySecondary,
+                        ),
                       ],
                     ),
                   ),
@@ -465,15 +475,23 @@ class WalletScreen extends StatelessWidget {
   }
 }
 
-/// Deep-gradient balance hero. The live balance keeps its original
-/// [StreamBuilder] on `controller.userQuery`, wrapped in the DsAsync recipe.
-class _BalanceHero extends StatelessWidget {
+/// Deep-gradient balance hero. The live balance is a [StreamBuilder] on its own
+/// listener (`controller.userSnapshots`), wrapped in the DsAsync recipe.
+class _BalanceHero extends StatefulWidget {
   final WalletController controller;
 
   const _BalanceHero({required this.controller});
 
   @override
+  State<_BalanceHero> createState() => _BalanceHeroState();
+}
+
+class _BalanceHeroState extends State<_BalanceHero> {
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _user = widget.controller.userSnapshots();
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final t = context.dsText;
     return DsCard.gradient(
       gradient: DsGradients.deep(context),
@@ -490,7 +508,7 @@ class _BalanceHero extends StatelessWidget {
           ),
           const DsGap(DsSpace.lg),
           StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-            stream: controller.userQuery,
+            stream: _user,
             builder: (context, AsyncSnapshot<DocumentSnapshot<Map<String, dynamic>>> asyncSnapshot) {
               return DsAsync(
                 isLoading: asyncSnapshot.connectionState == ConnectionState.waiting,

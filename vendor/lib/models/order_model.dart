@@ -6,6 +6,7 @@ import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/pod_otp.dart';
+import 'package:vendor/utils/product_service_commission.dart';
 
 class OrderModel {
   ShippingAddress? address;
@@ -24,6 +25,26 @@ class OrderModel {
   VendorModel? vendor;
   String? id;
   String? adminCommission;
+
+  /// The Admin Product & Service Commission taken on this order and the rule it
+  /// records, read only: toJson never writes them, the customer's checkout and
+  /// the credit do ([ProductServiceCommission]).
+  double productServiceCommission = 0;
+  ProductServiceCommission? productServiceRate;
+
+  int get _productServiceItems => (products ?? const <CartProductModel>[]).fold(0, (total, product) => total + (product.quantity ?? 0));
+
+  /// What was taken, else what the rule will take on [base].
+  double productServiceCommissionOn(double base) => productServiceCommission > 0 ? productServiceCommission : productServiceRate?.amountOn(base, items: _productServiceItems) ?? 0;
+
+  /// The rule as it reads next to its amount: "5%", or "300 FCFA x 2".
+  String productServiceRule(String Function(double amount) money) {
+    final ProductServiceCommission? rate = productServiceRate;
+    if (rate == null) return '';
+    if (rate.type == ProductServiceCommission.percentage) return '${rate.value.toStringAsFixed(rate.value % 1 == 0 ? 0 : 2)}%';
+    return '${money(rate.value)} x $_productServiceItems';
+  }
+
   String? couponCode;
   String? sectionId;
   Map<String, dynamic>? specialDiscount;
@@ -154,6 +175,8 @@ class OrderModel {
     vendor = json['vendor'] != null ? VendorModel.fromJson(json['vendor']) : null;
     id = json['id'];
     adminCommission = json['adminCommission'];
+    productServiceCommission = ProductServiceCommission.amountOf(json);
+    productServiceRate = ProductServiceCommission.rateOf(json);
     couponCode = json['couponCode'];
     sectionId = json['section_id'];
     specialDiscount = json['specialDiscount'];

@@ -5,6 +5,7 @@ import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/order_model.dart';
 import 'package:driver/models/section_model.dart';
+import 'package:driver/services/product_service_commission.dart';
 import 'package:driver/services/store_credit_once.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 
@@ -33,6 +34,8 @@ import 'package:driver/utils/fire_store_utils.dart';
 ///   here, and never debits an order that was never credited;
 /// * the order is stamped `vendorCredited: true` inside the same transaction,
 ///   so a retry (a second tap, a re-run after a crash) cannot pay twice;
+/// * the Admin Product & Service Commission ([ProductServiceCommission]) comes
+///   off the same credit, with its own row, in the same transaction;
 /// * the rule is [StoreCreditOnce], shared with the Store app's
 ///   `restaurantVendorWalletSet`: both apps read the deterministic credit row
 ///   and the order inside the transaction and pay only when neither says the
@@ -70,7 +73,7 @@ class VendorWalletService {
   /// (including its use of the raw `vendor.packagingCharge` in `basePrice`):
   /// the two apps must produce the same figure for the same order, or a refund
   /// would take back more or less than was paid.
-  static ({double basePrice, double totalTaxAmount, double total}) creditFor(OrderModel orderModel, {SectionModel? section}) {
+  static ({double basePrice, double totalTaxAmount, double total, double productServiceBase}) creditFor(OrderModel orderModel, {SectionModel? section}) {
     double subTotal = 0.0;
     double productTaxAmount = 0.0;
     double orderTaxAmount = 0.0;
@@ -137,7 +140,12 @@ class VendorWalletService {
         ? (subTotal / (1 + (adminCommission / 100))) - couponAmount - specialDiscountAmount + rawPackaging
         : subTotal - couponAmount - specialDiscountAmount + rawPackaging;
 
-    return (basePrice: basePrice, totalTaxAmount: totalTaxAmount, total: basePrice + totalTaxAmount);
+    return (
+      basePrice: basePrice,
+      totalTaxAmount: totalTaxAmount,
+      total: basePrice + totalTaxAmount,
+      productServiceBase: ProductServiceCommission.storeBase(subTotal: subTotal, discount: couponAmount + specialDiscountAmount, adminCommission: commissionApplied ? adminCommission : 0),
+    );
   }
 
   /// Credits the store that fulfilled [orderModel], exactly once.
@@ -196,6 +204,11 @@ class VendorWalletService {
         }
         final DocumentReference<Map<String, dynamic>> ownerRef = _db.collection(CollectionName.users).doc(ownerId);
         final ownerSnap = await transaction.get(ownerRef);
+        final Map<String, dynamic>? order = orderSnap.data();
+        // What the order's rule comes to on what it credits; nothing when a
+        // panel took it already, or the order records no rule.
+        final double productServiceCommission = ProductServiceCommission.dueOn(order, base: credit.productServiceBase, items: ProductServiceCommission.storeItems(order));
+        final double total = credit.total - productServiceCommission;
 
         // Writes.
         final Timestamp now = Timestamp.now();
@@ -223,14 +236,23 @@ class VendorWalletService {
           'transactionUser': 'vendor',
           'note': 'Order Tax credited',
         });
+        if (productServiceCommission > 0) {
+          transaction.set(
+            _db.collection(CollectionName.wallet).doc(ProductServiceCommission.walletRowId(orderId)),
+            ProductServiceCommission.walletRow(orderId: orderId, userId: ownerId, amount: productServiceCommission, transactionUser: 'vendor', date: now),
+          );
+        }
 
-        final num storeTotal = _num(storeSnap.data()?['wallet_amount']) + credit.total;
+        final num storeTotal = _num(storeSnap.data()?['wallet_amount']) + total;
         transaction.update(storeRef, {'wallet_amount': storeTotal});
         if (ownerSnap.exists) {
-          final num ownerTotal = _num(ownerSnap.data()?['wallet_amount']) + credit.total;
+          final num ownerTotal = _num(ownerSnap.data()?['wallet_amount']) + total;
           transaction.update(ownerRef, {'wallet_amount': ownerTotal});
         }
-        transaction.set(orderRef, {StoreCreditOnce.orderFlag: true}, SetOptions(merge: true));
+        transaction.set(orderRef, {
+          StoreCreditOnce.orderFlag: true,
+          if (productServiceCommission > 0) ProductServiceCommission.amountField: productServiceCommission,
+        }, SetOptions(merge: true));
       });
     } catch (e, s) {
       // Never block the driver from finishing a delivery over a wallet write.

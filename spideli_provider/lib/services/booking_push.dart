@@ -39,6 +39,12 @@ class BookingEvent {
   static const String workerAccepted = 'worker_accepted';
   static const String workerRejected = 'worker_rejected';
 
+  // Task jobs (client point 88). Each event is also its template's name.
+  static const String taskAdded = 'task_added';
+  static const String taskDone = 'task_done';
+  static const String taskComment = 'task_comment';
+  static const String taskPaymentDue = 'task_payment_due';
+
   /// Every event code of an on-demand booking push.
   static const Set<String> all = <String>{
     providerAccepted,
@@ -55,6 +61,10 @@ class BookingEvent {
     bookingCancelledByCustomer,
     workerAccepted,
     workerRejected,
+    taskAdded,
+    taskDone,
+    taskComment,
+    taskPaymentDue,
     // Template names other apps may use as `type` for a booking push.
     'service_cancelled',
   };
@@ -271,6 +281,21 @@ List<BookingPush> planProviderBookingPushes(ProviderBookingAction action, Bookin
       break;
   }
   return pushes;
+}
+
+/// The pushes about a task of a job: to the customer and, for a new task or a
+/// comment, its worker ([taskWorkerId], else the worker on the job).
+List<BookingPush> planTaskPushes(String event, BookingPushFacts facts, {String taskWorkerId = ''}) {
+  if (_clean(facts.orderId).isEmpty) return const <BookingPush>[];
+  final String customerId = _clean(facts.customerId);
+  final String customerToken = _clean(facts.customerToken);
+  final String workerId = _clean(taskWorkerId).isNotEmpty ? _clean(taskWorkerId) : _clean(facts.workerId);
+  return <BookingPush>[
+    if (customerId.isNotEmpty || isUsableFcmToken(customerToken))
+      BookingPush(event: event, recipient: PushApp.customer, recipientId: customerId, fallbackToken: customerToken, template: event, data: bookingPushData(event, facts)),
+    if (workerId.isNotEmpty && (event == BookingEvent.taskAdded || event == BookingEvent.taskComment))
+      BookingPush(event: event, recipient: PushApp.worker, recipientId: workerId, fallbackToken: '', template: event, data: bookingPushData(event, facts)),
+  ];
 }
 
 /// Drops a push identical to one sent moments ago (a double tap, or two

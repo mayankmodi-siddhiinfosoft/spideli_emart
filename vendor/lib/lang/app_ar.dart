@@ -1017,4 +1017,15 @@ const Map<String, String> lnAr = {
   "Please select a file of @size MB or less.": "يرجى اختيار ملف بحجم @size ميغابايت أو أقل.",
   "Payment processing via @wallet": "جارٍ معالجة الدفع عبر @wallet",
   "Payment processing...": "جارٍ معالجة الدفع...",
+
+  // Client points 87-88 (2 Nov 2026).
+  "Admin Product & Service Commission": "عمولة المسؤول على المنتجات والخدمات",
+  "Admin Product & Service Commission Deducted": "خصم عمولة المسؤول على المنتجات والخدمات",
+  "Admin Product & Service Commission refund": "استرداد عمولة المسؤول على المنتجات والخدمات",
+  "I accept the @terms and the @privacy": "أوافق على @terms و@privacy",
+  "Please accept the Terms and Conditions and the Privacy Policy.": "يرجى قبول الشروط والأحكام وسياسة الخصوصية.",
+  "@count orders, tax included, after commission and reversals": "@count طلبات، شاملة الضريبة، بعد العمولة والمبالغ المستردة",
+  "1 order, tax included, after commission and reversals": "طلب واحد، شامل الضريبة، بعد العمولة والمبالغ المستردة",
+  "Not available right now.": "غير متاح حاليًا.",
+  "Your account could not be saved. Please check your connection and try again.": "تعذر حفظ حسابك. يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
 };

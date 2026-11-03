@@ -7,6 +7,7 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/dashboard_navigation.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/launch_session.dart';
 import 'package:driver/utils/login_validation.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -28,6 +29,10 @@ enum AccountOutcome {
 
   /// The profile could not be loaded (signed out again).
   failed,
+
+  /// At launch, the profile could not be read for now (offline, a busy server).
+  /// That says nothing about the account: still signed in, to try again.
+  unreachable,
 }
 
 class AccountResult {
@@ -52,15 +57,18 @@ class DriverSignIn {
   DriverSignIn._();
 
   /// Loads the driver profile of [uid] and opens the right dashboard. Never
-  /// throws. Every outcome except [AccountOutcome.opened] and
-  /// [AccountOutcome.missing] signs out again.
-  static Future<AccountResult> open(String uid) async {
+  /// throws. Every outcome except [AccountOutcome.opened],
+  /// [AccountOutcome.missing] and [AccountOutcome.unreachable] signs out again.
+  /// [atLaunch]: nobody just typed a password, so a read that failed leaves the
+  /// session alone ([AccountOutcome.unreachable]).
+  static Future<AccountResult> open(String uid, {bool atLaunch = false}) async {
     try {
       final DocumentSnapshot<Map<String, dynamic>> snapshot;
       try {
         snapshot = await FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid).get();
       } catch (e) {
         log("Driver profile could not be loaded: $e");
+        if (atLaunch && LaunchSession.keepsSession(e)) return const AccountResult(AccountOutcome.unreachable);
         await signOutQuietly();
         return const AccountResult(AccountOutcome.failed, "Could not load your profile. Please check your internet connection and try again.");
       }

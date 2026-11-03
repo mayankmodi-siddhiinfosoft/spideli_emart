@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:get/get.dart';
-import 'package:vendor/constant/constant.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/fire_store_utils.dart';
 
 class TermsAndConditionScreen extends StatelessWidget {
   final String? type;
@@ -50,15 +50,22 @@ class TermsAndConditionScreen extends StatelessWidget {
             const DsGap(DsSpace.lg),
             DsCard(
               padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.sm, DsSpace.lg, DsSpace.lg),
-              child: Html(
-                shrinkWrap: true,
-                data: type == "privacy" ? Constant.privacyPolicy : Constant.termsAndConditions,
-                style: {
-                  "body": Style(color: c.textPrimary, fontSize: FontSize(15), lineHeight: const LineHeight(1.6)),
-                  "h1": Style(color: c.textPrimary),
-                  "h2": Style(color: c.textPrimary),
-                  "h3": Style(color: c.textPrimary),
-                  "a": Style(color: c.brandStrong),
+              child: FutureBuilder<String>(
+                future: FireStoreUtils.legalDocument(privacy: isPrivacy),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) return DsShimmer(child: DsSkeleton.line());
+                  if ((snapshot.data ?? '').trim().isEmpty) return Text("Not available right now.".tr, style: t.bodySm);
+                  return Html(
+                    shrinkWrap: true,
+                    data: snapshot.data,
+                    style: {
+                      "body": Style(color: c.textPrimary, fontSize: FontSize(15), lineHeight: const LineHeight(1.6)),
+                      "h1": Style(color: c.textPrimary),
+                      "h2": Style(color: c.textPrimary),
+                      "h3": Style(color: c.textPrimary),
+                      "a": Style(color: c.brandStrong),
+                    },
+                  );
                 },
               ),
             ),

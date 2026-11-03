@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:vendor/app/auth_screen/widgets/auth_layout.dart';
+import 'package:vendor/app/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/signup_controller.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/widget/terms_acceptance.dart';
 
 import '../../constant/constant.dart';
 
@@ -132,6 +134,13 @@ class SignupScreen extends StatelessWidget {
                       ),
               ),
               const DsGap(DsSpace.sm),
+              TermsAcceptanceBox(
+                accepted: controller.termsAccepted.value,
+                onChanged: (value) => controller.termsAccepted.value = value,
+                onOpenTerms: () => Get.to(() => const TermsAndConditionScreen()),
+                onOpenPrivacy: () => Get.to(() => const TermsAndConditionScreen(type: "privacy")),
+              ),
+              const DsGap(DsSpace.lg),
               DsButton.primary(
                 label: "Signup".tr,
                 size: DsButtonSize.lg,

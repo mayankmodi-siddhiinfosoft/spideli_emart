@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/language_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/maintenance_mode_screen/maintenance_mode_screen.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
 import 'package:customer/service/localization_service.dart';
+import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/launch_session.dart';
 import 'package:customer/utils/push_token_sync.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/wholesale_entitlement.dart';
@@ -17,6 +20,9 @@ import '../screen_ui/on_boarding_screen/on_boarding_screen.dart';
 import '../service/fire_store_utils.dart';
 
 class SplashController extends GetxController {
+  static const Duration _retryDelay = Duration(seconds: 5);
+  bool _offlineToastShown = false;
+
   @override
   void onInit() {
     Timer(const Duration(seconds: 3), () => redirectScreen());
@@ -34,7 +40,31 @@ class SplashController extends GetxController {
     }
   }
 
+  /// A read that failed says nothing about the account, so it never signs
+  /// anyone out: the session stays and the app tries again.
   Future<void> redirectScreen() async {
+    try {
+      await _redirect();
+    } catch (e) {
+      log("Splash redirect failed: $e");
+      if (!LaunchSession.keepsSession(e)) {
+        await _toLogin();
+        return;
+      }
+      if (!_offlineToastShown) {
+        _offlineToastShown = true;
+        ShowToastDialog.showToast("No internet connection. Please check your connection and try again.".tr);
+      }
+      if (!isClosed) Timer(_retryDelay, () => redirectScreen());
+    }
+  }
+
+  Future<void> _toLogin() async {
+    await FirebaseAuth.instance.signOut();
+    Get.offAll(const LoginScreen());
+  }
+
+  Future<void> _redirect() async {
     getLanguage();
     if (await FireStoreUtils.isMaintenanceMode() == true) {
       Get.offAll(() => MaintenanceModeScreen());
@@ -43,14 +73,15 @@ class SplashController extends GetxController {
       if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
         Get.offAll(const OnboardingScreen());
       } else {
-        bool isLogin = await FireStoreUtils.isLogin();
-        if (isLogin == true) {
-          await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid()).then((value) async {
+        final String uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        if (uid.isNotEmpty) {
+          await FireStoreUtils.launchProfile(uid).then((value) async {
             if (value != null) {
               UserModel userModel = value;
               if (userModel.role == Constant.userRoleCustomer) {
                 if (userModel.active == true) {
-                  await FireStoreUtils.updateUser(userModel);
+                  // Bounded: offline the write waits in its queue and must not hold the home back.
+                  await FireStoreUtils.updateUser(userModel).timeout(const Duration(seconds: 8), onTimeout: () => false);
                   // This device's token, field-level (never '' over a good one).
                   unawaited(PushTokenSync.syncForCurrentUser());
                   // Whether wholesale applies at all (WEB spec §19): looked up
@@ -72,18 +103,17 @@ class SplashController extends GetxController {
                     Get.offAll(const LocationPermissionScreen());
                   }
                 } else {
-                  await FirebaseAuth.instance.signOut();
-                  Get.offAll(const LoginScreen());
+                  await _toLogin();
                 }
               } else {
-                await FirebaseAuth.instance.signOut();
-                Get.offAll(const LoginScreen());
+                await _toLogin();
               }
+            } else {
+              await _toLogin();
             }
           });
         } else {
-          await FirebaseAuth.instance.signOut();
-          Get.offAll(const LoginScreen());
+          await _toLogin();
         }
       }
     }

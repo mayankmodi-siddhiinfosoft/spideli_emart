@@ -34,6 +34,12 @@ abstract final class OnDemandPush {
   static const String workerAccepted = 'worker_accepted';
   static const String workerRejected = 'worker_rejected';
 
+  // Task jobs (client point 88). The customer sends the comment push.
+  static const String taskAdded = 'task_added';
+  static const String taskDone = 'task_done';
+  static const String taskComment = 'task_comment';
+  static const String taskPaymentDue = 'task_payment_due';
+
   /// Firestore templates (`dynamic_notification`) the customer app sends with.
   static const String templateBookingPlaced = 'booking_placed';
   static const String templateServiceCancelled = 'service_cancelled';
@@ -47,6 +53,7 @@ abstract final class OnDemandPush {
     bookingCancelledByCustomer: templateServiceCancelled,
     bookingPaid: templateBookingPaid,
     extraChargesPaid: templateExtraChargesPaid,
+    taskComment: taskComment,
   };
 
   /// Every on-demand event code and template type. A push whose `type` or
@@ -68,6 +75,10 @@ abstract final class OnDemandPush {
     serviceCompleted,
     workerAccepted,
     workerRejected,
+    taskAdded,
+    taskDone,
+    taskComment,
+    taskPaymentDue,
     templateServiceCancelled,
   };
 

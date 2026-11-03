@@ -1137,4 +1137,6 @@ const Map<String, String> enUS = {
   "Open @map": "Open @map",
   "Payment processing via @wallet": "Payment processing via @wallet",
   "Payment processing...": "Payment processing...",
+  "I accept the @terms and the @privacy": "I accept the @terms and the @privacy",
+  "Please accept the Terms and Conditions and the Privacy Policy.": "Please accept the Terms and Conditions and the Privacy Policy.",
 };

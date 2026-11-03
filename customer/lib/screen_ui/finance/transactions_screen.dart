@@ -101,7 +101,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   final cfg = cfgSnap.data;
                   final bool failed = snap.hasError;
                   final wallets = activeWallets(snap.data ?? const []);
-                  // The wallet in the region's currency first; with none, the region's currency.
+                  // The wallet in the region's currency; with none, 0 in that currency.
                   final String? regionCur = FinanceRegion.currency;
                   final first = FinanceRegionRules.walletShown(wallets, regionCurrency: regionCur, fallbackCurrency: summary.data?.currency);
                   final others = wallets.where((w) => w != first).toList();
@@ -116,9 +116,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                             : FinanceMoney.format((first['balance'] as num?) ?? 0, first['currency']?.toString() ?? ''),
                     caption: failed
                         ? "Could not load your balances.".tr
-                        : others.isNotEmpty
-                            ? '${"Also".tr}: ${others.map((w) => FinanceMoney.format((w['balance'] as num?) ?? 0, w['currency']?.toString() ?? '')).join(' · ')}'
-                            : (first == null && snap.hasData ? "Your wallet opens with your first deposit.".tr : "Spideli Finance wallet".tr),
+                        : FinanceRegionRules.walletCaption(
+                            opensWithDeposit: first == null && snap.hasData,
+                            opens: "Your wallet opens with your first deposit.".tr,
+                            wallet: "Spideli Finance wallet".tr,
+                            also: others.isEmpty ? null : '${"Also".tr}: ${others.map((w) => FinanceMoney.format((w['balance'] as num?) ?? 0, w['currency']?.toString() ?? '')).join(' · ')}',
+                          ),
                   );
                   // The actions under the card, as round buttons on the page.
                   final actions = FinActions(actions: [

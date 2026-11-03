@@ -4,7 +4,8 @@ import 'package:spideliworker/model/onprovider_order_model.dart';
 /// The price block of a booking, exactly as the booking details screen
 /// ("Price Detail" card, `BookingDetailsScreen.priceTotalRow`) computes it:
 ///
-/// * price      = (disPrice when set, else price) x quantity
+/// * price      = (disPrice when set, else price) x quantity; on a task job,
+///                the tasks' total
 /// * discount   = discountLabel % of price ("Percentage" / "Percent"), else
 ///                the flat discountLabel
 /// * subTotal   = price - discount
@@ -30,9 +31,7 @@ class BookingAmounts {
   }
 
   factory BookingAmounts.of(OnProviderOrderModel order) {
-    final double price = (order.provider.disPrice == "" || order.provider.disPrice == "0")
-        ? _safeDouble(order.provider.price) * order.quantity
-        : _safeDouble(order.provider.disPrice) * order.quantity;
+    final double price = order.jobPrice;
 
     final double discount =
         (order.discountType == 'Percentage' || order.discountType == 'Percent') ? price * _safeDouble(order.discountLabel) / 100 : _safeDouble(order.discountLabel);
@@ -40,7 +39,7 @@ class BookingAmounts {
     final double subTotal = price - discount;
     double total = subTotal;
 
-    final double adminComm = (order.adminCommissionType == 'Percent') ? (total * _safeDouble(order.adminCommission)) / 100 : _safeDouble(order.adminCommission);
+    final double adminComm = (order.adminCommissionType == 'Percent' || order.adminCommissionType == 'percentage') ? (total * _safeDouble(order.adminCommission)) / 100 : _safeDouble(order.adminCommission);
 
     if (order.taxModel != null) {
       for (var element in order.taxModel!) {

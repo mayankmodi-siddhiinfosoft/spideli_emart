@@ -74,7 +74,9 @@ class SectionModel {
     } else {
       nearByRadius = rawRadius.toInt();
     }
-    platformFee = PlatformFeeModel.fromJson(json['platformFee']);
+    // A section without one has no fee. This threw, the section was then not read
+    // at all, and a store's credit left the current commission in.
+    platformFee = json['platformFee'] is Map ? PlatformFeeModel.fromJson(Map<String, dynamic>.from(json['platformFee'] as Map)) : null;
     packagingChargeEnable = json['packagingChargeEnable'] ?? false;
     final dynamic customDelivery = json['is_delivery_charge_customization'];
     isDeliveryChargeCustomization = customDelivery == true || (customDelivery is String && customDelivery.trim().toLowerCase() == 'true');
