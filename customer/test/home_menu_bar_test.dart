@@ -7,9 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
 /// The home screen's menu bar (client points 86, 94): AI Assistant, Wallet,
-/// Help & Support, Profile and Notifications, fixed to the bottom of the screen.
+/// Help, Profile and Notifications, fixed to the bottom of the screen.
 void main() {
-  const List<String> labels = ['AI Assistant', 'Wallet', 'Help & Support', 'Profile', 'Notifications'];
+  const List<String> labels = ['AI Assistant', 'Wallet', 'Help', 'Profile', 'Notifications'];
 
   Widget host({double textScale = 1}) => GetMaterialApp(
     theme: DsTheme.light(),
@@ -66,8 +66,8 @@ void main() {
     final Finder word = find.text('Notifications');
     expect(tester.widget<Text>(word).maxLines, 1);
     expect(find.ancestor(of: word, matching: find.byType(FittedBox)), findsOneWidget);
-    // "Help & Support" still wraps at its spaces.
-    expect(tester.widget<Text>(find.text('Help & Support')).maxLines, 2);
+    // "AI Assistant" still wraps at its space.
+    expect(tester.widget<Text>(find.text('AI Assistant')).maxLines, 2);
   });
 
   test('every label is translated', () {

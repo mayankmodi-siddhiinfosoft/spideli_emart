@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 /// The home screen's menu bar (client points 86, 94): AI Assistant, Wallet,
-/// Help & Support, Profile and Notifications, fixed to the bottom of the
+/// Help, Profile and Notifications, fixed to the bottom of the
 /// screen (the Scaffold's `bottomNavigationBar`) like the services' own bars.
 /// Neutral like the rest of the home, which also shows after leaving a
 /// service, while the brand colour is still that service's.
@@ -41,7 +41,7 @@ class HomeMenuBar extends StatelessWidget {
                 children: [
                   HomeMenuItem(icon: Icons.auto_awesome_outlined, label: "AI Assistant".tr, onTap: () => Get.to(() => const AiAssistantScreen())),
                   HomeMenuItem(icon: Icons.account_balance_wallet_outlined, label: "Wallet".tr, onTap: () => Get.to(() => const WalletScreen(showBack: true))),
-                  HomeMenuItem(icon: Icons.support_agent_rounded, label: "Help & Support".tr, onTap: () => Get.to(() => HelpSupportScreen(isNavigateViaNotification: false))),
+                  HomeMenuItem(icon: Icons.support_agent_rounded, label: "Help".tr, onTap: () => Get.to(() => HelpSupportScreen(isNavigateViaNotification: false))),
                   HomeMenuItem(
                     icon: Icons.person_outline_rounded,
                     label: "Profile".tr,
