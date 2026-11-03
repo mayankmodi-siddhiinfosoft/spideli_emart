@@ -98,8 +98,8 @@ class HomeServices {
 
   /// Home banners from `settings/AppHomeBanners` (the app's existing home
   /// banner document): `banners` = top carousel (as before); optional
-  /// `lowerBanners` = the banners under the circle (first one full width, the
-  /// rest in a grid). Each area is hidden when its list is empty.
+  /// `lowerBanners` = the banners under the circle ([bannerRows]). Each area is
+  /// hidden when its list is empty.
   static Future<({List<HomeBanner> top, List<HomeBanner> lower})> loadBanners() async {
     try {
       final doc = await _db.collection(CollectionName.settings).doc('AppHomeBanners').get();
@@ -109,6 +109,48 @@ class HomeServices {
       log("AppHomeBanners not loaded: $e");
       return (top: <HomeBanner>[], lower: <HomeBanner>[]);
     }
+  }
+
+  /// The banners the admin set to position Bottom (`banner_items`, client point
+  /// 107), of every service, for the foot of the home. Sorted here, not with
+  /// orderBy: the panel may store `set_order` as text, and orderBy leaves out a
+  /// banner without one. Empty on error.
+  static Future<List<HomeBanner>> loadBottomBanners() async {
+    try {
+      final snap = await _db.collection(CollectionName.bannerItems).where('is_publish', isEqualTo: true).where('position', isEqualTo: 'bottom').get();
+      num setOrder(Map<String, dynamic> data) => num.tryParse('${data['set_order']}') ?? double.infinity;
+      final docs = snap.docs.toList();
+      docs.sort((a, b) {
+        final int byOrder = setOrder(a.data()).compareTo(setOrder(b.data()));
+        return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
+      });
+      return HomeBanner.parseList(docs.map((d) => d.data()).toList());
+    } catch (e) {
+      log("Bottom banners not loaded: $e");
+      return [];
+    }
+  }
+
+  /// Which of [banners] (see [loadBottomBanners]) this customer sees: those of
+  /// their regions, and not those of a service that is switched off, which
+  /// would open nothing when tapped.
+  static List<HomeBanner> bottomBannersFor(List<HomeBanner> banners, {required List<SectionModel> sections, required List<String> customerRegions}) {
+    return banners.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions) && (b.sectionId == null || sections.any((s) => s.id == b.sectionId))).toList();
+  }
+
+  /// The rows of the banners under the circle, as in the client's mock-up: one
+  /// full width, one full width, two side by side, one full width, then the same
+  /// again. A banner left alone where two should go takes the full width.
+  static List<List<T>> bannerRows<T>(List<T> banners) {
+    const List<int> pattern = [1, 1, 2, 1];
+    final List<List<T>> rows = [];
+    int next = 0;
+    while (next < banners.length) {
+      final int end = next + pattern[rows.length % pattern.length];
+      rows.add(banners.sublist(next, end > banners.length ? banners.length : end));
+      next = end;
+    }
+    return rows;
   }
 
   // ---------------------------------------------------------------------------

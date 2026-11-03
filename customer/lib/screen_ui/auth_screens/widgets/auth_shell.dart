@@ -146,7 +146,7 @@ class AuthBrandPanel extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(DsSpace.lg),
                     decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: DsRadius.brXl),
-                    child: Image.asset(AuthScaffold.logoAsset, height: 48, width: 48),
+                    child: ClipRRect(borderRadius: DsRadius.brMd, child: Image.asset(AuthScaffold.logoAsset, height: 48, width: 48)),
                   ),
                   const DsGap(DsSpace.xxxl),
                   Text('Everything in one app'.tr, style: DsTypography.displayLg.copyWith(color: Colors.white)),

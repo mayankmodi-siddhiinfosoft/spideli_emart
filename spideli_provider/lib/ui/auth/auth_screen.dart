@@ -86,11 +86,14 @@ class AuthScreen extends StatelessWidget {
             borderRadius: DsRadius.brXxl,
             border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
           ),
-          child: Image.asset(
-            'assets/images/app_logo.png',
-            // color: Color(COLOR_PRIMARY),
-            fit: BoxFit.cover,
-            height: 140,
+          child: ClipRRect(
+            borderRadius: DsRadius.brLg,
+            child: Image.asset(
+              'assets/images/app_logo.png',
+              // color: Color(COLOR_PRIMARY),
+              fit: BoxFit.cover,
+              height: 140,
+            ),
           ),
         ),
         const DsGap(DsSpace.xxxl),

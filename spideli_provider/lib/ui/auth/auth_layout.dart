@@ -82,7 +82,7 @@ class AuthBrandPanel extends StatelessWidget {
                   borderRadius: DsRadius.brXxl,
                   border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                 ),
-                child: Image.asset('assets/images/app_logo.png', height: 120),
+                child: ClipRRect(borderRadius: DsRadius.brLg, child: Image.asset('assets/images/app_logo.png', height: 120)),
               ),
               const DsGap(DsSpace.xxxl),
               Text(

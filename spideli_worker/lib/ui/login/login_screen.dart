@@ -62,7 +62,7 @@ class LoginScreen extends StatelessWidget {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: DsFadeSlideIn.stagger([
-                                Image.asset("assets/images/app_logo.png", width: 220),
+                                ClipRRect(borderRadius: DsRadius.brXl, child: Image.asset("assets/images/app_logo.png", width: 220)),
                                 const DsGap(DsSpace.xxl),
                                 Text(
                                   'Log In'.tr,
@@ -102,7 +102,7 @@ class LoginScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: DsFadeSlideIn.stagger([
-                    Center(child: Image.asset("assets/images/app_logo.png", width: 180)),
+                    Center(child: ClipRRect(borderRadius: DsRadius.brXl, child: Image.asset("assets/images/app_logo.png", width: 180))),
                     const DsGap(DsSpace.xxxl),
                     form,
                   ]),

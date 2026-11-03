@@ -18,9 +18,10 @@ import '../../utils/network_image_widget.dart';
 
 /// Customer home (spec 7.1, client mock-up): header with the Spideli logo and
 /// the delivery location, top banner carousel, the 8 favourite services on a
-/// circle around a round "More" button, then the lower banners (one full
-/// width, the rest in a grid); the menu bar ([HomeMenuBar]) stays fixed at the
-/// bottom of the screen. "More" opens the full services panel (7.2).
+/// circle around a round "More" button, then the lower banners followed by the
+/// admin's Bottom banners, as one list ([HomeServices.bannerRows]); the menu bar
+/// ([HomeMenuBar]) stays fixed at the bottom of the screen. "More" opens the full
+/// services panel (7.2).
 ///
 /// Archetype A — service launcher. The chrome is deliberately neutral: this
 /// screen is also shown *after* leaving a service, when `c.brand` still holds
@@ -37,6 +38,7 @@ class ServiceListScreen extends StatelessWidget {
       builder: (controller) {
         final bool isDark = themeController.isDark.value;
         final c = context.dsColors;
+        final List<HomeBanner> lowerBanners = [...controller.lowerBanners, ...controller.bottomBanners];
         return Scaffold(
           backgroundColor: c.background,
           bottomNavigationBar: controller.isLoading.value ? null : const HomeMenuBar(),
@@ -68,9 +70,9 @@ class ServiceListScreen extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (controller.lowerBanners.isNotEmpty) ...[
+                      if (lowerBanners.isNotEmpty) ...[
                         const DsGap(DsSpace.xl),
-                        _LowerBanners(banners: controller.lowerBanners.toList(), onTap: (b) => controller.onBannerTap(context, b)),
+                        _LowerBanners(banners: lowerBanners, onTap: (b) => controller.onBannerTap(context, b)),
                       ],
                     ],
                   ),
@@ -465,7 +467,8 @@ class _TopBannerCarouselState extends State<_TopBannerCarousel> {
   }
 }
 
-/// One full-width banner, then the others in a two-column grid.
+/// The banners under the circle, in the rows of [HomeServices.bannerRows]: wide
+/// when a banner has the row to itself, tall when it shares it.
 class _LowerBanners extends StatelessWidget {
   final List<HomeBanner> banners;
   final ValueChanged<HomeBanner> onTap;
@@ -475,34 +478,38 @@ class _LowerBanners extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.dsLayout;
-    Widget tile(HomeBanner b, double height) => DsPressable(
+    Widget tile(HomeBanner b, double aspectRatio) => DsPressable(
       onTap: () => onTap(b),
       child: DecoratedBox(
         decoration: BoxDecoration(borderRadius: DsRadius.brLg, boxShadow: DsShadows.xs(context)),
         child: ClipRRect(
           borderRadius: DsRadius.brLg,
-          child: NetworkImageWidget(imageUrl: b.imageUrl, fit: BoxFit.cover, width: double.infinity, height: height),
+          child: AspectRatio(
+            aspectRatio: aspectRatio,
+            child: NetworkImageWidget(imageUrl: b.imageUrl, fit: BoxFit.cover, width: double.infinity, height: double.infinity),
+          ),
         ),
       ),
     );
-    final List<HomeBanner> rest = banners.skip(1).toList();
+    final List<List<HomeBanner>> rows = HomeServices.bannerRows(banners);
     return DsResponsive(
       maxWidth: DsLayout.contentMax,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: l.gutter),
         child: Column(
           children: [
-            tile(banners.first, 150),
-            if (rest.isNotEmpty) ...[
-              const DsGap(DsSpace.md),
-              GridView.builder(
-                itemCount: rest.length,
-                shrinkWrap: true,
-                padding: EdgeInsets.zero,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: DsLayout.gridDelegate(maxItemWidth: 260, spacing: DsSpace.md, childAspectRatio: 1.4),
-                itemBuilder: (context, index) => DsFadeSlideIn(index: index, child: tile(rest[index], double.infinity)),
-              ),
+            for (int i = 0; i < rows.length; i++) ...[
+              if (i > 0) const DsGap(DsSpace.md),
+              if (rows[i].length == 1)
+                tile(rows[i].single, 2.7)
+              else
+                Row(
+                  children: [
+                    Expanded(child: tile(rows[i].first, 0.8)),
+                    const DsGap(DsSpace.md),
+                    Expanded(child: tile(rows[i].last, 0.8)),
+                  ],
+                ),
             ],
           ],
         ),

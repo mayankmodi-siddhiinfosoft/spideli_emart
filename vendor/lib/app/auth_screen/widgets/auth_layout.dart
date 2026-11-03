@@ -174,7 +174,7 @@ class AuthBrandMark extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * 0.3),
         boxShadow: onBrand ? DsShadows.lg(context) : DsShadows.glow(context, color: c.brand),
       ),
-      child: Image.asset("assets/images/ic_logo.png", fit: BoxFit.contain, semanticLabel: 'Logo'.tr),
+      child: ClipRRect(borderRadius: DsRadius.brSm, child: Image.asset("assets/images/ic_logo.png", fit: BoxFit.contain, semanticLabel: 'Logo'.tr)),
     );
   }
 }

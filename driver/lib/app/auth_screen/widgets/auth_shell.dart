@@ -157,7 +157,7 @@ class _BrandPanel extends StatelessWidget {
                   borderRadius: DsRadius.brXl,
                   border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                 ),
-                child: Image.asset("assets/images/ic_logo.png", height: 56),
+                child: ClipRRect(borderRadius: DsRadius.brMd, child: Image.asset("assets/images/ic_logo.png", height: 56)),
               ),
               const DsGap(DsSpace.xxl),
               Text(

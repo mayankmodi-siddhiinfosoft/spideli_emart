@@ -38,6 +38,7 @@ class ServiceListController extends GetxController {
   // Circular home (spec 7.1) and "More" panel (spec 7.2 / 18.11).
   final RxList<HomeBanner> topBanners = <HomeBanner>[].obs;
   final RxList<HomeBanner> lowerBanners = <HomeBanner>[].obs;
+  final RxList<HomeBanner> bottomBanners = <HomeBanner>[].obs;
   final RxList<SectionModel> favouriteList = <SectionModel>[].obs;
   final RxList<ServiceGroupView> groupList = <ServiceGroupView>[].obs;
   var currencyData = CurrencyModel().obs;
@@ -84,11 +85,12 @@ class ServiceListController extends GetxController {
     sections = FinanceSection.withFinance(sections);
     sectionList.assignAll(sections);
 
-    final (List<ServiceGroupModel> groups, Map<String, dynamic>? favouritesConfig, banners) = await (HomeServices.loadGroups(), HomeServices.loadFavouritesConfig(), HomeServices.loadBanners()).wait;
+    final (List<ServiceGroupModel> groups, Map<String, dynamic>? favouritesConfig, banners, List<HomeBanner> bottom) = await (HomeServices.loadGroups(), HomeServices.loadFavouritesConfig(), HomeServices.loadBanners(), HomeServices.loadBottomBanners()).wait;
     favouriteList.assignAll(FinanceSection.onCircle(HomeServices.favourites(sections, customerRegions: customerRegions, config: favouritesConfig), sections));
     groupList.assignAll(HomeServices.group(sections, groups));
     topBanners.assignAll(banners.top.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)));
     lowerBanners.assignAll(banners.lower.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)));
+    bottomBanners.assignAll(HomeServices.bottomBannersFor(bottom, sections: sections, customerRegions: customerRegions));
 
     await getZone();
     isLoading.value = false;

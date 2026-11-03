@@ -15,7 +15,22 @@
                     </layoutGuides>
                     <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="bHf-Lo-W3r" userLabel="Lower half">
+                                <color key="backgroundColor" red="0.8980392156862745" green="0.11764705882352941" blue="0.13725490196078433" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            </view>
+                            <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
+                            </imageView>
+                        </subviews>
                         <color key="backgroundColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="bHf-Lo-W3r" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="c1L-aB-0dA"/>
+                            <constraint firstItem="bHf-Lo-W3r" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="c2T-aB-0dB"/>
+                            <constraint firstItem="bHf-Lo-W3r" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="c3B-aB-0dC"/>
+                            <constraint firstItem="bHf-Lo-W3r" firstAttribute="height" secondItem="Ze5-6b-2t3" secondAttribute="height" multiplier="0.5" id="c4H-aB-0dD"/>
+                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="1a2-6s-vTC"/>
+                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="4X2-HB-R7a"/>
+                        </constraints>
                     </view>
                 </viewController>
                 <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
@@ -23,4 +38,7 @@
             <point key="canvasLocation" x="53" y="375"/>
         </scene>
     </scenes>
+    <resources>
+        <image name="LaunchImage" width="270" height="270"/>
+    </resources>
 </document>

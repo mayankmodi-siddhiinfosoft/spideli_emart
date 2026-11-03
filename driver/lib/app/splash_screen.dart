@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
-/// Archetype L – brand splash: full-bleed brand gradient, logo lock-up and an
-/// indeterminate brand loader while the app boots.
+/// Archetype L – brand splash, drawn like the native launch screen it follows
+/// (`launch_background.xml`, `LaunchScreen.storyboard`) so that the logo does
+/// not jump: the app icon's two colours and its logo on the line between them.
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
@@ -13,57 +14,42 @@ class SplashScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return GetBuilder<SplashController>(
       init: SplashController(),
+      // The status bar keeps the last style on a screen that sets none, and the
+      // dark icons below are for this white only.
+      dispose: (_) {
+        SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light.copyWith(statusBarColor: const Color(0x40000000)));
+        WidgetsBinding.instance.scheduleFrame();
+      },
       builder: (controller) {
         return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle.light,
+          value: const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.dark,
+            statusBarBrightness: Brightness.light,
+            systemNavigationBarColor: Color(0xFF55D400),
+            systemNavigationBarIconBrightness: Brightness.light,
+          ),
           child: Scaffold(
             body: DecoratedBox(
-              decoration: BoxDecoration(gradient: DsGradients.brand(context)),
-              child: SafeArea(
-                child: Center(
-                  child: DsResponsive(
-                    // Fill the Center, and center the content inside it.
-                    alignment: Alignment.center,
-                    maxWidth: 440,
-                    padded: true,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: DsFadeSlideIn.stagger(
-                        [
-                          Container(
-                            padding: const EdgeInsets.all(DsSpace.xl),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.14),
-                              borderRadius: DsRadius.brXxl,
-                              border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-                            ),
-                            child: Image.asset(
-                              "assets/images/ic_logo.png",
-                              height: 100,
-                            ),
-                          ),
-                          const DsGap(DsSpace.xxl),
-                          Text(
-                            "Welcome to spideli Driver".tr,
-                            textAlign: TextAlign.center,
-                            style: DsTypography.display.copyWith(color: Colors.white),
-                          ),
-                          const DsGap(DsSpace.sm),
-                          Text(
-                            "Your Favorite Ride, Parcel, Rental & Item Delivered Fast!".tr,
-                            textAlign: TextAlign.center,
-                            style: DsTypography.body.copyWith(color: Colors.white.withValues(alpha: 0.86)),
-                          ),
-                          const DsGap(DsSpace.huge),
-                          const Center(child: DsSpinner(size: 26, color: Colors.white)),
-                        ],
-                        offset: const Offset(0, 22),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0.5, 0.5], colors: [Colors.white, Color(0xFF55D400)]),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Center(
+                    child: Semantics(image: true, label: "Welcome to spideli Driver".tr, child: Image.asset("assets/images/splash_logo.png", width: 270)),
+                  ),
+                  const SafeArea(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: DsSpace.huge),
+                        child: DsSpinner(size: 22, color: Colors.white),
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),

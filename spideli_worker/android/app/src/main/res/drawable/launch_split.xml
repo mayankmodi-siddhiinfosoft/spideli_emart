@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon's two colours, stretched over the launch screen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="1dp"
+    android:height="2dp"
+    android:viewportWidth="1"
+    android:viewportHeight="2">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0h1v1h-1z" />
+    <path
+        android:fillColor="#FFBC00"
+        android:pathData="M0,1h1v1h-1z" />
+</vector>
