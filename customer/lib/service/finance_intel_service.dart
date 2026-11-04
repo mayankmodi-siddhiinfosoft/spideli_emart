@@ -25,7 +25,10 @@ abstract final class FinanceIntelService {
 
   /// The intelligence settings of the customer's Finance region
   /// (`finance_settings/{regionId}_intelligence`), or null.
-  static Future<IntelligenceConfig?> config() async => IntelligenceConfig.parse(await FinanceRegion.settings(FinanceModules.intelligence));
+  static Future<IntelligenceConfig?> config() async {
+    final raw = await FinanceRegion.settings(FinanceModules.intelligence);
+    return IntelligenceConfig.parse(raw, regionCurrency: FinanceRegion.currency);
+  }
 
   // ── Indicators and exchange rates ──────────────────────────────────────
 

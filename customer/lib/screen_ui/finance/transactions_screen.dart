@@ -120,7 +120,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                             opensWithDeposit: first == null && snap.hasData,
                             opens: "Your wallet opens with your first deposit.".tr,
                             wallet: "Spideli Finance wallet".tr,
-                            also: others.isEmpty ? null : '${"Also".tr}: ${others.map((w) => FinanceMoney.format((w['balance'] as num?) ?? 0, w['currency']?.toString() ?? '')).join(' · ')}',
+                            also: others.isEmpty ? null : '${"Also".tr}: ${others.map((w) => FinanceMoney.format((w['balance'] as num?) ?? 0, w['currency']?.toString() ?? '').replaceAll(' ', '\u00A0')).join(' · ')}',
                           ),
                   );
                   // The actions under the card, as round buttons on the page.

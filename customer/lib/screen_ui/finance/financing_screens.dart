@@ -1,6 +1,7 @@
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_financing_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
@@ -617,7 +618,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   late final String _newId = FinanceFinancingService.newApplicationId();
   late String? _project = _a['projectId']?.toString() ?? (widget.projects.isEmpty ? null : widget.projects.first['id'].toString());
   late String _type = widget.config.financingTypes.contains(_a['financingType']) ? _a['financingType'].toString() : widget.config.financingTypes.first;
-  late String _currency = widget.config.currencies.contains(_a['currency']) ? _a['currency'].toString() : widget.config.currencies.first;
+  late String _currency = widget.config.currencies.contains(_a['currency']) ? _a['currency'].toString() : FinanceRegion.defaultCurrency(widget.config.currencies);
   late int? _months = widget.config.durationsMonths.contains(FinanceSummary.intOf(_a['durationMonths'])) ? FinanceSummary.intOf(_a['durationMonths']) : null;
 
   /// The saved amount in major units, whatever the currency's decimals.

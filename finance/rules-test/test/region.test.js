@@ -52,6 +52,13 @@ describe('finance regions', () => {
     denied(await as(ALICE).commit(rawBatchOf(stamp(transfer(ALICE, BOB, 1000), OTHER_REGION))), 'XAF is not a currency of that region (INR)');
   });
 
+  it('the customer saves the region they selected on their own profile only', async () => {
+    const select = (regionId) => rawBatchOf([update(`users/${ALICE}`, { financeRegionId: regionId })]);
+    allowed(await as(ALICE).commit(select(OTHER_REGION)), 'their own profile');
+    denied(await as(BOB).commit(select(REGION)), 'someone else\'s profile');
+    denied(await as(ALICE).commit(select(7)), 'not a region id');
+  });
+
   it('the admin switching Finance off for the region stops new requests', async () => {
     await seed({ [`regions/${REGION}`]: { id: REGION, name: 'Yaounde', currencyId: 'cur_xaf', financeEnabled: false, publish: true } });
     denied(await as(ALICE).commit(batchOf(transfer(ALICE, BOB, 1000))));

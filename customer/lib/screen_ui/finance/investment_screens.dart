@@ -5,6 +5,7 @@ import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/financing_screens.dart';
 import 'package:customer/screen_ui/finance/intelligence_screens.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_investment_service.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -1660,7 +1661,7 @@ class ReturnSimulatorScreen extends StatefulWidget {
 class _ReturnSimulatorScreenState extends State<ReturnSimulatorScreen> {
   final _initial = TextEditingController();
   final _monthly = TextEditingController();
-  late String _currency = widget.currency != null && widget.config.currencies.contains(widget.currency) ? widget.currency! : widget.config.currencies.first;
+  late String _currency = widget.currency != null && widget.config.currencies.contains(widget.currency) ? widget.currency! : FinanceRegion.defaultCurrency(widget.config.currencies);
   late double _rate = (widget.annualPercent ?? 5).clamp(-10, 25).roundToDouble();
   late int _years = math.min(10, widget.config.simulatorMaxYears);
 

@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:customer/constant/constant.dart';
+import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/finance/finance_region_gate.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/finance_intel_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
@@ -12,15 +15,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Changing the Region on Spideli Finance's Profile tab (client point 97): the
-/// customer can choose any published region, wherever they are, and the wallet
-/// and the currency follow it. A region without Finance says so.
+/// Changing the Region on Spideli Finance's Profile tab (client point 97, spec
+/// of 4 Nov 2026): the customer can choose any published region, wherever they
+/// are, and the wallet and the currency follow it. A region without Finance
+/// says so.
 void main() {
+  late FakeFirebaseFirestore db;
+  // Each test its own customer: a region joins once per customer and session.
+  int customers = 0;
+  late String uid;
+
+  Future<Map<String, dynamic>> account() async => (await db.collection('users').doc(uid).get()).data() ?? const {};
+
+  // The save on the account is not waited for by the screens.
+  Future<void> saved() => Future<void>.delayed(const Duration(milliseconds: 20));
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await Preferences.initPref();
-    final db = FakeFirebaseFirestore();
+    db = FakeFirebaseFirestore();
     FireStoreUtils.fireStore = db;
+    uid = 'customer${++customers}';
+    FinanceRegion.uidSource = () => uid;
+    await db.collection('users').doc(uid).set({'id': uid, 'regionIds': ['yaounde']});
+    Constant.userModel = UserModel(id: uid, regionIds: ['yaounde']);
     await db.collection('currencies').doc('xaf').set({'id': 'xaf', 'code': 'XAF', 'name': 'CFA franc', 'symbol': 'FCFA', 'isActive': true});
     await db.collection('currencies').doc('inr').set({'id': 'inr', 'code': 'INR', 'name': 'Rupee', 'symbol': 'Rs', 'isActive': true});
     Future<void> region(String id, String name, String currency, {bool finance = true, bool publish = true}) =>
@@ -83,6 +101,97 @@ void main() {
   test('a chosen region that is no longer published is forgotten', () async {
     await FinanceRegion.choose('old');
     expect(FinanceRegion.chosenId, isNull);
+  });
+
+  group("the customer's regions", () {
+    test('the chosen region joins users.regionIds at once, which the rules require', () async {
+      await FinanceRegion.choose('india');
+      expect((await account())['regionIds'], containsAll(['yaounde', 'india']));
+      expect(Constant.userModel!.regionIds, contains('india'));
+    });
+
+    test('a region without Finance does not join', () async {
+      await FinanceRegion.choose('cameroun');
+      expect((await account())['regionIds'], ['yaounde']);
+    });
+
+    test('opening Finance in a region adds it too', () async {
+      Constant.userModel!.financeRegionId = 'india';
+      await FinanceRegion.watch().first;
+      await saved();
+      expect((await account())['regionIds'], contains('india'));
+    });
+
+    test('a region the customer already has is not written again', () async {
+      await db.collection('users').doc(uid).update({'regionIds': <String>[]});
+      await FinanceRegion.register('yaounde');
+      expect((await account())['regionIds'], isEmpty, reason: 'the profile already lists it');
+    });
+  });
+
+  group('where the choice is saved', () {
+    test('on the account: users.financeRegionId', () async {
+      await FinanceRegion.choose('india');
+      await saved();
+      expect((await account())['financeRegionId'], 'india');
+    });
+
+    test('"Use my location" removes it', () async {
+      await FinanceRegion.choose('india');
+      await saved();
+      await FinanceRegion.choose(null);
+      await saved();
+      expect((await account()).containsKey('financeRegionId'), isFalse);
+      expect(FinanceRegion.chosenId, isNull);
+    });
+
+    test('it follows the customer to another device', () async {
+      Constant.userModel = UserModel.fromJson({'id': uid, 'financeRegionId': 'india'});
+      expect(FinanceRegion.chosenId, 'india');
+      expect((await FinanceRegion.current()).regionId, 'india');
+    });
+
+    test('saving the profile never overwrites it', () {
+      final user = UserModel.fromJson({'id': uid, 'financeRegionId': 'india'});
+      expect(user.toJson().containsKey('financeRegionId'), isFalse);
+    });
+
+    test('a refused save still works on this device', () async {
+      await db.collection('users').doc(uid).delete();
+      Constant.userModel = null;
+      await FinanceRegion.choose('india');
+      await saved();
+      expect(FinanceRegion.chosenId, 'india');
+    });
+
+    test('the next customer on the same phone does not get it', () async {
+      Constant.userModel = null;
+      await FinanceRegion.choose('india');
+      await saved();
+      uid = 'customer${++customers}';
+      expect(FinanceRegion.chosenId, isNull);
+    });
+  });
+
+  group('a new request', () {
+    test("starts in the region's currency, whatever the order of the settings", () async {
+      await FinanceRegion.choose('india');
+      expect(FinanceRegion.defaultCurrency(['EUR', 'XAF', 'INR']), 'INR');
+      await FinanceRegion.choose('yaounde');
+      expect(FinanceRegion.defaultCurrency(['EUR', 'XAF', 'INR']), 'XAF');
+    });
+
+    test("else in the settings' first when they do not offer it", () {
+      expect(FinanceRegionRules.defaultCurrency(['EUR', 'USD'], 'INR'), 'EUR');
+      expect(FinanceRegionRules.defaultCurrency(['EUR', 'USD'], null), 'EUR');
+    });
+
+    test('matching without its own currencies uses the region, never a fixed XAF', () {
+      final config = IntelligenceConfig.parse({
+        'matching': {'enabled': true, 'sectors': ['a'], 'types': ['b'], 'countries': ['IN']},
+      }, regionCurrency: 'INR');
+      expect(config?.matching?.currencies, ['INR']);
+    });
   });
 
   group('on the Profile tab', () {

@@ -500,7 +500,9 @@ service cloud.firestore {
     // account writes its own document.
     function financeUserKeysOk(keys, self) {
       return !keys.hasAny(financeServerKeys())
-        && (!keys.hasAny(['financeNotificationPrefs']) || (self && financePrefsOk(request.resource.data.get('financeNotificationPrefs', null))));
+        && (!keys.hasAny(['financeNotificationPrefs']) || (self && financePrefsOk(request.resource.data.get('financeNotificationPrefs', null))))
+        // The region the customer selected in Finance's profile: theirs alone.
+        && (!keys.hasAny(['financeRegionId']) || (self && request.resource.data.get('financeRegionId', '') is string));
     }
 
     match /users/{userId} {

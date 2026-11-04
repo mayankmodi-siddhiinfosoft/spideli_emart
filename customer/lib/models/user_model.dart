@@ -72,6 +72,11 @@ class UserModel {
   /// for the same reason.
   List<String>? regionIds;
 
+  /// The region the customer selected in Spideli Finance's profile, for the
+  /// app and the admin panel (written only by FinanceRegion.choose). Read-only
+  /// in [toJson], so that saving the profile never overwrites it.
+  String? financeRegionId;
+
   /// Customer business account (spec 8.2), written only through field updates
   /// by `BusinessAccount` and verified by the admin panel. Read-only here:
   /// never written back by [toJson].
@@ -207,6 +212,7 @@ class UserModel {
     isAutoVerify = json['isAutoVerify'];
     regionId = (json['regionId'] == null || json['regionId'].toString().isEmpty) ? null : json['regionId'].toString();
     regionIds = json['regionIds'] is List ? (json['regionIds'] as List).map((e) => e?.toString() ?? '').where((e) => e.isNotEmpty).toList() : null;
+    financeRegionId = (json['financeRegionId'] ?? '').toString().isEmpty ? null : json['financeRegionId'].toString();
     accountType = json['accountType']?.toString();
     businessProfile = json['businessProfile'] is Map ? Map<String, dynamic>.from(json['businessProfile']) : null;
     savedPaymentMethods = json['savedPaymentMethods'] is List ? (json['savedPaymentMethods'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : null;

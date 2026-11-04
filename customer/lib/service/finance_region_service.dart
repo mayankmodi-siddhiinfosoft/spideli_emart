@@ -6,15 +6,18 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/region_model.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_service.dart';
+import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Spideli Finance follows the customer's region (the admin panel's
 /// APP-SPEC-FINANCE-REGION-SETTINGS; the rules are FinanceRegionRules):
 ///
 /// * **The region** is the one the customer chose on the Profile tab ([choose],
-///   client point 97), wherever they are. Without a choice it is the one the
+///   client point 97), wherever they are, saved on their account
+///   (`users/{uid}.financeRegionId`). Without a choice it is the one the
 ///   app resolved for them ([RegionService]: an explicit choice, else the
 ///   delivery zone around them, else their country, else
 ///   `settings/RegionDefaults`), never widened to the rest of the country, as
@@ -29,14 +32,22 @@ import 'package:customer/utils/region_service.dart';
 ///   when the admin switches Finance on or off, changes the region's
 ///   currency or saves a module, [changes] fires and the open screens
 ///   reload them (FinConfig, [live]).
-/// * **Requests** carry their region ([stamp]); before the first one the
-///   region joins `users/{uid}.regionIds`, which the security rules check
-///   ([require]).
+/// * **Requests** carry their region ([stamp]) and start in its currency
+///   ([defaultCurrency]). The region joins `users/{uid}.regionIds`, which the
+///   security rules check, as soon as it is chosen or Finance opens in it
+///   ([watch], [require]).
 abstract final class FinanceRegion {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => FireStoreUtils.fireStore;
 
-  /// Preferences key of the region the customer chose on the Profile tab.
+  /// The signed-in customer. Tests set it: they have no Firebase app.
+  @visibleForTesting
+  static String Function() uidSource = () => FinanceService.uid;
+
+  /// Preferences key of the customer's choice, while their account does not
+  /// have it yet (offline, or the write was refused).
   static const String choiceKey = 'financeRegionId';
+
+  static String get _localChoiceKey => '${choiceKey}_${uidSource()}';
 
   static int _sessions = 0;
   static final StreamController<void> _changes = StreamController<void>.broadcast();
@@ -149,9 +160,13 @@ abstract final class FinanceRegion {
     return const [];
   }
 
+  /// The customer's choice: on their account, else on this device.
   static String? get _remembered {
+    final user = Constant.userModel;
+    final String own = user != null && user.id == uidSource() ? (user.financeRegionId ?? '') : '';
+    if (own.isNotEmpty) return own;
     try {
-      final String v = Preferences.getString(choiceKey);
+      final String v = Preferences.getString(_localChoiceKey);
       return v.isEmpty ? null : v;
     } catch (_) {
       return null;
@@ -193,8 +208,24 @@ abstract final class FinanceRegion {
     return next;
   }
 
-  /// The region now, then again after every change: the dashboard's gate.
-  static Stream<FinanceRegionPick> watch() => live(current);
+  /// The region now, then again after every change: the dashboard's gate. A
+  /// region offering Finance joins the customer's regions right away.
+  static Stream<FinanceRegionPick> watch() => live(() async {
+        final pick = await current();
+        final String? id = pick.regionId;
+        if (pick.isReady && id != null) unawaited(_join(id));
+        return pick;
+      });
+
+  /// [register] for the screens: a failure only waits for the next try, and a
+  /// request still checks it ([require]).
+  static Future<void> _join(String regionId) async {
+    try {
+      await register(regionId);
+    } catch (e) {
+      log('finance region not added to the customer yet: $e');
+    }
+  }
 
   /// [load] now, then again after every [changes] (the admin's settings,
   /// the region). Each listener gets its own; a failed load is an error
@@ -215,11 +246,37 @@ abstract final class FinanceRegion {
       });
 
   /// The customer chose [regionId] on the Profile tab; null goes back to where
-  /// they are. The wallet and the open screens follow through [changes].
+  /// they are. The wallet and the open screens follow through [changes]; no
+  /// wallet is created and no balance is converted.
   static Future<void> choose(String? regionId) async {
-    await Preferences.setString(choiceKey, regionId ?? '');
-    await current();
+    final String uid = uidSource();
+    final user = Constant.userModel;
+    final bool onAccount = user != null && user.id == uid;
+    if (onAccount) user.financeRegionId = regionId;
+    await Preferences.setString(_localChoiceKey, regionId ?? '');
+    final pick = await current();
+    final String? id = pick.regionId;
+    if (pick.isReady && id != null) await _join(id);
+    // Never waited for: offline, the write only completes once back online.
+    unawaited(_saveChoice(uid, regionId, onAccount: onAccount));
   }
+
+  /// `users/{uid}.financeRegionId`, so the choice follows the customer to
+  /// another device and the admin panel can show it. A refused write leaves it
+  /// on this device.
+  static Future<void> _saveChoice(String uid, String? regionId, {required bool onAccount}) async {
+    if (uid.isEmpty) return;
+    try {
+      await _db.collection('users').doc(uid).update({'financeRegionId': regionId ?? FieldValue.delete()});
+      if (onAccount && Preferences.getString('${choiceKey}_$uid') == (regionId ?? '')) await Preferences.setString('${choiceKey}_$uid', '');
+    } catch (e) {
+      log('finance region not saved on the account: $e');
+    }
+  }
+
+  /// The currency a new request starts in, among those the module's settings
+  /// offer: the region's own, else the first.
+  static String defaultCurrency(List<String> offered) => FinanceRegionRules.defaultCurrency(offered, currency);
 
   /// The settings of [module] in [regionId] (a record's own region), else
   /// in the customer's Finance region; null when Finance is not offered
@@ -249,9 +306,14 @@ abstract final class FinanceRegion {
 
   /// Adds [regionId] to the customer's `users/{uid}.regionIds` (once).
   static Future<void> register(String regionId) async {
-    final String uid = FinanceService.uid;
+    final String uid = uidSource();
     if (uid.isEmpty) throw const FinanceException('sign_in_required');
     if (_registered.contains('$uid/$regionId')) return;
+    final known = Constant.userModel;
+    if (known != null && known.id == uid && (known.regionIds?.contains(regionId) ?? false)) {
+      _registered.add('$uid/$regionId');
+      return;
+    }
     try {
       await _db.collection('users').doc(uid).update({
         'regionIds': FieldValue.arrayUnion([regionId]),

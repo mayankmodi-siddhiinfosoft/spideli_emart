@@ -199,6 +199,12 @@ abstract final class FinanceRegionRules {
   static String emptyCurrency({String? regionCurrency, String? fallback}) =>
       (regionCurrency ?? '').isNotEmpty ? regionCurrency! : ((fallback ?? '').isNotEmpty ? fallback! : 'XAF');
 
+  /// The currency a new request starts in, among those a module's settings
+  /// offer ([offered], never empty): the region's own, else the first. The
+  /// admin decides the list's order, not the customer's currency.
+  static String defaultCurrency(List<String> offered, String? regionCurrency) =>
+      regionCurrency != null && offered.contains(regionCurrency) ? regionCurrency : offered.first;
+
   /// Whether two reads of a settings document hold the same values (maps
   /// and lists compared by content): an unchanged document never reloads
   /// the screens.

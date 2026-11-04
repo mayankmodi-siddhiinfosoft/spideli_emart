@@ -312,7 +312,7 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
   final _amount = TextEditingController();
   final _description = TextEditingController();
   final _guarantorEmail = TextEditingController();
-  late String _currency = widget.config.currencies.first;
+  late String _currency = FinanceRegion.defaultCurrency(widget.config.currencies);
   late String _purpose = widget.config.purposes.first;
   late int _months = widget.config.durationsMonths.first;
   late String _frequency = widget.config.repaymentFrequencies.first;

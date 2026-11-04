@@ -4,6 +4,7 @@ import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
 import 'package:customer/screen_ui/finance/transfer_screens.dart' show financeDirectRun, PaymentReceiptButton, paymentFormPadding, paymentListPadding;
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
@@ -73,7 +74,7 @@ class _AddMoneyForm extends StatefulWidget {
 
 class _AddMoneyFormState extends State<_AddMoneyForm> {
   final _amount = TextEditingController();
-  late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : widget.config.currencies.first;
+  late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : FinanceRegion.defaultCurrency(widget.config.currencies);
 
   WalletLimits get _limits => widget.config.deposit.limits;
 
@@ -174,7 +175,7 @@ class _WithdrawForm extends StatefulWidget {
 class _WithdrawFormState extends State<_WithdrawForm> {
   final _amount = TextEditingController();
   late final Stream<List<Map<String, dynamic>>> _accounts = FinanceService.myAccounts();
-  late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : widget.config.currencies.first;
+  late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : FinanceRegion.defaultCurrency(widget.config.currencies);
 
   WalletConfig get cfg => widget.config;
 
@@ -301,7 +302,7 @@ class _ConvertForm extends StatefulWidget {
 class _ConvertFormState extends State<_ConvertForm> {
   final _amount = TextEditingController();
   late final Stream<List<Map<String, dynamic>>> _accounts = FinanceService.myAccounts();
-  late String _from = widget.config.convert.currencies.contains(widget.from) ? widget.from! : widget.config.convert.currencies.first;
+  late String _from = widget.config.convert.currencies.contains(widget.from) ? widget.from! : FinanceRegion.defaultCurrency(widget.config.convert.currencies);
   late String _to = widget.config.convert.currencies.firstWhere((c) => c != _from);
   late Future<({double rate, DateTime observedAt, String source, String id})?> _rate = _loadRate();
 

@@ -4,6 +4,7 @@ import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_card_service.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_service.dart';
@@ -237,7 +238,7 @@ class CardCreateScreen extends StatefulWidget {
 
 class _CardCreateScreenState extends State<CardCreateScreen> {
   final _label = TextEditingController();
-  late String _currency = widget.config.currencies.first;
+  late String _currency = FinanceRegion.defaultCurrency(widget.config.currencies);
   bool _accepted = false;
 
   @override

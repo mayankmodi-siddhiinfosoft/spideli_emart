@@ -7,6 +7,7 @@ import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/savings_screens.dart';
 import 'package:customer/screen_ui/subscriptions/business_account_screen.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_chat_service.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_service.dart';
@@ -299,7 +300,7 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
   final _amount = TextEditingController();
   final _startText = TextEditingController();
   late final _limit = TextEditingController(text: '${widget.config.minMembers}');
-  late String _currency = widget.config.currencies.first;
+  late String _currency = FinanceRegion.defaultCurrency(widget.config.currencies);
   late String _frequency = widget.config.frequencies.first;
   late String _order = widget.config.payoutOrderMethods.first;
   String _type = 'group';

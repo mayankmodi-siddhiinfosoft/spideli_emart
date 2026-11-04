@@ -354,7 +354,7 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
   final _invitesFocus = FocusNode();
   late final _deadlineText = TextEditingController(text: _goal?.deadline == null ? '' : _date(_goal!.deadline));
   late String _purpose = widget.config.purposes.first;
-  late String _currency = _goal?.currency ?? widget.config.currencies.first;
+  late String _currency = _goal?.currency ?? FinanceRegion.defaultCurrency(widget.config.currencies);
   late String? _frequency = _goal?.frequency;
   late DateTime? _deadline = _goal?.deadline;
 

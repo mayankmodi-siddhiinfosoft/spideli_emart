@@ -106,7 +106,7 @@ class IntelligenceConfig {
 
   static const List<String> matchKeys = ['sector', 'country', 'type', 'ticket', 'horizon'];
 
-  static IntelligenceConfig? parse(Map<String, dynamic>? raw) {
+  static IntelligenceConfig? parse(Map<String, dynamic>? raw, {String? regionCurrency}) {
     if (raw == null) return null;
     final ind = _map(raw['indicators']);
     final fx = _map(raw['exchangeRates']);
@@ -127,7 +127,7 @@ class IntelligenceConfig {
       final w = _map(mt['weights']);
       final currencies = _strings(mt['currencies']).where(_iso3).toList();
       matching = MatchingConfig(
-        currencies: currencies.isEmpty ? (fxc != null ? [fxc.base] : const ['XAF']) : currencies,
+        currencies: currencies.isEmpty ? (fxc != null ? [fxc.base] : [regionCurrency ?? 'XAF']) : currencies,
         sectors: _strings(mt['sectors']),
         types: _strings(mt['types']),
         countries: _strings(mt['countries']),

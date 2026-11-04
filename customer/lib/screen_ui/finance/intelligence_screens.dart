@@ -7,6 +7,7 @@ import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/investment_screens.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_intel_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -922,7 +923,7 @@ class _InvestorProfileScreenState extends State<InvestorProfileScreen> {
   late final Set<String> _sectors = {...(_p['sectors'] is List ? (_p['sectors'] as List).map((e) => e.toString()) : const <String>[])};
   late final Set<String> _countries = {...(_p['countries'] is List ? (_p['countries'] as List).map((e) => e.toString()) : const <String>[])};
   late final Set<String> _types = {...(_p['types'] is List ? (_p['types'] as List).map((e) => e.toString()) : const <String>[])};
-  late String _currency = widget.config.currencies.contains(_p['currency']) ? _p['currency'].toString() : widget.config.currencies.first;
+  late String _currency = widget.config.currencies.contains(_p['currency']) ? _p['currency'].toString() : FinanceRegion.defaultCurrency(widget.config.currencies);
   // Saved amounts in any currency ("12.50" USD); no minimum stays empty.
   late final _min = TextEditingController(text: _p['minTicket'] is num && (_p['minTicket'] as num) > 0 ? FinanceAmount.input(_p['minTicket'] as num, _currency) : '');
   late final _max = TextEditingController(text: _p['maxTicket'] is num && (_p['maxTicket'] as num) > 0 ? FinanceAmount.input(_p['maxTicket'] as num, _currency) : '');

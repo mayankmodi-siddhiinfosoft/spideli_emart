@@ -7,6 +7,7 @@ import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_transfer_service.dart';
@@ -474,7 +475,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
   bool _byEmail = true;
   String? _operator;
   String? _bank;
-  late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : widget.config.currencies.first;
+  late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : FinanceRegion.defaultCurrency(widget.config.currencies);
   bool _save = true;
 
   ChannelConfig get _ch => widget.config.channels[widget.channel]!;
