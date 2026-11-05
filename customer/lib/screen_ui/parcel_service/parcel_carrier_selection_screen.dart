@@ -1,3 +1,4 @@
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/book_parcel_controller.dart';
 import 'package:customer/models/currency_model.dart';
@@ -183,6 +184,7 @@ class _ParcelCarrierSelectionScreenState extends State<ParcelCarrierSelectionScr
                     padding: const EdgeInsets.only(top: DsSpace.xs),
                     child: DsBadge(label: carrier!.rating!.toStringAsFixed(1), tone: DsTone.warning, icon: Icons.star_rounded, small: true),
                   ),
+                TrafficPriceNote(TrafficPriceNote.ofOrder(option.quote.trafficPricing)),
               ],
             ),
           ),

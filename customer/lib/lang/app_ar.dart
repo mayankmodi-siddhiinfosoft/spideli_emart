@@ -2976,4 +2976,11 @@ const Map<String, String> arAR = {
   "Please accept the Terms and Conditions and the Privacy Policy.": "يرجى قبول الشروط والأحكام وسياسة الخصوصية.",
   "We could not work out your total. Please try again.": "تعذر حساب المبلغ الإجمالي. يرجى المحاولة مرة أخرى.",
   "Your account could not be saved. Please check your connection and try again.": "تعذر حفظ حسابك. يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
+  "traffic_includes_minutes": "يشمل @minutes دقيقة من وقت الرحلة مع حركة المرور",
+  "traffic_includes_real_minutes": "يشمل @minutes دقيقة من وقت الرحلة",
+  "traffic_busy_time": "وقت الازدحام ×@multiplier",
+  "traffic_busy_area": "منطقة مزدحمة ×@multiplier",
+  "traffic_final_follows": "يعتمد السعر النهائي على وقت الرحلة الفعلي.",
+  "traffic_final_follows_cap": "يعتمد السعر النهائي على وقت الرحلة الفعلي، بحد أقصى @percent% فوق هذا التقدير.",
+  "traffic_pay_at_end": "يعتمد السعر النهائي على وقت الرحلة الفعلي، لذا ادفع في نهاية الرحلة. الرحلة المدفوعة قبل ذلك تبقى بالسعر المدفوع.",
 };

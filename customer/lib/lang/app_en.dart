@@ -3387,4 +3387,11 @@ const Map<String, String> enUS = {
   "Please accept the Terms and Conditions and the Privacy Policy.": "Please accept the Terms and Conditions and the Privacy Policy.",
   "We could not work out your total. Please try again.": "We could not work out your total. Please try again.",
   "Your account could not be saved. Please check your connection and try again.": "Your account could not be saved. Please check your connection and try again.",
+  "traffic_includes_minutes": "Includes @minutes min of travel time with traffic",
+  "traffic_includes_real_minutes": "Includes @minutes min of travel time",
+  "traffic_busy_time": "Busy time ×@multiplier",
+  "traffic_busy_area": "Busy area ×@multiplier",
+  "traffic_final_follows": "The final price follows the real trip time.",
+  "traffic_final_follows_cap": "The final price follows the real trip time, up to @percent% above this estimate.",
+  "traffic_pay_at_end": "The final price follows the real trip time, so pay at the end of the trip. A trip paid earlier stays at the price paid.",
 };

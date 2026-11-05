@@ -32,6 +32,10 @@ class OrderModel with CancellationFields {
   String? sectionId;
   Map<String, dynamic>? specialDiscount;
   String? deliveryCharge;
+
+  /// How the delivery charge was reached (client point 103); null on an order
+  /// without traffic pricing, or with a store's own charge.
+  Map<String, dynamic>? trafficPricing;
   Timestamp? scheduleTime;
   String? tipAmount;
   String? notes;
@@ -130,6 +134,7 @@ class OrderModel with CancellationFields {
     sectionId = json['section_id'];
     specialDiscount = json['specialDiscount'];
     deliveryCharge = json['deliveryCharge'].toString().isEmpty ? "0.0" : json['deliveryCharge'] ?? '0.0';
+    trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
     scheduleTime = json['scheduleTime'];
     tipAmount = json['tip_amount'].toString().isEmpty ? "0.0" : json['tip_amount'] ?? "0.0";
     notes = json['notes'];
@@ -201,6 +206,7 @@ class OrderModel with CancellationFields {
     data['section_id'] = sectionId;
     data['specialDiscount'] = specialDiscount;
     data['deliveryCharge'] = deliveryCharge;
+    if (trafficPricing != null) data['trafficPricing'] = trafficPricing;
     data['scheduleTime'] = scheduleTime;
     data['tip_amount'] = tipAmount;
     data['courierCompanyName'] = courierCompanyName;

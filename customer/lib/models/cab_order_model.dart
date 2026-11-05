@@ -54,6 +54,11 @@ class CabOrderModel with CancellationFields {
   /// once at creation (see `CabRideOptions.creationFields`).
   List<Map<String, dynamic>>? stops;
 
+  /// How the fare was reached (client point 103): written once when the ride
+  /// is booked and completed by the Driver app. Read-only here: [toJson] leaves
+  /// it out, so a later update of the ride never undoes the final price.
+  Map<String, dynamic>? trafficPricing;
+
   /// `{ adults, children }`
   Map<String, dynamic>? passengers;
 
@@ -160,6 +165,7 @@ class CabOrderModel with CancellationFields {
         platformTax!.add(TaxModel.fromJson(v));
       });
     }
+    trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
     if (json['stops'] is List) {
       stops = (json['stops'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     }

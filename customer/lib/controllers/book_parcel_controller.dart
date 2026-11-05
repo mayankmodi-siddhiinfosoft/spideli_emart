@@ -1,3 +1,5 @@
+import 'package:customer/service/traffic_pricing_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/utils/platform_fee_charge.dart';
 import 'package:customer/service/parcel_receiver_sms.dart';
 import 'dart:convert';
@@ -522,6 +524,7 @@ class BookParcelController extends GetxController {
     // Carriers' per-km prices are per km, whatever the app's distance unit.
     final double km = Constant.distanceType.toLowerCase() == "km" ? distance.value : distance.value * 1.60934;
     final List<ParcelCarrierOption> options = [];
+    final ParcelTraffic Function(String? regionId) trafficFor = await _trafficFor(carriers: carriers, candidates: candidates, km: km);
 
     if (isCityScope) {
       final ParcelWeightModel? selected = selectedWeight;
@@ -538,6 +541,7 @@ class BookParcelController extends GetxController {
         bands: weightBands,
         selected: selected == null ? null : _band(selected),
         region: region,
+        traffic: trafficFor(regionId),
       );
       if (quote != null) {
         chargedWeight = ParcelPricing.bandFor<ParcelWeightModel>(weightBands, quote.chargeableKg ?? 0, selected: selected == null ? null : _band(selected))?.source;
@@ -564,9 +568,29 @@ class BookParcelController extends GetxController {
         type: commission?.commissionType,
         amount: commission?.amount,
       ),
+      trafficFor: trafficFor,
     );
     options.addAll(carrierOffers);
     return options;
+  }
+
+  /// What the traffic adds in each of the order's regions (client point 103): the
+  /// minutes with traffic, asked of Google only when a price per minute is set,
+  /// and the multiplier for this booking at the sender's position.
+  Future<ParcelTraffic Function(String? regionId)> _trafficFor({required List<DeliveryCarrierModel> carriers, required List<String> candidates, required double km}) async {
+    final double? latitude = senderLocation.value?.latitude, longitude = senderLocation.value?.longitude;
+    final Map<String, TrafficPricingSettings> settings = {for (final String id in candidates) id: await TrafficPricingService.settings(id)};
+    final bool charged = candidateRegionPricing.values.any((r) => trafficAmount(r.perMinuteCharge) > 0) || carriers.any((c) => c.regionPricing.values.any((card) => trafficAmount(card.perMinuteCharge) > 0));
+    final int? minutes = charged ? await TrafficPricingService.minutesBetween(latitude, longitude, receiverLocation.value?.latitude, receiverLocation.value?.longitude) : null;
+    return (regionId) {
+      final TrafficPricingSettings own = settings[regionId] ?? TrafficPricingSettings.off;
+      return ParcelTraffic(
+        minutes: minutes,
+        distanceKm: km,
+        settings: own,
+        multiplier: TrafficPricingService.multiplierAt(settings: own, service: TrafficServices.parcel, regionId: regionId, latitude: latitude, longitude: longitude),
+      );
+    };
   }
 
   /// Builds the order for [option] (quoteRequest = route not served) and opens checkout.
@@ -668,6 +692,7 @@ class BookParcelController extends GetxController {
       // app-spec-parcel-pricing section 7. `total` and `smsCharge` are
       // completed at checkout (what the customer actually pays).
       order.priceBreakdown = option.quote.breakdown(currency: RegionService.currencyForRecord(orderRegionId)?.code ?? '');
+      order.trafficPricing = option.quote.trafficPricing;
     }
     // Dispatch geo-points follow where the parcel physically is: a driver
     // collects at the origin pickup point / delivers to the destination one.

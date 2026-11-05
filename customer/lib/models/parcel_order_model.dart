@@ -83,6 +83,10 @@ class ParcelOrderModel with CancellationFields {
   String? carrierOwnerId;
   Map<String, dynamic>? priceBreakdown;
 
+  /// How the carriage price was reached (client point 103); null on an order
+  /// without traffic pricing.
+  Map<String, dynamic>? trafficPricing;
+
   /// Fixed intercity / intercountry tax (priceBreakdown.fixedTax): platform
   /// revenue charged on top of the payable total. Kept OUT of [subTotal] so
   /// VAT, % coupons, commission and the driver's credit never apply to it.
@@ -311,6 +315,7 @@ class ParcelOrderModel with CancellationFields {
     carrierName = _str(json['carrierName']);
     carrierOwnerId = _str(json['carrierOwnerId']) ?? _str(json['companyOwnerId']);
     priceBreakdown = json['priceBreakdown'] is Map ? Map<String, dynamic>.from(json['priceBreakdown']) : null;
+    trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
     parcelScopeTax = json['parcelScopeTax'] is num ? json['parcelScopeTax'] : num.tryParse(json['parcelScopeTax']?.toString() ?? '');
     sendReceiverSms = json['sendReceiverSms'] is bool ? json['sendReceiverSms'] : null;
     smsCharge = json['smsCharge'] is num ? json['smsCharge'] : num.tryParse(json['smsCharge']?.toString() ?? '');
@@ -381,6 +386,7 @@ class ParcelOrderModel with CancellationFields {
 
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> data = <String, dynamic>{};
+    if (trafficPricing != null) data['trafficPricing'] = trafficPricing;
     if (author != null) {
       data['author'] = author!.toJson();
     }

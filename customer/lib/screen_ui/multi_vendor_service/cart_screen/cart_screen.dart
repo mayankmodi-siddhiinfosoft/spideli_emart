@@ -1,3 +1,4 @@
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cart_controller.dart';
@@ -99,8 +100,7 @@ class CartScreen extends StatelessWidget {
                                   if (value != null) {
                                     ShippingAddress shippingAddress = value;
                                     if (Constant.checkZoneCheck(shippingAddress.location!.latitude ?? 0.0, shippingAddress.location!.longitude ?? 0.0)) {
-                                      controller.selectedAddress.value = shippingAddress;
-                                      controller.calculatePrice();
+                                      controller.deliveryAddressChanged(shippingAddress);
                                     } else {
                                       ShowToastDialog.showToast("Service not available in this area".tr);
                                     }
@@ -455,6 +455,7 @@ class CartScreen extends StatelessWidget {
                                             child: _DeliveryChargeBreakdown(lines: deliveryBreakdown, total: controller.deliveryCharges.value, currency: currency),
                                           ),
                                   ),
+                            if (!isTakeAway) TrafficPriceNote(TrafficPriceNote.ofOrder(controller.deliveryTrafficBlock.value)),
                             if (!isTakeAway) const DsGap(DsSpace.md),
                             isTakeAway || selfDelivery
                                 ? const SizedBox()

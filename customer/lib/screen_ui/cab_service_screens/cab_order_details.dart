@@ -1,3 +1,4 @@
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/utils/platform_fee_charge.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/utils/address_format.dart';
@@ -459,6 +460,7 @@ class _BillCard extends StatelessWidget {
                 label: "Subtotal".tr,
                 value: Constant.amountShow(amount: controller.subTotal.value.toString(), currency: currency),
               ),
+              TrafficPriceNote(TrafficPriceNote.ofOrder(controller.cabOrder.value.trafficPricing)),
 
               // Discount
               CabBillRow(

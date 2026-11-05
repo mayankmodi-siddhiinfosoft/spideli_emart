@@ -1,3 +1,5 @@
+import 'package:customer/utils/traffic_pricing_rules.dart';
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/utils/region_service.dart';
 
 import 'dart:io';
@@ -307,6 +309,7 @@ class CabBookingScreen extends StatelessWidget {
                         },
                       ),
                     ),
+                    Obx(() => CabTrafficNotes(controller: controller, vehicleType: controller.selectedVehicleType.value)),
                     Obx(
                       () => DsButton.primary(
                         label: 'pay_amount'.trParams({
@@ -318,6 +321,7 @@ class CabBookingScreen extends StatelessWidget {
                         expand: true,
                         onPressed: () async {
                           if (controller.selectedVehicleType.value.id != null) {
+                            await controller.trafficFareReady();
                             controller.calculateTotalAmount();
                             controller.bottomSheetType.value = "payment";
                           } else {
@@ -602,6 +606,7 @@ class CabBookingScreen extends StatelessWidget {
                                   label: "Subtotal".tr,
                                   value: Constant.amountShow(amount: controller.subTotal.value.toString(), currency: controller.rideCurrency),
                                 ),
+                                CabTrafficNotes(controller: controller, vehicleType: controller.selectedVehicleType.value),
                                 CabBillRow(
                                   label: "Discount".tr,
                                   labelSuffix: controller.selectedCouponModel.value.id == null ? "" : "(${controller.selectedCouponModel.value.code})",
@@ -900,6 +905,7 @@ class CabBookingScreen extends StatelessWidget {
                                   label: "Subtotal".tr,
                                   value: Constant.amountShow(amount: controller.subTotal.value.toString(), currency: controller.rideCurrency),
                                 ),
+                                TrafficPriceNote(TrafficPriceNote.ofOrder(controller.currentOrder.value.trafficPricing)),
                                 CabBillRow(
                                   label: "Discount".tr,
                                   value: Constant.amountShow(amount: controller.discount.value.toString(), currency: controller.rideCurrency),
@@ -968,51 +974,59 @@ class CabBookingScreen extends StatelessWidget {
                     }),
                     Obx(() {
                       if (controller.currentOrder.value.status == Constant.orderInTransit && controller.currentOrder.value.paymentStatus == false) {
-                        return DsButton.primary(
-                          label: "Pay Now".tr,
-                          size: DsButtonSize.lg,
-                          expand: true,
-                          onPressed: () async {
-                            if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
-                              controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
-                              controller.paypalPaymentSheet(controller.totalAmount.value.toString(), context);
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
-                              controller.payStackPayment(controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
-                              controller.mercadoPagoMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
-                              controller.flutterWaveInitiatePayment(context: context, amount: controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
-                              controller.payFastPayment(context: context, amount: controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.cod.name) {
-                              controller.completeOrder();
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-                              if (Constant.userModel!.walletAmount == null || Constant.userModel!.walletAmount! < controller.totalAmount.value) {
-                                ShowToastDialog.showToast("You do not have sufficient wallet balance".tr);
-                              } else {
-                                controller.completeOrder();
-                              }
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
-                              controller.midtransMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
-                              controller.orangeMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
-                              controller.xenditPayment(context, controller.totalAmount.value.toString());
-                            } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                              RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((value) {
-                                if (value == null) {
-                                  Get.back();
-                                  ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+                        final bool finalFareToCome = trafficAmount(controller.currentOrder.value.trafficPricing?['perMinute']) > 0 && controller.currentOrder.value.trafficPricing?['actualMinutes'] == null;
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (finalFareToCome) TrafficPriceNote("traffic_pay_at_end".tr),
+                            DsButton.primary(
+                              label: "Pay Now".tr,
+                              size: DsButtonSize.lg,
+                              expand: true,
+                              onPressed: () async {
+                                if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
+                                  controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
+                                  controller.paypalPaymentSheet(controller.totalAmount.value.toString(), context);
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
+                                  controller.payStackPayment(controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
+                                  controller.mercadoPagoMakePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
+                                  controller.flutterWaveInitiatePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
+                                  controller.payFastPayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.cod.name) {
+                                  controller.completeOrder();
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
+                                  if (Constant.userModel!.walletAmount == null || Constant.userModel!.walletAmount! < controller.totalAmount.value) {
+                                    ShowToastDialog.showToast("You do not have sufficient wallet balance".tr);
+                                  } else {
+                                    controller.completeOrder();
+                                  }
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
+                                  controller.midtransMakePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
+                                  controller.orangeMakePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
+                                  controller.xenditPayment(context, controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
+                                  RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((value) {
+                                    if (value == null) {
+                                      Get.back();
+                                      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+                                    } else {
+                                      CreateRazorPayOrderModel result = value;
+                                      controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
+                                    }
+                                  });
                                 } else {
-                                  CreateRazorPayOrderModel result = value;
-                                  controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
+                                  ShowToastDialog.showToast("Please select payment method".tr);
                                 }
-                              });
-                            } else {
-                              ShowToastDialog.showToast("Please select payment method".tr);
-                            }
-                          },
+                              },
+                            ),
+                          ],
                         );
                       } else {
                         return const SizedBox.shrink();

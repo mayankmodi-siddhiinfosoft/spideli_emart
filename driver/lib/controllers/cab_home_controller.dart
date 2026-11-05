@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 
+import 'package:driver/utils/cab_final_fare.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
@@ -533,9 +534,57 @@ class CabHomeController extends GetxController {
     await _stopAlert();
     ShowToastDialog.showLoader("Please wait".tr);
     currentOrder.value.status = Constant.orderInTransit;
+    // The real trip time starts here (client point 103).
+    if (currentOrder.value.trafficPricing != null) currentOrder.value.tripStartedAt = Timestamp.now();
     await FireStoreUtils.setCabOrder(currentOrder.value);
     ShowToastDialog.closeLoader();
     Get.back();
+  }
+
+  /// The driver ended the trip (client point 103): records the real minutes and
+  /// the final fare, which the customer's Pay Now and the wallet credit then
+  /// use. Nothing on a ride priced without the traffic. Done once while a
+  /// payment may be on its way; a cash ride counts up to the driver's last
+  /// slide, since a slide can be cancelled at the cash dialog.
+  Future<void> recordTripEnd() async {
+    final CabOrderModel order = currentOrder.value;
+    final String? id = order.id;
+    final Map<String, dynamic>? block = order.trafficPricing;
+    if (id == null || block == null) return;
+    final bool cash = (order.paymentMethod ?? '').toLowerCase() == PaymentGateway.cod.name;
+    if (!cash && block['actualMinutes'] != null) return;
+    final CabFinalFare? result = CabFinalFare.workOut(
+      block: block,
+      fare: double.tryParse(order.subTotal ?? '') ?? 0,
+      startedAt: order.tripStartedAt?.toDate(),
+      endedAt: DateTime.now(),
+      paid: order.paymentStatus == true,
+      discount: double.tryParse(order.discount ?? '') ?? 0,
+    );
+    if (result == null) return;
+    final Map<String, dynamic> recorded = result.applyTo(block);
+    final String? before = order.subTotal;
+    // A ride already paid keeps its subTotal exactly as it was paid.
+    final String subTotal = order.paymentStatus == true ? (before ?? '0') : result.fare.toString();
+    ShowToastDialog.showLoader("Please wait".tr);
+    // Bounded: offline the write waits in its queue and must not hold the driver.
+    await FireStoreUtils.updateRideFields(id, {'subTotal': subTotal, 'trafficPricing': recorded}).timeout(const Duration(seconds: 8), onTimeout: () => false);
+    ShowToastDialog.closeLoader();
+    order.subTotal = subTotal;
+    order.trafficPricing = recorded;
+    currentOrder.refresh();
+    update();
+  }
+
+  /// What the customer owes on [order]: subTotal - coupon + its taxes.
+  double rideTotal(CabOrderModel order) {
+    final double subTotal = double.tryParse(order.subTotal ?? '') ?? 0;
+    final double discount = double.tryParse(order.discount ?? '') ?? 0;
+    double tax = 0;
+    for (final element in order.taxSetting ?? []) {
+      tax += Constant.calculateTax(amount: (subTotal - discount).toString(), taxModel: element);
+    }
+    return (subTotal - discount) + tax;
   }
 
   Future<void> completeRide() async {

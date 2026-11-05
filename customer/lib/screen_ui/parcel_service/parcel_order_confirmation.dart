@@ -1,3 +1,4 @@
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/currency_model.dart';
@@ -69,6 +70,7 @@ class ParcelOrderConfirmationScreen extends StatelessWidget {
                         ),
                       ],
                     ),
+                    TrafficPriceNote(TrafficPriceNote.ofOrder(controller.parcelOrder.value.trafficPricing)),
                     if (!controller.parcelOrder.value.isLegacyShape) ...[const DsGap(DsSpace.lg), ParcelShippingSummaryCard(order: controller.parcelOrder.value)],
                     if (controller.parcelOrder.value.priceBreakdown != null && !controller.isQuotePayment && !controller.parcelOrder.value.isLegacyShape) ...[
                       const DsGap(DsSpace.lg),

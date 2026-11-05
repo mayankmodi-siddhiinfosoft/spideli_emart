@@ -1,3 +1,4 @@
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/utils/region_service.dart';
@@ -189,6 +190,7 @@ class ParcelOrderDetails extends StatelessWidget {
                         ),
                       ],
                     ),
+                    TrafficPriceNote(TrafficPriceNote.ofOrder(controller.parcelOrder.value.trafficPricing)),
                     const DsGap(DsSpace.lg),
                     // No driver card while the dispatch is still looking (a driver who was
                     // only offered the parcel, or one who declined, is not its driver).

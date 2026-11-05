@@ -2,13 +2,16 @@ import 'package:customer/utils/address_format.dart';
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cab_ride_options.dart';
+import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/models/cab_order_model.dart';
+import 'package:customer/models/vehicle_type.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/text_field_widget.dart';
 import 'package:customer/utils/utils.dart';
 import 'package:customer/widget/contact_fill_buttons.dart';
 import 'package:customer/widget/osm_map/map_picker_page.dart';
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/widget/osm_map/place_model.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
 import 'package:customer/widget/place_picker/selected_location_model.dart';
@@ -159,6 +162,32 @@ class CabRouteFields extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Before booking, under the fare of the chosen vehicle (client point 103): the
+/// minutes and the busy multiplier in it, and that the final fare follows the
+/// real trip time.
+class CabTrafficNotes extends StatelessWidget {
+  final CabTrafficFare controller;
+  final VehicleType vehicleType;
+
+  const CabTrafficNotes({super.key, required this.controller, required this.vehicleType});
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      if (vehicleType.id == null) return const SizedBox.shrink();
+      final double perMinute = controller.perMinuteOf(vehicleType);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TrafficPriceNote(TrafficPriceNote.quote(minutes: controller.trafficMinutes.value, perMinute: perMinute, multiplier: controller.trafficMultiplier.value)),
+          TrafficPriceNote(TrafficPriceNote.cabFinal(perMinute: perMinute, capPercent: controller.trafficCapPercent)),
+        ],
+      );
+    });
   }
 }
 

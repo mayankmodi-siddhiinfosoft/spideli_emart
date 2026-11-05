@@ -1,3 +1,4 @@
+import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/widget/delivery_code_card.dart';
 import 'package:customer/widget/line_addons_view.dart';
@@ -263,6 +264,7 @@ class OrderDetailsScreen extends StatelessWidget {
                                       amount: Constant.amountShow(amount: controller.deliveryCharges.value.toString(), currency: currency),
                                       strongTitle: true,
                                     ),
+                              TrafficPriceNote(TrafficPriceNote.ofOrder(order.trafficPricing)),
                               const DsGap(DsSpace.md),
                               _billRow(context, title: "Delivery Tips".tr, amount: Constant.amountShow(amount: controller.deliveryTips.toString(), currency: currency)),
                             ],

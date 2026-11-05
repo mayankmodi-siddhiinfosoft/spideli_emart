@@ -13,6 +13,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cab_ride_options.dart';
+import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/payment_model/cod_setting_model.dart';
@@ -66,7 +67,7 @@ import '../screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../themes/app_them_data.dart';
 import 'package:customer/utils/external_wallet.dart';
 
-class IntercityHomeController extends GetxController with CabRideOptions {
+class IntercityHomeController extends GetxController with CabRideOptions, CabTrafficFare {
   RxList<PopularDestination> popularDestination = <PopularDestination>[].obs;
 
   late GoogleMapController mapController;
@@ -92,6 +93,7 @@ class IntercityHomeController extends GetxController with CabRideOptions {
 
   final RxBool isLoading = true.obs;
 
+  @override
   final RxDouble distance = 0.0.obs;
   final RxString duration = ''.obs;
 
@@ -99,6 +101,7 @@ class IntercityHomeController extends GetxController with CabRideOptions {
   Widget? departureIconOsm, destinationIconOsm, taxiIconOsm, stopIconOsm;
 
   RxList<TaxModel> taxList = <TaxModel>[].obs;
+  @override
   RxList<VehicleType> vehicleTypes = <VehicleType>[].obs;
   Rx<VehicleType> selectedVehicleType = VehicleType().obs;
 
@@ -126,6 +129,7 @@ class IntercityHomeController extends GetxController with CabRideOptions {
   @override
   void onInit() {
     super.onInit();
+    watchTrafficFare();
     initData();
   }
 
@@ -150,6 +154,8 @@ class IntercityHomeController extends GetxController with CabRideOptions {
     if (vehicleTypes.isNotEmpty) {
       selectedVehicleType.value = vehicleTypes.first;
     }
+    // A route chosen before the vehicle types arrived has no minutes yet.
+    unawaited(refreshTrafficFare());
 
     await getPaymentSettings(regionId: rideRegionId);
 
@@ -527,6 +533,8 @@ class IntercityHomeController extends GetxController with CabRideOptions {
     totalAmount = 0.0.obs;
     platformTaxAmount.value = 0.0;
     taxAmount.value = 0.0;
+    // The booking time decides the busy multiplier.
+    updateTrafficMultiplier();
     subTotal.value = getAmount(selectedVehicleType.value);
 
     for (var taxElement in Constant.orderProductTaxList ?? []) {
@@ -662,12 +670,14 @@ class IntercityHomeController extends GetxController with CabRideOptions {
     orderModel.scheduleDateTime = Timestamp.now();
     // Stops, passengers, instructions, written-only, rider (spec 4.8).
     applyRideOptions(orderModel);
+    final Map<String, dynamic>? trafficPricing = trafficBlock(vehicleType: selectedVehicleType.value, distancePart: distancePartOf(selectedVehicleType.value), estimate: subTotal.value);
     ShowToastDialog.showLoader("Please wait".tr);
     // Creation write: the model's fields plus `stops` (which toJson leaves out
     // so later customer-side updates never undo a stop the driver reached).
     await FireStoreUtils.fireStore.collection(CollectionName.rides).doc(orderModel.id).setKnownFields({
       ...orderModel.toJson(),
       if (orderModel.stops != null) 'stops': orderModel.stops,
+      if (trafficPricing != null) 'trafficPricing': trafficPricing,
     });
     await FireStoreUtils.addCustomerRegion(orderModel.regionId);
     await FireStoreUtils.sendCabBookEmail(orderModel: orderModel);
@@ -678,7 +688,12 @@ class IntercityHomeController extends GetxController with CabRideOptions {
     bottomSheetType.value = 'waitingForDriver';
   }
 
-  double getAmount(VehicleType vehicleType) {
+  /// The fare of [vehicleType]: the distance part, with the time part and the
+  /// busy multiplier when the admin set them (client point 103).
+  double getAmount(VehicleType vehicleType) => trafficFare(distancePartOf(vehicleType), vehicleType);
+
+  /// The fare as it depends on the distance alone.
+  double distancePartOf(VehicleType vehicleType) {
     final double currentDistance = distance.value;
     if (currentDistance <= (vehicleType.minimum_delivery_charges_within_km ?? 0)) {
       return double.tryParse(vehicleType.minimum_delivery_charges.toString()) ?? 0.0;
@@ -1175,6 +1190,7 @@ class IntercityHomeController extends GetxController with CabRideOptions {
   /// 18.7, contract Q4): the ride's own `regionId`, else the assigned
   /// driver's, else the region the pickup resolves to, else the customer's
   /// current region. Null = global figures (today's behaviour).
+  @override
   String? get rideRegionId {
     final String? own = currentOrder.value.regionId;
     if (own != null && own.isNotEmpty) return own;
@@ -1183,8 +1199,19 @@ class IntercityHomeController extends GetxController with CabRideOptions {
     return RegionService.regionAt(pickupLatitude, pickupLongitude) ?? RegionService.customerRegionId;
   }
 
+  @override
+  bool get isChoosingRide => currentOrder.value.id == null;
+
+  @override
+  double get dropLatitude => Constant.selectedMapType == 'osm' ? destinationLatLongOsm.value.latitude : destinationLatLong.value.latitude;
+
+  @override
+  double get dropLongitude => Constant.selectedMapType == 'osm' ? destinationLatLongOsm.value.longitude : destinationLatLong.value.longitude;
+
+  @override
   double get pickupLatitude => Constant.selectedMapType == 'osm' ? departureLatLongOsm.value.latitude : departureLatLong.value.latitude;
 
+  @override
   double get pickupLongitude => Constant.selectedMapType == 'osm' ? departureLatLongOsm.value.longitude : departureLatLong.value.longitude;
 
   /// Fares shown / charged in the ride's region currency.

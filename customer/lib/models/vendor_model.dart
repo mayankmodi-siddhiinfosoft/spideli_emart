@@ -421,6 +421,10 @@ class DeliveryCharge {
   num? deliveryChargesPerKm;
   bool? vendorCanModify;
 
+  /// `per_minute_charge` (client point 103): the region's own, else the global
+  /// one (RegionService.deliveryChargeFrom). A store's own charge has none.
+  num? perMinuteCharge;
+
   DeliveryCharge({this.minimumDeliveryChargesWithinKm, this.minimumDeliveryCharges, this.deliveryChargesPerKm, this.vendorCanModify});
 
   DeliveryCharge.fromJson(Map<String, dynamic> json) {
@@ -428,6 +432,7 @@ class DeliveryCharge {
     minimumDeliveryCharges = json['minimum_delivery_charges'];
     deliveryChargesPerKm = json['delivery_charges_per_km'];
     vendorCanModify = json['vendor_can_modify'];
+    perMinuteCharge = json['per_minute_charge'] is num ? json['per_minute_charge'] as num : num.tryParse((json['per_minute_charge'] ?? '').toString());
   }
 
   Map<String, dynamic> toJson() {
@@ -436,6 +441,7 @@ class DeliveryCharge {
     data['minimum_delivery_charges'] = minimumDeliveryCharges;
     data['delivery_charges_per_km'] = deliveryChargesPerKm;
     data['vendor_can_modify'] = vendorCanModify;
+    if (perMinuteCharge != null) data['per_minute_charge'] = perMinuteCharge;
     return data;
   }
 }

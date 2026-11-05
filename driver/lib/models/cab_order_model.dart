@@ -50,6 +50,14 @@ class CabOrderModel {
   /// `{ address, lat, lng, order, reached, reachedAt }`.
   List<Map<String, dynamic>>? stops;
 
+  /// How the fare was reached (client point 103), from the Customer app. Written
+  /// only field by field ([CabHomeController.recordTripEnd]): [toJson] leaves it
+  /// out, so a whole-ride save never undoes the final price.
+  Map<String, dynamic>? trafficPricing;
+
+  /// When the trip started ("In Transit"), on rides priced with the traffic.
+  Timestamp? tripStartedAt;
+
   /// `{ adults, children }`
   Map<String, dynamic>? passengers;
 
@@ -151,6 +159,8 @@ class CabOrderModel {
       });
     }
     regionId = json['regionId']?.toString();
+    trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
+    tripStartedAt = json['tripStartedAt'] is Timestamp ? json['tripStartedAt'] as Timestamp : null;
     if (json['stops'] is List) {
       stops = (json['stops'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     }
@@ -240,6 +250,7 @@ class CabOrderModel {
     // Additive fields: only written when known, so a save never clears them.
     if (regionId != null && regionId!.isNotEmpty) data['regionId'] = regionId;
     if (stops != null) data['stops'] = stops;
+    if (tripStartedAt != null) data['tripStartedAt'] = tripStartedAt;
     if (passengers != null) data['passengers'] = passengers;
     if (instructions != null) data['instructions'] = instructions;
     if (writtenCommunicationOnly != null) data['writtenCommunicationOnly'] = writtenCommunicationOnly;

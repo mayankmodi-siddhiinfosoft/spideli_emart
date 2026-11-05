@@ -1,3 +1,5 @@
+import 'package:customer/service/traffic_pricing_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'dart:convert';
@@ -147,6 +149,7 @@ class CartController extends GetxController {
           // settings/DeliveryCharge.
           await _loadProductDeliveryCharges();
           await _loadDeliveryCharge();
+          await _loadDeliveryTraffic();
         }
       } catch (e, s) {
         log("CartController.getCartData: $e", stackTrace: s);
@@ -178,6 +181,77 @@ class CartController extends GetxController {
     await FireStoreUtils.getAllVendorCoupons(vendorId).then((value) {
       allCouponList.value = value;
     });
+  }
+
+  // ---- Traffic pricing (client point 103, spec sections 4.1 and 4.4) ----
+
+  TrafficPricingSettings _deliveryTraffic = TrafficPricingSettings.off;
+  int? _deliveryMinutes;
+  String? _deliveryMinutesRoute;
+
+  /// `vendor_orders.trafficPricing` of the delivery charge on screen; null when
+  /// the order records none.
+  final Rxn<Map<String, dynamic>> deliveryTrafficBlock = Rxn<Map<String, dynamic>>();
+
+  /// The delivery charge is the admin's per-km charge, the only one traffic
+  /// pricing touches: a store's own charge, product tiers and the e-commerce flat
+  /// charge stay as they are.
+  bool get _adminDeliveryChargeApplies =>
+      selectedFoodType.value == "Delivery" &&
+      !productDeliveryChargeMode.value &&
+      Constant.sectionConstantModel?.serviceType != 'Ecommerce Service' &&
+      !(vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) &&
+      (deliveryChargeModel.value.vendorCanModify == false || vendorModel.value.deliveryCharge == null);
+
+  /// The store's region's traffic pricing, and the minutes with traffic from the
+  /// store to the customer, asked of Google only when a price per minute is set
+  /// and once per route: the charge does not move while the customer checks out.
+  Future<void> _loadDeliveryTraffic() async {
+    await RegionService.ensureLoaded();
+    _deliveryTraffic = await TrafficPricingService.settings(RegionService.regionOfVendor(vendorModel.value.id == null ? null : vendorModel.value));
+    if (!_adminDeliveryChargeApplies || trafficAmount(deliveryChargeModel.value.perMinuteCharge) <= 0) {
+      _deliveryMinutes = null;
+      _deliveryMinutesRoute = null;
+      return;
+    }
+    final double? fromLat = vendorModel.value.latitude, fromLng = vendorModel.value.longitude;
+    final double? toLat = selectedAddress.value.location?.latitude, toLng = selectedAddress.value.location?.longitude;
+    final String route = '$fromLat,$fromLng;$toLat,$toLng';
+    if (route == _deliveryMinutesRoute) return;
+    _deliveryMinutes = await TrafficPricingService.minutesBetween(fromLat, fromLng, toLat, toLng);
+    _deliveryMinutesRoute = route;
+  }
+
+  /// The customer chose another delivery address.
+  Future<void> deliveryAddressChanged(ShippingAddress address) async {
+    selectedAddress.value = address;
+    await _loadDeliveryTraffic();
+    calculatePrice();
+  }
+
+  /// The admin's charge [distancePart] with the time part and the busy multiplier
+  /// (the busy zone is the store's position).
+  double _adminDeliveryCharge(double distancePart) {
+    final double perMinute = trafficAmount(deliveryChargeModel.value.perMinuteCharge);
+    final TrafficMultiplier multiplier = TrafficPricingService.multiplierAt(
+      settings: _deliveryTraffic,
+      service: TrafficServices.delivery,
+      regionId: RegionService.regionOfVendor(vendorModel.value),
+      latitude: vendorModel.value.latitude,
+      longitude: vendorModel.value.longitude,
+    );
+    final double price = TrafficPricingRules.price(distancePart: distancePart, minutes: _deliveryMinutes?.toDouble(), perMinute: perMinute, multiplier: multiplier);
+    deliveryTrafficBlock.value = TrafficPricingRules.recorded(settings: _deliveryTraffic, service: TrafficServices.delivery, perMinute: perMinute)
+        ? TrafficPricingRules.block(
+            distanceKm: totalDistance.value,
+            estimatedMinutes: perMinute > 0 ? _deliveryMinutes : null,
+            perKm: trafficAmount(deliveryChargeModel.value.deliveryChargesPerKm),
+            perMinute: perMinute,
+            multiplier: multiplier,
+            estimate: price,
+          )
+        : null;
+    return price;
   }
 
   /// Store region the delivery charge was last loaded for ("" = global).
@@ -308,6 +382,7 @@ class CartController extends GetxController {
     // Reset values
     deliveryCharges.value = 0.0;
     productDeliveryBreakdown.clear();
+    deliveryTrafficBlock.value = null;
     subTotal.value = 0.0;
     couponAmount.value = 0.0;
     specialDiscountAmount.value = 0.0;
@@ -351,13 +426,16 @@ class CartController extends GetxController {
         } else if (vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) {
           deliveryCharges.value = 0.0;
         } else if (deliveryChargeModel.value.vendorCanModify == false) {
-          deliveryCharges.value =
-              totalDistance.value > (deliveryChargeModel.value.minimumDeliveryChargesWithinKm ?? 0)
-                  ? totalDistance.value * (deliveryChargeModel.value.deliveryChargesPerKm ?? 0)
-                  : (deliveryChargeModel.value.minimumDeliveryCharges ?? 0).toDouble();
+          deliveryCharges.value = _adminDeliveryCharge(
+            totalDistance.value > (deliveryChargeModel.value.minimumDeliveryChargesWithinKm ?? 0)
+                ? totalDistance.value * (deliveryChargeModel.value.deliveryChargesPerKm ?? 0)
+                : (deliveryChargeModel.value.minimumDeliveryCharges ?? 0).toDouble(),
+          );
         } else {
-          final charge = vendorModel.value.deliveryCharge ?? deliveryChargeModel.value;
-          deliveryCharges.value = totalDistance.value > (charge.minimumDeliveryChargesWithinKm ?? 0) ? totalDistance.value * (charge.deliveryChargesPerKm ?? 0) : (charge.minimumDeliveryCharges ?? 0).toDouble();
+          final DeliveryCharge? own = vendorModel.value.deliveryCharge;
+          final charge = own ?? deliveryChargeModel.value;
+          final double distancePart = totalDistance.value > (charge.minimumDeliveryChargesWithinKm ?? 0) ? totalDistance.value * (charge.deliveryChargesPerKm ?? 0) : (charge.minimumDeliveryCharges ?? 0).toDouble();
+          deliveryCharges.value = own == null ? _adminDeliveryCharge(distancePart) : distancePart;
         }
       }
     }
@@ -596,6 +674,7 @@ class CartController extends GetxController {
     await OrderTypeMode.set(type);
     if (Get.isRegistered<FoodHomeController>()) Get.find<FoodHomeController>().selectedOrderTypeValue.value = type;
     if (Get.isRegistered<HomeECommerceController>()) Get.find<HomeECommerceController>().selectedOrderTypeValue.value = type;
+    await _loadDeliveryTraffic();
     calculatePrice();
   }
 
@@ -622,6 +701,7 @@ class CartController extends GetxController {
       if (customDelivery != null) productDeliveryChargeMode.value = customDelivery;
       // Turned off since the cart opened: today's charge needs its setting.
       if (!productDeliveryChargeMode.value) await _loadDeliveryCharge();
+      await _loadDeliveryTraffic();
       if (_productDeliverySectionId != sectionId) _productDeliveryTiers.clear();
       _productDeliverySectionId = sectionId;
       for (final CartProductModel line in cartItem.toList()) {
@@ -762,6 +842,7 @@ class CartController extends GetxController {
     orderModel.specialDiscount = specialDiscountMap;
     orderModel.couponCode = selectedCouponModel.value.code;
     orderModel.deliveryCharge = deliveryCharges.value.toString();
+    orderModel.trafficPricing = deliveryTrafficBlock.value;
     orderModel.tipAmount = deliveryTips.value.toString();
     orderModel.notes = reMarkController.value.text;
     orderModel.takeAway = selectedFoodType.value == "Delivery" ? false : true;

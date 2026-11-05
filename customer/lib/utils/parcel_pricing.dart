@@ -10,6 +10,8 @@
 // `regions/{R}.parcelPricing` and `delivery_carriers/{id}.regionPricing.<R>`.
 // Every amount is in region R's own currency and is never converted.
 
+import 'package:customer/utils/traffic_pricing_rules.dart';
+
 /// Shipment scope as stored on `parcel_orders.scope`.
 class ParcelScope {
   ParcelScope._();
@@ -74,6 +76,9 @@ class RegionParcelPricing {
   final double? intercityFixedTax;
   final double? intercountryFixedTax;
 
+  /// Client point 103: the price per minute of the carriage price.
+  final double? perMinuteCharge;
+
   const RegionParcelPricing({
     this.volumetricDivisor,
     this.homePickupCharge,
@@ -82,6 +87,7 @@ class RegionParcelPricing {
     this.pointCollectionCharge,
     this.intercityFixedTax,
     this.intercountryFixedTax,
+    this.perMinuteCharge,
   });
 
   factory RegionParcelPricing.fromJson(dynamic json) {
@@ -94,6 +100,7 @@ class RegionParcelPricing {
       pointCollectionCharge: _num(json['pointCollectionCharge']),
       intercityFixedTax: _num(json['intercityFixedTax']),
       intercountryFixedTax: _num(json['intercountryFixedTax']),
+      perMinuteCharge: _num(json['perMinuteCharge']),
     );
   }
 
@@ -139,6 +146,10 @@ class ParcelRateCard {
   final double? homeDeliveryCharge;
   final double? pointCollectionCharge;
 
+  /// Client point 103, only inside `regionPricing.<R>`: the carrier's price per
+  /// minute. Null = the region's, 0 = none.
+  final double? perMinuteCharge;
+
   const ParcelRateCard({
     this.baseCharge,
     this.perKmCharge,
@@ -149,6 +160,7 @@ class ParcelRateCard {
     this.pointDropoffCharge,
     this.homeDeliveryCharge,
     this.pointCollectionCharge,
+    this.perMinuteCharge,
   });
 
   /// One `regionPricing.<R>` block: the four prices and the five values.
@@ -162,6 +174,7 @@ class ParcelRateCard {
     pointDropoffCharge: _num(json['pointDropoffCharge']),
     homeDeliveryCharge: _num(json['homeDeliveryCharge']),
     pointCollectionCharge: _num(json['pointCollectionCharge']),
+    perMinuteCharge: _num(json['perMinuteCharge']),
   );
 
   /// The carrier's FLAT fields: the four prices only. A carrier with no region
@@ -200,6 +213,32 @@ class ParcelRateCard {
     final String id = (regionId ?? '').trim();
     if (id.isEmpty || regionPricing.isEmpty) return flat;
     return regionPricing[id] ?? flat;
+  }
+}
+
+/// What the traffic adds to a shipment's carriage price (client point 103). The
+/// minutes and the multiplier apply to the carriage only, never to the weight
+/// charge, the options or the fixed charges.
+class ParcelTraffic {
+  /// The minutes with traffic; null when Google gives none, or was not asked.
+  final int? minutes;
+  final TrafficMultiplier multiplier;
+
+  /// The region's traffic pricing, which decides whether the order records it.
+  final TrafficPricingSettings settings;
+
+  /// The shipment's distance in km, as the order records it.
+  final double distanceKm;
+
+  const ParcelTraffic({this.minutes, this.multiplier = TrafficMultiplier.none, this.settings = TrafficPricingSettings.off, this.distanceKm = 0});
+
+  static const ParcelTraffic none = ParcelTraffic();
+
+  /// `parcel_orders.trafficPricing`, when the order records it. The price is
+  /// fixed at booking: no cap, no real minutes.
+  Map<String, dynamic>? block({required double perKm, required double perMinute, required double price}) {
+    if (!TrafficPricingRules.recorded(settings: settings, service: TrafficServices.parcel, perMinute: perMinute)) return null;
+    return TrafficPricingRules.block(distanceKm: distanceKm, estimatedMinutes: perMinute > 0 ? minutes : null, perKm: perKm, perMinute: perMinute, multiplier: multiplier, estimate: price);
   }
 }
 
@@ -289,6 +328,10 @@ class ParcelQuote {
   /// The divisor used; null = none.
   final double? volumetricDivisor;
 
+  /// `parcel_orders.trafficPricing` of this option (client point 103); null =
+  /// the order records none.
+  final Map<String, dynamic>? trafficPricing;
+
   const ParcelQuote({
     required this.carrierPrice,
     this.extraKgCharge = 0,
@@ -301,6 +344,7 @@ class ParcelQuote {
     this.volumetricKg,
     this.chargeableKg,
     this.volumetricDivisor,
+    this.trafficPricing,
   });
 
   /// Door / pickup-point charges (spec step 5).
@@ -328,6 +372,7 @@ class ParcelQuote {
     volumetricKg: volumetricKg,
     chargeableKg: chargeableKg,
     volumetricDivisor: volumetricDivisor,
+    trafficPricing: trafficPricing,
   );
 
   /// `parcel_orders.priceBreakdown` (spec section 7). [total] defaults to
@@ -435,12 +480,15 @@ class ParcelPricing {
 
   // ---- Step 4: base price ----------------------------------------------------
 
-  /// rate_card: baseCharge + perKmCharge x km + perKgCharge x chargeableKg, at
-  /// least minimumCharge, 2 decimals. Null = the card sets no price (or a
-  /// price of 0): the carrier is not offered.
-  static double? rateCardPrice({required ParcelRateCard card, required double distanceKm, required double chargeableKg}) {
+  /// rate_card: (baseCharge + perKmCharge x km + [minutes] x [perMinute]) x
+  /// [multiplier] + perKgCharge x chargeableKg, at least minimumCharge, 2
+  /// decimals (client point 103; with no minutes and no multiplier, today's
+  /// price). Null = the card sets no price (or a price of 0): the carrier is
+  /// not offered.
+  static double? rateCardPrice({required ParcelRateCard card, required double distanceKm, required double chargeableKg, int? minutes, double perMinute = 0, TrafficMultiplier multiplier = TrafficMultiplier.none}) {
     if (!card.hasPrice) return null;
-    double price = (card.baseCharge ?? 0) + (card.perKmCharge ?? 0) * distanceKm + (card.perKgCharge ?? 0) * chargeableKg;
+    final double carriage = (card.baseCharge ?? 0) + (card.perKmCharge ?? 0) * distanceKm + TrafficPricingRules.timePart(minutes?.toDouble(), perMinute);
+    double price = carriage * multiplier.value + (card.perKgCharge ?? 0) * chargeableKg;
     if (card.minimumCharge != null && card.minimumCharge! > price) price = card.minimumCharge!;
     if (price <= 0) return null;
     return round2(price);
@@ -448,6 +496,16 @@ class ParcelPricing {
 
   /// The bands carry `minKg` / `maxKg` (the admin has saved Parcel Weight).
   static bool hasKgBands<T>(List<ParcelBand<T>> bands) => bands.any((b) => b.minKg != null || b.maxKg != null);
+
+  /// The default option's carriage price: [distance] x the band's [charge]. With
+  /// a time part or a multiplier (client point 103): (that + [minutes] x
+  /// [perMinute]) x [multiplier], in whole units as on the website.
+  static double defaultCarriage({required double distance, required double charge, int? minutes, double perMinute = 0, TrafficMultiplier multiplier = TrafficMultiplier.none}) {
+    final double byDistance = distance * charge;
+    final double time = TrafficPricingRules.timePart(minutes?.toDouble(), perMinute);
+    if (time <= 0 && !multiplier.applies) return byDistance;
+    return ((byDistance + time) * multiplier.value).roundToDouble();
+  }
 
   /// default: the band with minKg <= [kg] <= maxKg (inclusive; maxKg null = no
   /// upper limit). A weight in a gap between two bands takes the next band up;
@@ -599,11 +657,14 @@ class ParcelPricing {
     RegionParcelPricing region = const RegionParcelPricing(),
     List<String> deliveryScopes = const [],
     double? maxWeight,
+    ParcelTraffic traffic = ParcelTraffic.none,
   }) {
     final ParcelWeight w = weightFor(actualKg: actualKg, lengthCm: lengthCm, widthCm: widthCm, heightCm: heightCm, carrierCard: card, region: region);
     if (!handlesScope(deliveryScopes, scope)) return null;
     if (maxWeight != null && maxWeight > 0 && maxWeight + _eps < w.chargeableKg) return null;
-    final double? price = rateCardPrice(card: card, distanceKm: distanceKm, chargeableKg: w.chargeableKg);
+    // The carrier's price per minute in the region, else the region's.
+    final double perMinute = trafficAmount(card.perMinuteCharge ?? region.perMinuteCharge);
+    final double? price = rateCardPrice(card: card, distanceKm: distanceKm, chargeableKg: w.chargeableKg, minutes: traffic.minutes, perMinute: perMinute, multiplier: traffic.multiplier);
     if (price == null) return null;
     final opt = resolveOptionCharges(pickupMethod: pickupMethod, deliveryMethod: deliveryMethod, carrierCard: card, regionPricing: region);
     return ParcelQuote(
@@ -616,6 +677,7 @@ class ParcelPricing {
       volumetricKg: w.volumetricKg,
       chargeableKg: w.chargeableKg,
       volumetricDivisor: w.divisor,
+      trafficPricing: traffic.block(perKm: trafficAmount(card.perKmCharge), perMinute: perMinute, price: price),
     );
   }
 
@@ -633,13 +695,16 @@ class ParcelPricing {
     required List<ParcelBand<T>> bands,
     ParcelBand<T>? selected,
     RegionParcelPricing region = const RegionParcelPricing(),
+    ParcelTraffic traffic = ParcelTraffic.none,
   }) {
     final ParcelWeight w = weightFor(actualKg: actualKg, lengthCm: lengthCm, widthCm: widthCm, heightCm: heightCm, region: region);
     final ParcelBand<T>? band = bandFor<T>(bands, w.chargeableKg, selected: selected);
     if (band == null) return null;
     final opt = resolveOptionCharges(pickupMethod: pickupMethod, deliveryMethod: deliveryMethod, regionPricing: region);
+    final double perMinute = trafficAmount(region.perMinuteCharge);
+    final double price = defaultCarriage(distance: distance, charge: band.charge, minutes: traffic.minutes, perMinute: perMinute, multiplier: traffic.multiplier);
     return ParcelQuote(
-      carrierPrice: distance * band.charge,
+      carrierPrice: price,
       fixedTax: region.fixedTaxFor(scope),
       pickupCharge: opt.pickupCharge,
       deliveryCharge: opt.deliveryCharge,
@@ -648,6 +713,7 @@ class ParcelPricing {
       volumetricKg: w.volumetricKg,
       chargeableKg: w.chargeableKg,
       volumetricDivisor: w.divisor,
+      trafficPricing: traffic.block(perKm: band.charge, perMinute: perMinute, price: price),
     );
   }
 

@@ -533,9 +533,14 @@ class CabHomeScreen extends StatelessWidget {
           if (controller.currentOrder.value.status == Constant.orderShipped || controller.currentOrder.value.status == Constant.driverAccepted) {
             showVerifyPassengerDialog(Get.context!, controller);
           } else {
+            // The trip ends here: the real minutes and the final fare (client point 103).
+            await controller.recordTripEnd();
             if ((controller.currentOrder.value.paymentMethod ?? '').toLowerCase() == "cod") {
               showConfirmCashPaymentDialog(
                 Get.context!,
+                finalFare: controller.currentOrder.value.trafficPricing == null
+                    ? null
+                    : Constant.amountShow(currency: RegionService.currencyForRecord(controller.currentOrder.value.regionId), amount: controller.rideTotal(controller.currentOrder.value).toString()),
                 onConfirm: () {
                   controller.completeRide();
                 },
@@ -681,11 +686,11 @@ class CabHomeScreen extends StatelessWidget {
     );
   }
 
-  void showConfirmCashPaymentDialog(BuildContext context, {required VoidCallback onConfirm}) {
+  void showConfirmCashPaymentDialog(BuildContext context, {required VoidCallback onConfirm, String? finalFare}) {
     Get.dialog(
       DsDialog(
         title: "Confirm Cash Payment".tr,
-        message: "Are you sure you received the cash from the passenger?".tr,
+        message: finalFare == null ? "Are you sure you received the cash from the passenger?".tr : "cash_final_fare".trParams({'amount': finalFare}),
         icon: Icons.payments_outlined,
         tone: DsTone.success,
         secondaryLabel: "Cancel".tr,

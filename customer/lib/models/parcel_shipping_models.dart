@@ -259,6 +259,7 @@ class ParcelCarrierOption {
     required String pickupMethod,
     required String deliveryMethod,
     ParcelQuote Function(ParcelQuote quote)? adjust,
+    ParcelTraffic Function(String? regionId)? trafficFor,
   }) {
     final List<ParcelCarrierOption> offers = [];
     for (final DeliveryCarrierModel carrier in carriers) {
@@ -275,6 +276,7 @@ class ParcelCarrierOption {
         pickupMethod: pickupMethod,
         deliveryMethod: deliveryMethod,
         region: regionPricing[region] ?? const RegionParcelPricing(),
+        traffic: trafficFor?.call(region) ?? ParcelTraffic.none,
       );
       if (quote == null) continue;
       if (!carrier.isEligible(originRegionId: region, chargeableKg: quote.chargeableKg ?? 0, scope: scope)) continue;
