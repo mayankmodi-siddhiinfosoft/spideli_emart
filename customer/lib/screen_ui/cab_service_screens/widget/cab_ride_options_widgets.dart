@@ -1,3 +1,5 @@
+import 'package:customer/models/currency_model.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:customer/constant/constant.dart';
@@ -161,6 +163,29 @@ class CabRouteFields extends StatelessWidget {
           destination,
         ],
       ),
+    );
+  }
+}
+
+/// The Subtotal row of a ride's bill and, when traffic pricing added to the
+/// fare, the traffic charge on its own row (client point 103). The two add up
+/// to [subTotal]; with no traffic charge the bill is as it always was.
+class CabSubtotalRows extends StatelessWidget {
+  final double subTotal;
+  final double trafficCharge;
+  final CurrencyModel? currency;
+
+  const CabSubtotalRows({super.key, required this.subTotal, required this.trafficCharge, required this.currency});
+
+  @override
+  Widget build(BuildContext context) {
+    final TrafficBillSplit split = TrafficBillSplit.of(subTotal, trafficCharge, decimals: currency?.decimal ?? Constant.currencyModel?.decimal ?? 2);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        CabBillRow(label: "Subtotal".tr, value: Constant.amountShow(amount: split.base.toString(), currency: currency)),
+        if (split.charge > 0) CabBillRow(label: "Traffic charge".tr, value: Constant.amountShow(amount: split.charge.toString(), currency: currency)),
+      ],
     );
   }
 }

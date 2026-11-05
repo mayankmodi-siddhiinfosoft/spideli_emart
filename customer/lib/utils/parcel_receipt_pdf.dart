@@ -14,6 +14,7 @@ import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/order_receipt_pdf.dart' show Code128, OrderReceiptPdf;
 import 'package:customer/utils/parcel_pricing.dart' show ParcelPricing;
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:get/get.dart';
@@ -420,12 +421,15 @@ class ParcelReceiptPdf {
     // Price.
     final ParcelAmounts a = ParcelAmounts.of(o);
     final Map<String, dynamic>? b = o.priceBreakdown;
+    final int decimals = currency?.decimal ?? 2;
     if (b != null && (b['source'] ?? '') != 'default') {
-      for (final e in ParcelLabels.breakdownLines(b, pickupMethod: o.pickupMethod, deliveryMethod: o.deliveryMethod)) {
+      for (final e in ParcelLabels.breakdownLines(b, pickupMethod: o.pickupMethod, deliveryMethod: o.deliveryMethod, trafficCharge: o.trafficChargeAmount, decimals: decimals)) {
         money(e.key, e.value);
       }
     } else {
-      money('Delivery charge'.tr, a.subTotal);
+      final TrafficBillSplit delivery = TrafficBillSplit.of(a.subTotal, o.trafficChargeAmount, decimals: decimals);
+      money('Delivery charge'.tr, delivery.base);
+      if (delivery.charge > 0) money('Traffic charge'.tr, delivery.charge);
       if (a.scopeTax > 0) money('Fixed tax'.tr, a.scopeTax);
       for (final e in ParcelLabels.optionLines(b, pickupMethod: o.pickupMethod, deliveryMethod: o.deliveryMethod)) {
         money(e.key, e.value);

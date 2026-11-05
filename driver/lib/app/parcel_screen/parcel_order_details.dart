@@ -252,8 +252,16 @@ class ParcelOrderDetails extends StatelessWidget {
                               OrderMoneyRow(
                                 label: "Subtotal".tr,
                                 value: Constant.amountShow(
-                                    currency: RegionService.currencyForRecord(controller.parcelOrder.value.regionId), amount: controller.subTotal.value.toString()),
+                                    currency: RegionService.currencyForRecord(controller.parcelOrder.value.regionId), amount: controller.subTotalSplit.base.toString()),
                               ),
+
+                              // What the traffic added (client point 103)
+                              if (controller.subTotalSplit.charge > 0)
+                                OrderMoneyRow(
+                                  label: "Traffic charge".tr,
+                                  value: Constant.amountShow(
+                                      currency: RegionService.currencyForRecord(controller.parcelOrder.value.regionId), amount: controller.subTotalSplit.charge.toString()),
+                                ),
 
                               // Discount
                               OrderMoneyRow(

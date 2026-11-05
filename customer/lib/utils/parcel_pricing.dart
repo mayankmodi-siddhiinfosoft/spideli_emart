@@ -236,9 +236,17 @@ class ParcelTraffic {
 
   /// `parcel_orders.trafficPricing`, when the order records it. The price is
   /// fixed at booking: no cap, no real minutes.
-  Map<String, dynamic>? block({required double perKm, required double perMinute, required double price}) {
+  Map<String, dynamic>? block({required double perKm, required double perMinute, required double price, required double withoutTraffic}) {
     if (!TrafficPricingRules.recorded(settings: settings, service: TrafficServices.parcel, perMinute: perMinute)) return null;
-    return TrafficPricingRules.block(distanceKm: distanceKm, estimatedMinutes: perMinute > 0 ? minutes : null, perKm: perKm, perMinute: perMinute, multiplier: multiplier, estimate: price);
+    return TrafficPricingRules.block(
+      distanceKm: distanceKm,
+      estimatedMinutes: perMinute > 0 ? minutes : null,
+      perKm: perKm,
+      perMinute: perMinute,
+      multiplier: multiplier,
+      estimate: price,
+      trafficCharge: price - withoutTraffic,
+    );
   }
 }
 
@@ -677,7 +685,12 @@ class ParcelPricing {
       volumetricKg: w.volumetricKg,
       chargeableKg: w.chargeableKg,
       volumetricDivisor: w.divisor,
-      trafficPricing: traffic.block(perKm: trafficAmount(card.perKmCharge), perMinute: perMinute, price: price),
+      trafficPricing: traffic.block(
+        perKm: trafficAmount(card.perKmCharge),
+        perMinute: perMinute,
+        price: price,
+        withoutTraffic: rateCardPrice(card: card, distanceKm: distanceKm, chargeableKg: w.chargeableKg) ?? price,
+      ),
     );
   }
 
@@ -713,7 +726,7 @@ class ParcelPricing {
       volumetricKg: w.volumetricKg,
       chargeableKg: w.chargeableKg,
       volumetricDivisor: w.divisor,
-      trafficPricing: traffic.block(perKm: band.charge, perMinute: perMinute, price: price),
+      trafficPricing: traffic.block(perKm: band.charge, perMinute: perMinute, price: price, withoutTraffic: distance * band.charge),
     );
   }
 

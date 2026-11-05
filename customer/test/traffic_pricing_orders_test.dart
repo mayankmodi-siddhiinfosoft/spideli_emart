@@ -1,8 +1,11 @@
 import 'package:customer/lang/app_en.dart';
 import 'package:customer/lang/app_ar.dart';
 import 'package:customer/models/vehicle_type.dart';
+import 'package:customer/models/parcel_order_model.dart';
 import 'package:customer/models/parcel_shipping_models.dart';
+import 'package:customer/screen_ui/parcel_service/parcel_shipping_widgets.dart';
 import 'package:customer/service/traffic_pricing_service.dart';
+import 'package:customer/utils/parcel_bill.dart';
 import 'package:customer/utils/parcel_pricing.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
@@ -159,7 +162,14 @@ void main() {
         'capPercent': null,
         'estimate': 1248.0,
         'final': 1248.0,
+        'trafficCharge': 248.0,
       });
+    });
+
+    test('the Spideli drivers charge is what the traffic added to distance x band', () {
+      final q = quote(const ParcelTraffic(minutes: 20, distanceKm: 10))!; // 1000 + 40
+      expect(q.carrierPrice, 1040);
+      expect(q.trafficPricing!['trafficCharge'], 40.0);
     });
 
     test('a price per minute alone records it, with Google\'s answer missing', () {
@@ -179,6 +189,87 @@ void main() {
       final q = quote(const ParcelTraffic(distanceKm: 10), region: const RegionParcelPricing())!;
       expect(q.trafficPricing, isNull);
       expect(q.carrierPrice, 1000);
+    });
+  });
+
+  group('Parcel: the traffic charge on the bill', () {
+    ParcelQuote carrier(ParcelRateCard card, {int? minutes = 20, TrafficMultiplier multiplier = busy}) => ParcelPricing.carrierQuote(
+      scope: ParcelScope.city,
+      card: card,
+      distanceKm: 5,
+      actualKg: 3,
+      pickupMethod: ParcelMethod.home,
+      deliveryMethod: ParcelMethod.home,
+      region: const RegionParcelPricing(perMinuteCharge: 2),
+      traffic: ParcelTraffic(minutes: minutes, multiplier: multiplier, distanceKm: 5),
+    )!;
+
+    test('a delivery company: the price with traffic less the price without', () {
+      final q = carrier(const ParcelRateCard(baseCharge: 100, perKmCharge: 10, perKgCharge: 5));
+      expect(q.carrierPrice, 243); // (100 + 50 + 40) x 1.2 + 15
+      expect(q.trafficPricing!['trafficCharge'], 78.0); // 243 - 165
+    });
+
+    test('a minimum price the traffic does not pass: no charge', () {
+      final q = carrier(const ParcelRateCard(baseCharge: 100, perKmCharge: 10, perKgCharge: 5, minimumCharge: 300));
+      expect(q.carrierPrice, 300);
+      expect(q.trafficPricing!['trafficCharge'], 0.0);
+    });
+
+    test('a minimum price the traffic does pass: only what is above it', () {
+      final q = carrier(const ParcelRateCard(baseCharge: 100, perKmCharge: 10, perKgCharge: 5, minimumCharge: 200));
+      expect(q.carrierPrice, 243);
+      expect(q.trafficPricing!['trafficCharge'], 43.0);
+    });
+
+    test('the bill shows the charge on its own line and still adds up', () {
+      final lines = ParcelBill.lines(subTotal: 208, trafficCharge: 95.08, discount: 0, total: 208);
+      expect(lines.first.label, 'Subtotal');
+      expect(lines.first.amount, closeTo(112.92, 0.001));
+      expect(lines[1].label, 'Traffic charge');
+      expect(lines[1].amount, 95.08);
+      expect(lines.first.amount + lines[1].amount, closeTo(208, 0.001));
+      expect(lines.last.amount, 208);
+    });
+
+    test('with no charge the bill has no such line', () {
+      final lines = ParcelBill.lines(subTotal: 208, discount: 0, total: 208);
+      expect(lines.first.amount, 208);
+      expect(lines.any((l) => l.label == 'Traffic charge'), isFalse);
+    });
+
+    test('the shipping card and the receipt list the carrier price without the traffic', () {
+      final lines = ParcelLabels.breakdownLines({'carrierPrice': 308, 'commission': 20}, trafficCharge: 95.084);
+      expect(lines[0].key, 'Carrier price');
+      expect(lines[0].value, closeTo(212.92, 0.001));
+      expect(lines[1].key, 'Traffic charge');
+      expect(lines[1].value, 95.08);
+      expect(lines[2].key, 'Commission');
+      expect(lines.fold<double>(0, (a, e) => a + e.value), closeTo(328, 0.001));
+    });
+
+    test('in a currency without decimals the lines add up too', () {
+      final lines = ParcelLabels.breakdownLines({'carrierPrice': 2318}, trafficCharge: 499.5, decimals: 0);
+      expect(lines[1].value, 500);
+      expect(lines[0].value + lines[1].value, 2318);
+    });
+
+    test('with no charge the shipping lines are as they always were', () {
+      final lines = ParcelLabels.breakdownLines({'carrierPrice': 308});
+      expect(lines.map((l) => l.key), ['Carrier price']);
+      expect(lines.first.value, 308);
+    });
+
+    test('an order reads its charge; a price the admin set by hand holds no traffic', () {
+      const Map<String, dynamic> block = {'trafficCharge': 500, 'final': 2318};
+      expect(ParcelOrderModel.fromJson({'id': 'p1', 'trafficPricing': block}).trafficChargeAmount, 500);
+      expect(ParcelOrderModel.fromJson({'id': 'p1', 'manualPrice': 900, 'trafficPricing': block}).trafficChargeAmount, 0);
+      expect(ParcelOrderModel.fromJson({'id': 'p1'}).trafficChargeAmount, 0);
+    });
+
+    test('the "Traffic charge" line is in both language files', () {
+      expect(enUS.containsKey('Traffic charge'), isTrue);
+      expect(arAR.containsKey('Traffic charge'), isTrue);
     });
   });
 

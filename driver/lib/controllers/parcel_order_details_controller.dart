@@ -7,6 +7,7 @@ import '../models/parcel_order_model.dart';
 import '../utils/fire_store_utils.dart';
 import '../utils/parcel_amounts.dart';
 import '../utils/region_service.dart';
+import '../utils/traffic_bill.dart';
 
 class ParcelOrderDetailsController extends GetxController {
   Rx<ParcelOrderModel> parcelOrder = ParcelOrderModel().obs;
@@ -25,6 +26,11 @@ class ParcelOrderDetailsController extends GetxController {
   }
 
   RxDouble subTotal = 0.0.obs;
+
+  /// [subTotal] as the bill shows it: what the traffic added has its own row
+  /// (client point 103).
+  ({double base, double charge}) get subTotalSplit =>
+      TrafficBill.split(subTotal.value, parcelOrder.value.trafficChargeAmount, decimals: RegionService.currencyForRecord(parcelOrder.value.regionId)?.decimalDigits ?? 2);
   RxDouble discount = 0.0.obs;
   RxDouble taxAmount = 0.0.obs;
   RxDouble totalAmount = 0.0.obs;

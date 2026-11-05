@@ -3394,4 +3394,5 @@ const Map<String, String> enUS = {
   "traffic_final_follows": "The final price follows the real trip time.",
   "traffic_final_follows_cap": "The final price follows the real trip time, up to @percent% above this estimate.",
   "traffic_pay_at_end": "The final price follows the real trip time, so pay at the end of the trip. A trip paid earlier stays at the price paid.",
+  "Traffic charge": "Traffic charge",
 };

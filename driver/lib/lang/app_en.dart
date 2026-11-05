@@ -1140,4 +1140,5 @@ const Map<String, String> enUS = {
   "I accept the @terms and the @privacy": "I accept the @terms and the @privacy",
   "Please accept the Terms and Conditions and the Privacy Policy.": "Please accept the Terms and Conditions and the Privacy Policy.",
   "cash_final_fare": "The final fare is @amount. Are you sure you received the cash from the passenger?",
+  "Traffic charge": "Traffic charge",
 };

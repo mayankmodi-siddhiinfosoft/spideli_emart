@@ -1,3 +1,4 @@
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/service/send_notification.dart';
@@ -212,6 +213,7 @@ class ParcelOrderConfirmationController extends GetxController {
     final double fee = platformFee;
     return ParcelBill.lines(
       subTotal: subTotal.value,
+      trafficCharge: TrafficBillSplit.of(subTotal.value, parcelOrder.value.trafficChargeAmount, decimals: parcelCurrency?.decimal ?? 2).charge,
       discount: discount.value,
       platformFee: fee,
       options: optionsCharge,

@@ -11,6 +11,7 @@ import 'package:driver/app/widgets/order_ui.dart';
 import 'package:driver/app/widgets/pod_block.dart';
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/traffic_bill.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/controllers/order_details_controller.dart';
 import 'package:driver/models/cart_product_model.dart';
@@ -172,6 +173,14 @@ class OrderDetailsScreen extends StatelessWidget {
     );
   }
 
+  /// The delivery fee as the bill shows it: what the traffic added has its own
+  /// row (client point 103). A free delivery holds none.
+  ({double base, double charge}) _deliveryFee(OrderDetailsController controller, int? decimals) {
+    final OrderModel order = controller.orderModel.value;
+    final bool free = order.vendor?.isSelfDelivery == true || order.isFreeDelivery == true;
+    return TrafficBill.split(controller.deliveryCharges.value, free ? 0 : TrafficBill.chargeOf(order.trafficPricing), decimals: decimals ?? 2);
+  }
+
   /// Cash-on-delivery: the driver collects the full customer bill.
   Widget _codBillCard(BuildContext context, OrderDetailsController controller) {
     final c = context.dsColors;
@@ -180,6 +189,7 @@ class OrderDetailsScreen extends StatelessWidget {
     final bool showTips = !(controller.orderModel.value.takeAway == true ||
         controller.orderModel.value.vendor!.isSelfDelivery == true ||
         controller.orderModel.value.isFreeDelivery == true);
+    final fee = _deliveryFee(controller, currency?.decimalDigits);
 
     return DsCard(
       padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: DsSpace.sm),
@@ -230,13 +240,17 @@ class OrderDetailsScreen extends StatelessWidget {
                       style: t.bodyStrong.withColor(c.successStrong),
                     )
                   : Text(
-                      Constant.amountShow(currency: currency, amount: controller.deliveryCharges.value.toString()),
+                      Constant.amountShow(currency: currency, amount: fee.base.toString()),
                       textAlign: TextAlign.end,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.bodyStrong.tabular,
                     ),
             ),
+
+          /// What the traffic added to the fee (client point 103)
+          if (controller.orderModel.value.takeAway == false && fee.charge > 0)
+            OrderMoneyRow(label: "Traffic charge".tr, divider: true, value: Constant.amountShow(currency: currency, amount: fee.charge.toString())),
 
           /// Delivery Tips
           if (showTips)
@@ -293,6 +307,7 @@ class OrderDetailsScreen extends StatelessWidget {
         controller.orderModel.value.isFreeDelivery == true);
     final bool driverTaxed = controller.orderModel.value.takeAway != true && controller.orderModel.value.vendor?.isSelfDelivery != true;
     final driverDeliveryTax = controller.orderModel.value.driverDeliveryTax ?? [];
+    final fee = _deliveryFee(controller, currency?.decimalDigits);
 
     return DsCard(
       padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: DsSpace.sm),
@@ -310,13 +325,16 @@ class OrderDetailsScreen extends StatelessWidget {
                     style: t.bodyStrong.withColor(c.successStrong),
                   )
                 : Text(
-                    Constant.amountShow(currency: currency, amount: controller.deliveryCharges.value.toString()),
+                    Constant.amountShow(currency: currency, amount: fee.base.toString()),
                     textAlign: TextAlign.end,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.bodyStrong.tabular,
                   ),
           ),
+
+          /// What the traffic added to the fee (client point 103)
+          if (fee.charge > 0) OrderMoneyRow(label: "Traffic charge".tr, divider: true, value: Constant.amountShow(currency: currency, amount: fee.charge.toString())),
 
           /// Delivery Tips
           if (showTips)

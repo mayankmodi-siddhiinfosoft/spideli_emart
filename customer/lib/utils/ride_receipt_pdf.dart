@@ -8,6 +8,7 @@ import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 
@@ -32,6 +33,8 @@ class RideReceiptPdf {
         ? null
         : order.driver ?? (c.driverUser.value.id != null ? c.driverUser.value : null);
     final double platformFee = double.tryParse(order.platformFee ?? '') ?? 0;
+    // As the bill on the screen: what the traffic added has its own line.
+    final TrafficBillSplit fare = TrafficBillSplit.of(c.subTotal.value, TrafficPricingRules.chargeOf(order.trafficPricing), decimals: RegionService.currencyForRecord(order.regionId)?.decimal ?? 2);
 
     final List<MapEntry<String, String>> route = [
       MapEntry('Pickup'.tr, displayAddress(order.sourceLocationName, fallback: '-')),
@@ -65,7 +68,8 @@ class RideReceiptPdf {
       blocks: [_driverBlock(driver, order.sectionId), ReceiptBlock('Route'.tr, route)],
       items: const [],
       totals: [
-        ReceiptTotal('Subtotal'.tr, c.subTotal.value),
+        ReceiptTotal('Subtotal'.tr, fare.base),
+        if (fare.charge > 0) ReceiptTotal('Traffic charge'.tr, fare.charge),
         if (c.discount.value > 0) ReceiptTotal('Discount'.tr, -c.discount.value),
         if (platformFee > 0) ReceiptTotal('Platform fee'.tr, platformFee),
         if (c.orderTaxAmount.value > 0) ReceiptTotal('Tax on Order Total'.tr, c.orderTaxAmount.value),

@@ -602,10 +602,7 @@ class CabBookingScreen extends StatelessWidget {
                               children: [
                                 Text("Order Summary".tr, style: t.overline),
                                 const DsGap(DsSpace.md),
-                                CabBillRow(
-                                  label: "Subtotal".tr,
-                                  value: Constant.amountShow(amount: controller.subTotal.value.toString(), currency: controller.rideCurrency),
-                                ),
+                                CabSubtotalRows(subTotal: controller.subTotal.value, trafficCharge: controller.trafficChargeIn(controller.selectedVehicleType.value, controller.subTotal.value), currency: controller.rideCurrency),
                                 CabTrafficNotes(controller: controller, vehicleType: controller.selectedVehicleType.value),
                                 CabBillRow(
                                   label: "Discount".tr,
@@ -901,10 +898,7 @@ class CabBookingScreen extends StatelessWidget {
                               children: [
                                 Text("Order Summary".tr, style: t.overline),
                                 const DsGap(DsSpace.md),
-                                CabBillRow(
-                                  label: "Subtotal".tr,
-                                  value: Constant.amountShow(amount: controller.subTotal.value.toString(), currency: controller.rideCurrency),
-                                ),
+                                CabSubtotalRows(subTotal: controller.subTotal.value, trafficCharge: TrafficPricingRules.chargeOf(controller.currentOrder.value.trafficPricing), currency: controller.rideCurrency),
                                 TrafficPriceNote(TrafficPriceNote.ofOrder(controller.currentOrder.value.trafficPricing)),
                                 CabBillRow(
                                   label: "Discount".tr,

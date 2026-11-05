@@ -12,6 +12,7 @@ import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:get/get.dart';
@@ -178,11 +179,16 @@ class OrderReceiptPdf {
         }
       }
     }
+    // As the bill on the screen: what the traffic added has its own line.
+    final TrafficBillSplit delivery = TrafficBillSplit.of(c.deliveryCharges.value, TrafficPricingRules.chargeOf(order.trafficPricing), decimals: currency?.decimal ?? 2);
     final List<ReceiptTotal> totals = [
       ReceiptTotal('Item totals'.tr, c.subTotal.value),
       if (c.couponAmount.value > 0) ReceiptTotal('Coupon discount'.tr, -c.couponAmount.value),
       if (c.specialDiscountAmount.value > 0) ReceiptTotal('Special discount'.tr, -c.specialDiscountAmount.value),
-      if (order.takeAway != true) ReceiptTotal('Delivery charge'.tr, c.deliveryCharges.value),
+      if (order.takeAway != true) ...[
+        ReceiptTotal('Delivery charge'.tr, delivery.base),
+        if (delivery.charge > 0) ReceiptTotal('Traffic charge'.tr, delivery.charge),
+      ],
       if (c.deliveryTips.value > 0) ReceiptTotal('Delivery tip'.tr, c.deliveryTips.value),
       if (c.packagingCharge.value > 0) ReceiptTotal('Packaging charge'.tr, c.packagingCharge.value),
       if (c.platformFee.value > 0) ReceiptTotal('Platform fee'.tr, c.platformFee.value),

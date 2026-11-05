@@ -1,3 +1,4 @@
+import 'package:driver/utils/traffic_bill.dart';
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/region_service.dart';
@@ -605,6 +606,12 @@ class CabHomeScreen extends StatelessWidget {
               const DsDivider(spacing: DsSpace.xs),
               DsInfoRow(label: "Payment Type".tr, value: (order.paymentMethod ?? '').toLowerCase() == "cod" ? "Cash on delivery".tr : "Online".tr),
               DsInfoRow(label: "Ride Type".tr, value: order.rideType ?? ''),
+              // The part of the fare the traffic added (client point 103).
+              if (TrafficBill.chargeOf(order.trafficPricing) > 0)
+                DsInfoRow(
+                  label: "Traffic charge".tr,
+                  value: Constant.amountShow(currency: RegionService.currencyForRecord(order.regionId), amount: TrafficBill.chargeOf(order.trafficPricing).toString()),
+                ),
               if ((order.paymentMethod ?? '').toLowerCase() == "cod")
                 DsInfoRow(
                   label: "Collect Payment from customer".tr,

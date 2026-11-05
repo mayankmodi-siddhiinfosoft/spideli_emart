@@ -1,3 +1,4 @@
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/widget/traffic_price_note.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
@@ -73,6 +74,8 @@ class CartScreen extends StatelessWidget {
         final bool cashbackApply = controller.isCashbackApply.value;
         final String paymentMethod = controller.selectedPaymentMethod.value;
         final currency = controller.storeCurrency;
+        // Client point 103: the traffic charge on its own row, the fee without it above.
+        final TrafficBillSplit deliverySplit = TrafficBillSplit.of(controller.deliveryCharges.value, TrafficPricingRules.chargeOf(controller.deliveryTrafficBlock.value), decimals: currency?.decimal ?? Constant.currencyModel?.decimal ?? 2);
 
         return DsScaffold(
           title: "Cart".tr,
@@ -442,7 +445,7 @@ class CartScreen extends StatelessWidget {
                                 ? const SizedBox()
                                 : amountRow(
                                     title: "Delivery Fee".tr,
-                                    amount: freeDelivery ? 'Free Delivery'.tr : Constant.amountShow(amount: controller.deliveryCharges.value.toString(), currency: currency),
+                                    amount: freeDelivery ? 'Free Delivery'.tr : Constant.amountShow(amount: deliverySplit.base.toString(), currency: currency),
                                     isDark: isDark,
                                     loading: billLoading,
                                     amountColor: freeDelivery ? c.successStrong : null,
@@ -455,6 +458,10 @@ class CartScreen extends StatelessWidget {
                                             child: _DeliveryChargeBreakdown(lines: deliveryBreakdown, total: controller.deliveryCharges.value, currency: currency),
                                           ),
                                   ),
+                            if (!isTakeAway && deliverySplit.charge > 0) ...[
+                              const DsGap(DsSpace.md),
+                              amountRow(title: "Traffic charge".tr, amount: Constant.amountShow(amount: deliverySplit.charge.toString(), currency: currency), isDark: isDark, loading: billLoading),
+                            ],
                             if (!isTakeAway) TrafficPriceNote(TrafficPriceNote.ofOrder(controller.deliveryTrafficBlock.value)),
                             if (!isTakeAway) const DsGap(DsSpace.md),
                             isTakeAway || selfDelivery

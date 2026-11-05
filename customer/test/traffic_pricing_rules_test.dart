@@ -173,6 +173,7 @@ void main() {
         perMinute: 20,
         multiplier: const TrafficMultiplier(1.2, TrafficReasons.busyHour),
         estimate: 1632.004,
+        trafficCharge: 632.004,
         capPercent: 30,
       );
       expect(block, {
@@ -186,15 +187,21 @@ void main() {
         'capPercent': 30.0,
         'estimate': 1632.0,
         'final': 1632.0,
+        'trafficCharge': 632.0,
       });
     });
 
     test('a Cab ride also keeps its distance part', () {
-      final block = TrafficPricingRules.block(distanceKm: 1, estimatedMinutes: null, perKm: 1, perMinute: 0, multiplier: TrafficMultiplier.none, estimate: 1, distancePart: 950.5);
+      final block = TrafficPricingRules.block(distanceKm: 1, estimatedMinutes: null, perKm: 1, perMinute: 0, multiplier: TrafficMultiplier.none, estimate: 1, trafficCharge: 0, distancePart: 950.5);
       expect(block['distancePart'], 950.5);
       expect(block['multiplier'], 1.0);
       expect(block['multiplierReason'], isNull);
       expect(block['estimatedMinutes'], isNull);
+    });
+
+    test('a traffic charge is never negative', () {
+      final block = TrafficPricingRules.block(distanceKm: 1, estimatedMinutes: null, perKm: 1, perMinute: 0, multiplier: TrafficMultiplier.none, estimate: 100, trafficCharge: -0.4);
+      expect(block['trafficCharge'], 0.0);
     });
 
     test('multiplier labels', () {
@@ -202,6 +209,53 @@ void main() {
       expect(TrafficPricingRules.multiplierLabel(1.25), '1.25');
       expect(TrafficPricingRules.multiplierLabel(2), '2');
       expect(TrafficPricingRules.multiplierLabel(1.5), '1.5');
+    });
+  });
+
+  group('the traffic charge on a bill', () {
+    test('of an order: its own figure', () {
+      expect(TrafficPricingRules.chargeOf({'trafficCharge': 291.4}), 291.4);
+      expect(TrafficPricingRules.chargeOf({'trafficCharge': 0}), 0);
+    });
+
+    test('a ride booked before the figure existed: from its distance part', () {
+      expect(TrafficPricingRules.chargeOf({'final': 457.0, 'distancePart': 165.6}), closeTo(291.4, 0.001));
+    });
+
+    test('no block, or an order from the website with neither figure: no line', () {
+      expect(TrafficPricingRules.chargeOf(null), 0);
+      expect(TrafficPricingRules.chargeOf({'estimate': 708, 'final': 708, 'multiplier': 1.2}), 0);
+    });
+
+    test('the two rows add up to the price', () {
+      final split = TrafficBillSplit.of(457, 291.4);
+      expect(split.charge, 291.4);
+      expect(split.base + split.charge, closeTo(457, 0.001));
+    });
+
+    test('in a currency without decimals the rows still add up on screen', () {
+      final split = TrafficBillSplit.of(456.875, 291.5, decimals: 0);
+      expect(split.charge, 292);
+      expect((split.base + split.charge).round(), 457);
+      expect(split.base.round() + split.charge.round(), 457);
+    });
+
+    test('no traffic charge: the price stays on its own row, untouched', () {
+      final split = TrafficBillSplit.of(1234.5678, 0);
+      expect(split.base, 1234.5678);
+      expect(split.charge, 0);
+    });
+
+    test('a charge that rounds to nothing shows no row', () {
+      final split = TrafficBillSplit.of(100, 0.4, decimals: 0);
+      expect(split.base, 100);
+      expect(split.charge, 0);
+    });
+
+    test('never more than the price', () {
+      final split = TrafficBillSplit.of(100, 150);
+      expect(split.base, 0);
+      expect(split.charge, 100);
     });
   });
 

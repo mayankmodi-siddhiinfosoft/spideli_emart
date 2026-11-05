@@ -56,6 +56,10 @@ class OrderModel {
   /// roll it back.
   DeliveryPod? pod;
 
+  /// How the traffic priced the delivery fee (client point 103). Read-only here,
+  /// like [pod].
+  Map<String, dynamic>? trafficPricing;
+
   /// Cancel-reason contract fields (`cancelReason`, `cancelledBy`, ...) and
   /// the drivers' `driverRejections`; written back only when known.
   CancellationInfo cancellation = CancellationInfo();
@@ -172,6 +176,7 @@ class OrderModel {
     packagingChargeEnable = json['packagingChargeEnable'] ?? false;
     regionId = json['regionId']?.toString();
     pod = DeliveryPod.fromJson(json['pod']);
+    trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
     cancellation = CancellationInfo.fromJson(json);
   }
 

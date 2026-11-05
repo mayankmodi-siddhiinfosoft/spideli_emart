@@ -79,6 +79,7 @@ class ParcelOrderConfirmationScreen extends StatelessWidget {
                         breakdown: controller.parcelOrder.value.priceBreakdown!,
                         pickupMethod: controller.parcelOrder.value.pickupMethod,
                         deliveryMethod: controller.parcelOrder.value.deliveryMethod,
+                        trafficCharge: controller.parcelOrder.value.trafficChargeAmount,
                       ),
                     ],
                     if (controller.isQuoteRequest) ...[

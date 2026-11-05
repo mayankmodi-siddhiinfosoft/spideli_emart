@@ -1,3 +1,4 @@
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/models/parcel_order_model.dart';
@@ -74,13 +75,20 @@ class ParcelLabels {
   }
 
   /// Lines of `priceBreakdown` (zero lines skipped except the carrier price).
-  static List<MapEntry<String, double>> breakdownLines(Map<String, dynamic> b, {String? pickupMethod, String? deliveryMethod}) => [
-    MapEntry('Carrier price'.tr, n(b['carrierPrice'])),
-    if (n(b['extraKgCharge']) > 0) MapEntry('Extra kg'.tr, n(b['extraKgCharge'])),
-    ...optionLines(b, pickupMethod: pickupMethod, deliveryMethod: deliveryMethod),
-    if (n(b['fixedTax']) > 0) MapEntry('Fixed tax'.tr, n(b['fixedTax'])),
-    if (n(b['commission']) > 0) MapEntry('Commission'.tr, n(b['commission'])),
-  ];
+  /// [trafficCharge] is what the traffic added to the carrier price (client
+  /// point 103): it gets its own line, in the currency's [decimals], so that the
+  /// lines still add up.
+  static List<MapEntry<String, double>> breakdownLines(Map<String, dynamic> b, {String? pickupMethod, String? deliveryMethod, double trafficCharge = 0, int decimals = 2}) {
+    final TrafficBillSplit carrier = TrafficBillSplit.of(n(b['carrierPrice']), trafficCharge, decimals: decimals);
+    return [
+      MapEntry('Carrier price'.tr, carrier.base),
+      if (carrier.charge > 0) MapEntry('Traffic charge'.tr, carrier.charge),
+      if (n(b['extraKgCharge']) > 0) MapEntry('Extra kg'.tr, n(b['extraKgCharge'])),
+      ...optionLines(b, pickupMethod: pickupMethod, deliveryMethod: deliveryMethod),
+      if (n(b['fixedTax']) > 0) MapEntry('Fixed tax'.tr, n(b['fixedTax'])),
+      if (n(b['commission']) > 0) MapEntry('Commission'.tr, n(b['commission'])),
+    ];
+  }
 }
 
 /// Section header used inside the parcel cards ("Shipment", "Shipping price").
@@ -133,11 +141,15 @@ class ParcelBreakdownCard extends StatelessWidget {
   final String? pickupMethod;
   final String? deliveryMethod;
 
-  const ParcelBreakdownCard({super.key, required this.currency, required this.breakdown, this.title, this.pickupMethod, this.deliveryMethod});
+  /// What the traffic added to the carrier price, on its own line (client point
+  /// 103).
+  final double trafficCharge;
+
+  const ParcelBreakdownCard({super.key, required this.currency, required this.breakdown, this.title, this.pickupMethod, this.deliveryMethod, this.trafficCharge = 0});
 
   @override
   Widget build(BuildContext context) {
-    final lines = ParcelLabels.breakdownLines(breakdown, pickupMethod: pickupMethod, deliveryMethod: deliveryMethod);
+    final lines = ParcelLabels.breakdownLines(breakdown, pickupMethod: pickupMethod, deliveryMethod: deliveryMethod, trafficCharge: trafficCharge, decimals: currency?.decimal ?? 2);
     final double subtotal = lines.fold(0.0, (a, e) => a + e.value);
     return ParcelCard(
       child: Column(

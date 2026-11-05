@@ -53,8 +53,13 @@ class CabFinalFare {
     return CabFinalFare(actualMinutes: minutes, fare: _round2(price));
   }
 
-  /// `trafficPricing` after the trip: the real minutes and the final price.
-  Map<String, dynamic> applyTo(Map<String, dynamic> block) => {...block, 'actualMinutes': actualMinutes, 'final': _round2(fare)};
+  /// `trafficPricing` after the trip: the real minutes, the final price and the
+  /// traffic charge inside it.
+  Map<String, dynamic> applyTo(Map<String, dynamic> block) {
+    final double multiplier = _multiplier(block['multiplier']);
+    final double charge = fare - _distancePart(block, multiplier, _amount(block['perMinute']));
+    return {...block, 'actualMinutes': actualMinutes, 'final': _round2(fare), 'trafficCharge': charge > 0 ? _round2(charge) : 0.0};
+  }
 
   /// The whole minutes between the trip's start and end, never negative.
   static int realMinutes(DateTime startedAt, DateTime endedAt) {

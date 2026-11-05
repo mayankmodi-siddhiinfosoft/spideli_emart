@@ -6,6 +6,7 @@ import 'package:customer/models/parcel_shipping_models.dart';
 import 'package:customer/screen_ui/parcel_service/parcel_shipping_widgets.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -97,6 +98,7 @@ class _ParcelCarrierSelectionScreenState extends State<ParcelCarrierSelectionScr
                   breakdown: ParcelLabels.breakdownOf(options[selected].quote, currency?.code),
                   pickupMethod: controller.pickupMethod.value,
                   deliveryMethod: controller.deliveryMethod.value,
+                  trafficCharge: TrafficPricingRules.chargeOf(options[selected].quote.trafficPricing),
                 ),
                 // The carrier's own conditions (delivery_carriers.conditions),
                 // shown where the carrier is chosen.

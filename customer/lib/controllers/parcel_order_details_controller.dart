@@ -1,5 +1,7 @@
 import 'dart:developer';
 
+import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/models/rating_model.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
@@ -74,6 +76,7 @@ class ParcelOrderDetailsController extends GetxController {
     final ParcelAmounts a = ParcelAmounts.of(o);
     return ParcelBill.lines(
       subTotal: a.subTotal,
+      trafficCharge: TrafficBillSplit.of(a.subTotal, o.trafficChargeAmount, decimals: RegionService.currencyForRecord(o.regionId)?.decimal ?? 2).charge,
       discount: a.discount,
       platformFee: a.platformFee,
       options: a.options,

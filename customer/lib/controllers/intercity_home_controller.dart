@@ -693,6 +693,7 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
   double getAmount(VehicleType vehicleType) => trafficFare(distancePartOf(vehicleType), vehicleType);
 
   /// The fare as it depends on the distance alone.
+  @override
   double distancePartOf(VehicleType vehicleType) {
     final double currentDistance = distance.value;
     if (currentDistance <= (vehicleType.minimum_delivery_charges_within_km ?? 0)) {

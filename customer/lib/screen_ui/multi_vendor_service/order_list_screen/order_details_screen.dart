@@ -1,3 +1,4 @@
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/widget/delivery_code_card.dart';
@@ -44,6 +45,7 @@ class OrderDetailsScreen extends StatelessWidget {
         final String status = order.status.toString();
         final bool isEcommerce = Constant.sectionConstantModel!.serviceTypeFlag == 'ecommerce-service';
         final CurrencyModel? currency = RegionService.currencyForRecord(order.regionId);
+        final TrafficBillSplit deliverySplit = TrafficBillSplit.of(controller.deliveryCharges.value, TrafficPricingRules.chargeOf(order.trafficPricing), decimals: currency?.decimal ?? 2);
 
         return DsScaffold(
           maxContentWidth: DsLayout.contentMax,
@@ -261,9 +263,13 @@ class OrderDetailsScreen extends StatelessWidget {
                                   : _billRow(
                                       context,
                                       title: "Delivery Fee".tr,
-                                      amount: Constant.amountShow(amount: controller.deliveryCharges.value.toString(), currency: currency),
+                                      amount: Constant.amountShow(amount: deliverySplit.base.toString(), currency: currency),
                                       strongTitle: true,
                                     ),
+                              if (deliverySplit.charge > 0) ...[
+                                const DsGap(DsSpace.md),
+                                _billRow(context, title: "Traffic charge".tr, amount: Constant.amountShow(amount: deliverySplit.charge.toString(), currency: currency)),
+                              ],
                               TrafficPriceNote(TrafficPriceNote.ofOrder(order.trafficPricing)),
                               const DsGap(DsSpace.md),
                               _billRow(context, title: "Delivery Tips".tr, amount: Constant.amountShow(amount: controller.deliveryTips.toString(), currency: currency)),

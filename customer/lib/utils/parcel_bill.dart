@@ -47,9 +47,12 @@ class ParcelBill {
   /// section has some and the global setting applies them per order), so
   /// "Tax on Order Total" is shown even at 0. [platformTaxes]: each tax on
   /// the platform fee as (title, amount), only when that fee was charged.
+  /// [trafficCharge]: the part of [subTotal] the traffic added (client point
+  /// 103), on its own line after the rest of the subtotal.
   static List<ParcelBillLine> lines({
     required double subTotal,
     required double discount,
+    double trafficCharge = 0,
     double platformFee = 0,
     double options = 0,
     double scopeTax = 0,
@@ -62,7 +65,8 @@ class ParcelBill {
   }) {
     final double platformTax = platformTaxes.fold(0, (sum, t) => sum + t.$2);
     return [
-      ParcelBillLine('Subtotal', subTotal),
+      ParcelBillLine('Subtotal', trafficCharge > 0 ? subTotal - trafficCharge : subTotal),
+      if (trafficCharge > 0) ParcelBillLine('Traffic charge', trafficCharge),
       ParcelBillLine('Discount', discount, kind: ParcelBillKind.discount),
       if (platformFee > 0) ParcelBillLine('Platform Charge', platformFee),
       if (options > 0) ParcelBillLine('Collection and delivery', options, kind: ParcelBillKind.charge),

@@ -3,6 +3,7 @@ import 'package:driver/models/cancellation_info.dart';
 import 'package:driver/models/tax_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/vendor_model.dart';
+import 'package:driver/utils/traffic_bill.dart';
 
 class ParcelOrderModel {
   /// Region the parcel order was charged in, when known.
@@ -75,6 +76,14 @@ class ParcelOrderModel {
   String? carrierOwnerId;
   bool? quoteRequested;
   num? manualPrice;
+
+  /// How the traffic priced the order (client point 103).
+  Map<String, dynamic>? trafficPricing;
+
+  /// The part of the price the traffic added, on its own row of the bill. 0 when
+  /// the order records none, and on a price the admin set by hand, which holds
+  /// no traffic.
+  double get trafficChargeAmount => manualPrice != null ? 0 : TrafficBill.chargeOf(trafficPricing);
 
   /// Fixed intercity / intercountry tax the customer paid on top of subTotal (platform revenue, never credited).
   num? parcelScopeTax;
@@ -309,6 +318,7 @@ class ParcelOrderModel {
     parcelScopeTax = json['parcelScopeTax'] is num ? json['parcelScopeTax'] as num : num.tryParse('${json['parcelScopeTax']}');
     sendReceiverSms = json['sendReceiverSms'] is bool ? json['sendReceiverSms'] as bool : null;
     smsCharge = json['smsCharge'] is num ? json['smsCharge'] as num : num.tryParse('${json['smsCharge']}');
+    trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
     final dynamic breakdown = json['priceBreakdown'];
     priceBreakdown = breakdown is Map ? Map<String, dynamic>.from(breakdown) : null;
     final dynamic charged = breakdown is Map ? breakdown['total'] : null;

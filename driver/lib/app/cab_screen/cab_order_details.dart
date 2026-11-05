@@ -1,3 +1,4 @@
+import 'package:driver/utils/traffic_bill.dart';
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/app/cab_screen/widget/cab_ride_extras.dart';
 import 'package:driver/app/widgets/cancellation_block.dart';
@@ -240,8 +241,19 @@ class CabOrderDetails extends StatelessWidget {
           Text("Order Summary".tr, style: t.overline),
           const DsGap(DsSpace.sm),
 
-          // Subtotal
-          OrderMoneyRow(label: "Subtotal".tr, value: Constant.amountShow(currency: currency, amount: controller.subTotal.value.toString())),
+          // Subtotal, and the traffic charge on its own row (client point 103).
+          Builder(
+            builder: (context) {
+              final fare = TrafficBill.split(controller.subTotal.value, TrafficBill.chargeOf(order.trafficPricing), decimals: currency?.decimalDigits ?? 2);
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OrderMoneyRow(label: "Subtotal".tr, value: Constant.amountShow(currency: currency, amount: fare.base.toString())),
+                  if (fare.charge > 0) OrderMoneyRow(label: "Traffic charge".tr, value: Constant.amountShow(currency: currency, amount: fare.charge.toString())),
+                ],
+              );
+            },
+          ),
 
           // Discount
           OrderMoneyRow(label: "Discount".tr, value: Constant.amountShow(currency: currency, amount: controller.discount.value.toString())),

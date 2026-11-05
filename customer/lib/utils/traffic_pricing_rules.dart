@@ -128,6 +128,25 @@ class TrafficPricingSettings {
   double? capFor(String service) => appliesTo(service) ? capPercent : null;
 }
 
+/// A price as a bill shows it: the price without traffic ([base]) and the
+/// traffic charge ([charge]), which always add up to the price.
+class TrafficBillSplit {
+  final double base;
+  final double charge;
+
+  const TrafficBillSplit(this.base, this.charge);
+
+  /// [total] with its [charge] taken out. The charge is rounded to the
+  /// currency's [decimals] and the base is what remains, so the two amounts on
+  /// the bill add up to the amount the customer pays.
+  factory TrafficBillSplit.of(double total, double charge, {int decimals = 2}) {
+    if (charge <= 0 || total <= 0) return TrafficBillSplit(total, 0);
+    final double shown = double.parse(charge.toStringAsFixed(decimals < 0 ? 0 : decimals));
+    if (shown <= 0) return TrafficBillSplit(total, 0);
+    return shown >= total ? TrafficBillSplit(0, total) : TrafficBillSplit(total - shown, shown);
+  }
+}
+
 /// The multiplier on a price, and why.
 class TrafficMultiplier {
   final double value;
@@ -212,6 +231,7 @@ abstract final class TrafficPricingRules {
     required double perMinute,
     required TrafficMultiplier multiplier,
     required double estimate,
+    required double trafficCharge,
     double? capPercent,
     double? distancePart,
   }) => {
@@ -225,8 +245,19 @@ abstract final class TrafficPricingRules {
     'capPercent': capPercent,
     'estimate': round2(estimate),
     'final': round2(estimate),
+    'trafficCharge': trafficCharge > 0 ? round2(trafficCharge) : 0.0,
     if (distancePart != null) 'distancePart': round2(distancePart),
   };
+
+  /// The traffic charge of an order's `trafficPricing`: what the price holds on
+  /// top of the distance. 0 when it has none, as on an order from the website,
+  /// or an older one, that records no such figure.
+  static double chargeOf(Map<String, dynamic>? block) {
+    if (block == null) return 0;
+    if (block['trafficCharge'] != null) return trafficAmount(block['trafficCharge']);
+    final double? part = _number(block['distancePart']);
+    return part == null ? 0 : trafficAmount(trafficAmount(block['final']) - part);
+  }
 
   /// A multiplier as the customer reads it: 1.2, 1.25, 2.
   static String multiplierLabel(double value) {

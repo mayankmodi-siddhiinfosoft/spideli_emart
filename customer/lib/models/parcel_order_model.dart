@@ -1,3 +1,4 @@
+import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/models/cancellation_fields.dart';
 import 'package:customer/models/tax_model.dart';
@@ -162,6 +163,11 @@ class ParcelOrderModel with CancellationFields {
   /// delivery company's price (`settings/ParcelPricing.commissionAsExtra`),
   /// inside [subTotal] but never taxed. 0 when it was not charged as an extra.
   double get extraCommission => _amount(priceBreakdown?['commission']);
+
+  /// The part of the price the traffic added, on its own line of the bill
+  /// (client point 103). 0 when the order records none, and on a price the admin
+  /// set by hand, which holds no traffic.
+  double get trafficChargeAmount => manualPrice != null ? 0 : TrafficPricingRules.chargeOf(trafficPricing);
 
   /// Receiver-SMS fee added to the payable total (0 when not opted in).
   double get smsChargeAmount => sendReceiverSms == true ? (smsCharge ?? 0).toDouble() : 0;

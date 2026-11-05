@@ -249,6 +249,7 @@ class CartController extends GetxController {
             perMinute: perMinute,
             multiplier: multiplier,
             estimate: price,
+            trafficCharge: price - distancePart,
           )
         : null;
     return price;

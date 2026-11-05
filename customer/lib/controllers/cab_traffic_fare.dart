@@ -23,6 +23,7 @@ mixin CabTrafficFare on GetxController, CabRideOptions {
   RxDouble get distance;
   RxList<VehicleType> get vehicleTypes;
   String? get rideRegionId;
+  double distancePartOf(VehicleType vehicleType);
   double get pickupLatitude;
   double get pickupLongitude;
   double get dropLatitude;
@@ -48,6 +49,13 @@ mixin CabTrafficFare on GetxController, CabRideOptions {
     perMinute: perMinuteOf(vehicleType),
     multiplier: trafficMultiplier.value,
   );
+
+  /// What [fare] of [vehicleType] holds on top of the distance: its traffic
+  /// charge. 0 when no traffic pricing applies.
+  double trafficChargeIn(VehicleType vehicleType, double fare) {
+    final double charge = fare - distancePartOf(vehicleType);
+    return charge > 0 ? charge : 0;
+  }
 
   /// Follows the route: every new distance asks again, once the route is known.
   void watchTrafficFare() {
@@ -110,6 +118,7 @@ mixin CabTrafficFare on GetxController, CabRideOptions {
       multiplier: trafficMultiplier.value,
       capPercent: trafficCapPercent,
       estimate: estimate,
+      trafficCharge: estimate - distancePart,
       distancePart: distancePart,
     );
   }

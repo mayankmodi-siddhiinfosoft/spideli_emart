@@ -1,4 +1,5 @@
 import 'package:driver/utils/cab_final_fare.dart';
+import 'package:driver/utils/traffic_bill.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -106,6 +107,23 @@ void main() {
     expect(after['estimate'], 1632);
     expect(after['capPercent'], 30);
     expect(b['actualMinutes'], isNull);
+  });
+
+  test('the block keeps the traffic charge of the final fare', () {
+    final b = block();
+    final after = fare(b, minutes: 25).applyTo(b); // 1800 on a distance part of 1000
+    expect(after['trafficCharge'], 800);
+    expect(TrafficBill.chargeOf(after), 800);
+  });
+
+  test('a ride paid early keeps the traffic charge of what was paid', () {
+    final b = block();
+    expect(fare(b, minutes: 25, paid: true).applyTo(b)['trafficCharge'], 632); // 1632 - 1000
+  });
+
+  test('a fare with no traffic in it has no traffic charge', () {
+    final b = block(perMinute: 0, multiplier: 1, estimate: 1000, estimatedMinutes: null);
+    expect(fare(b, minutes: 40, current: 1000).applyTo(b)['trafficCharge'], 0.0);
   });
 
   test('numbers saved as text are read', () {
