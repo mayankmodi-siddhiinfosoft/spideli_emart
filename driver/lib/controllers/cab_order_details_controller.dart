@@ -9,6 +9,7 @@ import '../models/cab_order_model.dart';
 import '../models/user_model.dart';
 import '../themes/app_them_data.dart';
 import '../utils/fire_store_utils.dart';
+import '../utils/cab_ride_bill.dart';
 import 'package:intl/intl.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 
@@ -51,6 +52,9 @@ class CabOrderDetailsController extends GetxController {
   RxDouble taxAmount = 0.0.obs;
   RxDouble totalAmount = 0.0.obs;
   RxDouble adminCommission = 0.0.obs;
+  // The platform fee the ride recorded at booking, and its taxes.
+  RxDouble platformFee = 0.0.obs;
+  RxDouble platformTaxAmount = 0.0.obs;
 
   Future<void> fetchDriverDetails() async {
     if (cabOrder.value.driverId != null) {
@@ -77,7 +81,10 @@ class CabOrderDetailsController extends GetxController {
           amount: (subTotal.value - discount.value).toString(), adminCommissionType: cabOrder.value.adminCommissionType.toString(), adminCommission: cabOrder.value.adminCommission ?? '0');
     }
 
-    totalAmount.value = (subTotal.value - discount.value) + taxAmount.value;
+    platformFee.value = CabRideBill.platformFee(cabOrder.value);
+    platformTaxAmount.value = CabRideBill.platformTax(cabOrder.value);
+    // What the customer's bill shows, platform fee included.
+    totalAmount.value = (subTotal.value - discount.value) + taxAmount.value + platformFee.value + platformTaxAmount.value;
     update();
   }
 

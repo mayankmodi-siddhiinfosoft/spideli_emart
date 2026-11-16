@@ -151,8 +151,8 @@ class EmployeeListScreen extends StatelessWidget {
                                   return const SizedBox(height: 18, width: 18, child: DsSpinner(size: 16));
                                 }
                                 if (!snapshot.hasData) {
-                                  return const DsBadge(
-                                    label: "Role not assigned.", // use actual field from EmployeeRoleModel
+                                  return DsBadge(
+                                    label: "Role not assigned.".tr, // use actual field from EmployeeRoleModel
                                     tone: DsTone.warning,
                                     icon: Icons.help_outline_rounded,
                                     small: true,

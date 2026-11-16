@@ -237,7 +237,7 @@ class _ServiceForm extends StatelessWidget {
                         label: "Select Section".tr,
                         hint: "Select OnDemand section".tr,
                         prefixIcon: Icons.dashboard_customize_outlined,
-                        validator: (value) => value == null ? 'field required' : null,
+                        validator: (value) => value == null ? 'field required'.tr : null,
                         value: controller.selectedSection.value.id == null ? null : controller.selectedSection.value,
                         onChanged: (value) async {
                           controller.selectedSection.value = value!;
@@ -592,7 +592,7 @@ class _ServiceForm extends StatelessWidget {
                   label: "Price Unit".tr,
                   hint: "Select Price Unit".tr,
                   prefixIcon: Icons.timelapse_outlined,
-                  validator: (value) => value == null ? 'field required' : null,
+                  validator: (value) => value == null ? 'field required'.tr : null,
                   value: controller.priceUnit!.isEmpty ? null : controller.priceUnit!.value,
                   onChanged: (value) {
                     controller.priceUnit!.value = value!;

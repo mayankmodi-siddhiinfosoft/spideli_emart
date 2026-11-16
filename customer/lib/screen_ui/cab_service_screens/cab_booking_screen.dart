@@ -1,4 +1,5 @@
 import 'package:customer/utils/traffic_pricing_rules.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/utils/region_service.dart';
 
@@ -7,14 +8,13 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/vehicle_type.dart';
-import 'package:customer/payment/create_razor_pay_order_model.dart';
-import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/screen_ui/cab_service_screens/cab_coupon_code_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/chat_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/controllers/cab_ride_options.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/cab_ride_options_widgets.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
@@ -658,12 +658,37 @@ class CabBookingScreen extends StatelessWidget {
                       size: DsButtonSize.lg,
                       expand: true,
                       onPressed: () async {
+                        // One booking per tap: a second tap while it is written does nothing.
+                        if (controller.placingOrder) return;
                         final error = controller.validateRideOptions();
                         if (error != null) {
                           ShowToastDialog.showToast(error);
                           return;
                         }
-                        controller.placeOrder();
+                        controller.placingOrder = true;
+                        try {
+                          // A re-price still on its way (the route changed here) is waited
+                          // for; a price that changed is shown and confirmed again.
+                          ShowToastDialog.showLoader("Please wait".tr);
+                          final BookingFareCheck check;
+                          try {
+                            check = await controller.fareReadyForBooking();
+                          } finally {
+                            ShowToastDialog.closeLoader();
+                          }
+                          if (check == BookingFareCheck.noRoute) {
+                            ShowToastDialog.showToast("traffic_route_not_found".tr);
+                            return;
+                          }
+                          if (check == BookingFareCheck.priceChanged) {
+                            // A coupon the new fare no longer allows says so; else the price changed.
+                            ShowToastDialog.showToast((controller.fareNotice ?? "traffic_fare_updated").tr);
+                            return;
+                          }
+                          await controller.placeOrder();
+                        } finally {
+                          controller.placingOrder = false;
+                        }
                       },
                     ),
                   ],
@@ -967,7 +992,7 @@ class CabBookingScreen extends StatelessWidget {
                       }
                     }),
                     Obx(() {
-                      if (controller.currentOrder.value.status == Constant.orderInTransit && controller.currentOrder.value.paymentStatus == false) {
+                      if (controller.currentOrder.value.status == Constant.orderInTransit && controller.currentOrder.value.paymentStatus == false && !controller.paying.value) {
                         final bool finalFareToCome = trafficAmount(controller.currentOrder.value.trafficPricing?['perMinute']) > 0 && controller.currentOrder.value.trafficPricing?['actualMinutes'] == null;
                         return Column(
                           mainAxisSize: MainAxisSize.min,
@@ -979,6 +1004,10 @@ class CabBookingScreen extends StatelessWidget {
                               size: DsButtonSize.lg,
                               expand: true,
                               onPressed: () async {
+                                // The price this payment is worked out from stays the ride's price.
+                                // A payment still being recorded: this tap does nothing.
+                                if (controller.paying.value) return;
+                                controller.startPayment();
                                 if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
                                   controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
@@ -1006,15 +1035,7 @@ class CabBookingScreen extends StatelessWidget {
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                                   controller.xenditPayment(context, controller.totalAmount.value.toString());
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                                  RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((value) {
-                                    if (value == null) {
-                                      Get.back();
-                                      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                                    } else {
-                                      CreateRazorPayOrderModel result = value;
-                                      controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
-                                    }
-                                  });
+                                  controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
                                 } else {
                                   ShowToastDialog.showToast("Please select payment method".tr);
                                 }
@@ -1041,7 +1062,12 @@ class CabBookingScreen extends StatelessWidget {
   /// One gateway row. [DsObserve] (not `Obx(() => Builder(...))`) so the
   /// `selectedPaymentMethod` read below is tracked by the observer that is
   /// running while it happens.
-  Widget cardDecoration(CabBookingController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(CabBookingController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.chargeCurrency, child: _gatewayRow(controller, value, image));
+
+  Widget _gatewayRow(CabBookingController controller, PaymentGateway value, String image) {
     return DsObserve(
       builder: (context) {
         final c = context.dsColors;

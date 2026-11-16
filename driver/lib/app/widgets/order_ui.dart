@@ -289,7 +289,7 @@ class OrderMoneyRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Flexible(
-                  child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySm),
+                  child: Text(label, maxLines: 4, overflow: TextOverflow.ellipsis, style: t.bodySm),
                 ),
                 if (labelIcon != null) ...[
                   const DsGap(DsSpace.xs),

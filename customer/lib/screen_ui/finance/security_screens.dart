@@ -104,7 +104,7 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
             ? "On: each sign-in also asks for a code sent by SMS to your phone.".tr
             : "Off: turn it on to be asked for a code sent by SMS each time you sign in, in addition to your password.".tr,
         status: on ? 'active' : 'off',
-        statusLabel: on ? "On".tr : "Off".tr,
+        statusLabel: on ? "On".tr : "Turned off".tr,
       ),
       if (a.eligibility == MfaEligibility.unsupportedSignIn)
         FinNotice(

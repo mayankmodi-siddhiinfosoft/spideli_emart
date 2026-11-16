@@ -2,6 +2,7 @@ import 'package:customer/utils/order_history_export.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:customer/utils/pdf_latin1.dart';
 
 /// What the header of an order-history PDF says.
 class OrderHistoryPdfHeader {
@@ -44,7 +45,7 @@ class OrderHistoryPdf {
   /// Date & time | Order | Type | Status | Amount.
   static const List<double> _cols = [0.19, 0.15, 0.30, 0.16, 0.20];
 
-  static String _safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   static String _status(String status) => status.trim().isEmpty ? '-' : OrderHistoryExport.label(status.trim());
 

@@ -12,7 +12,8 @@ class LanguageModel {
     slug = json['slug'];
     title = json['title'];
     isRtl = json['is_rtl'];
-    image = json['image'];
+    // The admin panel saves the flag as `flag`.
+    image = json['image'] ?? json['flag'];
   }
 
   Map<String, dynamic> toJson() {

@@ -1,3 +1,4 @@
+import 'package:customer/utils/address_type_label.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
@@ -173,7 +174,7 @@ class OrderDetailsScreen extends StatelessWidget {
                                         ),
                                         DsTimelineStep(
                                           // An address saved without a label has no `addressAs`: never "null" (02#18).
-                                          title: (order.address?.addressAs ?? '').trim().isEmpty ? 'Delivery Address'.tr : order.address!.addressAs!.trim(),
+                                          title: (order.address?.addressAs ?? '').trim().isEmpty ? 'Delivery Address'.tr : addressTypeLabel(order.address!.addressAs),
                                           subtitle: order.address!.getFullAddress().isEmpty ? null : order.address!.getFullAddress(),
                                           state: status == Constant.orderCompleted
                                               ? DsStepState.done

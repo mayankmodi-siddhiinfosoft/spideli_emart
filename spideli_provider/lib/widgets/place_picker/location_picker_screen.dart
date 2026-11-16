@@ -130,11 +130,11 @@ class LocationPickerScreen extends StatelessWidget {
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(60),
                           ),
-                          child: const Row(
+                          child: Row(
                             children: [
                               Icon(Icons.search),
                               SizedBox(width: 8),
-                              Text("Search place..."),
+                              Text("Search place...".tr),
                             ],
                           ),
                         ),

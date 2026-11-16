@@ -21,7 +21,13 @@ class CabFinalFare {
   /// The ride's `subTotal` from now on.
   final double fare;
 
-  const CabFinalFare({required this.actualMinutes, required this.fare});
+  /// False when [fare] did not follow the real minutes: the ride was paid
+  /// before the trip ended and keeps the price paid, worked out from the
+  /// estimated minutes. Recorded as `finalFollowsTrip`, so the customer's
+  /// price note reads the minutes the price holds, not the real ones.
+  final bool followsTrip;
+
+  const CabFinalFare({required this.actualMinutes, required this.fare, this.followsTrip = true});
 
   /// The final fare of a ride with the [block] `trafficPricing`, [fare] being
   /// its `subTotal` so far. [discount] is the coupon recorded at booking: the
@@ -39,7 +45,7 @@ class CabFinalFare {
     final int? minutes = startedAt == null ? null : realMinutes(startedAt, endedAt);
     final double perMinute = _amount(block['perMinute']);
     // No real minutes, no time charged, or paid already: the fare stays.
-    if (minutes == null || perMinute <= 0 || paid) return CabFinalFare(actualMinutes: minutes, fare: fare);
+    if (minutes == null || perMinute <= 0 || paid) return CabFinalFare(actualMinutes: minutes, fare: fare, followsTrip: !paid);
 
     final double multiplier = _multiplier(block['multiplier']);
     final double estimate = _amount(block['estimate']);
@@ -53,12 +59,13 @@ class CabFinalFare {
     return CabFinalFare(actualMinutes: minutes, fare: _round2(price));
   }
 
-  /// `trafficPricing` after the trip: the real minutes, the final price and the
-  /// traffic charge inside it.
+  /// `trafficPricing` after the trip: the real minutes, the final price, the
+  /// traffic charge inside it, and whether that price followed the real
+  /// minutes ([followsTrip]).
   Map<String, dynamic> applyTo(Map<String, dynamic> block) {
     final double multiplier = _multiplier(block['multiplier']);
     final double charge = fare - _distancePart(block, multiplier, _amount(block['perMinute']));
-    return {...block, 'actualMinutes': actualMinutes, 'final': _round2(fare), 'trafficCharge': charge > 0 ? _round2(charge) : 0.0};
+    return {...block, 'actualMinutes': actualMinutes, 'final': _round2(fare), 'trafficCharge': charge > 0 ? _round2(charge) : 0.0, 'finalFollowsTrip': followsTrip};
   }
 
   /// The whole minutes between the trip's start and end, never negative.

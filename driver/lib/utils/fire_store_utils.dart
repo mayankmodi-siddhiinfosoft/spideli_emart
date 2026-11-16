@@ -12,6 +12,7 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/firebase_options.dart';
 import 'package:driver/models/cab_order_model.dart';
+import 'package:driver/utils/driver_bonus.dart';
 import 'package:driver/models/car_makes.dart';
 import 'package:driver/models/car_model.dart';
 import 'package:driver/models/conversation_model.dart';
@@ -662,6 +663,21 @@ class FireStoreUtils {
       }
     });
     return airPortList;
+  }
+
+  /// `driver_bonus_progress/{uid}`: the current week and month. Empty when the
+  /// region has no bonus running. A failed read throws: the screen says so.
+  static Future<DriverBonusProgress> getDriverBonusProgress(String uid) async {
+    final doc = await fireStore.collection(CollectionName.driverBonusProgress).doc(uid).get();
+    return DriverBonusProgress.fromJson(doc.data());
+  }
+
+  /// The driver's `driver_bonus_results`, newest first. A driver has one row
+  /// per rule and period, so all of them are read, and sorted here: no index
+  /// to depend on.
+  static Future<List<DriverBonusResult>> getDriverBonusResults(String uid) async {
+    final snapshot = await fireStore.collection(CollectionName.driverBonusResults).where('driverId', isEqualTo: uid).get();
+    return DriverBonusResult.newestFirst(snapshot.docs.map((doc) => DriverBonusResult.fromJson(doc.data())));
   }
 
   static Future<List<WalletTransactionModel>?> getWalletTransaction() async {
@@ -1571,6 +1587,49 @@ class FireStoreUtils {
   }
 
   /// Known-fields update of a `rides` document.
+  /// Updates a ride with the fields [fieldsOf] works out from the ride as it
+  /// is stored, read in the same transaction; nothing when it returns null.
+  /// Returns what was written (null: nothing) and the ride as it was read
+  /// (null: no such ride). Needs the server: throws when offline or after
+  /// [timeout], so the caller can fall back.
+  ///
+  /// One attempt per `runTransaction`, bounded by its own [timeout] (never by
+  /// a Dart timeout), retried here with a fresh read on contention: with more
+  /// attempts per call the iOS plugin can still commit an earlier attempt's
+  /// writes after Dart has seen the timeout, and a fallback would race it.
+  static Future<({Map<String, dynamic>? written, Map<String, dynamic>? stored})> updateRideFromStored(
+      String rideId, Map<String, dynamic>? Function(Map<String, dynamic> stored) fieldsOf,
+      {Duration timeout = const Duration(seconds: 8)}) async {
+    final DocumentReference<Map<String, dynamic>> ref = fireStore.collection(CollectionName.ridesBooking).doc(rideId);
+    for (int attempt = 1;; attempt++) {
+      try {
+        return await fireStore.runTransaction<({Map<String, dynamic>? written, Map<String, dynamic>? stored})>((transaction) async {
+          final DocumentSnapshot<Map<String, dynamic>> snap = await transaction.get(ref);
+          if (!snap.exists) return (written: null, stored: null);
+          final Map<String, dynamic> stored = snap.data() ?? const {};
+          final Map<String, dynamic>? fields = fieldsOf(stored);
+          if (fields == null || fields.isEmpty) return (written: null, stored: stored);
+          transaction.update(ref, fields);
+          return (written: fields, stored: stored);
+        }, timeout: timeout, maxAttempts: 1);
+      } on FirebaseException catch (e) {
+        if (attempt < 3 && (e.code == 'aborted' || e.code == 'failed-precondition')) continue;
+        rethrow;
+      }
+    }
+  }
+
+  /// Updates fields of an existing ride (a plain update: never creates one).
+  static Future<bool> updateExistingRideFields(String rideId, Map<String, dynamic> data) async {
+    try {
+      await fireStore.collection(CollectionName.ridesBooking).doc(rideId).update(data);
+      return true;
+    } catch (e) {
+      log("updateExistingRideFields failed: $e");
+      return false;
+    }
+  }
+
   static Future<bool> updateRideFields(String rideId, Map<String, dynamic> data) async {
     try {
       await fireStore.collection(CollectionName.ridesBooking).doc(rideId).setKnownFields(data);

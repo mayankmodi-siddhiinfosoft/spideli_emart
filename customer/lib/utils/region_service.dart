@@ -554,8 +554,11 @@ class RegionService {
   /// [regionId] (spec 18.7). The models use `isEnabled`, `isEnable` or
   /// `enable`; only keys already present are touched. [regionId] null = no
   /// filtering (today's behaviour).
+  /// A gateway whose settings document does not exist was never stored: its
+  /// settings are empty (switched off), so the gateways read after it still load.
   static Map<String, dynamic> gatewaySettings(String prefsKey, String? regionId) {
-    final Map<String, dynamic> data = Map<String, dynamic>.from(jsonDecode(Preferences.getString(prefsKey)) as Map);
+    final String stored = Preferences.getString(prefsKey);
+    final Map<String, dynamic> data = stored.trim().isEmpty ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(stored) as Map);
     if (isAvailableInRegion(_gatewayRegionIds[prefsKey], regionId)) return data;
     for (final key in const ['isEnabled', 'isEnable', 'enable']) {
       if (data.containsKey(key)) data[key] = false;

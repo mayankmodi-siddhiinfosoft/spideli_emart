@@ -154,7 +154,7 @@ class MyRentalBookingController extends GetxController {
           orderId: selectedOrder.value.id,
           regionId: selectedOrder.value.regionId,
           note: "Rental Amount debited".tr,
-          paymentStatus: "success".tr,
+          paymentStatus: "success",
           serviceType: Constant.parcelServiceType,
         );
         ShowToastDialog.showLoader("Please wait...".tr);
@@ -236,7 +236,7 @@ class MyRentalBookingController extends GetxController {
           orderId: order.id,
           regionId: order.regionId,
           note: "Refund for cancelled booking".tr,
-          paymentStatus: "success".tr,
+          paymentStatus: "success",
           serviceType: Constant.parcelServiceType,
         );
 

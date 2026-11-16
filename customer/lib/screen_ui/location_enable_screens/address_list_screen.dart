@@ -1,3 +1,4 @@
+import 'package:customer/utils/address_type_label.dart';
 import 'package:customer/constant/assets.dart';
 import 'package:customer/controllers/address_list_controller.dart';
 import 'package:customer/models/user_model.dart';
@@ -72,7 +73,7 @@ class AddressListScreen extends StatelessWidget {
                                     runSpacing: DsSpace.xs,
                                     crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
-                                      DsBadge(label: address.addressAs.toString(), small: true),
+                                      DsBadge(label: addressTypeLabel(address.addressAs), small: true),
                                       if (address.isDefault == true) DsBadge(label: "Default".tr, tone: DsTone.success, style: DsBadgeStyle.solid, small: true),
                                     ],
                                   ),

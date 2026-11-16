@@ -1,4 +1,5 @@
 import 'package:customer/widget/traffic_price_note.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/currency_model.dart';
@@ -12,8 +13,6 @@ import 'package:get/get.dart';
 
 import '../../constant/constant.dart';
 import '../../controllers/parcel_order_confirmation_controller.dart';
-import '../../payment/create_razor_pay_order_model.dart';
-import '../../payment/rozorpay_conroller.dart';
 import '../../themes/show_toast_dialog.dart';
 import '../multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../widgets/order_ui.dart';
@@ -403,15 +402,7 @@ class ParcelOrderConfirmationScreen extends StatelessWidget {
                       } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                         controller.xenditPayment(context, controller.totalAmount.value.toString());
                       } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                        RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((value) {
-                          if (value == null) {
-                            Get.back();
-                            ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                          } else {
-                            CreateRazorPayOrderModel result = value;
-                            controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
-                          }
-                        });
+                        controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
                       } else {
                         ShowToastDialog.showToast("Please select payment method".tr);
                       }
@@ -426,7 +417,12 @@ class ParcelOrderConfirmationScreen extends StatelessWidget {
     );
   }
 
-  Obx cardDecoration(ParcelOrderConfirmationController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(ParcelOrderConfirmationController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.chargeCurrency, child: _gatewayRow(controller, value, image));
+
+  Obx _gatewayRow(ParcelOrderConfirmationController controller, PaymentGateway value, String image) {
     return Obx(
       () => ParcelPaymentRow(
         image: image,

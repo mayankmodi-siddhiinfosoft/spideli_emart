@@ -520,7 +520,7 @@ class _BankAccountCard extends StatelessWidget {
             children: [
               Image.asset("assets/images/ic_bank_line.png", color: isDark ? c.textPrimary : null, height: 20),
               const DsGap(DsSpace.md),
-              Expanded(child: Text("Bank Transfer", style: t.titleSm)),
+              Expanded(child: Text("Bank Transfer".tr, style: t.titleSm)),
               if (isBankDetailsAdded) DsIconButton(icon: Icons.edit_outlined, semanticLabel: "Edit Bank".tr, variant: DsIconButtonVariant.tonal, onPressed: onSetup),
             ],
           ),
@@ -531,7 +531,7 @@ class _BankAccountCard extends StatelessWidget {
           ],
           const DsDivider(spacing: DsSpace.lg),
           if (isBankDetailsAdded)
-            DsStatusChip(label: "Setup was Done", tone: DsTone.success)
+            DsStatusChip(label: "Setup was Done".tr, tone: DsTone.success)
           else
             Row(
               children: [
@@ -587,7 +587,7 @@ class _MethodCard extends StatelessWidget {
             if (configured && (detail ?? '').isNotEmpty) ...[const DsGap(DsSpace.md), Text(detail!, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm)],
             const DsDivider(spacing: DsSpace.md),
             if (configured)
-              DsStatusChip(label: "Setup was Done", tone: doneTone ?? DsTone.success)
+              DsStatusChip(label: "Setup was Done".tr, tone: doneTone ?? DsTone.success)
             else
               Row(
                 children: [

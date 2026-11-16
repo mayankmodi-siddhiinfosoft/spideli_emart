@@ -58,6 +58,10 @@ class CabOrderModel {
   /// When the trip started ("In Transit"), on rides priced with the traffic.
   Timestamp? tripStartedAt;
 
+  /// When the driver ended the trip, kept on a ride not paid in cash whose end
+  /// could not be priced yet (no connection): it is priced to this time later.
+  Timestamp? tripEndedAt;
+
   /// `{ adults, children }`
   Map<String, dynamic>? passengers;
 
@@ -161,6 +165,7 @@ class CabOrderModel {
     regionId = json['regionId']?.toString();
     trafficPricing = json['trafficPricing'] is Map ? Map<String, dynamic>.from(json['trafficPricing'] as Map) : null;
     tripStartedAt = json['tripStartedAt'] is Timestamp ? json['tripStartedAt'] as Timestamp : null;
+    tripEndedAt = json['tripEndedAt'] is Timestamp ? json['tripEndedAt'] as Timestamp : null;
     if (json['stops'] is List) {
       stops = (json['stops'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     }
@@ -251,6 +256,7 @@ class CabOrderModel {
     if (regionId != null && regionId!.isNotEmpty) data['regionId'] = regionId;
     if (stops != null) data['stops'] = stops;
     if (tripStartedAt != null) data['tripStartedAt'] = tripStartedAt;
+    if (tripEndedAt != null) data['tripEndedAt'] = tripEndedAt;
     if (passengers != null) data['passengers'] = passengers;
     if (instructions != null) data['instructions'] = instructions;
     if (writtenCommunicationOnly != null) data['writtenCommunicationOnly'] = writtenCommunicationOnly;

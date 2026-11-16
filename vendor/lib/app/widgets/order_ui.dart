@@ -151,7 +151,7 @@ class OrderMoneyRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              maxLines: 3,
+              maxLines: 4,
               overflow: TextOverflow.ellipsis,
               style: t.bodySm.copyWith(
                 color: resolvedLabel,

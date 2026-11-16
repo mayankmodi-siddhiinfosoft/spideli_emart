@@ -20,7 +20,7 @@ class DriverLocationScreen extends StatelessWidget {
           return Scaffold(
             backgroundColor: c.background,
             appBar: DsAppBar(
-              title: "Driver Locations",
+              title: "Driver Locations".tr,
               subtitle: controller.driverList.isEmpty ? null : '${controller.driverList.length} ${'Drivers'.tr}',
             ),
             body: controller.isLoading.value

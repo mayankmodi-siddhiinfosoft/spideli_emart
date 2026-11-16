@@ -98,9 +98,9 @@ class _PayStackScreenState extends State<PayStackScreen> {
       barrierDismissible: true, // user must tap button!
       builder: (BuildContext context) {
         return AlertDialog(
-          title: const Text('Cancel Payment'),
-          content: const SingleChildScrollView(
-            child: Text("cancelPayment?"),
+          title: Text('Cancel Payment'.tr),
+          content: SingleChildScrollView(
+            child: Text("cancelPayment?".tr),
           ),
           actions: <Widget>[
             TextButton(

@@ -244,7 +244,9 @@ abstract final class FinanceLedger {
       }
     }
     if (found == null) return (id: standard, exists: false, balance: 0);
-    return (id: found.id, exists: true, balance: (found.data()['balance'] as num?)?.toInt() ?? 0);
+    // A balance saved as text (a hand edit) still reads as a number.
+    final Object? balance = found.data()['balance'];
+    return (id: found.id, exists: true, balance: balance is num ? balance.toInt() : (num.tryParse('${balance ?? ''}')?.toInt() ?? 0));
   }
 
   /// Whether the account [id] exists.

@@ -413,6 +413,11 @@ void main() {
       expect(TrafficPriceNote.ofOrder({'perMinute': 20, 'estimatedMinutes': 18, 'actualMinutes': 25, 'multiplier': 1.0, 'multiplierReason': null}), 'Includes 25 min of travel time');
     });
 
+    test('a ride paid before the end shows the minutes its price holds, not the real ones', () {
+      expect(TrafficPriceNote.ofOrder({'perMinute': 20, 'estimatedMinutes': 18, 'actualMinutes': 30, 'finalFollowsTrip': false, 'multiplier': 1.0, 'multiplierReason': null}), 'Includes 18 min of travel time with traffic');
+      expect(TrafficPriceNote.ofOrder({'perMinute': 20, 'estimatedMinutes': 18, 'actualMinutes': 30, 'finalFollowsTrip': true, 'multiplier': 1.0, 'multiplierReason': null}), 'Includes 30 min of travel time');
+    });
+
     test('a Cab fare says it follows the real trip time', () {
       expect(TrafficPriceNote.cabFinal(perMinute: 0, capPercent: 30), isNull);
       expect(TrafficPriceNote.cabFinal(perMinute: 20, capPercent: 30), 'The final price follows the real trip time, up to 30% above this estimate.');

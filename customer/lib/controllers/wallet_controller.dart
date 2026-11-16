@@ -1,5 +1,9 @@
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/gateway_charge.dart';
+import 'package:customer/payment/create_razor_pay_order_model.dart';
+import 'package:customer/payment/rozorpay_conroller.dart';
+import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart' show PaymentGateway;
 import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
@@ -71,9 +75,10 @@ class WalletController extends GetxController {
   // one) instead of crediting the shopping wallet, a failed or cancelled
   // checkout calls [onPaymentFailed], and the shopping-wallet steps around
   // them (toasts, closing the top-up screen) are skipped. [chargeCurrency] /
-  // [chargeUnits] replace the gateway's default currency and its amount in
-  // the gateway's smallest unit (Stripe, PayStack). All null for the shopping
-  // wallet, whose behaviour is unchanged.
+  // [chargeUnits] are the currency the pay sheet charges and its amount in
+  // the gateway's smallest unit (Stripe, PayStack, Razorpay). All null for
+  // the shopping wallet, whose top-up is charged in the customer's currency
+  // (the wallet's; [_charge]).
   Future<void> Function(String method, String? reference)? onPaid;
   void Function(String method, String? message)? onPaymentFailed;
   String? chargeCurrency;
@@ -120,22 +125,28 @@ class WalletController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
-  Future<void> getPaymentSettings() async {
+  /// The gateways of [regionId] (Spideli Finance passes its own region); by
+  /// default the customer's current region. One that cannot charge the
+  /// top-up's currency ([topUpCurrency]) is listed greyed out
+  /// (GatewayAvailability), as Spideli Finance's pay sheet lists it.
+  Future<void> getPaymentSettings({String? regionId}) async {
     // A top-up is not tied to a store: methods of the customer's current
     // region when it resolves to one, else all of them (spec 18.7).
     await RegionService.ensureLoaded();
+    final String? region = regionId ?? RegionService.customerRegionId;
+    Map<String, dynamic> settings(String key) => RegionService.gatewaySettings(key, region);
     await FireStoreUtils.getPaymentSettingsData().then((value) {
-      payFastModel.value = PayFastModel.fromJson(RegionService.gatewaySettings(Preferences.payFastSettings, RegionService.customerRegionId));
-      mercadoPagoModel.value = MercadoPagoModel.fromJson(RegionService.gatewaySettings(Preferences.mercadoPago, RegionService.customerRegionId));
-      payPalModel.value = PayPalModel.fromJson(RegionService.gatewaySettings(Preferences.paypalSettings, RegionService.customerRegionId));
-      stripeModel.value = StripeModel.fromJson(RegionService.gatewaySettings(Preferences.stripeSettings, RegionService.customerRegionId));
-      flutterWaveModel.value = FlutterWaveModel.fromJson(RegionService.gatewaySettings(Preferences.flutterWave, RegionService.customerRegionId));
-      payStackModel.value = PayStackModel.fromJson(RegionService.gatewaySettings(Preferences.payStack, RegionService.customerRegionId));
-      razorPayModel.value = RazorPayModel.fromJson(RegionService.gatewaySettings(Preferences.razorpaySettings, RegionService.customerRegionId));
+      payFastModel.value = PayFastModel.fromJson(settings(Preferences.payFastSettings));
+      mercadoPagoModel.value = MercadoPagoModel.fromJson(settings(Preferences.mercadoPago));
+      payPalModel.value = PayPalModel.fromJson(settings(Preferences.paypalSettings));
+      stripeModel.value = StripeModel.fromJson(settings(Preferences.stripeSettings));
+      flutterWaveModel.value = FlutterWaveModel.fromJson(settings(Preferences.flutterWave));
+      payStackModel.value = PayStackModel.fromJson(settings(Preferences.payStack));
+      razorPayModel.value = RazorPayModel.fromJson(settings(Preferences.razorpaySettings));
 
-      midTransModel.value = MidTrans.fromJson(RegionService.gatewaySettings(Preferences.midTransSettings, RegionService.customerRegionId));
-      orangeMoneyModel.value = OrangeMoney.fromJson(RegionService.gatewaySettings(Preferences.orangeMoneySettings, RegionService.customerRegionId));
-      xenditModel.value = Xendit.fromJson(RegionService.gatewaySettings(Preferences.xenditSettings, RegionService.customerRegionId));
+      midTransModel.value = MidTrans.fromJson(settings(Preferences.midTransSettings));
+      orangeMoneyModel.value = OrangeMoney.fromJson(settings(Preferences.orangeMoneySettings));
+      xenditModel.value = Xendit.fromJson(settings(Preferences.xenditSettings));
 
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
       Stripe.merchantIdentifier = 'GoRide';
@@ -196,11 +207,41 @@ class WalletController extends GetxController {
     ShowToastDialog.showToast("Amount Top-up successfully".tr);
   }
 
+  /// The currency of a shopping top-up: the customer's, the wallet's.
+  String? get topUpCurrency => RegionService.customerCurrency?.code;
+
+  /// What this checkout charges [method] for [amount] (major units): a
+  /// Finance payment in the currency its pay sheet chose ([chargeCurrency]),
+  /// a shopping top-up in the customer's currency, the wallet's
+  /// (GatewayCharge). Null after the customer is told why it cannot: a
+  /// Finance payment fails with that message, a top-up shows it.
+  GatewayCharge? _charge(String method, Object? amount) {
+    if (!_financeCheckout) return GatewayCharge.start(method, amount, topUpCurrency);
+    final GatewayCharge? charge = GatewayCharge.of(method, amount, chargeCurrency);
+    if (charge == null) _financeFailed(GatewayCharge.keyOf(method) ?? method, GatewayCharge.refusal(method, amount, chargeCurrency));
+    return charge;
+  }
+
+  /// Razorpay for a top-up: its order, in the charge's currency and smallest
+  /// unit, then its checkout. (A Finance payment creates its own order.)
+  Future<void> razorpayMakePayment({required String amount}) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
+    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
+    if (order == null) {
+      Get.back();
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+      return;
+    }
+    openCheckout(amount: amount, orderId: order.id);
+  }
+
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
-    log(double.parse(amount).toStringAsFixed(0));
+    final GatewayCharge? charge = _charge(PaymentGateway.stripe.name, amount);
+    if (charge == null) return;
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(amount: amount);
+      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
       if (paymentIntentData!.containsKey("error")) {
         if (_financeFailed('stripe')) return;
         Get.back();
@@ -211,7 +252,7 @@ class WalletController extends GetxController {
           paymentSheetParameters: SetupPaymentSheetParameters(
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
-            googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: chargeCurrency ?? "USD"),
+            googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
             // A finance payment is confirmed by the sheet itself (no custom flow).
             customFlow: !_financeCheckout,
             style: ThemeMode.system,
@@ -251,11 +292,11 @@ class WalletController extends GetxController {
     }
   }
 
-  Future createStripeIntent({required String amount}) async {
+  Future createStripeIntent({required GatewayCharge charge}) async {
     try {
       Map<String, dynamic> body = {
-        'amount': (chargeUnits ?? (double.parse(amount) * 100).round()).toString(),
-        'currency': chargeCurrency ?? "USD",
+        'amount': (chargeUnits ?? charge.units).toString(),
+        'currency': charge.currency,
         'payment_method_types[]': 'card',
         "description": "Strip Payment",
         "shipping[name]": userModel.value.fullName(),
@@ -280,6 +321,8 @@ class WalletController extends GetxController {
 
   //mercadoo
   Future<Null> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.mercadoPago.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final headers = {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'};
 
@@ -289,8 +332,8 @@ class WalletController extends GetxController {
           "title": "Test",
           "description": "Test Payment",
           "quantity": 1,
-          "currency_id": chargeCurrency ?? "BRL", // or your preferred currency
-          "unit_price": double.parse(amount),
+          "currency_id": charge.currency,
+          "unit_price": charge.amountNum,
         },
       ],
       "payer": {"email": userModel.value.email},
@@ -322,6 +365,8 @@ class WalletController extends GetxController {
   }
 
   void paypalPaymentSheet(String amount, context) {
+    final GatewayCharge? charge = _charge(PaymentGateway.paypal.name, amount);
+    if (charge == null) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder:
@@ -334,9 +379,9 @@ class WalletController extends GetxController {
               transactions: [
                 {
                   "amount": {
-                    "total": amount,
-                    "currency": chargeCurrency ?? "USD",
-                    "details": {"subtotal": amount},
+                    "total": charge.amount,
+                    "currency": charge.currency,
+                    "details": {"subtotal": charge.amount},
                   },
                 },
               ],
@@ -372,10 +417,12 @@ class WalletController extends GetxController {
 
   ///PayStack Payment Method
   Future<void> payStackPayment(String totalAmount) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.payStack.name, totalAmount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     await PayStackURLGen.payStackURLGen(
-      amount: chargeUnits?.toString() ?? (double.parse(totalAmount) * 100).round().toString(),
-      currency: chargeCurrency ?? "ZAR",
+      amount: (chargeUnits ?? charge.units).toString(),
+      currency: charge.currency,
       secretKey: payStackModel.value.secretKey.toString(),
       userModel: userModel.value,
     ).then((value) async {
@@ -409,6 +456,8 @@ class WalletController extends GetxController {
 
   //flutter wave Payment Method
   Future<Null> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.flutterWave.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final url = Uri.parse('https://api.flutterwave.com/v3/payments');
     final headers = {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'};
@@ -418,8 +467,8 @@ class WalletController extends GetxController {
     final String? txRef = _financeCheckout ? 'SPF-${const Uuid().v4()}' : _ref;
     final body = jsonEncode({
       "tx_ref": txRef,
-      "amount": amount,
-      "currency": chargeCurrency ?? "NGN",
+      "amount": charge.amount,
+      "currency": charge.currency,
       "redirect_url": "${Constant.globalUrl}payment/success",
       if (!_financeCheckout) "payment_options": "ussd, card, barter, payattitude",
       "customer": {
@@ -467,8 +516,10 @@ class WalletController extends GetxController {
 
   // payFast
   Future<void> payFastPayment({required BuildContext context, required String amount}) {
+    final GatewayCharge? charge = _charge(PaymentGateway.payFast.name, amount);
+    if (charge == null) return Future<void>.value();
     ShowToastDialog.showLoader("Please wait".tr);
-    return PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount.toString(), userModel: userModel.value).then((String? value) async {
+    return PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value).then((String? value) async {
       ShowToastDialog.closeLoader();
       if (_financeCheckout) {
         // Closing the page (no result) is a cancelled payment, never a crash.
@@ -492,12 +543,15 @@ class WalletController extends GetxController {
   final Razorpay razorPay = Razorpay();
 
   void openCheckout({required amount, required orderId}) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
     var options = {
       'key': razorPayModel.value.razorpayKey,
-      'amount': amount * 100,
+      // The exact amount in paise (a Finance payment's chargeUnits).
+      'amount': chargeUnits ?? charge.units,
       'name': 'spideli',
       'order_id': orderId,
-      "currency": "INR",
+      "currency": charge.currency,
       'description': 'wallet Topup',
       'retry': {'enabled': true, 'max_count': 1},
       'send_sms_hash': true,
@@ -536,8 +590,10 @@ class WalletController extends GetxController {
 
   //Midtrans payment
   Future<void> midtransMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.midTrans.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: amount).then((url) {
+    await createPaymentLink(amount: charge.units).then((url) {
       ShowToastDialog.closeLoader();
       if (url != '') {
         final String? orderId = _midtransOrderId;
@@ -593,14 +649,16 @@ class WalletController extends GetxController {
   static String amount = '';
 
   Future<void> orangeMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.orangeMoney.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: amount, currency: chargeCurrency ?? 'USD');
+    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
     ShowToastDialog.closeLoader();
     if (paymentURL.toString() != '') {
       final String paidOrder = orderId;
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
+      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
         if (_financeResult('orange_money', value == true, paidOrder)) return;
         if (value == true) {
           ShowToastDialog.showToast("Payment Successful!!".tr);
@@ -681,8 +739,10 @@ class WalletController extends GetxController {
 
   //XenditPayment
   Future<void> xenditPayment(context, amount) async {
+    final GatewayCharge? charge = _charge(PaymentGateway.xendit.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: amount).then((model) {
+    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
       ShowToastDialog.closeLoader();
       if (model.id != null) {
         Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
@@ -700,7 +760,7 @@ class WalletController extends GetxController {
     });
   }
 
-  Future<XenditModel> createXenditInvoice({required dynamic amount}) async {
+  Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {
     const url = 'https://api.xendit.co/v2/invoices';
     var headers = {
       'Content-Type': 'application/json',
@@ -713,7 +773,7 @@ class WalletController extends GetxController {
       'amount': amount,
       'payer_email': 'customer@domain.com',
       'description': 'Test - VA Successful invoice payment',
-      'currency': chargeCurrency ?? 'IDR', //IDR, PHP, THB, VND, MYR
+      'currency': currency,
     });
 
     try {

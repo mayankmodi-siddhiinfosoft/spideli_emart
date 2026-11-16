@@ -1,4 +1,7 @@
 import 'package:customer/utils/platform_fee_charge.dart';
+import 'package:customer/payment/create_razor_pay_order_model.dart';
+import 'package:customer/payment/rozorpay_conroller.dart';
+import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/utils/wallet_checkout.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/utils/region_service.dart';
@@ -217,56 +220,98 @@ class MyCabBookingController extends GetxController {
     await refreshPaymentRegion(region);
   }
 
+  /// What Pay Now charges, kept when the payment starts ([startPayment]): the
+  /// ride, the method, the total and the `subTotal` it was worked out from.
+  /// While a gateway is open the ride's snapshots can change the screen's
+  /// method and total (the driver ends the trip) or end the ride; the payment
+  /// completes with what was charged, and the price paid stays the ride's
+  /// price ([RidePaidPrice]).
+  ({CabOrderModel ride, String method, double total, double subTotal})? _charged;
+
+  /// Pay Now: keeps what this payment charges. Every Pay Now calls it, so a
+  /// payment cancelled at its gateway is replaced by the next one.
+  /// True while a payment is being recorded ([completeOrder]): Pay Now is
+  /// hidden and does nothing.
+  final RxBool paying = false.obs;
+
+  void startPayment() => _charged = (ride: selectedOrder.value, method: selectedPaymentMethod.value, total: totalAmount.value, subTotal: subTotal.value);
+
   Future<void> completeOrder() async {
-    if (selectedPaymentMethod.value == PaymentGateway.cod.name) {
-      selectedOrder.value.paymentMethod = selectedPaymentMethod.value;
-      await FireStoreUtils.updateRidePayment(selectedOrder.value).then((value) {
+    final charged = _charged;
+    _charged = null;
+    final CabOrderModel ride = charged?.ride ?? selectedOrder.value;
+    final String method = charged?.method ?? selectedPaymentMethod.value;
+    if (method == PaymentGateway.cod.name) {
+      ride.paymentMethod = method;
+      await FireStoreUtils.updateRidePayment(ride).then((value) {
         ShowToastDialog.showToast("Payment method changed".tr);
         Get.back();
       });
     } else {
-      selectedOrder.value.paymentMethod = selectedPaymentMethod.value;
-      selectedOrder.value.paymentStatus = true;
-      if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-        // The debit, its wallet row and the ride's paid state in ONE
-        // transaction (WalletCheckout): never money taken on an unpaid ride.
-        WalletTransactionModel transactionModel = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: double.parse(totalAmount.toString()),
-          date: Timestamp.now(),
-          paymentMethod: PaymentGateway.wallet.name,
-          transactionUser: "customer",
-          userId: FireStoreUtils.getCurrentUid(),
-          isTopup: false,
-          orderId: selectedOrder.value.id,
-          regionId: selectedOrder.value.regionId,
-          note: "Cab Amount debited".tr,
-          paymentStatus: "success".tr,
-          serviceType: Constant.parcelServiceType,
-        );
-        ShowToastDialog.showLoader("Please wait...".tr);
-        final WalletPayOutcome outcome = await WalletCheckout.pay(
-          commit: () => FireStoreUtils.payFromWallet(
-            amount: totalAmount.value,
+      // Pay Now stays hidden until the payment is recorded (a transaction:
+      // the ride's snapshot shows it paid only once the server has it), so
+      // a second tap can never start a second charge.
+      paying.value = true;
+      try {
+        // The amount charged and the price it was worked out from.
+        final double paidTotal = charged?.total ?? totalAmount.value;
+        final double paidSubTotal = charged?.subTotal ?? subTotal.value;
+        ride.paymentStatus = true;
+        ride.paymentMethod = method;
+        // The ride on screen too, when it is still this one.
+        if (selectedOrder.value.id == ride.id) selectedOrder.value.paymentStatus = true;
+
+        if (method == PaymentGateway.wallet.name) {
+          // The debit, its wallet row and the ride's paid state in ONE
+          // transaction (WalletCheckout): never money taken on an unpaid ride.
+          WalletTransactionModel transactionModel = WalletTransactionModel(
+            id: Constant.getUuid(),
+            amount: paidTotal,
+            date: Timestamp.now(),
+            paymentMethod: PaymentGateway.wallet.name,
+            transactionUser: "customer",
             userId: FireStoreUtils.getCurrentUid(),
-            walletTransaction: transactionModel,
-            orderWrites: [FireStoreUtils.ridePaymentWrite(selectedOrder.value)],
-          ),
-        );
-        ShowToastDialog.closeLoader();
-        if (outcome != WalletPayOutcome.paid) {
-          selectedOrder.value.paymentStatus = false;
-          ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
-          return;
+            isTopup: false,
+            orderId: ride.id,
+            regionId: ride.regionId,
+            note: "Cab Amount debited".tr,
+            paymentStatus: "success",
+            serviceType: Constant.parcelServiceType,
+          );
+          ShowToastDialog.showLoader("Please wait...".tr);
+          final WalletPayOutcome outcome = await WalletCheckout.pay(
+            commit: () => FireStoreUtils.payFromWallet(
+              amount: paidTotal,
+              userId: FireStoreUtils.getCurrentUid(),
+              walletTransaction: transactionModel,
+              orderWrites: [FireStoreUtils.ridePaymentWrite(ride, paidSubTotal: paidSubTotal)],
+            ),
+          );
+          ShowToastDialog.closeLoader();
+          if (outcome != WalletPayOutcome.paid) {
+            ride.paymentStatus = false;
+            if (selectedOrder.value.id == ride.id) selectedOrder.value.paymentStatus = false;
+            ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
+            return;
+          }
+        } else {
+          ShowToastDialog.showLoader("Please wait...".tr);
+          try {
+            await FireStoreUtils.payRide(ride, paidSubTotal: paidSubTotal);
+          } finally {
+            ShowToastDialog.closeLoader();
+          }
         }
-      } else {
-        await FireStoreUtils.updateRidePayment(selectedOrder.value);
+
+        userModel.value.inProgressOrderID ??= [];
+        userModel.value.inProgressOrderID!.clear();
+        // Bounded as the payment's own write: offline it is queued.
+        await FireStoreUtils.updateUser(userModel.value).timeout(const Duration(seconds: 8), onTimeout: () => false);
+        ShowToastDialog.showToast("Payment successfully".tr);
+        Get.back();
+      } finally {
+        paying.value = false;
       }
-      userModel.value.inProgressOrderID ??= [];
-      userModel.value.inProgressOrderID!.clear();
-      await FireStoreUtils.updateUser(userModel.value);
-      ShowToastDialog.showToast("Payment successfully".tr);
-      Get.back();
     }
   }
 
@@ -282,9 +327,9 @@ class MyCabBookingController extends GetxController {
     await getPaymentSettings(regionId: regionId);
     // Keep the customer's choice only if that method is still usable in the
     // new region; otherwise clear it so checkout asks again.
-    if (keep.isNotEmpty && RegionService.isGatewayUsable(keep, _paymentRegionId)) {
+    if (keep.isNotEmpty && GatewayCharge.isUsable(keep, _paymentRegionId)) {
       selectedPaymentMethod.value = keep;
-    } else if (!RegionService.isGatewayUsable(selectedPaymentMethod.value, _paymentRegionId)) {
+    } else if (!GatewayCharge.isUsable(selectedPaymentMethod.value, _paymentRegionId)) {
       selectedPaymentMethod.value = '';
     }
   }
@@ -310,25 +355,25 @@ class MyCabBookingController extends GetxController {
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
       } else if (cashOnDeliverySettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.cod.name;
-      } else if (stripeModel.value.isEnabled == true) {
+      } else if (stripeModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.stripe.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.stripe.name;
-      } else if (payPalModel.value.isEnabled == true) {
+      } else if (payPalModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.paypal.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.paypal.name;
-      } else if (payStackModel.value.isEnable == true) {
+      } else if (payStackModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payStack.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.payStack.name;
-      } else if (mercadoPagoModel.value.isEnabled == true) {
+      } else if (mercadoPagoModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.mercadoPago.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.mercadoPago.name;
-      } else if (flutterWaveModel.value.isEnable == true) {
+      } else if (flutterWaveModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.flutterWave.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.flutterWave.name;
-      } else if (payFastModel.value.isEnable == true) {
+      } else if (payFastModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payFast.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.payFast.name;
-      } else if (razorPayModel.value.isEnabled == true) {
+      } else if (razorPayModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.razorpay.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.razorpay.name;
-      } else if (midTransModel.value.enable == true) {
+      } else if (midTransModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.midTrans.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.midTrans.name;
-      } else if (orangeMoneyModel.value.enable == true) {
+      } else if (orangeMoneyModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.orangeMoney.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
-      } else if (xenditModel.value.enable == true) {
+      } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
       }
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
@@ -345,11 +390,34 @@ class MyCabBookingController extends GetxController {
     });
   }
 
+  /// The currency this checkout charges: the one its amounts are shown in,
+  /// the ride's region's (else its driver's), whose methods are offered (GatewayCharge).
+  String? get chargeCurrency => RegionService.currencyForRecord(_paymentRegionId)?.code;
+
+  /// What [method] charges for [amount] here, or null after telling the
+  /// customer why it cannot (the gateway is then not opened).
+  GatewayCharge? gatewayCharge(String method, Object? amount) => GatewayCharge.start(method, amount, chargeCurrency);
+
+  /// Razorpay: its order, in the charge's currency and smallest unit, then
+  /// its checkout.
+  Future<void> razorpayMakePayment({required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
+    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
+    if (order == null) {
+      Get.back();
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+      return;
+    }
+    openCheckout(amount: amount, orderId: order.id);
+  }
+
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
-    log(double.parse(amount).toStringAsFixed(0));
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.stripe.name, amount);
+    if (charge == null) return;
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(amount: amount);
+      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
       if (paymentIntentData!.containsKey("error")) {
         Get.back();
         ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
@@ -358,7 +426,7 @@ class MyCabBookingController extends GetxController {
           paymentSheetParameters: SetupPaymentSheetParameters(
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
-            googlePay: const PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: "USD"),
+            googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
             customFlow: true,
             style: ThemeMode.system,
             appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
@@ -389,11 +457,11 @@ class MyCabBookingController extends GetxController {
     }
   }
 
-  Future createStripeIntent({required String amount}) async {
+  Future createStripeIntent({required GatewayCharge charge}) async {
     try {
       Map<String, dynamic> body = {
-        'amount': ((double.parse(amount) * 100).round()).toString(),
-        'currency': "USD",
+        'amount': charge.units.toString(),
+        'currency': charge.currency,
         'payment_method_types[]': 'card',
         "description": "Strip Payment",
         "shipping[name]": Constant.userModel!.fullName(),
@@ -418,6 +486,8 @@ class MyCabBookingController extends GetxController {
 
   //mercadoo
   Future<Null> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.mercadoPago.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final headers = {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'};
 
@@ -427,8 +497,8 @@ class MyCabBookingController extends GetxController {
           "title": "Test",
           "description": "Test Payment",
           "quantity": 1,
-          "currency_id": "BRL", // or your preferred currency
-          "unit_price": double.parse(amount),
+          "currency_id": charge.currency,
+          "unit_price": charge.amountNum,
         },
       ],
       "payer": {"email": Constant.userModel!.email},
@@ -459,6 +529,8 @@ class MyCabBookingController extends GetxController {
 
   //Paypal
   void paypalPaymentSheet(String amount, context) {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
+    if (charge == null) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder:
@@ -471,9 +543,9 @@ class MyCabBookingController extends GetxController {
               transactions: [
                 {
                   "amount": {
-                    "total": amount,
-                    "currency": "USD",
-                    "details": {"subtotal": amount},
+                    "total": charge.amount,
+                    "currency": charge.currency,
+                    "details": {"subtotal": charge.amount},
                   },
                 },
               ],
@@ -497,10 +569,12 @@ class MyCabBookingController extends GetxController {
 
   ///PayStack Payment Method
   Future<void> payStackPayment(String totalAmount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     await PayStackURLGen.payStackURLGen(
-      amount: (double.parse(totalAmount) * 100).round().toString(),
-      currency: "ZAR",
+      amount: charge.units.toString(),
+      currency: charge.currency,
       secretKey: payStackModel.value.secretKey.toString(),
       userModel: Constant.userModel!,
     ).then((value) async {
@@ -532,14 +606,16 @@ class MyCabBookingController extends GetxController {
 
   //flutter wave Payment Method
   Future<Null> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.flutterWave.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final url = Uri.parse('https://api.flutterwave.com/v3/payments');
     final headers = {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'};
 
     final body = jsonEncode({
       "tx_ref": _ref,
-      "amount": amount,
-      "currency": "NGN",
+      "amount": charge.amount,
+      "currency": charge.currency,
       "redirect_url": "${Constant.globalUrl}payment/success",
       "payment_options": "ussd, card, barter, payattitude",
       "customer": {
@@ -585,8 +661,10 @@ class MyCabBookingController extends GetxController {
 
   // payFast
   void payFastPayment({required BuildContext context, required String amount}) {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payFast.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount.toString(), userModel: Constant.userModel!).then((String? value) async {
+    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: Constant.userModel!).then((String? value) async {
       ShowToastDialog.closeLoader();
       bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
       if (isDone) {
@@ -708,12 +786,14 @@ class MyCabBookingController extends GetxController {
   final Razorpay razorPay = Razorpay();
 
   void openCheckout({required amount, required orderId}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
     var options = {
       'key': razorPayModel.value.razorpayKey,
-      'amount': amount * 100,
+      'amount': charge.units,
       'name': 'spideli',
       'order_id': orderId,
-      "currency": "INR",
+      "currency": charge.currency,
       'description': 'wallet Topup',
       'retry': {'enabled': true, 'max_count': 1},
       'send_sms_hash': true,
@@ -753,8 +833,10 @@ class MyCabBookingController extends GetxController {
 
   //Midtrans payment
   Future<void> midtransMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.midTrans.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: amount).then((url) {
+    await createPaymentLink(amount: charge.units).then((url) {
       ShowToastDialog.closeLoader();
       if (url != '') {
         Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
@@ -805,13 +887,15 @@ class MyCabBookingController extends GetxController {
   static String amount = '';
 
   Future<void> orangeMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.orangeMoney.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: amount, currency: 'USD');
+    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
     ShowToastDialog.closeLoader();
     if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
+      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
         if (value == true) {
           ShowToastDialog.showToast("Payment Successful!!".tr);
           completeOrder();
@@ -893,8 +977,10 @@ class MyCabBookingController extends GetxController {
 
   //XenditPayment
   Future<void> xenditPayment(context, amount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.xendit.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: amount).then((model) {
+    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
       ShowToastDialog.closeLoader();
       if (model.id != null) {
         Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
@@ -910,7 +996,7 @@ class MyCabBookingController extends GetxController {
     });
   }
 
-  Future<XenditModel> createXenditInvoice({required dynamic amount}) async {
+  Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {
     const url = 'https://api.xendit.co/v2/invoices';
     var headers = {
       'Content-Type': 'application/json',
@@ -923,7 +1009,7 @@ class MyCabBookingController extends GetxController {
       'amount': amount,
       'payer_email': 'customer@domain.com',
       'description': 'Test - VA Successful invoice payment',
-      'currency': 'IDR', //IDR, PHP, THB, VND, MYR
+      'currency': currency,
     });
 
     try {

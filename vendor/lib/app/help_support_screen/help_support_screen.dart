@@ -90,7 +90,7 @@ class HelpSupportScreen extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text('Help & Support'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
-                        Text("Admin", maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
+                        Text("Admin".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
                       ],
                     ),
                   ),
@@ -271,7 +271,7 @@ class HelpSupportScreen extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (!isMe) ...[Text("Admin", style: t.labelSm.withColor(c.textSecondary)), const DsGap(DsSpace.sm)],
+                    if (!isMe) ...[Text("Admin".tr, style: t.labelSm.withColor(c.textSecondary)), const DsGap(DsSpace.sm)],
                     Text(Constant.dateAndTimeFormatTimestamp(data.createdAt), style: t.caption),
                     if (isMe) ...[const DsGap(DsSpace.xs), data.seen == true ? Text("✓✓", style: t.caption.withColor(c.brandStrong)) : Text("✓", style: t.caption)],
                   ],

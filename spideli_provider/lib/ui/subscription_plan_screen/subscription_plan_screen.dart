@@ -81,7 +81,7 @@ class SubscriptionPlanScreen extends StatelessWidget {
                                   label: 'Section'.tr,
                                   hint: 'Select Section'.tr,
                                   prefixIcon: Icons.category_outlined,
-                                  validator: (value) => value == null ? 'field required' : null,
+                                  validator: (value) => value == null ? 'field required'.tr : null,
                                   value: controller.selectedSectionModeldata.value.id == null || controller.selectedSectionModeldata.value.id == '' ? null : controller.selectedSectionModeldata.value,
                                   onChanged: (value) {
                                     controller.selectedSectionModeldata.value = value!;

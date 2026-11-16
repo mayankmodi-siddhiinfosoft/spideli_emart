@@ -23,6 +23,14 @@ class PayStackURLGen {
     return PayStackUrlModel.fromJson(data);
   }
 
+  /// Whether a `/transaction/verify` answer is a paid transaction. Its top
+  /// `status` only says the API call worked: it is true for a cancelled or
+  /// abandoned checkout too, so paid means the transaction's own status.
+  static bool isPaid(dynamic data) {
+    final transaction = data is Map ? data["data"] : null;
+    return data is Map && data["status"] == true && transaction is Map && transaction["status"] == "success";
+  }
+
   static Future<bool> verifyTransaction({
     required String reference,
     required String secretKey,
@@ -37,12 +45,7 @@ class PayStackURLGen {
       "Authorization": "Bearer $secretKey",
     });
 
-    final data = jsonDecode(response.body);
-    if (data["status"] == true) {
-      if (data["message"] == "Verification successful") {}
-    }
-
-    return data["status"];
+    return isPaid(jsonDecode(response.body));
 
     //PayPalClientSettleModel.fromJson(data);
   }

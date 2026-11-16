@@ -1,3 +1,4 @@
+import 'package:customer/utils/ride_paid_price.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -671,7 +672,30 @@ class FireStoreUtils {
 
   /// The section's "bottom" banners, at the foot of its home screen (client
   /// point 86).
-  static Future<List<BannerModel>> getHomeFooterBanner() => sectionBanners("bottom");
+  static Future<List<BannerModel>> getHomeFooterBanner() async {
+    final value = await fireStore
+        .collection(CollectionName.bannerItems)
+        .where("is_publish", isEqualTo: true)
+        .where("sectionId", isEqualTo: Constant.sectionConstantModel!.id)
+        .where("position", whereIn: BottomBannerPosition.all)
+        .get();
+    final List<String> regions = RegionService.customerRegionIds;
+    final docs = value.docs.toList();
+    int rank(Map<String, dynamic> row) => BottomBannerPosition.all.indexOf(row['position']);
+    docs.sort((a, b) {
+      final int byPosition = rank(a.data()).compareTo(rank(b.data()));
+      if (byPosition != 0) return byPosition;
+      final int byOrder = bannerOrder(a['set_order']).compareTo(bannerOrder(b['set_order']));
+      return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
+    });
+    // As on the main home: one banner per named position, and no picture twice.
+    // The older plain position can hold several.
+    final Set<String?> taken = {}, pictures = {};
+    return [for (final doc in docs) BannerModel.fromJson(doc.data())]
+        .where((banner) => RegionService.isBannerShown(banner.regionIds, regions))
+        .where((banner) => (banner.position == BottomBannerPosition.bottom || taken.add(banner.position)) && pictures.add(banner.photo))
+        .toList();
+  }
 
   /// The current section's published banners at [position] ("top", "middle"
   /// or "bottom"), in their order, for the customer's region (client point
@@ -2496,16 +2520,75 @@ class FireStoreUtils {
   /// [updateRidePayment] for `rental_orders`.
   static Future<void> updateRentalPayment(RentalOrderModel orderModel) => _updateBookingPayment(CollectionName.rentalOrders, orderModel.id, paymentMethod: orderModel.paymentMethod, paymentStatus: orderModel.paymentStatus, regionId: orderModel.regionId);
 
+  /// A transaction that never commits after it gave up: one attempt per
+  /// `runTransaction` (bounded by its own [timeout], never by a Dart timeout),
+  /// retried here with a fresh read on contention. With more attempts per
+  /// call, the iOS plugin can still commit an earlier attempt's writes after
+  /// Dart has seen the timeout, so a fallback write could race a stale commit.
+  static Future<T> runTransactionOnce<T>(TransactionHandler<T> handler, {Duration timeout = const Duration(seconds: 20), int tries = 3}) async {
+    for (int attempt = 1;; attempt++) {
+      try {
+        return await fireStore.runTransaction<T>(handler, timeout: timeout, maxAttempts: 1);
+      } on FirebaseException catch (e) {
+        if (attempt < tries && (e.code == 'aborted' || e.code == 'failed-precondition')) continue;
+        rethrow;
+      }
+    }
+  }
+
+  /// A ride paid through a gateway on [paidSubTotal], the `subTotal` the
+  /// charged amount was worked out from: the paid state and the price paid
+  /// ([RidePaidPrice.fields]) in one transaction on the ride as it is stored.
+  /// The driver may have recorded another final fare while the gateway was
+  /// open; the price paid is the ride's price.
+  static Future<void> payRide(CabOrderModel orderModel, {required double paidSubTotal}) async {
+    final String? id = orderModel.id;
+    if (id == null || id.isEmpty) throw StateError('booking id is empty');
+    final DocumentReference<Map<String, dynamic>> ref = fireStore.collection(CollectionName.rides).doc(id);
+    final Map<String, dynamic> paidState = _bookingPaymentFields(paymentMethod: orderModel.paymentMethod, paymentStatus: orderModel.paymentStatus, regionId: orderModel.regionId);
+    try {
+      await runTransactionOnce<void>((transaction) async {
+        final DocumentSnapshot<Map<String, dynamic>> snap = await transaction.get(ref);
+        if (!snap.exists) throw StateError('ride $id is gone');
+        transaction.update(ref, {...paidState, ...RidePaidPrice.fields(snap.data() ?? const {}, paidSubTotal)});
+      }, timeout: const Duration(seconds: 20));
+    } catch (e) {
+      // Offline (a transaction needs the server) or failed: the money is
+      // taken, so the paid state must still land, as a plain update that
+      // waits in the queue. The stored ride is unknown, so the price paid is
+      // always written (no stored subTotal given), and the traffic block is
+      // judged from the ride as last read.
+      log('payRide: transaction failed ($e), writing the paid state');
+      // Bounded: offline the write is queued (and shows on the ride's snapshot
+      // at once) but its future waits for the server, which must not hold the
+      // screen. An error before then (refused while online) still throws.
+      await ref.update({...paidState, ...RidePaidPrice.fields({'trafficPricing': orderModel.trafficPricing}, paidSubTotal)}).timeout(
+            const Duration(seconds: 8),
+            onTimeout: () => log('payRide: paid state queued until the connection returns'),
+          );
+    }
+  }
+
   /// The paid state of a ride, as a write for [payFromWallet]: committed in
-  /// the same transaction as the wallet debit.
-  static WalletOrderWrite ridePaymentWrite(CabOrderModel orderModel) => _bookingPaymentWrite(CollectionName.rides, orderModel.id, paymentMethod: orderModel.paymentMethod, paymentStatus: orderModel.paymentStatus, regionId: orderModel.regionId);
+  /// the same transaction as the wallet debit. With [paidSubTotal], the
+  /// `subTotal` the debit was worked out from, also the price paid
+  /// ([RidePaidPrice.fields]) on the ride as that transaction reads it.
+  static WalletOrderWrite ridePaymentWrite(CabOrderModel orderModel, {double? paidSubTotal}) => _bookingPaymentWrite(
+        CollectionName.rides,
+        orderModel.id,
+        paymentMethod: orderModel.paymentMethod,
+        paymentStatus: orderModel.paymentStatus,
+        regionId: orderModel.regionId,
+        fromStored: paidSubTotal == null ? null : (stored) => RidePaidPrice.fields(stored, paidSubTotal),
+      );
 
   /// [ridePaymentWrite] for `rental_orders`.
   static WalletOrderWrite rentalPaymentWrite(RentalOrderModel orderModel) => _bookingPaymentWrite(CollectionName.rentalOrders, orderModel.id, paymentMethod: orderModel.paymentMethod, paymentStatus: orderModel.paymentStatus, regionId: orderModel.regionId);
 
-  static WalletOrderWrite _bookingPaymentWrite(String collection, String? orderId, {String? paymentMethod, bool? paymentStatus, String? regionId}) {
+  static WalletOrderWrite _bookingPaymentWrite(String collection, String? orderId,
+      {String? paymentMethod, bool? paymentStatus, String? regionId, Map<String, dynamic> Function(Map<String, dynamic> stored)? fromStored}) {
     if (orderId == null || orderId.isEmpty) throw StateError('booking id is empty');
-    return WalletOrderWrite.update(fireStore.collection(collection).doc(orderId), _bookingPaymentFields(paymentMethod: paymentMethod, paymentStatus: paymentStatus, regionId: regionId));
+    return WalletOrderWrite.update(fireStore.collection(collection).doc(orderId), _bookingPaymentFields(paymentMethod: paymentMethod, paymentStatus: paymentStatus, regionId: regionId), fromStored: fromStored);
   }
 
   static Map<String, dynamic> _bookingPaymentFields({String? paymentMethod, bool? paymentStatus, String? regionId}) => {
@@ -2665,6 +2748,13 @@ class FireStoreUtils {
     return categoryModel;
   }
 
+  /// A published service of `providers_services`, null when there is none.
+  static Future<ProviderServiceModel?> getProviderServiceById(String id) async {
+    final doc = await fireStore.collection(CollectionName.providersServices).doc(id).get();
+    final Map<String, dynamic>? data = doc.data();
+    return data == null ? null : ProviderServiceModel.fromJson(data);
+  }
+
   static Future<List<ProviderServiceModel>> getProviderFuture({String categoryId = ''}) async {
     List<ProviderServiceModel> providerList = [];
 
@@ -2731,6 +2821,9 @@ class FireStoreUtils {
   }
 
   static Future<CategoryModel?> getSubCategoryById(String categoryId) async {
+    // A sub-category is optional on a service, and an empty id is not a valid
+    // document path: it would stop the service's reviews and owner from loading.
+    if (categoryId.isEmpty) return null;
     CategoryModel? categoryModel;
     await fireStore.collection(CollectionName.providerCategories).doc(categoryId).get().then((value) {
       if (value.exists) {

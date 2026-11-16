@@ -217,6 +217,8 @@ class WalletScreen extends StatelessWidget {
   /// Opens the order behind a wallet transaction (unchanged routing).
   Future<void> _openOrder(WalletTransactionModel transactionModel) async {
     final orderId = transactionModel.orderId.toString();
+    // A bonus or a top-up belongs to no order.
+    if (orderId.isEmpty) return;
     final orderData = await FireStoreUtils.getOrderByIdFromAllCollections(orderId);
 
     if (orderData != null) {

@@ -23,7 +23,7 @@ class TermsAndCondition extends StatelessWidget {
           final l = context.dsLayout;
           final bool hasContent = controller.termsAndCondition.isNotEmpty;
           return DsScaffold(
-            title: 'Terms & condition',
+            title: 'Terms & condition'.tr,
             onBack: () {
               Get.back();
             },
@@ -45,7 +45,7 @@ class TermsAndCondition extends StatelessWidget {
                             children: [
                               const DsIconWell(icon: Icons.gavel_rounded, size: 40),
                               const DsGap(DsSpace.md),
-                              Expanded(child: Text('Terms & condition', style: t.titleSm)),
+                              Expanded(child: Text('Terms & condition'.tr, style: t.titleSm)),
                             ],
                           ),
                           const DsGap(DsSpace.lg),

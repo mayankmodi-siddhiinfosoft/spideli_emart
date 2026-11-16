@@ -65,7 +65,7 @@ class CommonUI {
 
   static void showAddExtraChargesDialog(BuildContext context, BookingDetailsController controller, OnProviderOrderModel onProviderOrder) {
     Get.defaultDialog(
-      title: 'Add Charges Detail',
+      title: 'Add Charges Detail'.tr,
       titleStyle: DsTypography.title.copyWith(color: DsColors.of(context).textPrimary),
       backgroundColor: DsColors.of(context).surfaceRaised,
       titlePadding: const EdgeInsets.fromLTRB(DsSpace.xl, DsSpace.xl, DsSpace.xl, 0),

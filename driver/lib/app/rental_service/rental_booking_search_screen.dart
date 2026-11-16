@@ -27,7 +27,7 @@ class RentalBookingSearchScreen extends StatelessWidget {
               skeleton: const DsSkeletonList(itemCount: 3, leading: false, trailing: false),
               isEmpty: controller.rentalBookingData.isEmpty,
               empty: Center(
-                child: DsEmptyState(icon: Icons.car_rental_rounded, title: "No Rental booking available", compact: true),
+                child: DsEmptyState(icon: Icons.car_rental_rounded, title: "No Rental booking available".tr, compact: true),
               ),
               builder: (_) => ListView.builder(
                 shrinkWrap: true,

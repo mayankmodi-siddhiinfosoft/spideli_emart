@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer';
 
 import 'package:driver/utils/cab_final_fare.dart';
+import 'package:driver/utils/cab_ride_bill.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
@@ -18,6 +19,7 @@ import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/dispatch_navigation.dart';
 import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/dispatch_offer_service.dart';
+import 'package:driver/services/wallet_once.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/services/driver_document_status_service.dart';
 import 'package:driver/utils/document_verification.dart';
@@ -541,58 +543,151 @@ class CabHomeController extends GetxController {
     Get.back();
   }
 
+  /// A trip end the server could not take yet (no connection): the ride and
+  /// the end time. A ride not paid in cash is priced to this time at the next
+  /// slide (the time is also kept on the ride, `tripEndedAt`, should this
+  /// screen be left meanwhile); a cash ride is written when the driver
+  /// confirms the cash ([completeRide]), against the ride as it is stored by then.
+  ({String id, DateTime endedAt})? _pendingTripEnd;
+
+  /// True while a trip end is being recorded: a second slide does nothing.
+  bool _recordingTripEnd = false;
+
   /// The driver ended the trip (client point 103): records the real minutes and
   /// the final fare, which the customer's Pay Now and the wallet credit then
   /// use. Nothing on a ride priced without the traffic. Done once while a
   /// payment may be on its way; a cash ride counts up to the driver's last
   /// slide, since a slide can be cancelled at the cash dialog.
-  Future<void> recordTripEnd() async {
+  ///
+  /// Worked out from the ride as it is stored, in one transaction: a payment
+  /// that landed a moment ago (this copy may not show it yet) keeps the price
+  /// paid, and this copy takes the stored payment, so the screen goes on with
+  /// the ride as paid, not to the cash dialog.
+  ///
+  /// Without the server nothing is priced blind. A cash ride shows the final
+  /// fare from this copy and is written when the driver confirms the cash
+  /// ([completeRide]). Any other ride writes no price and is not completed
+  /// (its credit needs the server anyway): the next slide tries again, priced
+  /// to this slide's time. False then, or while a slide is already running.
+  Future<bool> recordTripEnd() async {
+    if (_recordingTripEnd) return false;
     final CabOrderModel order = currentOrder.value;
     final String? id = order.id;
-    final Map<String, dynamic>? block = order.trafficPricing;
-    if (id == null || block == null) return;
+    if (id == null) return true;
     final bool cash = (order.paymentMethod ?? '').toLowerCase() == PaymentGateway.cod.name;
-    if (!cash && block['actualMinutes'] != null) return;
-    final CabFinalFare? result = CabFinalFare.workOut(
-      block: block,
-      fare: double.tryParse(order.subTotal ?? '') ?? 0,
-      startedAt: order.tripStartedAt?.toDate(),
-      endedAt: DateTime.now(),
-      paid: order.paymentStatus == true,
-      discount: double.tryParse(order.discount ?? '') ?? 0,
-    );
-    if (result == null) return;
-    final Map<String, dynamic> recorded = result.applyTo(block);
-    final String? before = order.subTotal;
-    // A ride already paid keeps its subTotal exactly as it was paid.
-    final String subTotal = order.paymentStatus == true ? (before ?? '0') : result.fare.toString();
+    final ({String id, DateTime endedAt})? pending = _pendingTripEnd;
+    // A cash ride ends at the last slide; another keeps its first slide's time.
+    final DateTime endedAt = cash
+        ? DateTime.now()
+        : (pending != null && pending.id == id ? pending.endedAt : (order.tripEndedAt?.toDate() ?? DateTime.now()));
+    if (tripEndFields(order, endedAt) == null) return true;
+    _recordingTripEnd = true;
+    bool offline = false;
     ShowToastDialog.showLoader("Please wait".tr);
-    // Bounded: offline the write waits in its queue and must not hold the driver.
-    await FireStoreUtils.updateRideFields(id, {'subTotal': subTotal, 'trafficPricing': recorded}).timeout(const Duration(seconds: 8), onTimeout: () => false);
-    ShowToastDialog.closeLoader();
-    order.subTotal = subTotal;
-    order.trafficPricing = recorded;
+    try {
+      final stored = await FireStoreUtils.updateRideFromStored(id, (ride) => tripEndFields(CabOrderModel.fromJson(ride), endedAt));
+      _pendingTripEnd = null;
+      _takeStored(order, written: stored.written, stored: stored.stored);
+      return true;
+    } catch (e) {
+      log("recordTripEnd: transaction failed ($e)");
+      _pendingTripEnd = (id: id, endedAt: endedAt);
+      if (cash) {
+        _takeStored(order, written: tripEndFields(order, endedAt));
+        return true;
+      }
+      // Only the end time, never a price: queued, it reaches the ride later.
+      if (order.tripEndedAt == null) {
+        order.tripEndedAt = Timestamp.fromDate(endedAt);
+        unawaited(FireStoreUtils.updateExistingRideFields(id, {'tripEndedAt': order.tripEndedAt}).timeout(const Duration(seconds: 8), onTimeout: () => false));
+      }
+      offline = true;
+    } finally {
+      ShowToastDialog.closeLoader();
+      _recordingTripEnd = false;
+    }
+    // After the loader is closed: closing it dismisses whatever is on screen.
+    if (offline) ShowToastDialog.showToast("No internet connection. Please check your connection and try again.".tr);
+    return false;
+  }
+
+  /// Copies onto [order] (the ride on screen) the ride as the server has it:
+  /// its payment from [stored] (the customer may have paid online meanwhile),
+  /// its price and traffic block from [written], else from [stored].
+  void _takeStored(CabOrderModel order, {Map<String, dynamic>? written, Map<String, dynamic>? stored}) {
+    if (stored != null) {
+      if (stored['paymentMethod'] != null) order.paymentMethod = stored['paymentMethod'].toString();
+      if (stored['paymentStatus'] is bool) order.paymentStatus = stored['paymentStatus'] as bool;
+    }
+    final Map<String, dynamic>? source = written ?? stored;
+    if (source == null) return;
+    if (source['subTotal'] != null) order.subTotal = source['subTotal'].toString();
+    if (source['trafficPricing'] is Map) order.trafficPricing = Map<String, dynamic>.from(source['trafficPricing'] as Map);
     currentOrder.refresh();
     update();
   }
 
-  /// What the customer owes on [order]: subTotal - coupon + its taxes.
-  double rideTotal(CabOrderModel order) {
-    final double subTotal = double.tryParse(order.subTotal ?? '') ?? 0;
-    final double discount = double.tryParse(order.discount ?? '') ?? 0;
-    double tax = 0;
-    for (final element in order.taxSetting ?? []) {
-      tax += Constant.calculateTax(amount: (subTotal - discount).toString(), taxModel: element);
+  /// A trip end kept from a slide without the server ([_pendingTripEnd]):
+  /// recorded before any money moves, against the ride as it is stored now,
+  /// which also brings a payment made online meanwhile onto this copy. Still
+  /// offline, a cash ride is written from this copy: the driver has just
+  /// confirmed collecting that fare.
+  Future<void> _settlePendingTripEnd(String id) async {
+    final ({String id, DateTime endedAt})? pending = _pendingTripEnd;
+    if (pending == null || pending.id != id) return;
+    final CabOrderModel order = currentOrder.value;
+    try {
+      final stored = await FireStoreUtils.updateRideFromStored(id, (ride) => tripEndFields(CabOrderModel.fromJson(ride), pending.endedAt));
+      _takeStored(order, written: stored.written, stored: stored.stored);
+    } catch (e) {
+      log("completeRide: trip end still not recorded ($e), writing it from the driver's copy");
+      final Map<String, dynamic>? local = (order.paymentMethod ?? '').toLowerCase() == PaymentGateway.cod.name ? tripEndFields(order, pending.endedAt) : null;
+      if (local != null) await FireStoreUtils.updateRideFields(id, local).timeout(const Duration(seconds: 8), onTimeout: () => false);
     }
-    return (subTotal - discount) + tax;
+    _pendingTripEnd = null;
   }
+
+  /// The ride's `subTotal` and `trafficPricing` when its trip ends at
+  /// [endedAt]; null when there is nothing to record (priced without the
+  /// traffic, or a ride not paid in cash whose end is already recorded). A
+  /// ride already paid keeps its subTotal exactly as it was paid.
+  static Map<String, dynamic>? tripEndFields(CabOrderModel ride, DateTime endedAt) {
+    final Map<String, dynamic>? block = ride.trafficPricing;
+    if (block == null) return null;
+    final bool cash = (ride.paymentMethod ?? '').toLowerCase() == PaymentGateway.cod.name;
+    if (!cash && block['actualMinutes'] != null) return null;
+    final bool paid = ride.paymentStatus == true;
+    final CabFinalFare? result = CabFinalFare.workOut(
+      block: block,
+      fare: double.tryParse(ride.subTotal ?? '') ?? 0,
+      startedAt: ride.tripStartedAt?.toDate(),
+      // A ride not paid in cash ends when it was first slid to end, kept on
+      // the ride when that slide had no connection.
+      endedAt: !cash && ride.tripEndedAt != null ? ride.tripEndedAt!.toDate() : endedAt,
+      paid: paid,
+      discount: double.tryParse(ride.discount ?? '') ?? 0,
+    );
+    if (result == null) return null;
+    return {'subTotal': paid ? (ride.subTotal ?? '0') : result.fare.toString(), 'trafficPricing': result.applyTo(block)};
+  }
+
+  /// What the customer owes on [order], as their in-ride bill shows it:
+  /// subTotal - coupon, its taxes, and the platform fee recorded at booking
+  /// with its taxes ([CabRideBill.total]).
+  double rideTotal(CabOrderModel order) => CabRideBill.total(order);
+
+  /// True while a ride is being completed: a second call does nothing, so
+  /// its money moves once.
+  bool _completingRide = false;
 
   Future<void> completeRide() async {
     final CabOrderModel completed = currentOrder.value;
     final String? id = completed.id;
-    if (id == null) return;
+    if (id == null || _completingRide) return;
+    _completingRide = true;
     try {
       ShowToastDialog.showLoader("Please wait".tr);
+      await _settlePendingTripEnd(id);
       await updateCabWalletAmount(completed);
 
       await FireStoreUtils.getFirestOrderOrNOtCabService(completed).then((value) async {
@@ -615,12 +710,13 @@ class CabHomeController extends GetxController {
     } catch (e) {
       ShowToastDialog.closeLoader();
       log("Error in completeRide(): $e");
+    } finally {
+      _completingRide = false;
     }
   }
 
   Future<void> updateCabWalletAmount(CabOrderModel orderModel) async {
     try {
-      double totalTax = 0.0;
       double discount = 0.0;
       double subTotal = 0.0;
       double adminComm = 0.0;
@@ -629,17 +725,14 @@ class CabHomeController extends GetxController {
       subTotal = double.tryParse(orderModel.subTotal ?? '0.0') ?? 0.0;
       discount = double.tryParse(orderModel.discount ?? '0.0') ?? 0.0;
 
-      if (orderModel.taxSetting != null) {
-        for (var element in orderModel.taxSetting!) {
-          totalTax += Constant.calculateTax(amount: subTotal.toString(), taxModel: element);
-        }
-      }
-
       if ((orderModel.adminCommission ?? '').isNotEmpty) {
         adminComm = Constant.calculateAdminCommission(
             amount: (subTotal - discount).toString(), adminCommissionType: orderModel.adminCommissionType.toString(), adminCommission: orderModel.adminCommission ?? '0');
       }
-      totalAmount = (subTotal + totalTax) - discount;
+      // The fare less the coupon and its taxes, the taxes on the fare less the
+      // coupon as the customer paid them ([CabRideBill.driverCredit]). It
+      // used to tax the whole fare, crediting more than was collected.
+      totalAmount = CabRideBill.driverCredit(orderModel);
 
       final ownerId = orderModel.driver?.ownerId;
       final userIdForWallet = (ownerId != null && ownerId.isNotEmpty) ? ownerId : FireStoreUtils.getCurrentUid();
@@ -678,6 +771,30 @@ class CabHomeController extends GetxController {
       final setAdmin = await FireStoreUtils.setWalletTransaction(adminTx);
       if (setAdmin == true) {
         await FireStoreUtils.updateUserWallet(amount: "-${adminComm.toString()}", userId: userIdForWallet);
+      }
+
+      // A cash ride: the driver collected the platform fee and its taxes with
+      // the fare (the cash total is the customer's bill, CabRideBill.total).
+      // They are the platform's, so they come off the wallet, as for a parcel
+      // or a delivery paid in cash. A ride paid online never credited them.
+      // Once per ride (a fixed row id, the row and the balance in one
+      // transaction), however often the ride is completed again.
+      final double platformShare = CabRideBill.platformShareOfCash(orderModel);
+      final String? rideId = orderModel.id;
+      if (orderModel.paymentMethod.toString() == PaymentGateway.cod.name && platformShare > 0 && rideId != null) {
+        final String rowId = WalletOnce.cabPlatformFeeRowId(rideId);
+        WalletTransactionModel feeTx = WalletTransactionModel(
+            id: rowId,
+            amount: platformShare,
+            date: Timestamp.now(),
+            paymentMethod: orderModel.paymentMethod ?? '',
+            transactionUser: "driver",
+            userId: userIdForWallet,
+            isTopup: false,
+            orderId: rideId,
+            note: "Platform fee deducted",
+            paymentStatus: "success");
+        await WalletOnce.pay(rowId: rowId, row: feeTx.toJson(), userId: userIdForWallet, amount: -platformShare);
       }
     } catch (e) {
       log("Error in updateCabWalletAmount(): $e");
@@ -1002,7 +1119,7 @@ class CabHomeController extends GetxController {
         // Create new Google Marker
         markers["Driver"] = Marker(
           markerId: const MarkerId("Driver"),
-          infoWindow: const InfoWindow(title: "Driver"),
+          infoWindow: InfoWindow(title: "Driver".tr),
           position: LatLng(current.value.latitude, current.value.longitude),
           icon: driverIcon,
           rotation: _safeRotation(),

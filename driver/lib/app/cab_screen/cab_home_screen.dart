@@ -470,22 +470,10 @@ class CabHomeScreen extends StatelessWidget {
     final t = context.dsText;
     final order = controller.currentOrder.value;
 
-    double totalAmount = 0.0;
-    double discount = 0.0;
-    double subTotal = 0.0;
-    double taxAmount = 0.0;
-    // tryParse: a ride written by the panel without `subTotal` / `discount`
-    // threw here, in build, and the live-trip panel never appeared.
-    subTotal = double.tryParse('${controller.currentOrder.value.subTotal ?? ''}') ?? 0.0;
-    discount = double.tryParse(controller.currentOrder.value.discount ?? '') ?? 0.0;
-
-    if (controller.currentOrder.value.taxSetting != null) {
-      for (var element in controller.currentOrder.value.taxSetting!) {
-        taxAmount = (taxAmount + Constant.calculateTax(amount: (subTotal - discount).toString(), taxModel: element));
-      }
-    }
-
-    totalAmount = (subTotal - discount) + taxAmount;
+    // What the customer's bill shows, platform fee included. Reads amounts
+    // with tryParse: a ride written by the panel without `subTotal` /
+    // `discount` threw here, in build, and the live-trip panel never appeared.
+    final double totalAmount = controller.rideTotal(order);
 
     final bool atPickup = order.status == Constant.orderShipped || order.status == Constant.driverAccepted;
 
@@ -535,8 +523,11 @@ class CabHomeScreen extends StatelessWidget {
             showVerifyPassengerDialog(Get.context!, controller);
           } else {
             // The trip ends here: the real minutes and the final fare (client point 103).
-            await controller.recordTripEnd();
-            if ((controller.currentOrder.value.paymentMethod ?? '').toLowerCase() == "cod") {
+            final bool tripEndRecorded = await controller.recordTripEnd();
+            if (!tripEndRecorded) {
+              // Not recorded (no connection, said so), or a slide still running:
+              // nothing completes until the trip end is recorded.
+            } else if ((controller.currentOrder.value.paymentMethod ?? '').toLowerCase() == "cod") {
               showConfirmCashPaymentDialog(
                 Get.context!,
                 finalFare: controller.currentOrder.value.trafficPricing == null

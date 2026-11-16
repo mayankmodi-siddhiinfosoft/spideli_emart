@@ -1,7 +1,6 @@
 import 'package:customer/constant/constant.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/controllers/gift_card_controller.dart';
-import 'package:customer/payment/create_razor_pay_order_model.dart';
-import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:flutter/material.dart';
@@ -51,15 +50,7 @@ class SelectGiftPaymentScreen extends StatelessWidget {
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
                   controller.placeOrder();
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                  RazorPayController().createOrderRazorPay(amount: double.parse(controller.amountController.value.text), razorpayModel: controller.razorPayModel.value).then((value) {
-                    if (value == null) {
-                      Get.back();
-                      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                    } else {
-                      CreateRazorPayOrderModel result = value;
-                      controller.openCheckout(amount: controller.amountController.value.text, orderId: result.id);
-                    }
-                  });
+                  controller.razorpayMakePayment(amount: controller.amountController.value.text);
                 } else {
                   ShowToastDialog.showToast("Please select payment method".tr);
                 }
@@ -93,8 +84,8 @@ class SelectGiftPaymentScreen extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.xs),
                   child: Column(
                     children: [
-                      Visibility(visible: controller.flutterWaveModel.value.isEnable == true, child: cardDecoration(context, controller, PaymentGateway.stripe, "assets/images/stripe.png")),
-                      Visibility(visible: controller.paytmModel.value.isEnabled == true, child: cardDecoration(context, controller, PaymentGateway.paypal, "assets/images/paypal.png")),
+                      Visibility(visible: controller.stripeModel.value.isEnabled == true, child: cardDecoration(context, controller, PaymentGateway.stripe, "assets/images/stripe.png")),
+                      Visibility(visible: controller.payPalModel.value.isEnabled == true, child: cardDecoration(context, controller, PaymentGateway.paypal, "assets/images/paypal.png")),
                       Visibility(visible: controller.payStackModel.value.isEnable == true, child: cardDecoration(context, controller, PaymentGateway.payStack, "assets/images/paystack.png")),
                       Visibility(
                         visible: controller.mercadoPagoModel.value.isEnabled == true,
@@ -125,7 +116,12 @@ class SelectGiftPaymentScreen extends StatelessWidget {
 
   /// One gateway row. The selection is observable and this widget is built
   /// lazily inside `Visibility`, so it keeps its own `Obx`.
-  Obx cardDecoration(BuildContext context, GiftCardController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(BuildContext context, GiftCardController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.chargeCurrency, child: _gatewayRow(context, controller, value, image));
+
+  Obx _gatewayRow(BuildContext context, GiftCardController controller, PaymentGateway value, String image) {
     return Obx(() {
       final c = context.dsColors;
       final t = context.dsText;

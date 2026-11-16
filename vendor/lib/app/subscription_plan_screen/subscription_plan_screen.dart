@@ -81,7 +81,7 @@ class SubscriptionPlanScreen extends StatelessWidget {
                                             borderRadius: DsRadius.brMd,
                                             icon: Icon(Icons.keyboard_arrow_down_rounded, color: c.textMuted),
                                             decoration: DsInputDecoration.of(context, prefixIcon: Icons.category_outlined),
-                                            validator: (value) => value == null ? 'field required' : null,
+                                            validator: (value) => value == null ? 'field required'.tr : null,
                                             // Only when it really is one of the
                                             // items: a value outside them makes
                                             // DropdownButtonFormField assert

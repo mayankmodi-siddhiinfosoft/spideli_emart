@@ -1,3 +1,4 @@
+import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_run_screen.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
@@ -254,6 +255,7 @@ class DrawerView extends StatelessWidget {
                               controller.drawerIndex.value = 1;
                             },
                           ),
+                          if (DriverBonusTile.isVisible) const DriverBonusTile(),
                           DsListTile(
                             title: 'Parcel run'.tr,
                             leadingIcon: Icons.qr_code_scanner,

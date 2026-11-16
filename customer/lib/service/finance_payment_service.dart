@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/controllers/wallet_controller.dart';
@@ -28,30 +27,19 @@ class FinanceCheckout {
 
   FinanceCheckout._(this._ctrl, this.enabled);
 
-  /// FinanceGateways key -> the app's gateway name (RegionService.isGatewayUsable).
-  static const Map<String, String> _gatewayNames = {
-    FinanceGateways.orangeMoney: 'orangeMoney',
-    FinanceGateways.flutterwave: 'flutterWave',
-    FinanceGateways.stripe: 'stripe',
-    FinanceGateways.paypal: 'paypal',
-    FinanceGateways.payStack: 'payStack',
-    FinanceGateways.mercadoPago: 'mercadoPago',
-    FinanceGateways.xendit: 'xendit',
-    FinanceGateways.midTrans: 'midTrans',
-    FinanceGateways.payFast: 'payFast',
-    FinanceGateways.razorpay: 'razorpay',
-  };
-
-  /// Loads the region's gateway settings. Never throws: no gateway when they cannot be read.
+  /// Loads the gateway settings of the user's Finance region (the region
+  /// chosen in Spideli Finance's profile, client point 97; the shopping region
+  /// when there is none). Never throws: no gateway when they cannot be read.
   static Future<FinanceCheckout> open() async {
     // Not registered with Get: its onInit (the shopping wallet's history) does not run.
     final ctrl = WalletController();
     try {
       final user = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
       if (user != null) ctrl.userModel.value = user;
-      await ctrl.getPaymentSettings();
+      await RegionService.ensureLoaded();
+      await ctrl.getPaymentSettings(regionId: FinanceRegion.currentId ?? RegionService.customerRegionId);
     } catch (e) {
-      log('finance checkout: gateway settings not loaded: $e');
+      debugPrint('finance checkout: gateway settings not loaded: ${e.runtimeType}');
     }
     final enabled = <String>{
       if (ctrl.orangeMoneyModel.value.enable == true) FinanceGateways.orangeMoney,
@@ -65,10 +53,6 @@ class FinanceCheckout {
       if (ctrl.payFastModel.value.isEnable == true) FinanceGateways.payFast,
       if (ctrl.razorPayModel.value.isEnabled == true) FinanceGateways.razorpay,
     };
-    // Only the gateways serving the customer's Finance region (their
-    // "Available in Regions"), as the admin's region settings assume.
-    final String? region = FinanceRegion.currentId;
-    if (region != null) enabled.removeWhere((key) => !RegionService.isGatewayUsable(_gatewayNames[key] ?? key, region));
     return FinanceCheckout._(ctrl, enabled);
   }
 
@@ -141,7 +125,7 @@ class FinanceCheckout {
         // The gateway reported first (a late error after its success).
         return done.future;
       }
-      log('finance checkout $gateway failed: $e');
+      debugPrint('finance checkout $gateway failed: ${e.runtimeType}');
       throw const FinanceException('payment_not_completed');
     } finally {
       c.onPaid = null;
@@ -208,6 +192,12 @@ abstract final class FinancePaymentService {
         case 'unavailable':
         case 'deadline-exceeded':
           return const FinanceException('network');
+        // A transaction that kept meeting newer data. ('not-found' keeps its
+        // code: the internal transfer retries on it; FinancePayErrors words it.)
+        case 'aborted':
+          return const FinanceException('state_changed');
+        case 'failed-precondition':
+          return const FinanceException('service_unavailable');
       }
       return FinanceException(e.code);
     }

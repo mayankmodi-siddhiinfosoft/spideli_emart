@@ -12,6 +12,7 @@ import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:get/get.dart';
@@ -415,8 +416,9 @@ Future<int?> askAmount(BuildContext context, {required String title, required St
 ///
 /// Paying: the user picks the Spideli Finance wallet (when [methods] has
 /// `wallet`; its balance is shown and too low a balance is refused) or one
-/// of the app's payment gateways enabled for their region that serves
-/// [methods] and [currency] ([FinanceGateways]). A gateway's checkout runs
+/// of the app's payment gateways enabled for their Finance region, the list
+/// of the app's other checkouts ([FinanceGateways.offered], client point 98);
+/// one that cannot charge [currency] is shown as not available. A gateway's checkout runs
 /// for [amount] first; only once it succeeded is [submit] called, with
 /// [FinancePayment] = `FinanceFunding.gateway(method, reference)` (the
 /// wallet: `FinanceFunding.wallet()`). [submit] writes the operation (one
@@ -491,19 +493,24 @@ abstract final class FinancePaySheet {
         for (final g in FinanceGateways.offered(methods, checkout?.enabled ?? const {}, currency))
           _PayOption(
             title: g.label,
-            detail: _familyLabel(g, methods),
+            detail: _familyLabel(g),
             icon: g.families.contains('card') && !g.families.contains('mobile_money')
                 ? Icons.credit_card_rounded
                 : (g.key == FinanceGateways.paypal ? Icons.account_balance_outlined : Icons.phone_iphone_rounded),
-            unavailable: FinanceGateways.units(g.key, amount, currency) == null ? "This amount cannot be paid with this method.".tr : null,
+            logo: g.logo,
+            unavailable: !g.currencies.contains(currency)
+                ? "Not available for payments in @currency".trParams({'currency': currency})
+                : FinanceGateways.units(g.key, amount, currency) == null
+                    ? "This amount cannot be paid with this method.".tr
+                    : null,
             gateway: g.key,
           ),
       ];
 
-  /// What a gateway is used for here: "Mobile Money", "Card", "Mobile Money or card"...
-  static String _familyLabel(FinanceGateway g, List<String> methods) {
-    final bool mm = g.families.contains('mobile_money') && methods.contains('mobile_money') || g.families.contains('wave') && methods.contains('wave');
-    final bool card = g.families.contains('card') && methods.contains('card');
+  /// What a gateway is: "Mobile Money", "Bank card", "Mobile Money or card"...
+  static String _familyLabel(FinanceGateway g) {
+    final bool mm = g.families.contains('mobile_money') || g.families.contains('wave');
+    final bool card = g.families.contains('card');
     if (g.key == FinanceGateways.paypal) return "PayPal account".tr;
     if (mm && card) return "Mobile Money or card".tr;
     return (mm ? "Mobile Money" : "Bank card").tr;
@@ -575,7 +582,7 @@ abstract final class FinancePaySheet {
                     tone: DsTone.warning,
                     message: (payout
                             ? "Add a Mobile Money number, a Wave account or a bank account to receive the money."
-                            : "No payment method is available for this currency right now.")
+                            : "No payment method is available in your region.")
                         .tr,
                   )
                 else
@@ -590,6 +597,7 @@ abstract final class FinancePaySheet {
                             title: options[i].title,
                             number: options[i].detail,
                             icon: options[i].icon,
+                            logo: options[i].logo,
                             note: options[i].unavailable,
                             selected: selected == i,
                             first: i == 0,
@@ -641,7 +649,7 @@ abstract final class FinancePaySheet {
         if (!context.mounted || checkout == null) throw const FinanceException('gateway_unavailable');
         payment = FinancePayment.of(await checkout.pay(context, gateway: option.gateway!, amount: amount, currency: currency));
       } catch (e) {
-        if (!await _failed(_message(e), payout: false)) return;
+        if (!await _failed(_message(FinancePaymentService.mapError(e)), payout: false)) return;
       }
     }
     // Then the operation; a retry sends the same payment (never a new charge).
@@ -652,11 +660,17 @@ abstract final class FinancePaySheet {
         ShowToastDialog.closeLoader();
         await _result(reply, amount: amount, currency: currency, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage);
         return;
-      } catch (e) {
+      } catch (raw) {
         ShowToastDialog.closeLoader();
+        // A Firestore or connection failure says what it was: a lost
+        // connection is "not confirmed" (Try again settles it), never a
+        // general "Something went wrong" (client point 98).
+        final FinanceException e = FinancePaymentService.mapError(raw);
         final bool charged = !payout && !payment.isWallet;
-        if (charged) log('finance: ${payment.method} payment ${payment.reference} not recorded yet: $e');
-        final bool unconfirmed = e is FinanceException && e.reason == 'network';
+        // The code only (no amounts or ids): what a support log needs.
+        debugPrint('finance: ${payment.method} step failed: ${raw is FirebaseException ? raw.code : (raw is FinanceException ? raw.reason : raw.runtimeType)}');
+        if (charged) log('finance: ${payment.method} payment ${payment.reference} not recorded yet: ${e.reason}');
+        final bool unconfirmed = e.reason == 'network';
         if (!await _failed(_message(e), payout: payout, charged: charged ? payment : null, amount: amount, currency: currency, unconfirmed: unconfirmed)) return;
       }
     }
@@ -818,9 +832,12 @@ class _PayOption {
 
   /// The wallet or a payout destination; null for a gateway (charged on confirm).
   final FinancePayment? payment;
+
+  /// A gateway's logo, as the app's other checkouts show it.
+  final String? logo;
   final String? gateway;
 
-  const _PayOption({required this.title, this.detail, required this.icon, this.unavailable, this.payment, this.gateway});
+  const _PayOption({required this.title, this.detail, required this.icon, this.unavailable, this.payment, this.gateway, this.logo});
 }
 
 /// One payment method of the pay sheet: a clear, full-width selectable row
@@ -829,13 +846,16 @@ class _MethodRow extends StatelessWidget {
   final String title;
   final String? number;
   final IconData icon;
+
+  /// An image shown in place of [icon] (a gateway's logo); [icon] if it cannot load.
+  final String? logo;
   final String? note;
   final bool selected;
   final bool first;
   final bool last;
   final VoidCallback? onTap;
 
-  const _MethodRow({required this.title, required this.number, required this.icon, this.note, required this.selected, required this.first, required this.last, required this.onTap});
+  const _MethodRow({required this.title, required this.number, required this.icon, this.logo, this.note, required this.selected, required this.first, required this.last, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -870,8 +890,11 @@ class _MethodRow extends StatelessWidget {
                     Container(
                       width: 40,
                       height: 40,
-                      decoration: BoxDecoration(color: selected ? c.surface : c.surfaceAlt, borderRadius: DsRadius.brSm),
-                      child: Icon(icon, size: 20, color: selected ? brand : c.textSecondary),
+                      decoration: BoxDecoration(color: logo != null ? Colors.white : (selected ? c.surface : c.surfaceAlt), borderRadius: DsRadius.brSm),
+                      padding: logo != null ? const EdgeInsets.all(DsSpace.xs) : EdgeInsets.zero,
+                      child: logo != null
+                          ? Image.asset(logo!, fit: BoxFit.contain, errorBuilder: (context, error, stack) => Icon(icon, size: 20, color: c.textSecondary))
+                          : Icon(icon, size: 20, color: selected ? brand : c.textSecondary),
                     ),
                     const DsGap(DsSpace.md),
                     Expanded(

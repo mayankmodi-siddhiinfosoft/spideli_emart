@@ -36,6 +36,8 @@ class CollectionName {
   static const String vendorProducts = "vendor_products";
   static const String vendors = "vendors";
   static const String wallet = "wallet";
+  static const String driverBonusProgress = "driver_bonus_progress";
+  static const String driverBonusResults = "driver_bonus_results";
   static const String withdrawMethod = "withdraw_method";
   static const String zone = "zone";
   static const String carMake = "car_make";

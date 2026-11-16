@@ -1,3 +1,18 @@
+/// The Bottom positions of a banner, as the admin panel saves them in
+/// `banner_items.position`. Older banners hold the plain [bottom].
+abstract final class BottomBannerPosition {
+  static const String bottom = 'bottom';
+  static const String up = 'bottom_up';
+  static const String left = 'bottom_left';
+  static const String right = 'bottom_right';
+  static const String down = 'bottom_down';
+
+  static const List<String> all = [up, left, right, bottom, down];
+}
+
+/// `banner_items.set_order`, also saved as text; a banner without one comes last.
+num bannerOrder(Object? setOrder) => num.tryParse('$setOrder') ?? double.infinity;
+
 class BannerModel {
   String? id;
   int? setOrder;

@@ -454,7 +454,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                               ),
                               trailing: order.status == null ? null : DsStatusChip(label: order.status ?? '', status: order.status),
                               subtitle: OrderIdLine(
-                                label: "Booking Id :",
+                                label: "Booking Id :".tr,
                                 id: order.id.toString(),
                                 copyable: false,
                                 copiedMessage: "Booking ID copied to clipboard".tr,

@@ -74,7 +74,7 @@ class DriverOrderList extends StatelessWidget {
       case "rental-service":
         return const RentalOrderListScreen();
       default:
-        return const Center(child: DsEmptyState(icon: Icons.help_outline_rounded, title: "Service type not supported"));
+        return Center(child: DsEmptyState(icon: Icons.help_outline_rounded, title: "Service type not supported".tr));
     }
   }
 }

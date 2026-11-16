@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:spideliworker/utils/orders_history_export.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:spideliworker/utils/pdf_latin1.dart';
 
 /// What the booking history PDF shows.
 class OrdersHistoryPdfData {
@@ -52,12 +53,12 @@ class OrdersHistoryPdf {
   /// Translation of [key], or [key] itself when the translation cannot be
   /// written with the PDF fonts.
   static String label(String key) {
-    final String value = key.tr;
+    final String value = pdfLatin1(key.tr);
     return OrdersHistoryExport.isLatin1(value) ? value : key;
   }
 
   /// Latin-1 only; anything else becomes "?".
-  static String safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   /// The PDF bytes.
   static List<int> build(OrdersHistoryPdfData d) {

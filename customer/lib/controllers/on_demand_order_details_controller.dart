@@ -241,7 +241,7 @@ class OnDemandOrderDetailsController extends GetxController {
             orderId: order.id,
             regionId: order.regionId,
             note: 'Booking Amount Refund',
-            paymentStatus: "success".tr,
+            paymentStatus: "success",
           ),
         );
         await FireStoreUtils.updateUserWallet(amount: refund.toString(), userId: FireStoreUtils.getCurrentUid());

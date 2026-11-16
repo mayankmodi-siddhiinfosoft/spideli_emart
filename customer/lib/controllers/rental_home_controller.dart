@@ -1,6 +1,7 @@
 import 'dart:developer';
 
 import 'package:customer/models/banner_model.dart';
+import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -239,9 +240,9 @@ class RentalHomeController extends GetxController {
     await getPaymentSettings(regionId: regionId);
     // Keep the customer's choice only if that method is still usable in the
     // new region; otherwise clear it so checkout asks again.
-    if (keep.isNotEmpty && RegionService.isGatewayUsable(keep, _paymentRegionId)) {
+    if (keep.isNotEmpty && GatewayCharge.isUsable(keep, _paymentRegionId)) {
       selectedPaymentMethod.value = keep;
-    } else if (!RegionService.isGatewayUsable(selectedPaymentMethod.value, _paymentRegionId)) {
+    } else if (!GatewayCharge.isUsable(selectedPaymentMethod.value, _paymentRegionId)) {
       selectedPaymentMethod.value = '';
     }
   }
@@ -267,25 +268,25 @@ class RentalHomeController extends GetxController {
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
       } else if (cashOnDeliverySettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.cod.name;
-      } else if (stripeModel.value.isEnabled == true) {
+      } else if (stripeModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.stripe.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.stripe.name;
-      } else if (payPalModel.value.isEnabled == true) {
+      } else if (payPalModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.paypal.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.paypal.name;
-      } else if (payStackModel.value.isEnable == true) {
+      } else if (payStackModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payStack.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.payStack.name;
-      } else if (mercadoPagoModel.value.isEnabled == true) {
+      } else if (mercadoPagoModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.mercadoPago.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.mercadoPago.name;
-      } else if (flutterWaveModel.value.isEnable == true) {
+      } else if (flutterWaveModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.flutterWave.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.flutterWave.name;
-      } else if (payFastModel.value.isEnable == true) {
+      } else if (payFastModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payFast.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.payFast.name;
-      } else if (razorPayModel.value.isEnabled == true) {
+      } else if (razorPayModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.razorpay.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.razorpay.name;
-      } else if (midTransModel.value.enable == true) {
+      } else if (midTransModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.midTrans.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.midTrans.name;
-      } else if (orangeMoneyModel.value.enable == true) {
+      } else if (orangeMoneyModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.orangeMoney.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
-      } else if (xenditModel.value.enable == true) {
+      } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
       }
     });

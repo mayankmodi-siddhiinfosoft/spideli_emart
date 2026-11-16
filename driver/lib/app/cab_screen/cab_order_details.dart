@@ -24,7 +24,7 @@ class CabOrderDetails extends StatelessWidget {
       init: CabOrderDetailsController(),
       builder: (controller) {
         return DsScaffold(
-          title: "Ride Details",
+          title: "Ride Details".tr,
           body: DsAsync(
             isLoading: controller.isLoading.value,
             skeleton: const DsSkeletonDetail(),
@@ -272,6 +272,17 @@ class CabOrderDetails extends StatelessWidget {
               ),
             );
           }),
+
+          // The platform fee recorded at booking, and its taxes (only with a fee).
+          if (controller.platformFee.value > 0) ...[
+            OrderMoneyRow(label: "Platform fee".tr, value: Constant.amountShow(currency: currency, amount: controller.platformFee.value.toString())),
+            ...(order.platformTax ?? const []).where((tax) => tax.enable == true).map(
+                  (tax) => OrderMoneyRow(
+                    label: "${tax.title} ${'Tax on Platform Fee'.tr}",
+                    value: Constant.amountShow(currency: currency, amount: Constant.calculateTax(amount: controller.platformFee.value.toString(), taxModel: tax).toString()),
+                  ),
+                ),
+          ],
 
           // Total
           OrderTotalRow(label: "Order Total".tr, value: Constant.amountShow(currency: currency, amount: controller.totalAmount.value.toString())),

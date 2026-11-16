@@ -224,7 +224,7 @@ class OrderMoneyRow extends StatelessWidget {
       decorationColor: c.textSecondary,
     );
 
-    Widget labelBlock = Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: labelStyle);
+    Widget labelBlock = Text(label, maxLines: 4, overflow: TextOverflow.ellipsis, style: labelStyle);
     final bool hasSuffix = labelSuffix != null && labelSuffix!.isNotEmpty;
     if (hasSuffix || onTap != null) {
       labelBlock = Row(

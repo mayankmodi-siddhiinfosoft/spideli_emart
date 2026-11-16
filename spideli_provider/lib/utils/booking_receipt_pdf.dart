@@ -15,6 +15,7 @@ import 'package:spideliprovider/model/tax_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:spideliprovider/utils/pdf_latin1.dart';
 
 /// Figures of one booking, computed exactly like the booking details screen
 /// (`priceTotalRow`): price x quantity, coupon discount, taxes on the
@@ -293,7 +294,7 @@ class _Writer {
 
   void gap(double value) => y += value;
 
-  static String safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   double measure(String text, PdfFont font, double w) => font.measureString(safe(text), layoutArea: Size(w, 0)).height;
 

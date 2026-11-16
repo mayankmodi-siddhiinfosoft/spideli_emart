@@ -1,4 +1,7 @@
 import 'package:customer/utils/address_format.dart';
+import 'package:customer/payment/create_razor_pay_order_model.dart';
+import 'package:customer/payment/rozorpay_conroller.dart';
+import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/utils/region_service.dart';
 import 'dart:async';
@@ -62,6 +65,7 @@ import 'package:uuid/uuid.dart';
 import '../screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../themes/app_them_data.dart';
 import 'package:customer/utils/external_wallet.dart';
+import 'package:customer/utils/distance_fare.dart';
 
 class CabBookingController extends GetxController with CabRideOptions, CabTrafficFare {
   late GoogleMapController mapController;
@@ -103,11 +107,13 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
   Rx<CabOrderModel> currentOrder = CabOrderModel().obs;
 
   final RxString selectedPaymentMethod = ''.obs;
+  @override
   final RxString bottomSheetType = 'location'.obs;
 
   RxDouble subTotal = 0.0.obs;
   RxDouble discount = 0.0.obs;
   RxDouble taxAmount = 0.0.obs;
+  @override
   RxDouble totalAmount = 0.0.obs;
   RxDouble orderTaxAmount = 0.0.obs;
   RxDouble platformTaxAmount = 0.0.obs;
@@ -197,6 +203,9 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
   /// `inProgressOrderID` (handled once).
   String? _endedRideId;
 
+  /// The ride id and payment method its last snapshot stored.
+  String? _storedPaymentMethod;
+
   /// Follows one ride document (null: none). Re-following the same id is a
   /// no-op, so a change to the user document does not stack listeners.
   void _followRide(String? rideId) {
@@ -242,7 +251,14 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
         bottomSheetType.value = 'driverDetails';
         sourceTextEditController.value.text = displayAddress(currentOrder.value.sourceLocationName);
         destinationTextEditController.value.text = displayAddress(currentOrder.value.destinationLocationName);
-        selectedPaymentMethod.value = currentOrder.value.paymentMethod ?? '';
+        // The stored method only when it changed on this ride: a Change made
+        // on the screen (stored only once paid) survives unrelated ride writes
+        // such as the driver's trip end.
+        final String storedMethod = '${currentOrder.value.id}|${currentOrder.value.paymentMethod ?? ''}';
+        if (storedMethod != _storedPaymentMethod) {
+          _storedPaymentMethod = storedMethod;
+          selectedPaymentMethod.value = currentOrder.value.paymentMethod ?? '';
+        }
         calculateTotalAmountAfterAccept();
       } else if (status == Constant.orderCompleted) {
         userModel.value.inProgressOrderID!.remove(rideId);
@@ -283,6 +299,10 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     _endedRideId = rideId;
     _followRide(null);
     final CabOrderModel ended = currentOrder.value;
+    // The screen is back to choosing a ride: the ended one must not price the
+    // next (its region, its route's minutes) nor send Continue to its driver.
+    currentOrder.value = CabOrderModel();
+    driverModel.value = UserModel();
     // The customer's own cancel resets the screen and says so itself.
     if (ended.cancelledBy != 'customer') {
       ShowToastDialog.showToast(CabRideCancellation.endedMessage(ended));
@@ -298,7 +318,13 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
       departureLatLongOsm.value = latlong.LatLng(0.0, 0.0);
       destinationLatLongOsm.value = latlong.LatLng(0.0, 0.0);
       bottomSheetType.value = 'location';
+      // The route's measures too: the same route chosen again then changes
+      // the distance, and its traffic minutes are asked for again.
+      distance.value = 0.0;
+      duration.value = '';
     }
+    // The traffic fare follows the screen's route now (none after a reset).
+    unawaited(refreshTrafficFare());
     userModel.value.inProgressOrderID?.remove(rideId);
     await FireStoreUtils.removeInProgressOrder(rideId);
   }
@@ -495,8 +521,9 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
   }
 
   void calculateTotalAmountAfterAccept() {
-    taxAmount = 0.0.obs;
-    discount = 0.0.obs;
+    // Values reset, never new Rx objects: a sheet already built listens to these.
+    taxAmount.value = 0.0;
+    discount.value = 0.0;
     subTotal.value = double.parse(currentOrder.value.subTotal.toString());
     discount.value = double.parse(currentOrder.value.discount ?? '0.0');
     orderTaxAmount.value = 0.0;
@@ -515,11 +542,14 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     update();
   }
 
+  @override
   void calculateTotalAmount() {
-    subTotal = 0.0.obs;
-    taxAmount = 0.0.obs;
-    discount = 0.0.obs;
-    totalAmount = 0.0.obs;
+    // Values reset, never new Rx objects: the review sheet already built
+    // listens to these, and a new route re-prices it while it is open.
+    subTotal.value = 0.0;
+    taxAmount.value = 0.0;
+    discount.value = 0.0;
+    totalAmount.value = 0.0;
     platformTaxAmount.value = 0.0;
     orderTaxAmount.value = 0.0;
     // The booking time decides the busy multiplier.
@@ -528,6 +558,15 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
     if (selectedCouponModel.value.id != null) {
       discount.value = Constant.calculateDiscount(amount: subTotal.value.toString(), offerModel: selectedCouponModel.value);
+      // A coupon must leave something to pay: a cheaper vehicle or a shorter
+      // route can bring the fare under it, as the coupon check on the sheet says.
+      if (discount.value >= subTotal.value) {
+        selectedCouponModel.value = CouponModel();
+        couponCodeTextEditController.value.clear();
+        discount.value = 0.0;
+        fareNotice = "This offer not eligible for this booking";
+        ShowToastDialog.showToast("This offer not eligible for this booking".tr);
+      }
     }
 
     for (var taxElement in Constant.orderProductTaxList ?? []) {
@@ -544,61 +583,101 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     update();
   }
 
+  /// What Pay Now charges, kept when the payment starts ([startPayment]): the
+  /// ride, the method, the total and the `subTotal` it was worked out from.
+  /// While a gateway is open the ride's snapshots can change the screen's
+  /// method and total (the driver ends the trip) or end the ride; the payment
+  /// completes with what was charged, and the price paid stays the ride's
+  /// price ([RidePaidPrice]).
+  ({CabOrderModel ride, String method, double total, double subTotal})? _charged;
+
+  /// Pay Now: keeps what this payment charges. Every Pay Now calls it, so a
+  /// payment cancelled at its gateway is replaced by the next one.
+  /// True while a payment is being recorded ([completeOrder]): Pay Now is
+  /// hidden and does nothing.
+  final RxBool paying = false.obs;
+
+  void startPayment() => _charged = (ride: currentOrder.value, method: selectedPaymentMethod.value, total: totalAmount.value, subTotal: subTotal.value);
+
   Future<void> completeOrder() async {
-    if (selectedPaymentMethod.value == PaymentGateway.cod.name) {
-      currentOrder.value.paymentMethod = selectedPaymentMethod.value;
-      await FireStoreUtils.updateRidePayment(currentOrder.value).then((value) {
+    final charged = _charged;
+    _charged = null;
+    final CabOrderModel ride = charged?.ride ?? currentOrder.value;
+    final String method = charged?.method ?? selectedPaymentMethod.value;
+    if (method == PaymentGateway.cod.name) {
+      ride.paymentMethod = method;
+      await FireStoreUtils.updateRidePayment(ride).then((value) {
         ShowToastDialog.showToast("Payment method changed".tr);
         Get.back();
         Get.back();
       });
     } else {
-      currentOrder.value.paymentStatus = true;
-      // rides.regionId = the driver's region (the Driver app writes it on accept too).
-      currentOrder.value.regionId ??= (driverModel.value.regionId?.isNotEmpty == true ? driverModel.value.regionId : null);
-      currentOrder.value.paymentMethod = selectedPaymentMethod.value;
+      // Pay Now stays hidden until the payment is recorded (a transaction:
+      // the ride's snapshot shows it paid only once the server has it), so
+      // a second tap can never start a second charge.
+      paying.value = true;
+      try {
+        // The amount charged and the price it was worked out from.
+        final double paidTotal = charged?.total ?? totalAmount.value;
+        final double paidSubTotal = charged?.subTotal ?? subTotal.value;
+        ride.paymentStatus = true;
+        // rides.regionId = the driver's region (the Driver app writes it on accept too).
+        ride.regionId ??= (driverModel.value.regionId?.isNotEmpty == true ? driverModel.value.regionId : null);
+        ride.paymentMethod = method;
+        // The ride on screen too, when it is still this one.
+        if (currentOrder.value.id == ride.id) currentOrder.value.paymentStatus = true;
 
-      if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-        // The debit, its wallet row and the ride's paid state in ONE
-        // transaction (WalletCheckout): never money taken on an unpaid ride.
-        WalletTransactionModel transactionModel = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: double.parse(totalAmount.toString()),
-          date: Timestamp.now(),
-          paymentMethod: PaymentGateway.wallet.name,
-          transactionUser: "customer",
-          userId: FireStoreUtils.getCurrentUid(),
-          isTopup: false,
-          orderId: currentOrder.value.id,
-          regionId: currentOrder.value.regionId,
-          note: "Cab Amount debited",
-          paymentStatus: "success",
-          serviceType: Constant.parcelServiceType,
-        );
-        ShowToastDialog.showLoader("Please wait...".tr);
-        final WalletPayOutcome outcome = await WalletCheckout.pay(
-          commit: () => FireStoreUtils.payFromWallet(
-            amount: totalAmount.value,
+        if (method == PaymentGateway.wallet.name) {
+          // The debit, its wallet row and the ride's paid state in ONE
+          // transaction (WalletCheckout): never money taken on an unpaid ride.
+          WalletTransactionModel transactionModel = WalletTransactionModel(
+            id: Constant.getUuid(),
+            amount: paidTotal,
+            date: Timestamp.now(),
+            paymentMethod: PaymentGateway.wallet.name,
+            transactionUser: "customer",
             userId: FireStoreUtils.getCurrentUid(),
-            walletTransaction: transactionModel,
-            orderWrites: [FireStoreUtils.ridePaymentWrite(currentOrder.value)],
-          ),
-        );
-        ShowToastDialog.closeLoader();
-        if (outcome != WalletPayOutcome.paid) {
-          currentOrder.value.paymentStatus = false;
-          ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
-          return;
+            isTopup: false,
+            orderId: ride.id,
+            regionId: ride.regionId,
+            note: "Cab Amount debited",
+            paymentStatus: "success",
+            serviceType: Constant.parcelServiceType,
+          );
+          ShowToastDialog.showLoader("Please wait...".tr);
+          final WalletPayOutcome outcome = await WalletCheckout.pay(
+            commit: () => FireStoreUtils.payFromWallet(
+              amount: paidTotal,
+              userId: FireStoreUtils.getCurrentUid(),
+              walletTransaction: transactionModel,
+              orderWrites: [FireStoreUtils.ridePaymentWrite(ride, paidSubTotal: paidSubTotal)],
+            ),
+          );
+          ShowToastDialog.closeLoader();
+          if (outcome != WalletPayOutcome.paid) {
+            ride.paymentStatus = false;
+            if (currentOrder.value.id == ride.id) currentOrder.value.paymentStatus = false;
+            ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
+            return;
+          }
+        } else {
+          ShowToastDialog.showLoader("Please wait...".tr);
+          try {
+            await FireStoreUtils.payRide(ride, paidSubTotal: paidSubTotal);
+          } finally {
+            ShowToastDialog.closeLoader();
+          }
         }
-      } else {
-        await FireStoreUtils.updateRidePayment(currentOrder.value);
-      }
 
-      userModel.value.inProgressOrderID ??= [];
-      userModel.value.inProgressOrderID!.clear();
-      await FireStoreUtils.updateUser(userModel.value);
-      ShowToastDialog.showToast("Payment successfully".tr);
-      Get.back();
+        userModel.value.inProgressOrderID ??= [];
+        userModel.value.inProgressOrderID!.clear();
+        // Bounded as the payment's own write: offline it is queued.
+        await FireStoreUtils.updateUser(userModel.value).timeout(const Duration(seconds: 8), onTimeout: () => false);
+        ShowToastDialog.showToast("Payment successfully".tr);
+        Get.back();
+      } finally {
+        paying.value = false;
+      }
     }
   }
 
@@ -682,16 +761,10 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
   /// busy multiplier when the admin set them (client point 103).
   double getAmount(VehicleType vehicleType) => trafficFare(distancePartOf(vehicleType), vehicleType);
 
-  /// The fare as it depends on the distance alone.
+  /// The fare as it depends on the distance alone, at least the vehicle's
+  /// minimum fare ([DistanceFare]).
   @override
-  double distancePartOf(VehicleType vehicleType) {
-    final double currentDistance = distance.value;
-    if (currentDistance <= (vehicleType.minimum_delivery_charges_within_km ?? 0)) {
-      return double.tryParse(vehicleType.minimum_delivery_charges.toString()) ?? 0.0;
-    } else {
-      return (vehicleType.delivery_charges_per_km ?? 0.0) * currentDistance;
-    }
-  }
+  double distancePartOf(VehicleType vehicleType) => DistanceFare.ofVehicle(vehicleType, distance.value);
 
   void setDepartureMarker(double lat, double long) {
     if (Constant.selectedMapType == 'osm') {
@@ -766,7 +839,40 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     }
   }
 
-  Future<void> getDirections({bool isStopMarker = false}) async {
+  /// The route on screen being worked out (Directions or OSRM), if any:
+  /// Confirm Booking waits for it ([fareReadyForBooking]).
+  @override
+  Future<void>? routeLoading;
+
+  /// Works the route out again for the points on screen; [routeLoading] until
+  /// it is done.
+  @override
+  bool routeStale = false;
+
+  /// The latest route fetch: an earlier one that ends later does not decide [routeStale].
+  int _routeRun = 0;
+
+  @override
+  Future<void> getDirections({bool isStopMarker = false}) {
+    final double before = distance.value;
+    final int run = ++_routeRun;
+    routeStale = true;
+    // Re-priced as the new distance lands (the watcher), or here when a route
+    // was applied with exactly the same length; never when none was found.
+    final Future<void> route = _getDirections(isStopMarker: isStopMarker, run: run).then((applied) {
+      if (run == _routeRun) routeStale = !applied;
+      if (applied) routeSettled(before);
+    }, onError: (Object e) {
+      // Still stale: the places on screen have no route.
+      log("getDirections failed: $e");
+    });
+    routeLoading = route;
+    return route;
+  }
+
+  /// [run]: this fetch's number; a fetch that is no longer the latest
+  /// applies nothing (a slow answer for older points never overwrites a newer route).
+  Future<bool> _getDirections({bool isStopMarker = false, required int run}) async {
     if (Constant.selectedMapType == 'osm') {
       final wayPoints = <latlong.LatLng>[];
 
@@ -804,8 +910,9 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
       final hasSource = departureLatLongOsm.value.latitude != 0.0 && departureLatLongOsm.value.longitude != 0.0;
       final hasDestination = destinationLatLongOsm.value.latitude != 0.0 && destinationLatLongOsm.value.longitude != 0.0;
       if (hasSource && hasDestination && wayPoints.length >= 2) {
-        await fetchRouteWithWaypoints(wayPoints);
+        return fetchRouteWithWaypoints(wayPoints, isLatest: () => run == _routeRun);
       }
+      return false;
     } else {
       // Google Maps path
       markers.removeWhere((marker) => marker.markerId.value.startsWith('Stop '));
@@ -819,7 +926,7 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
           ),
         );
       }
-      fetchGoogleRouteWithWaypoints();
+      return fetchGoogleRouteWithWaypoints(isLatest: () => run == _routeRun);
     }
   }
 
@@ -836,8 +943,13 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     );
   }
 
-  Future<void> fetchGoogleRouteWithWaypoints() async {
-    if (departureLatLong.value.latitude == 0.0 || destinationLatLong.value.latitude == 0.0) return;
+  /// The Google route for the points on screen. True when it was applied
+  /// (distance, duration and the polyline set), false when there is none.
+  ///
+  /// [isLatest]: false once a newer route was asked for; its answer is then
+  /// dropped.
+  Future<bool> fetchGoogleRouteWithWaypoints({bool Function()? isLatest}) async {
+    if (departureLatLong.value.latitude == 0.0 || destinationLatLong.value.latitude == 0.0) return false;
 
     final origin = '${departureLatLong.value.latitude},${departureLatLong.value.longitude}';
     final destination = '${destinationLatLong.value.latitude},${destinationLatLong.value.longitude}';
@@ -849,7 +961,9 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     );
 
     try {
-      final response = await http.get(url);
+      // Bounded: Confirm Booking waits for this route.
+      final response = await http.get(url).timeout(const Duration(seconds: 10));
+      if (isLatest != null && !isLatest()) return false;
       final data = json.decode(response.body);
       log("=======>$data");
       if (data['status'] == 'OK') {
@@ -882,20 +996,29 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
         final hours = totalDuration ~/ 3600;
         final minutes = ((totalDuration % 3600) / 60).round();
         duration.value = '${hours}h ${minutes}m';
+        return true;
       } else {
         print('Google Directions API Error: ${data['status']}');
       }
     } catch (e) {
       print("Google route fetch error: $e");
     }
+    return false;
   }
 
-  Future<void> fetchRouteWithWaypoints(List<latlong.LatLng> points) async {
+  /// The OSRM route through [points]. True when it was applied (distance,
+  /// duration and the polyline set), false when there is none.
+  ///
+  /// [isLatest]: false once a newer route was asked for; its answer is then
+  /// dropped.
+  Future<bool> fetchRouteWithWaypoints(List<latlong.LatLng> points, {bool Function()? isLatest}) async {
     final coordinates = points.map((p) => '${p.longitude},${p.latitude}').join(';');
     final url = Uri.parse('https://router.project-osrm.org/route/v1/driving/$coordinates?overview=full&geometries=geojson');
 
     try {
-      final response = await http.get(url);
+      // Bounded: Confirm Booking waits for this route.
+      final response = await http.get(url).timeout(const Duration(seconds: 10));
+      if (isLatest != null && !isLatest()) return false;
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
         final geometry = decoded['routes'][0]['geometry']['coordinates'] as List;
@@ -917,12 +1040,14 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
         // Zoom to fit polyline after drawing
         zoomToPolylineOSM();
+        return true;
       } else {
         print("Failed to get route: ${response.body}");
       }
     } catch (e) {
       print("Route fetch error: $e");
     }
+    return false;
   }
 
   void zoomToPolylineOSM() {
@@ -1221,9 +1346,9 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     await getPaymentSettings(regionId: region);
     // Keep the customer's choice only if that method is still usable in the
     // new region; otherwise clear it so checkout asks again.
-    if (keep.isNotEmpty && RegionService.isGatewayUsable(keep, _paymentRegionId)) {
+    if (keep.isNotEmpty && GatewayCharge.isUsable(keep, _paymentRegionId)) {
       selectedPaymentMethod.value = keep;
-    } else if (!RegionService.isGatewayUsable(selectedPaymentMethod.value, _paymentRegionId)) {
+    } else if (!GatewayCharge.isUsable(selectedPaymentMethod.value, _paymentRegionId)) {
       selectedPaymentMethod.value = '';
     }
   }
@@ -1249,25 +1374,25 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
       } else if (cashOnDeliverySettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.cod.name;
-      } else if (stripeModel.value.isEnabled == true) {
+      } else if (stripeModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.stripe.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.stripe.name;
-      } else if (payPalModel.value.isEnabled == true) {
+      } else if (payPalModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.paypal.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.paypal.name;
-      } else if (payStackModel.value.isEnable == true) {
+      } else if (payStackModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payStack.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.payStack.name;
-      } else if (mercadoPagoModel.value.isEnabled == true) {
+      } else if (mercadoPagoModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.mercadoPago.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.mercadoPago.name;
-      } else if (flutterWaveModel.value.isEnable == true) {
+      } else if (flutterWaveModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.flutterWave.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.flutterWave.name;
-      } else if (payFastModel.value.isEnable == true) {
+      } else if (payFastModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payFast.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.payFast.name;
-      } else if (razorPayModel.value.isEnabled == true) {
+      } else if (razorPayModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.razorpay.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.razorpay.name;
-      } else if (midTransModel.value.enable == true) {
+      } else if (midTransModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.midTrans.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.midTrans.name;
-      } else if (orangeMoneyModel.value.enable == true) {
+      } else if (orangeMoneyModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.orangeMoney.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
-      } else if (xenditModel.value.enable == true) {
+      } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
       }
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
@@ -1284,11 +1409,34 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     });
   }
 
+  /// The currency this checkout charges: the one its amounts are shown in,
+  /// the ride's (GatewayCharge).
+  String? get chargeCurrency => rideCurrency?.code;
+
+  /// What [method] charges for [amount] here, or null after telling the
+  /// customer why it cannot (the gateway is then not opened).
+  GatewayCharge? gatewayCharge(String method, Object? amount) => GatewayCharge.start(method, amount, chargeCurrency);
+
+  /// Razorpay: its order, in the charge's currency and smallest unit, then
+  /// its checkout.
+  Future<void> razorpayMakePayment({required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
+    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
+    if (order == null) {
+      Get.back();
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+      return;
+    }
+    openCheckout(amount: amount, orderId: order.id);
+  }
+
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
-    log(double.parse(amount).toStringAsFixed(0));
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.stripe.name, amount);
+    if (charge == null) return;
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(amount: amount);
+      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
       if (paymentIntentData!.containsKey("error")) {
         Get.back();
         ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
@@ -1297,7 +1445,7 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
           paymentSheetParameters: SetupPaymentSheetParameters(
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
-            googlePay: const PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: "USD"),
+            googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
             customFlow: true,
             style: ThemeMode.system,
             appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
@@ -1328,11 +1476,11 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     }
   }
 
-  Future createStripeIntent({required String amount}) async {
+  Future createStripeIntent({required GatewayCharge charge}) async {
     try {
       Map<String, dynamic> body = {
-        'amount': ((double.parse(amount) * 100).round()).toString(),
-        'currency': "USD",
+        'amount': charge.units.toString(),
+        'currency': charge.currency,
         'payment_method_types[]': 'card',
         "description": "Strip Payment",
         "shipping[name]": userModel.value.fullName(),
@@ -1357,6 +1505,8 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   //mercadoo
   Future<Null> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.mercadoPago.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final headers = {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'};
 
@@ -1366,8 +1516,8 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
           "title": "Test",
           "description": "Test Payment",
           "quantity": 1,
-          "currency_id": "BRL", // or your preferred currency
-          "unit_price": double.parse(amount),
+          "currency_id": charge.currency,
+          "unit_price": charge.amountNum,
         },
       ],
       "payer": {"email": userModel.value.email},
@@ -1398,6 +1548,8 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   //Paypal
   void paypalPaymentSheet(String amount, context) {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
+    if (charge == null) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder:
@@ -1410,9 +1562,9 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
               transactions: [
                 {
                   "amount": {
-                    "total": amount,
-                    "currency": "USD",
-                    "details": {"subtotal": amount},
+                    "total": charge.amount,
+                    "currency": charge.currency,
+                    "details": {"subtotal": charge.amount},
                   },
                 },
               ],
@@ -1436,10 +1588,12 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   ///PayStack Payment Method
   Future<void> payStackPayment(String totalAmount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     await PayStackURLGen.payStackURLGen(
-      amount: (double.parse(totalAmount) * 100).round().toString(),
-      currency: "ZAR",
+      amount: charge.units.toString(),
+      currency: charge.currency,
       secretKey: payStackModel.value.secretKey.toString(),
       userModel: userModel.value,
     ).then((value) async {
@@ -1471,14 +1625,16 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   //flutter wave Payment Method
   Future<Null> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.flutterWave.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final url = Uri.parse('https://api.flutterwave.com/v3/payments');
     final headers = {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'};
 
     final body = jsonEncode({
       "tx_ref": _ref,
-      "amount": amount,
-      "currency": "NGN",
+      "amount": charge.amount,
+      "currency": charge.currency,
       "redirect_url": "${Constant.globalUrl}payment/success",
       "payment_options": "ussd, card, barter, payattitude",
       "customer": {
@@ -1524,8 +1680,10 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   // payFast
   void payFastPayment({required BuildContext context, required String amount}) {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payFast.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount.toString(), userModel: userModel.value).then((String? value) async {
+    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value).then((String? value) async {
       ShowToastDialog.closeLoader();
       bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
       if (isDone) {
@@ -1647,12 +1805,14 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
   final Razorpay razorPay = Razorpay();
 
   void openCheckout({required amount, required orderId}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
     var options = {
       'key': razorPayModel.value.razorpayKey,
-      'amount': amount * 100,
+      'amount': charge.units,
       'name': 'spideli',
       'order_id': orderId,
-      "currency": "INR",
+      "currency": charge.currency,
       'description': 'wallet Topup',
       'retry': {'enabled': true, 'max_count': 1},
       'send_sms_hash': true,
@@ -1692,8 +1852,10 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   //Midtrans payment
   Future<void> midtransMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.midTrans.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: amount).then((url) {
+    await createPaymentLink(amount: charge.units).then((url) {
       ShowToastDialog.closeLoader();
       if (url != '') {
         Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
@@ -1744,13 +1906,15 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
   static String amount = '';
 
   Future<void> orangeMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.orangeMoney.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: amount, currency: 'USD');
+    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
     ShowToastDialog.closeLoader();
     if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
+      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
         if (value == true) {
           ShowToastDialog.showToast("Payment Successful!!".tr);
           completeOrder();
@@ -1832,8 +1996,10 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
 
   //XenditPayment
   Future<void> xenditPayment(context, amount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.xendit.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: amount).then((model) {
+    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
       ShowToastDialog.closeLoader();
       if (model.id != null) {
         Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
@@ -1849,7 +2015,7 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
     });
   }
 
-  Future<XenditModel> createXenditInvoice({required dynamic amount}) async {
+  Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {
     const url = 'https://api.xendit.co/v2/invoices';
     var headers = {
       'Content-Type': 'application/json',
@@ -1862,7 +2028,7 @@ class CabBookingController extends GetxController with CabRideOptions, CabTraffi
       'amount': amount,
       'payer_email': 'customer@domain.com',
       'description': 'Test - VA Successful invoice payment',
-      'currency': 'IDR', //IDR, PHP, THB, VND, MYR
+      'currency': currency,
     });
 
     try {

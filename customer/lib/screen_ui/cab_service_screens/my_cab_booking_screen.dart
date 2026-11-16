@@ -1,10 +1,9 @@
 import 'package:customer/utils/booking_status_tabs.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/models/cab_order_model.dart';
-import 'package:customer/payment/create_razor_pay_order_model.dart';
-import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
@@ -206,6 +205,10 @@ class MyCabBookingScreen extends StatelessWidget {
                     size: DsButtonSize.lg,
                     expand: true,
                     onPressed: () async {
+                      // The price this payment is worked out from stays the ride's price.
+                      // A payment still being recorded: this tap does nothing.
+                      if (controller.paying.value) return;
+                      controller.startPayment();
                       if (controller.selectedPaymentMethod.value.isEmpty) {
                         ShowToastDialog.showToast("Please select a payment method".tr);
                       } else {
@@ -236,15 +239,7 @@ class MyCabBookingScreen extends StatelessWidget {
                         } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                           controller.xenditPayment(context, controller.totalAmount.value.toString());
                         } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                          RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((value) {
-                            if (value == null) {
-                              Get.back();
-                              ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                            } else {
-                              CreateRazorPayOrderModel result = value;
-                              controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
-                            }
-                          });
+                          controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
                         } else {
                           ShowToastDialog.showToast("Please select payment method".tr);
                         }
@@ -263,7 +258,12 @@ class MyCabBookingScreen extends StatelessWidget {
   /// One gateway row. [DsObserve] (not `Obx(() => Builder(...))`) so the
   /// `selectedPaymentMethod` read below is tracked by the observer that is
   /// actually running when it happens.
-  Widget cardDecoration(MyCabBookingController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(MyCabBookingController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.chargeCurrency, child: _gatewayRow(controller, value, image));
+
+  Widget _gatewayRow(MyCabBookingController controller, PaymentGateway value, String image) {
     return DsObserve(
       builder: (context) {
         final c = context.dsColors;

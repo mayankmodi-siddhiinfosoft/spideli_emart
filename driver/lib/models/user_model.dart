@@ -82,6 +82,10 @@ class UserModel {
   bool _cabRequestUnreadable = false;
   String? rideType;
   String? ownerId;
+
+  /// Bronze, Silver or Gold (client point 104). Read-only here: the admin
+  /// panel's job sets it, [toJson] leaves it out.
+  String? driverLevel;
   bool? isOwner;
   bool? isAutoVerify;
 
@@ -247,6 +251,7 @@ class UserModel {
     _cabRequestUnreadable = json['ordercabRequestData'] is Map && _orderCabRequestData == null;
     rideType = _text(json['rideType']);
     ownerId = _text(json['ownerId']);
+    driverLevel = _text(json['driverLevel']);
     isOwner = _bool(json['isOwner']);
     isAutoVerify = _bool(json['isAutoVerify']);
     regionId = _str(json['regionId']);

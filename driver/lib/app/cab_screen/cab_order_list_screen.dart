@@ -52,7 +52,7 @@ class CabOrderListScreen extends StatelessWidget {
                             return Center(
                               child: DsEmptyState(
                                 icon: Icons.local_taxi_outlined,
-                                title: "No orders found",
+                                title: "No orders found".tr,
                                 compact: true,
                               ),
                             );

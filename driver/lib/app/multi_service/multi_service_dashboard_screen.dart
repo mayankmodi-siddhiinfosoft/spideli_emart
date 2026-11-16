@@ -81,8 +81,8 @@ class MultiServiceDashboardScreen extends StatelessWidget {
     return BottomNavigationBarItem(
       icon: pill(spec.icon, false),
       activeIcon: pill(spec.activeIcon, true),
-      label: spec.label,
-      tooltip: spec.label,
+      label: spec.label.tr,
+      tooltip: spec.label.tr,
     );
   }
 

@@ -12,6 +12,7 @@ import 'package:vendor/app/splash_screen.dart';
 import 'package:vendor/controller/global_setting_controller.dart';
 import 'package:vendor/firebase_options.dart';
 import 'package:vendor/service/audio_player_service.dart';
+import 'package:vendor/constant/constant.dart';
 import 'package:vendor/service/localization_service.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/easy_loading_config.dart';
@@ -68,6 +69,17 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   final themeController = Get.find<ThemeController>();
+
+  @override
+  void initState() {
+    super.initState();
+    // The language chosen in the app, kept across restarts.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (Preferences.getString(Preferences.languageCodeKey).isNotEmpty) {
+        LocalizationService().restoreSaved(Constant.getLanguage().slug);
+      }
+    });
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

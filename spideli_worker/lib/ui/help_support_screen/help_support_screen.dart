@@ -50,7 +50,7 @@ class HelpSupportScreen extends StatelessWidget {
           final String myAvatar = controller.userModel.value.profilePictureURL.toString();
 
           return DsScaffold(
-            title: "Help & Support",
+            title: "Help & Support".tr,
             onBack: () {
               Get.back();
             },
@@ -273,7 +273,7 @@ class HelpSupportScreen extends StatelessWidget {
             Column(
               crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
-                if (!isMe) Text("Admin", style: t.labelSm),
+                if (!isMe) Text("Admin".tr, style: t.labelSm),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

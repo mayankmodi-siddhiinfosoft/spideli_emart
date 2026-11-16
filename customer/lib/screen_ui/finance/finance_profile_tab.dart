@@ -361,7 +361,7 @@ class _ProfileHeaderState extends State<_ProfileHeader> {
                     ),
                     fact(
                       "Two-step".tr,
-                      FutureBuilder<bool>(future: _twoStep, builder: (context, on) => Text(!on.hasData ? '…' : (on.data! ? "On".tr : "Off".tr))),
+                      FutureBuilder<bool>(future: _twoStep, builder: (context, on) => Text(!on.hasData ? '…' : (on.data! ? "On".tr : "Turned off".tr))),
                     ),
                   ]),
                 ]),

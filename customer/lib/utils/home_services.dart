@@ -2,11 +2,15 @@ import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
+import 'package:customer/constant/constant.dart';
+import 'package:customer/models/banner_model.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/models/service_group_model.dart';
+import 'package:customer/models/zone_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:get/get.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
 
 /// A group of the "More" panel: a heading and its services, in order.
 class ServiceGroupView {
@@ -17,16 +21,37 @@ class ServiceGroupView {
   ServiceGroupView({required this.id, required this.title, required this.services});
 }
 
-/// A home banner image, optionally linking to a service.
+/// What a tap on a banner opens, on top of the banner's service.
+enum BannerTarget { none, link, store, product, service }
+
+/// A home banner image, optionally linking to a service, and in it to a store,
+/// a product or a service.
 class HomeBanner {
   final String imageUrl;
   final String? sectionId;
+
+  /// `banner_items.position` ([BottomBannerPosition]).
+  final String? position;
+  final String? redirectType;
+  final String? redirectId;
 
   /// The regions it is shown in; empty = every region (client point 82,
   /// [RegionService.isBannerShown]).
   final List<String> regionIds;
 
-  HomeBanner({required this.imageUrl, this.sectionId, this.regionIds = const []});
+  HomeBanner({required this.imageUrl, this.sectionId, this.regionIds = const [], this.position, this.redirectType, this.redirectId});
+
+  /// What a tap opens in a section of [serviceTypeFlag]. On Demand has no stores:
+  /// there the banner names one of its services.
+  BannerTarget targetIn(String? serviceTypeFlag) {
+    if ((redirectId ?? '').trim().isEmpty) return BannerTarget.none;
+    if (redirectType == 'external_link') return BannerTarget.link;
+    if (redirectType == 'service' || serviceTypeFlag == 'ondemand-service') return BannerTarget.service;
+    if (redirectType == 'store') return BannerTarget.store;
+    if (redirectType == 'product') return BannerTarget.product;
+    return BannerTarget.none;
+  }
+
 
   /// Accepts a plain image URL (what `settings/AppHomeBanners.banners` holds
   /// today) or a map `{photo|image|url, sectionId}`.
@@ -36,7 +61,15 @@ class HomeBanner {
       final String url = (value['photo'] ?? value['image'] ?? value['url'] ?? '').toString().trim();
       if (url.isEmpty || value['is_publish'] == false || value['publish'] == false) return null;
       final String sectionId = (value['sectionId'] ?? value['section_id'] ?? '').toString();
-      return HomeBanner(imageUrl: url, sectionId: sectionId.isEmpty ? null : sectionId, regionIds: RegionService.toIdList(value['regionIds']));
+      String? text(Object? v) => (v ?? '').toString().trim().isEmpty ? null : v.toString().trim();
+      return HomeBanner(
+        imageUrl: url,
+        sectionId: sectionId.isEmpty ? null : sectionId,
+        regionIds: RegionService.toIdList(value['regionIds']),
+        position: text(value['position']),
+        redirectType: text(value['redirect_type']),
+        redirectId: text(value['redirect_id']),
+      );
     }
     return null;
   }
@@ -98,8 +131,8 @@ class HomeServices {
 
   /// Home banners from `settings/AppHomeBanners` (the app's existing home
   /// banner document): `banners` = top carousel (as before); optional
-  /// `lowerBanners` = the banners under the circle ([bannerRows]). Each area is
-  /// hidden when its list is empty.
+  /// `lowerBanners` = the banners under the circle ([bottomBannerRows]). Each area
+  /// is hidden when its list is empty.
   static Future<({List<HomeBanner> top, List<HomeBanner> lower})> loadBanners() async {
     try {
       final doc = await _db.collection(CollectionName.settings).doc('AppHomeBanners').get();
@@ -111,14 +144,14 @@ class HomeServices {
     }
   }
 
-  /// The banners the admin set to position Bottom (`banner_items`, client point
+  /// The banners the admin set to a Bottom position (`banner_items`, client point
   /// 107), of every service, for the foot of the home. Sorted here, not with
   /// orderBy: the panel may store `set_order` as text, and orderBy leaves out a
   /// banner without one. Empty on error.
   static Future<List<HomeBanner>> loadBottomBanners() async {
     try {
-      final snap = await _db.collection(CollectionName.bannerItems).where('is_publish', isEqualTo: true).where('position', isEqualTo: 'bottom').get();
-      num setOrder(Map<String, dynamic> data) => num.tryParse('${data['set_order']}') ?? double.infinity;
+      final snap = await _db.collection(CollectionName.bannerItems).where('is_publish', isEqualTo: true).where('position', whereIn: BottomBannerPosition.all).get();
+      num setOrder(Map<String, dynamic> data) => bannerOrder(data['set_order']);
       final docs = snap.docs.toList();
       docs.sort((a, b) {
         final int byOrder = setOrder(a.data()).compareTo(setOrder(b.data()));
@@ -138,19 +171,46 @@ class HomeServices {
     return banners.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions) && (b.sectionId == null || sections.any((s) => s.id == b.sectionId))).toList();
   }
 
-  /// The rows of the banners under the circle, as in the client's mock-up: one
-  /// full width, one full width, two side by side, one full width, then the same
-  /// again. A banner left alone where two should go takes the full width.
-  static List<List<T>> bannerRows<T>(List<T> banners) {
-    const List<int> pattern = [1, 1, 2, 1];
-    final List<List<T>> rows = [];
-    int next = 0;
-    while (next < banners.length) {
-      final int end = next + pattern[rows.length % pattern.length];
-      rows.add(banners.sublist(next, end > banners.length ? banners.length : end));
-      next = end;
+  /// The rows under the circle, as in the client's mock-up: at most four banners.
+  /// Bottom Up on its own row, Bottom Left and Bottom Right side by side, Bottom
+  /// Down on its own row. Each position holds one banner, the first of [banners],
+  /// so a second banner set to the same position stays out. Banners with no such
+  /// position (older ones) take the places left free, in that order. A picture
+  /// already placed is not placed again.
+  static List<List<HomeBanner>> bottomBannerRows(List<HomeBanner> banners) {
+    const List<String> places = [BottomBannerPosition.up, BottomBannerPosition.left, BottomBannerPosition.right, BottomBannerPosition.down];
+    final Map<String, HomeBanner> placed = {};
+    final Set<String> pictures = {};
+    void place(String position, HomeBanner banner) {
+      if (!placed.containsKey(position) && pictures.add(banner.imageUrl)) placed[position] = banner;
     }
-    return rows;
+
+    for (final HomeBanner b in banners.where((b) => places.contains(b.position))) {
+      place(b.position!, b);
+    }
+    for (final HomeBanner b in banners.where((b) => !places.contains(b.position))) {
+      final String? free = places.firstWhereOrNull((p) => !placed.containsKey(p));
+      if (free == null) break;
+      place(free, b);
+    }
+    List<HomeBanner> row(List<String> positions) => [
+      for (final String p in positions)
+        if (placed[p] != null) placed[p]!,
+    ];
+    return [
+      row(const [BottomBannerPosition.up]),
+      row(const [BottomBannerPosition.left, BottomBannerPosition.right]),
+      row(const [BottomBannerPosition.down]),
+    ].where((r) => r.isNotEmpty).toList();
+  }
+
+  /// Whether a store of the zone [zoneId] serves the customer at ([latitude],
+  /// [longitude]). Not known (no such zone, no location yet): yes.
+  static bool zoneCovers(String? zoneId, List<ZoneModel> zones, double? latitude, double? longitude) {
+    if (latitude == null || longitude == null) return true;
+    final ZoneModel? zone = zones.firstWhereOrNull((z) => z.id == zoneId);
+    final List<GeoPoint>? area = zone?.area;
+    return area == null || area.isEmpty || Constant.isPointInPolygon(LatLng(latitude, longitude), area);
   }
 
   // ---------------------------------------------------------------------------

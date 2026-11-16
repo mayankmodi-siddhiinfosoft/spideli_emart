@@ -1,4 +1,5 @@
 import 'package:customer/controllers/gateway_checkout_controller.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
@@ -33,7 +34,7 @@ class GatewayCheckoutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GetX<GatewayCheckoutController>(
-      init: GatewayCheckoutController(amount: amount, regionId: regionId, description: note ?? title, onPaid: onPaid, preCharge: preCharge),
+      init: GatewayCheckoutController(amount: amount, regionId: regionId, description: note ?? title, onPaid: onPaid, preCharge: preCharge, currency: currency?.code),
       global: false,
       builder: (controller) {
         final c = context.dsColors;
@@ -83,7 +84,8 @@ class GatewayCheckoutScreen extends StatelessWidget {
                   DsInlineAlert(tone: DsTone.warning, icon: Icons.credit_card_off_outlined, message: "No payment method is available in your region.".tr)
                 else ...[
                   DsSectionHeader(title: "Payment Option".tr, icon: Icons.account_balance_wallet_outlined, padding: const EdgeInsets.only(bottom: DsSpace.md)),
-                  ...methods.map((g) => _option(context, controller, g)),
+                  // A gateway that cannot charge the price's currency is greyed out.
+                  ...methods.map((g) => GatewayAvailability(method: g.name, currency: controller.chargeCurrency, indent: DsSpace.lg, child: _option(context, controller, g))),
                   const DsGap(DsSpace.md),
                   Row(
                     children: [

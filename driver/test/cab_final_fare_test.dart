@@ -69,6 +69,15 @@ void main() {
     final f = fare(block(), minutes: 25, paid: true);
     expect(f.fare, 1632);
     expect(f.actualMinutes, 25);
+    // The price paid holds the estimated minutes, and the ride says so.
+    expect(f.followsTrip, isFalse);
+    expect(f.applyTo(block())['finalFollowsTrip'], isFalse);
+  });
+
+  test('a ride paid at the end follows the real minutes, and records it', () {
+    final f = fare(block(), minutes: 25);
+    expect(f.followsTrip, isTrue);
+    expect(f.applyTo(block())['finalFollowsTrip'], isTrue);
   });
 
   test('no recorded start: the fare stays and no minutes are recorded', () {

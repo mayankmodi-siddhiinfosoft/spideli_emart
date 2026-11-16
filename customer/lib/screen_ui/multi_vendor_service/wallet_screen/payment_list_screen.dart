@@ -1,8 +1,7 @@
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/wallet_controller.dart';
-import 'package:customer/payment/create_razor_pay_order_model.dart';
-import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
@@ -56,15 +55,7 @@ class PaymentListScreen extends StatelessWidget {
                     } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                       controller.xenditPayment(context, controller.topUpAmountController.value.text);
                     } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                      RazorPayController().createOrderRazorPay(amount: double.parse(controller.topUpAmountController.value.text), razorpayModel: controller.razorPayModel.value).then((value) {
-                        if (value == null) {
-                          Get.back();
-                          ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                        } else {
-                          CreateRazorPayOrderModel result = value;
-                          controller.openCheckout(amount: controller.topUpAmountController.value.text, orderId: result.id);
-                        }
-                      });
+                      controller.razorpayMakePayment(amount: controller.topUpAmountController.value.text);
                     } else {
                       ShowToastDialog.showToast("Please select payment method".tr);
                     }
@@ -120,7 +111,12 @@ class PaymentListScreen extends StatelessWidget {
 
   /// One provider row. Wrapped in its own `Obx` because the selected method is
   /// read while this row builds.
-  Obx cardDecoration(BuildContext context, WalletController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(BuildContext context, WalletController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.topUpCurrency, child: _gatewayRow(context, controller, value, image));
+
+  Obx _gatewayRow(BuildContext context, WalletController controller, PaymentGateway value, String image) {
     return Obx(() {
       final c = context.dsColors;
       final t = context.dsText;

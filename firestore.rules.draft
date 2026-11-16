@@ -285,7 +285,9 @@ service cloud.firestore {
     function privilegedKeys() {
       return ['role', 'active', 'isDocumentVerify', 'isAutoVerify', 'isOwner', 'ownerId', 'vendorID',
               'employeePermissionId', 'carrierId', 'subscriptionPlanId', 'subscriptionExpiryDate',
-              'subscription_plan', 'businessProfile', 'accountType'];
+              'subscription_plan', 'businessProfile', 'accountType',
+              // Client point 104: the level is the admin job's, never the driver's.
+              'driverLevel', 'driverLevelMonth', 'driverLevelAt'];
     }
     // Contact, push and payout details belong to the account (redirecting
     // another driver's bank details or FCM token is the attack here).
@@ -335,6 +337,8 @@ service cloud.firestore {
         && (!ch.hasAny(planKeys()) || !planChanged(customerSide) || planWriteOk(customerSide))
         && (!('businessProfile' in ch) || businessOk())
         && (!('accountType' in ch) || accountTypeOk())
+        // Client point 104: only the admin panel's job sets a driver's level.
+        && !ch.hasAny(['driverLevel', 'driverLevelMonth', 'driverLevelAt'])
         // wallet_amount: KNOWN GAP. Top-ups, refunds, gift cards, earnings and
         // wallet payments all move the account's own balance from the phone
         // today, so a rule cannot tell a real credit from a forged one. Once
@@ -3149,6 +3153,18 @@ service cloud.firestore {
     // =========================================================================
     // END OF SPIDELI FINANCE
     // =========================================================================
+
+    // =========================================================================
+    // Driver bonuses (client point 104, APP-SPEC-DRIVER-BONUSES): written only by
+    // the admin panel's scheduled job. A driver reads their own progress and
+    // results; the rules and settings stay with the admin.
+    // =========================================================================
+    match /driver_bonus_progress/{driverId} {
+      allow read: if signedIn() && driverId == uid();
+    }
+    match /driver_bonus_results/{resultId} {
+      allow read: if signedIn() && resource.data.driverId == uid();
+    }
 
     // =========================================================================
     // Admin: everything, including panel-only collections not listed above.

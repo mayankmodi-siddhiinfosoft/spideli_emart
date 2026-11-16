@@ -1,3 +1,4 @@
+import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
 import 'package:driver/app/change_language/change_language_screen.dart';
@@ -227,6 +228,7 @@ class DrawerView extends StatelessWidget {
                             controller.drawerIndex.value = 1;
                           },
                         ),
+                        if (DriverBonusTile.isVisible) const DriverBonusTile(),
                         if (Constant.userModel?.vendorID?.isEmpty == true)
                           DsListTile(
                             leadingIcon: Icons.account_balance_wallet_outlined,

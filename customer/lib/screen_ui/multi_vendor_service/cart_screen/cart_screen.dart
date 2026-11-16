@@ -1,12 +1,9 @@
-import 'package:customer/utils/traffic_pricing_rules.dart';
-import 'package:customer/widget/traffic_price_note.dart';
+import 'package:customer/utils/address_type_label.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cart_controller.dart';
 import 'package:customer/models/cart_product_model.dart';
 import 'package:customer/models/product_model.dart';
-import 'package:customer/payment/create_razor_pay_order_model.dart';
-import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/cart_screen/select_payment_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -74,8 +71,6 @@ class CartScreen extends StatelessWidget {
         final bool cashbackApply = controller.isCashbackApply.value;
         final String paymentMethod = controller.selectedPaymentMethod.value;
         final currency = controller.storeCurrency;
-        // Client point 103: the traffic charge on its own row, the fee without it above.
-        final TrafficBillSplit deliverySplit = TrafficBillSplit.of(controller.deliveryCharges.value, TrafficPricingRules.chargeOf(controller.deliveryTrafficBlock.value), decimals: currency?.decimal ?? Constant.currencyModel?.decimal ?? 2);
 
         return DsScaffold(
           title: "Cart".tr,
@@ -119,7 +114,7 @@ class CartScreen extends StatelessWidget {
                                     children: [
                                       Icon(Icons.near_me_outlined, size: 20, color: c.brandStrong),
                                       const DsGap(DsSpace.sm),
-                                      Expanded(child: Text((controller.selectedAddress.value.addressAs ?? '').trim().isEmpty ? 'Delivery Address'.tr : controller.selectedAddress.value.addressAs!.trim(), style: t.label.withColor(c.brandStrong))),
+                                      Expanded(child: Text((controller.selectedAddress.value.addressAs ?? '').trim().isEmpty ? 'Delivery Address'.tr : addressTypeLabel(controller.selectedAddress.value.addressAs), style: t.label.withColor(c.brandStrong))),
                                       Icon(Icons.expand_more_rounded, color: c.iconDefault),
                                     ],
                                   ),
@@ -445,7 +440,7 @@ class CartScreen extends StatelessWidget {
                                 ? const SizedBox()
                                 : amountRow(
                                     title: "Delivery Fee".tr,
-                                    amount: freeDelivery ? 'Free Delivery'.tr : Constant.amountShow(amount: deliverySplit.base.toString(), currency: currency),
+                                    amount: freeDelivery ? 'Free Delivery'.tr : Constant.amountShow(amount: controller.deliveryCharges.value.toString(), currency: currency),
                                     isDark: isDark,
                                     loading: billLoading,
                                     amountColor: freeDelivery ? c.successStrong : null,
@@ -458,11 +453,6 @@ class CartScreen extends StatelessWidget {
                                             child: _DeliveryChargeBreakdown(lines: deliveryBreakdown, total: controller.deliveryCharges.value, currency: currency),
                                           ),
                                   ),
-                            if (!isTakeAway && deliverySplit.charge > 0) ...[
-                              const DsGap(DsSpace.md),
-                              amountRow(title: "Traffic charge".tr, amount: Constant.amountShow(amount: deliverySplit.charge.toString(), currency: currency), isDark: isDark, loading: billLoading),
-                            ],
-                            if (!isTakeAway) TrafficPriceNote(TrafficPriceNote.ofOrder(controller.deliveryTrafficBlock.value)),
                             if (!isTakeAway) const DsGap(DsSpace.md),
                             isTakeAway || selfDelivery
                                 ? const SizedBox()
@@ -670,7 +660,7 @@ class CartScreen extends StatelessWidget {
                                           children: [
                                             Text("Pay Via".tr, style: t.caption),
                                             const DsGap(DsSpace.xs),
-                                            Text("(Change)".tr, style: t.labelSm.withColor(c.brandStrong)),
+                                            Flexible(child: Text("(Change)".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.labelSm.withColor(c.brandStrong))),
                                           ],
                                         ),
                                         paymentMethod == ''
@@ -687,7 +677,10 @@ class CartScreen extends StatelessWidget {
                             ),
                           ),
                           const DsGap(DsSpace.md),
-                          Expanded(
+                          // As wide as its words need ("Payer maintenant" is
+                          // twice "Pay Now"), and the payment method gets the rest.
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
                             child: _PayNowButton(
                               ready: paymentMethod != '',
                               onPressed: () async {
@@ -738,17 +731,7 @@ class CartScreen extends StatelessWidget {
                                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                                     controller.xenditPayment(context, controller.totalAmount.value.toString());
                                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                                    RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((
-                                      value,
-                                    ) {
-                                      if (value == null) {
-                                        Get.back();
-                                        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                                      } else {
-                                        CreateRazorPayOrderModel result = value;
-                                        controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
-                                      }
-                                    });
+                                    controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
                                   } else {
                                     controller.isOrderPlaced.value = false;
                                     ShowToastDialog.showToast("Please select payment method".tr);
@@ -1257,7 +1240,7 @@ class _PayNowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ready
-        ? DsButton.primary(label: "Pay Now".tr, size: DsButtonSize.lg, expand: true, onPressed: onPressed)
-        : DsButton.secondary(label: "Pay Now".tr, size: DsButtonSize.lg, expand: true, onPressed: onPressed);
+        ? DsButton.primary(label: "Pay Now".tr, size: DsButtonSize.lg, onPressed: onPressed)
+        : DsButton.secondary(label: "Pay Now".tr, size: DsButtonSize.lg, onPressed: onPressed);
   }
 }

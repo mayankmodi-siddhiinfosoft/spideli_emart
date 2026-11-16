@@ -483,7 +483,7 @@ class BookingDetailsScreen extends StatelessWidget {
                   children: [
                     Expanded(
                       child: DsButton.primary(
-                        label: "Call",
+                        label: "Call".tr,
                         icon: Icons.call,
                         expand: true,
                         onPressed: () async {
@@ -552,7 +552,7 @@ class BookingDetailsScreen extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: DsSpace.sm),
               ),
             OrderMoneyRow(
-              label: "Total Extra Charges : ",
+              label: "Total Extra Charges : ".tr,
               value: amountShow(currency: currency, amount: onProviderOrder.extraChargesTotal.toString()),
               padding: EdgeInsets.zero,
             ),
@@ -1135,7 +1135,7 @@ class BookingDetailsScreen extends StatelessWidget {
 
   acceptDialog({required BuildContext context, required BookingDetailsController controller, required OnProviderOrderModel onProviderOrder, themeChange}) {
     return DsDialog(
-      title: "Accept Order",
+      title: "Accept Order".tr,
       icon: Icons.event_available_rounded,
       tone: DsTone.brand,
       content: Builder(builder: (context) {
@@ -1176,7 +1176,7 @@ class BookingDetailsScreen extends StatelessWidget {
             style: context.dsText.body,
             decoration: DsInputDecoration.of(
               context,
-              hint: "Choose Date and Time",
+              hint: "Choose Date and Time".tr,
               prefixIcon: Icons.event_outlined,
             ),
           ),

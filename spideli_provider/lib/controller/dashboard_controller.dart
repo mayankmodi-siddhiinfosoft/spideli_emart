@@ -36,21 +36,21 @@ class DashBoardController extends GetxController {
   // Items are identified by [DrawerItem.id], not by position, so adding one
   // (Documents, spec 10) can't shift the screens of the others.
   final drawerItems = [
-    DrawerItem('Booking List'.tr, "assets/icons/ic_order.svg", id: 'bookings'),
-    DrawerItem('All Service'.tr, "assets/icons/ic_log.svg", id: 'services'),
-    DrawerItem('Worker'.tr, "assets/icons/ic_worker.svg", id: 'workers'),
-    DrawerItem('Documents'.tr, "assets/icons/ic_check.svg", id: 'documents'),
-    DrawerItem('Coupon'.tr, "assets/icons/ic_worker.svg", id: 'coupons'),
-    DrawerItem('My Wallet'.tr, "assets/icons/ic_wallet.svg", id: 'wallet'),
-    if (selectedSectionModel?.adminCommision?.enable == true || isSubscriptionModelApplied == true) DrawerItem('Subscription'.tr, "assets/icons/ic_subscription.svg", id: 'subscription'),
-    DrawerItem('Subscription History'.tr, "assets/icons/ic_history.svg", id: 'subscriptionHistory'),
-    DrawerItem('Withdraw Method'.tr, "assets/icons/ic_wallet.svg", id: 'withdrawMethod'),
-    DrawerItem('Profile'.tr, "assets/icons/ic_profile.svg", id: 'profile'),
-    DrawerItem('My Inbox'.tr, "assets/icons/ic_chat.svg", id: 'inbox'),
-    DrawerItem('Help & Support'.tr, "assets/icons/ic_help_support.svg", id: 'help'),
-    DrawerItem('Terms and Condition'.tr, "assets/icons/terms_and_conditions.svg", id: 'terms'),
-    DrawerItem('Privacy policy'.tr, "assets/icons/privacy_policy.svg", id: 'privacy'),
-    DrawerItem('Log out'.tr, "assets/icons/ic_logout.svg", id: 'logout'),
+    DrawerItem('Booking List', "assets/icons/ic_order.svg", id: 'bookings'),
+    DrawerItem('All Service', "assets/icons/ic_log.svg", id: 'services'),
+    DrawerItem('Worker', "assets/icons/ic_worker.svg", id: 'workers'),
+    DrawerItem('Documents', "assets/icons/ic_check.svg", id: 'documents'),
+    DrawerItem('Coupon', "assets/icons/ic_worker.svg", id: 'coupons'),
+    DrawerItem('My Wallet', "assets/icons/ic_wallet.svg", id: 'wallet'),
+    if (selectedSectionModel?.adminCommision?.enable == true || isSubscriptionModelApplied == true) DrawerItem('Subscription', "assets/icons/ic_subscription.svg", id: 'subscription'),
+    DrawerItem('Subscription History', "assets/icons/ic_history.svg", id: 'subscriptionHistory'),
+    DrawerItem('Withdraw Method', "assets/icons/ic_wallet.svg", id: 'withdrawMethod'),
+    DrawerItem('Profile', "assets/icons/ic_profile.svg", id: 'profile'),
+    DrawerItem('My Inbox', "assets/icons/ic_chat.svg", id: 'inbox'),
+    DrawerItem('Help & Support', "assets/icons/ic_help_support.svg", id: 'help'),
+    DrawerItem('Terms and Condition', "assets/icons/terms_and_conditions.svg", id: 'terms'),
+    DrawerItem('Privacy policy', "assets/icons/privacy_policy.svg", id: 'privacy'),
+    DrawerItem('Log out', "assets/icons/ic_logout.svg", id: 'logout'),
   ];
 
   getDrawerItemWidget(int pos) {
@@ -85,7 +85,7 @@ class DashBoardController extends GetxController {
       case 'privacy':
         return const PrivacyPolicy();
       default:
-        return const Text("Error");
+        return Text("Error".tr);
     }
   }
 

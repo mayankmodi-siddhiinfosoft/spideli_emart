@@ -5,15 +5,14 @@
 /// test/finance_payment_test.dart.
 ///
 /// Module methods (`finance_settings/{regionId}_*.paymentMethods`) -> what the pay sheet offers:
-/// - `wallet`       -> the Spideli Finance wallet (balance shown; refused when too low);
-/// - `mobile_money` -> Orange Money, Flutterwave (its Mobile Money checkout), PayStack;
-/// - `wave`         -> Flutterwave (its checkout offers Wave where Wave operates);
-/// - `card`         -> Stripe (Visa / Mastercard), Flutterwave, PayStack, Mercado Pago,
-///                     Xendit, Midtrans, PayFast, Razorpay;
-/// - `paypal`       -> PayPal;
-/// - `bank`         -> payouts only (the user's saved bank accounts).
-/// A gateway is offered only when the admin enabled it for the user's region
-/// (`settings/*`, per region) and its integration can charge the currency.
+/// - `wallet` -> the Spideli Finance wallet (balance shown; refused when too low);
+/// - any of `mobile_money`, `wave`, `card`, `paypal` -> the app's payment
+///   gateways, the same list as its other checkouts (client point 98): every
+///   gateway the admin enabled for the user's Finance region (`settings/*`).
+///   One whose integration cannot charge the currency is listed as not
+///   available for it. The families only describe a gateway ("Mobile Money",
+///   "Bank card");
+/// - `bank` -> payouts only (the user's saved bank accounts).
 library;
 
 import 'dart:collection';
@@ -36,7 +35,10 @@ class FinanceGateway {
   /// What this app's integration of the gateway can charge.
   final Set<String> currencies;
 
-  const FinanceGateway(this.key, this.label, this.families, this.currencies);
+  /// The logo the app's other checkouts show for it.
+  final String logo;
+
+  const FinanceGateway(this.key, this.label, this.families, this.currencies, this.logo);
 }
 
 abstract final class FinanceGateways {
@@ -56,46 +58,58 @@ abstract final class FinanceGateways {
 
   /// Every gateway, in the order the pay sheet lists them (Mobile Money first).
   static const List<FinanceGateway> all = [
-    FinanceGateway(orangeMoney, 'Orange Money', {'mobile_money'}, {'XAF'}),
+    FinanceGateway(orangeMoney, 'Orange Money', {'mobile_money'}, {'XAF'}, 'assets/images/orange_money.png'),
     FinanceGateway(flutterwave, 'Flutterwave', {'mobile_money', 'wave', 'card'},
-        {'XAF', 'XOF', 'NGN', 'GHS', 'KES', 'TZS', 'RWF', 'ZAR', 'ZMW', 'MWK', 'EGP', 'USD', 'EUR', 'GBP'}),
+        {'XAF', 'XOF', 'NGN', 'GHS', 'KES', 'TZS', 'RWF', 'ZAR', 'ZMW', 'MWK', 'EGP', 'USD', 'EUR', 'GBP'}, 'assets/images/flutterwave_logo.png'),
     FinanceGateway(stripe, 'Stripe', {'card'},
-        {'XAF', 'XOF', 'GNF', 'RWF', 'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'NGN', 'GHS', 'KES', 'ZAR', 'MAD', 'EGP', 'AED', 'SAR', 'INR'}),
-    FinanceGateway(paypal, 'PayPal', {'paypal'}, {'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF'}),
-    FinanceGateway(payStack, 'PayStack', {'card', 'mobile_money'}, {'NGN', 'GHS', 'ZAR', 'KES', 'USD'}),
-    FinanceGateway(mercadoPago, 'Mercado Pago', {'card'}, {'ARS', 'BRL', 'COP', 'MXN', 'PEN', 'UYU'}),
-    FinanceGateway(xendit, 'Xendit', {'card'}, {'IDR', 'PHP', 'THB', 'MYR'}),
-    FinanceGateway(midTrans, 'Midtrans', {'card'}, {'IDR'}),
-    FinanceGateway(payFast, 'PayFast', {'card'}, {'ZAR'}),
-    FinanceGateway(razorpay, 'Razorpay', {'card'}, {'INR'}),
+        {'XAF', 'XOF', 'GNF', 'RWF', 'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'NGN', 'GHS', 'KES', 'ZAR', 'MAD', 'EGP', 'AED', 'SAR', 'INR'}, 'assets/images/stripe.png'),
+    FinanceGateway(paypal, 'PayPal', {'paypal'}, {'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF'}, 'assets/images/paypal.png'),
+    FinanceGateway(payStack, 'PayStack', {'card', 'mobile_money'}, {'NGN', 'GHS', 'ZAR', 'KES', 'USD'}, 'assets/images/paystack.png'),
+    FinanceGateway(mercadoPago, 'Mercado Pago', {'card'}, {'ARS', 'BRL', 'COP', 'MXN', 'PEN', 'UYU'}, 'assets/images/mercado-pago.png'),
+    FinanceGateway(xendit, 'Xendit', {'card'}, {'IDR', 'PHP', 'THB', 'MYR'}, 'assets/images/xendit.png'),
+    FinanceGateway(midTrans, 'Midtrans', {'card'}, {'IDR'}, 'assets/images/midtrans.png'),
+    FinanceGateway(payFast, 'PayFast', {'card'}, {'ZAR'}, 'assets/images/payfast.png'),
+    FinanceGateway(razorpay, 'Razorpay', {'card'}, {'INR'}, 'assets/images/razorpay.png'),
   ];
 
   static FinanceGateway? of(String key) => all.where((g) => g.key == key).firstOrNull;
 
   static String label(String key) => key == 'wallet' ? 'Spideli Finance wallet' : (of(key)?.label ?? key);
 
-  /// The gateways the pay sheet offers for a module's [methods], among those
-  /// [enabled] in the user's region, able to charge [currency].
-  static List<FinanceGateway> offered(List<String> methods, Set<String> enabled, String currency) => [
-        for (final g in all)
-          if (enabled.contains(g.key) && g.currencies.contains(currency) && g.families.any(methods.contains)) g,
-      ];
+  /// The gateways the pay sheet lists for a module's [methods]: when the module
+  /// takes gateway payments at all ([wantsGateways]), every gateway [enabled]
+  /// in the user's Finance region, as the app's other checkouts list them
+  /// (client point 98). Those that can charge [currency] come first; the
+  /// others follow, for the sheet to show as not available in [currency].
+  static List<FinanceGateway> offered(List<String> methods, Set<String> enabled, String currency) {
+    if (!wantsGateways(methods)) return const [];
+    final List<FinanceGateway> listed = [for (final g in all) if (enabled.contains(g.key)) g];
+    return [...listed.where((g) => g.currencies.contains(currency)), ...listed.where((g) => !g.currencies.contains(currency))];
+  }
 
   /// Whether [methods] name any gateway family (the gateways must then be loaded).
   static bool wantsGateways(List<String> methods) => methods.any(gatewayMethods.contains);
+
+  /// Whether a module with these [methods] takes a payment by [gateway]: the
+  /// same test as [offered], for the services that check a payment already
+  /// taken (a taken payment the sheet offered is never refused afterwards).
+  static bool accepts(List<String> methods, String gateway) => of(gateway) != null && wantsGateways(methods);
 
   // Stripe's own decimals (stripe.com/docs/currencies), where they differ from 2.
   static const Set<String> _stripeZeroDecimal = {'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'};
   static const Set<String> _stripeThreeDecimal = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
 
   /// [minor] (the ledger's minor units of [currency]) in the smallest unit
-  /// the [gateway] API takes (Stripe, PayStack), or null when it cannot be
-  /// expressed exactly. Other gateways take [major].
+  /// the [gateway] API takes (Stripe, PayStack, Razorpay's paise, Midtrans'
+  /// whole rupiah), or null when it cannot be expressed exactly. Other
+  /// gateways take [major].
   static int? units(String gateway, int minor, String currency) {
     final int own = FinanceMoney.exponent(currency);
     final int theirs = switch (gateway) {
       stripe => _stripeZeroDecimal.contains(currency) ? 0 : (_stripeThreeDecimal.contains(currency) ? 3 : 2),
       payStack => 2,
+      // Midtrans' gross_amount is a whole number of rupiah.
+      midTrans => 0,
       _ => own,
     };
     if (theirs >= own) return minor * _pow10(theirs - own);
@@ -222,7 +236,8 @@ abstract final class FinancePayErrors {
     'not_cancellable': 'This transfer can no longer be cancelled.',
   };
 
-  static String messageKey(String? reason) => _messages[reason] ?? FinanceErrors.messageKey(reason);
+  static String messageKey(String? reason) =>
+      _messages[reason] ?? FinanceErrors.messageKey(reason == 'not-found' ? 'state_changed' : reason); // a document gone: it changed in the meantime
 }
 
 /// The pay sheet's reading of a module's reply (`status`, `reference`, `instructions`).

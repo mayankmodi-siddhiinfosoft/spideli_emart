@@ -312,7 +312,9 @@ void main() {
     String Function(String) translator(Map<String, String> map) => (k) => map[k] ?? k;
 
     test('Latin translations are used, others fall back to English', () {
-      expect(pdfLabel('Order history', translator(trFR), enUS), 'Historique des commandes');
+      expect(pdfLabel('Order history', translator(trFR), enUS), 'Historique des prestations');
+      // French apostrophes are written their nearest way, the label stays French.
+      expect(pdfLabel('Expiry date', (_) => 'Date d’expiration', enUS), "Date d'expiration");
       expect(pdfLabel('Order history', translator(lnAr), enUS), 'Order history');
       expect(pdfLabel('Unknown key', translator(lnAr), enUS), 'Unknown key');
     });

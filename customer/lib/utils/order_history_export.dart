@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:customer/utils/pdf_latin1.dart';
 
 /// The pure rules of "export my order history as a PDF over a period": the
 /// period, the status filter, the table rows, the totals per currency and the
@@ -408,7 +409,10 @@ class OrderHistoryExport {
   /// printed, else [fallback] (the English source of the translation).
   static bool isPrintable(String s) => s.runes.every((r) => r <= 0xFF);
 
-  static String printable(String preferred, String fallback) => isPrintable(preferred) ? preferred : fallback;
+  static String printable(String preferred, String fallback) {
+    final String text = pdfLatin1(preferred);
+    return isPrintable(text) ? text : fallback;
+  }
 
   /// A translated label for the PDF: the translation when the PDF font can
   /// draw it, else the English key (Arabic does not render with the PDF's

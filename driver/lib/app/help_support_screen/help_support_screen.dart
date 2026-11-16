@@ -277,7 +277,7 @@ class HelpSupportScreen extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Admin", style: t.labelSm.withColor(c.textPrimary)),
+                  Text("Admin".tr, style: t.labelSm.withColor(c.textPrimary)),
                   Text(Constant.dateAndTimeFormatTimestamp(data.createdAt), style: t.caption),
                 ],
               ),

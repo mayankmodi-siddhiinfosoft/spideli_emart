@@ -195,7 +195,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                     maxLines: 2,
                     decoration: InputDecoration(
                       labelText: 'Auditable Reason (Required)'.tr,
-                      hintText: 'e.g. Bank deposit verified, adjustment for cash discrepancy',
+                      hintText: 'e.g. Bank deposit verified, adjustment for cash discrepancy'.tr,
                       border: const OutlineInputBorder(),
                     ),
                   ),

@@ -201,8 +201,10 @@ class CabTrafficNotes extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Before the Obx: with no vehicle chosen (none loaded yet, or none in the
+    // zone) an Obx that read nothing observable is GetX's error screen.
+    if (vehicleType.id == null) return const SizedBox.shrink();
     return Obx(() {
-      if (vehicleType.id == null) return const SizedBox.shrink();
       final double perMinute = controller.perMinuteOf(vehicleType);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

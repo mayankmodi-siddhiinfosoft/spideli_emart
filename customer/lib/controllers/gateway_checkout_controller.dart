@@ -38,6 +38,7 @@ import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
@@ -58,6 +59,10 @@ import 'package:customer/utils/external_wallet.dart';
 class GatewayCheckoutController extends GetxController {
   final String amount;
   final String? regionId;
+
+  /// The ISO code of the currency [amount] is shown in (the store's or the
+  /// customer plan's); null = the currency of [regionId].
+  final String? currency;
   final String description;
   final Future<void> Function(String paymentMethod) onPaid;
 
@@ -70,7 +75,10 @@ class GatewayCheckoutController extends GetxController {
   /// payment already happened).
   final Future<String?> Function()? preCharge;
 
-  GatewayCheckoutController({required this.amount, required this.regionId, required this.description, required this.onPaid, this.preCharge});
+  GatewayCheckoutController({required this.amount, required this.regionId, required this.description, required this.onPaid, this.preCharge, this.currency});
+
+  /// The currency the gateways charge: the one [amount] is shown in (GatewayCharge).
+  String? get chargeCurrency => currency ?? RegionService.currencyForRecord(regionId)?.code;
 
   RxBool isLoading = true.obs;
   RxString selectedPaymentMethod = ''.obs;
@@ -145,8 +153,10 @@ class GatewayCheckoutController extends GetxController {
       xenditModel.value = Xendit.fromJson(s(Preferences.xenditSettings));
       walletSettingModel.value = WalletSettingModel.fromJson(s(Preferences.walletSettings));
 
-      final available = availableMethods;
-      if (available.isNotEmpty) selectedPaymentMethod.value = available.first.name;
+      // A gateway that cannot charge [chargeCurrency] is listed greyed out
+      // (GatewayAvailability), never chosen by default.
+      final PaymentGateway? first = availableMethods.firstWhereOrNull((m) => GatewayCharge.canCharge(m.name, chargeCurrency) || GatewayCharge.codeOf(chargeCurrency) == null);
+      if (first != null) selectedPaymentMethod.value = first.name;
 
       if (stripeModel.value.isEnabled == true) {
         Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
@@ -247,26 +257,32 @@ class GatewayCheckoutController extends GetxController {
   Future<void> _charge(BuildContext context, String method) async {
     if (method == PaymentGateway.wallet.name) {
       await _payWithWallet();
-    } else if (method == PaymentGateway.stripe.name) {
-      await _stripe();
+      return;
+    }
+    // The gateway charges [amount] in [chargeCurrency], in its own unit; it
+    // is not opened when it cannot (the customer is told why).
+    final GatewayCharge? charge = GatewayCharge.start(method, amount, chargeCurrency);
+    if (charge == null) return;
+    if (method == PaymentGateway.stripe.name) {
+      await _stripe(charge);
     } else if (method == PaymentGateway.paypal.name) {
-      await _paypal(context);
+      await _paypal(context, charge);
     } else if (method == PaymentGateway.payStack.name) {
-      await _payStack();
+      await _payStack(charge);
     } else if (method == PaymentGateway.mercadoPago.name) {
-      await _mercadoPago();
+      await _mercadoPago(charge);
     } else if (method == PaymentGateway.flutterWave.name) {
-      await _flutterWave();
+      await _flutterWave(charge);
     } else if (method == PaymentGateway.payFast.name) {
-      await _payFast();
+      await _payFast(charge);
     } else if (method == PaymentGateway.razorpay.name) {
-      await _razorpay();
+      await _razorpay(charge);
     } else if (method == PaymentGateway.midTrans.name) {
-      await _midtrans();
+      await _midtrans(charge);
     } else if (method == PaymentGateway.orangeMoney.name) {
-      await _orangeMoney(context);
+      await _orangeMoney(context, charge);
     } else if (method == PaymentGateway.xendit.name) {
-      await _xendit();
+      await _xendit(charge);
     }
   }
 
@@ -344,11 +360,11 @@ class GatewayCheckoutController extends GetxController {
   }
 
   // Stripe
-  Future<void> _stripe() async {
+  Future<void> _stripe(GatewayCharge charge) async {
     try {
       final body = {
-        'amount': ((double.parse(amount) * 100).round()).toString(),
-        'currency': "USD",
+        'amount': charge.units.toString(),
+        'currency': charge.currency,
         'payment_method_types[]': 'card',
         "description": description,
         "shipping[name]": userModel.value.fullName(),
@@ -372,7 +388,7 @@ class GatewayCheckoutController extends GetxController {
         paymentSheetParameters: SetupPaymentSheetParameters(
           paymentIntentClientSecret: intent['client_secret'],
           allowsDelayedPaymentMethods: false,
-          googlePay: const PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: "USD"),
+          googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
           // Not custom flow: presentPaymentSheet() itself confirms (charges).
           customFlow: false,
           style: ThemeMode.system,
@@ -391,7 +407,7 @@ class GatewayCheckoutController extends GetxController {
   }
 
   // PayPal
-  Future<void> _paypal(BuildContext context) async {
+  Future<void> _paypal(BuildContext context, GatewayCharge charge) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder:
@@ -404,9 +420,9 @@ class GatewayCheckoutController extends GetxController {
               transactions: [
                 {
                   "amount": {
-                    "total": amount,
-                    "currency": "USD",
-                    "details": {"subtotal": amount},
+                    "total": charge.amount,
+                    "currency": charge.currency,
+                    "details": {"subtotal": charge.amount},
                   },
                 },
               ],
@@ -420,11 +436,11 @@ class GatewayCheckoutController extends GetxController {
   }
 
   // PayStack
-  Future<void> _payStack() async {
+  Future<void> _payStack(GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
     final value = await PayStackURLGen.payStackURLGen(
-      amount: (double.parse(amount) * 100).round().toString(),
-      currency: "ZAR",
+      amount: charge.units.toString(),
+      currency: charge.currency,
       secretKey: payStackModel.value.secretKey.toString(),
       userModel: userModel.value,
     );
@@ -447,14 +463,14 @@ class GatewayCheckoutController extends GetxController {
   }
 
   // Mercado Pago
-  Future<void> _mercadoPago() async {
+  Future<void> _mercadoPago(GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
     final response = await http.post(
       Uri.parse("https://api.mercadopago.com/checkout/preferences"),
       headers: {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'},
       body: jsonEncode({
         "items": [
-          {"title": description, "description": description, "quantity": 1, "currency_id": "BRL", "unit_price": double.parse(amount)},
+          {"title": description, "description": description, "quantity": 1, "currency_id": charge.currency, "unit_price": charge.amountNum},
         ],
         "payer": {"email": userModel.value.email},
         "back_urls": {"failure": "${Constant.globalUrl}payment/failure", "pending": "${Constant.globalUrl}payment/pending", "success": "${Constant.globalUrl}payment/success"},
@@ -480,15 +496,15 @@ class GatewayCheckoutController extends GetxController {
     _ref = Platform.isIOS ? "IOSRef$year$refNumber" : "AndroidRef$year$refNumber";
   }
 
-  Future<void> _flutterWave() async {
+  Future<void> _flutterWave(GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
     final response = await http.post(
       Uri.parse('https://api.flutterwave.com/v3/payments'),
       headers: {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'},
       body: jsonEncode({
         "tx_ref": _ref,
-        "amount": amount,
-        "currency": "NGN",
+        "amount": charge.amount,
+        "currency": charge.currency,
         "redirect_url": "${Constant.globalUrl}payment/success",
         "payment_options": "ussd, card, barter, payattitude",
         "customer": {"email": userModel.value.email.toString(), "phonenumber": payerPhone, "name": userModel.value.fullName()},
@@ -506,17 +522,17 @@ class GatewayCheckoutController extends GetxController {
   }
 
   // PayFast
-  Future<void> _payFast() async {
+  Future<void> _payFast(GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
-    final html = await PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount, userModel: userModel.value);
+    final html = await PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value);
     ShowToastDialog.closeLoader();
     final result = await Get.to(PayFastScreen(htmlData: html, payFastSettingData: payFastModel.value));
     result == true ? await _success() : _failed();
   }
 
   // Razorpay (contact prefilled from the saved method)
-  Future<void> _razorpay() async {
-    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: double.parse(amount), razorpayModel: razorPayModel.value);
+  Future<void> _razorpay(GatewayCharge charge) async {
+    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
     if (order == null) {
       ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       return;
@@ -524,10 +540,10 @@ class GatewayCheckoutController extends GetxController {
     try {
       razorPay.open({
         'key': razorPayModel.value.razorpayKey,
-        'amount': (double.parse(amount) * 100).round(),
+        'amount': charge.units,
         'name': 'spideli',
         'order_id': order.id,
-        "currency": "INR",
+        "currency": charge.currency,
         'description': description,
         'retry': {'enabled': true, 'max_count': 1},
         'send_sms_hash': true,
@@ -542,14 +558,14 @@ class GatewayCheckoutController extends GetxController {
   }
 
   // Midtrans
-  Future<void> _midtrans() async {
+  Future<void> _midtrans(GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
     final ordersId = const Uuid().v1();
     final response = await http.post(
       Uri.parse(midTransModel.value.isSandbox == true ? 'https://api.sandbox.midtrans.com/v1/payment-links' : 'https://api.midtrans.com/v1/payment-links'),
       headers: {'Accept': 'application/json', 'Content-Type': 'application/json', 'Authorization': _basicAuth(midTransModel.value.serverKey ?? '')},
       body: jsonEncode({
-        'transaction_details': {'order_id': ordersId, 'gross_amount': double.parse(amount).toInt()},
+        'transaction_details': {'order_id': ordersId, 'gross_amount': charge.units},
         'usage_limit': 2,
         "callbacks": {"finish": "https://www.google.com?merchant_order_id=$ordersId"},
       }),
@@ -567,7 +583,7 @@ class GatewayCheckoutController extends GetxController {
   String _basicAuth(String apiKey) => 'Basic ${base64Encode(utf8.encode('$apiKey:'))}';
 
   // Orange Money (web payment: the payer enters the number on Orange's page)
-  Future<void> _orangeMoney(BuildContext context) async {
+  Future<void> _orangeMoney(BuildContext context, GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
     String accessToken = '';
     String payToken = '';
@@ -586,9 +602,9 @@ class GatewayCheckoutController extends GetxController {
           headers: {'Authorization': 'Bearer $accessToken', 'Content-Type': 'application/json', 'Accept': 'application/json'},
           body: json.encode({
             "merchant_key": orangeMoneyModel.value.merchantKey ?? '',
-            "currency": orangeMoneyModel.value.isSandbox == true ? "OUV" : 'USD',
+            "currency": orangeMoneyModel.value.isSandbox == true ? "OUV" : charge.currency,
             "order_id": orderId,
-            "amount": amount,
+            "amount": charge.amount,
             "reference": description,
             "lang": "en",
             "return_url": orangeMoneyModel.value.returnUrl.toString(),
@@ -612,19 +628,19 @@ class GatewayCheckoutController extends GetxController {
       ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       return;
     }
-    final result = await Get.to(() => OrangeMoneyScreen(initialURl: paymentUrl, accessToken: accessToken, amount: amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken));
+    final result = await Get.to(() => OrangeMoneyScreen(initialURl: paymentUrl, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken));
     result == true ? await _success() : _failed();
   }
 
   // Xendit
-  Future<void> _xendit() async {
+  Future<void> _xendit(GatewayCharge charge) async {
     ShowToastDialog.showLoader("Please wait".tr);
     XenditModel model = XenditModel();
     try {
       final response = await http.post(
         Uri.parse('https://api.xendit.co/v2/invoices'),
         headers: {'Content-Type': 'application/json', 'Authorization': _basicAuth(xenditModel.value.apiKey.toString())},
-        body: jsonEncode({'external_id': const Uuid().v1(), 'amount': amount, 'payer_email': userModel.value.email ?? 'customer@domain.com', 'description': description, 'currency': 'IDR'}),
+        body: jsonEncode({'external_id': const Uuid().v1(), 'amount': charge.amountNum, 'payer_email': userModel.value.email ?? 'customer@domain.com', 'description': description, 'currency': charge.currency}),
       );
       if (response.statusCode == 200 || response.statusCode == 201) model = XenditModel.fromJson(jsonDecode(response.body));
     } catch (_) {}

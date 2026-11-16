@@ -1,5 +1,6 @@
 import 'package:driver/models/currency_model.dart';
 import 'package:intl/intl.dart';
+import 'package:driver/utils/pdf_latin1.dart';
 
 /// Pure parts of the order-history PDF export: the period rules, the rows,
 /// the per-currency summary and the file name. No Firestore, no widgets, so
@@ -311,7 +312,7 @@ bool isLatin1(String s) => s.codeUnits.every((u) => u <= 0xFF);
 /// English text (Arabic, Russian, Hindi, Chinese and Japanese translations
 /// would only print as "?").
 String pdfLabel(String key, String Function(String) translate, Map<String, String> english) {
-  final String translated = translate(key);
+  final String translated = pdfLatin1(translate(key));
   if (isLatin1(translated)) return translated;
   return english[key] ?? key;
 }

@@ -1,5 +1,12 @@
 import 'dart:async';
+import 'dart:developer';
+
+import 'package:customer/models/provider_serivce_model.dart';
 import 'package:customer/models/section_model.dart';
+import 'package:customer/models/vendor_model.dart';
+import 'package:customer/screen_ui/multi_vendor_service/restaurant_details_screen/restaurant_details_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:customer/models/service_group_model.dart';
 import 'package:customer/models/tax_model.dart';
 import 'package:customer/screen_ui/cab_service_screens/cab_dashboard_screen.dart';
@@ -104,14 +111,54 @@ class ServiceListController extends GetxController {
     });
   }
 
-  /// A banner linking to a service opens it (when available here).
+  /// A banner opens its section (when available here) and, on top of it, the
+  /// store, product or service it points at. An outside link opens by itself.
   Future<void> onBannerTap(BuildContext context, HomeBanner banner) async {
-    if (banner.sectionId == null) return;
     final SectionModel? section = sectionList.firstWhereOrNull((s) => s.id == banner.sectionId);
-    if (section != null) await onServiceTap(context, section);
+    if (banner.targetIn(section?.serviceTypeFlag) == BannerTarget.link) {
+      final Uri? uri = Uri.tryParse(banner.redirectId!.trim());
+      if (uri != null && await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      } else {
+        ShowToastDialog.showToast("Could not launch".tr);
+      }
+      return;
+    }
+    if (section != null) await onServiceTap(context, section, opened: () => _openBannerTarget(banner, section));
   }
 
-  Future<void> onServiceTap(BuildContext context, SectionModel sectionModel) async {
+  Future<void> _openBannerTarget(HomeBanner banner, SectionModel section) async {
+    final BannerTarget target = banner.targetIn(section.serviceTypeFlag);
+    if (target == BannerTarget.none) return;
+    final String id = banner.redirectId!.trim();
+    ShowToastDialog.showLoader("Please wait...".tr);
+    try {
+      if (target == BannerTarget.service) {
+        final ProviderServiceModel? provider = await FireStoreUtils.getProviderServiceById(id);
+        ShowToastDialog.closeLoader();
+        if (provider == null) {
+          ShowToastDialog.showToast("This service is not available right now.".tr);
+        } else {
+          Get.to(() => OnDemandDetailsScreen(), arguments: {'providerModel': provider});
+        }
+        return;
+      }
+      final String? vendorId = target == BannerTarget.product ? (await FireStoreUtils.getProductById(id))?.vendorID : id;
+      final VendorModel? vendor = vendorId == null ? null : await FireStoreUtils.getVendorById(vendorId);
+      ShowToastDialog.closeLoader();
+      final location = Constant.selectedLocation.location;
+      if (vendor == null || !HomeServices.zoneCovers(vendor.zoneId, Constant.zoneList, location?.latitude, location?.longitude)) {
+        ShowToastDialog.showToast("The store is not available in your area. Change other location first.".tr);
+        return;
+      }
+      Get.to(const RestaurantDetailsScreen(), arguments: {"vendorModel": vendor});
+    } catch (e) {
+      log("Banner target could not be opened: $e");
+      ShowToastDialog.closeLoader();
+    }
+  }
+
+  Future<void> onServiceTap(BuildContext context, SectionModel sectionModel, {VoidCallback? opened}) async {
     // Spideli Finance opens its own dashboard; it is not a store-type
     // section, so the selected section and its taxes stay as they are.
     if (FinanceSection.isFinance(sectionModel)) {
@@ -137,14 +184,14 @@ class ServiceListController extends GetxController {
           if (sectionModel.serviceType == 'Ecommerce Service') {
             await Preferences.setString(Preferences.foodDeliveryType, 'Delivery');
           }
-          await _navigate(sectionModel);
+          await _navigate(sectionModel, opened: opened);
         } else {
           ShowToastDialog.closeLoader();
           Get.offAll(() => const LoginScreen());
         }
       } else {
         ShowToastDialog.closeLoader();
-        await _navigate(sectionModel);
+        await _navigate(sectionModel, opened: opened);
       }
     } catch (e) {
       print("Error during service tap: $e");
@@ -152,7 +199,9 @@ class ServiceListController extends GetxController {
     }
   }
 
-  Future<void> _navigate(SectionModel sectionModel) async {
+  /// Opens the section's dashboard, then [opened] (what a banner points at, on
+  /// top of it, so Back lands in the section).
+  Future<void> _navigate(SectionModel sectionModel, {VoidCallback? opened}) async {
     // The platform fee of THIS section (disabled or missing = none): the
     // previous section's enabled fee and its taxes must not carry over.
     Constant.platformFeeModel = sectionModel.platformFee;
@@ -173,44 +222,30 @@ class ServiceListController extends GetxController {
       }
     });
 
-    if (sectionModel.serviceTypeFlag == "ecommerce-service" || sectionModel.serviceTypeFlag == "delivery-service") {
-      if (cartItem.isNotEmpty) {
-        showAlertDialog(Get.context!, UserModel(), sectionModel);
-      } else {
-        if (sectionModel.serviceTypeFlag == "ecommerce-service") {
-          Get.to(DashBoardEcommerceScreen());
-        } else if (sectionModel.serviceTypeFlag == "cab-service") {
-          Get.to(CabDashboardScreen());
-        } else if (sectionModel.serviceTypeFlag == "rental-service") {
-          Get.to(RentalDashboardScreen());
-        } else if (sectionModel.serviceTypeFlag == "parcel_delivery") {
-          Get.to(ParcelDashboardScreen());
-        } else if (sectionModel.serviceTypeFlag == "ondemand-service") {
-          Get.to(OnDemandDashboardScreen());
-        } else {
-          Get.to(() => DashBoardScreen());
-        }
-      }
-    } else {
-      if (sectionModel.serviceTypeFlag == "ecommerce-service") {
-        Get.to(DashBoardEcommerceScreen());
-      } else if (sectionModel.serviceTypeFlag == "cab-service") {
-        Get.to(CabDashboardScreen());
-      } else if (sectionModel.serviceTypeFlag == "rental-service") {
-        Get.to(RentalDashboardScreen());
-      } else if (sectionModel.serviceTypeFlag == "parcel_delivery") {
-        Get.to(ParcelDashboardScreen());
-      } else if (sectionModel.serviceTypeFlag == "ondemand-service") {
-        Get.to(OnDemandDashboardScreen());
-      } else {
-        Get.to(() => DashBoardScreen());
-      }
+    final bool usesCart = sectionModel.serviceTypeFlag == "ecommerce-service" || sectionModel.serviceTypeFlag == "delivery-service";
+    if (usesCart && cartItem.isNotEmpty) {
+      showAlertDialog(Get.context!, UserModel(), sectionModel, opened: opened);
+      return;
     }
+    if (sectionModel.serviceTypeFlag == "ecommerce-service") {
+      Get.to(DashBoardEcommerceScreen());
+    } else if (sectionModel.serviceTypeFlag == "cab-service") {
+      Get.to(CabDashboardScreen());
+    } else if (sectionModel.serviceTypeFlag == "rental-service") {
+      Get.to(RentalDashboardScreen());
+    } else if (sectionModel.serviceTypeFlag == "parcel_delivery") {
+      Get.to(ParcelDashboardScreen());
+    } else if (sectionModel.serviceTypeFlag == "ondemand-service") {
+      Get.to(OnDemandDashboardScreen());
+    } else {
+      Get.to(() => DashBoardScreen());
+    }
+    opened?.call();
   }
 
   final CartProvider cartProvider = CartProvider();
 
-  void showAlertDialog(BuildContext context, UserModel user, SectionModel sectionModel) {
+  void showAlertDialog(BuildContext context, UserModel user, SectionModel sectionModel, {VoidCallback? opened}) {
     Get.defaultDialog(
       title: "Alert!".tr,
       content: Column(
@@ -245,6 +280,7 @@ class ServiceListController extends GetxController {
                     } else {
                       Get.to(() => DashBoardScreen());
                     }
+                    opened?.call();
                   },
                   color: AppThemeData.primary300,
                   textColor: AppThemeData.surface,

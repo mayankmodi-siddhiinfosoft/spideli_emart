@@ -123,7 +123,7 @@ class _OrangeMoneyScreenState extends State<OrangeMoneyScreen> {
           title: Text('Cancel Payment'.tr),
           content: Text('Are you sure you want to cancel this payment?'.tr),
           actions: [
-            TextButton(child:  Text('No', style: TextStyle(color: Colors.green)), onPressed: () => Get.back()),
+            TextButton(child:  Text('No'.tr, style: TextStyle(color: Colors.green)), onPressed: () => Get.back()),
             TextButton(
               child:  Text('Yes'.tr, style: TextStyle(color: Colors.red)),
               onPressed: () {

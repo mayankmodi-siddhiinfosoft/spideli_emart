@@ -1,4 +1,5 @@
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 
 import 'dart:developer';
 
@@ -264,7 +265,12 @@ class RentalHomeScreen extends StatelessWidget {
     );
   }
 
-  Obx cardDecoration(RentalHomeController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(RentalHomeController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.quoteCurrency?.code, child: _gatewayRow(controller, value, image));
+
+  Obx _gatewayRow(RentalHomeController controller, PaymentGateway value, String image) {
     return Obx(
       () => RentalPaymentRow(
         image: image,

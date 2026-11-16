@@ -186,7 +186,7 @@ abstract final class FinanceTransferService {
 
   /// Whether [funding] is one of the [methods] the admin allows.
   static bool _fundingAllowed(List<String> methods, FinanceFunding funding) =>
-      funding.isWallet ? methods.contains('wallet') : (FinanceGateways.of(funding.method)?.families.any(methods.contains) ?? false);
+      funding.isWallet ? methods.contains('wallet') : FinanceGateways.accepts(methods, funding.method);
 
   /// Asks the admin to cancel an external transfer still `processing` and
   /// not taken yet (`cancelRequested`); the admin cancels and refunds it.

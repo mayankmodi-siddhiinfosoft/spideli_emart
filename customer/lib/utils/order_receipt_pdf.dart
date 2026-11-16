@@ -20,6 +20,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:customer/utils/pdf_latin1.dart';
 
 /// Printable / shareable PDF receipt of an order (spec 7.6): logo, order
 /// number + Code 128 barcode, date, parties, items with the prices actually
@@ -523,7 +524,7 @@ class _Writer {
   void gap(double value) => y += value;
 
   /// PDF standard fonts only encode Latin-1; anything else becomes "?".
-  static String safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   double measure(String text, PdfFont font, double w) => font.measureString(safe(text), layoutArea: Size(w, 0)).height;
 

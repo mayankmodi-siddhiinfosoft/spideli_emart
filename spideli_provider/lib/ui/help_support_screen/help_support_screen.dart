@@ -304,7 +304,7 @@ class HelpSupportScreen extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  DsBadge(label: "Admin", tone: DsTone.info, small: true, icon: Icons.verified_user_outlined),
+                  DsBadge(label: "Admin".tr, tone: DsTone.info, small: true, icon: Icons.verified_user_outlined),
                   const DsGap(DsSpace.sm),
                   Text(dateAndTimeFormatTimestamp(data.createdAt), style: t.caption),
                 ],

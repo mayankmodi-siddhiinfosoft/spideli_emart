@@ -18,10 +18,10 @@ import '../../utils/network_image_widget.dart';
 
 /// Customer home (spec 7.1, client mock-up): header with the Spideli logo and
 /// the delivery location, top banner carousel, the 8 favourite services on a
-/// circle around a round "More" button, then the lower banners followed by the
-/// admin's Bottom banners, as one list ([HomeServices.bannerRows]); the menu bar
-/// ([HomeMenuBar]) stays fixed at the bottom of the screen. "More" opens the full
-/// services panel (7.2).
+/// circle around a round "More" button, then the four banners of the admin's
+/// Bottom positions ([HomeServices.bottomBannerRows]); the menu bar ([HomeMenuBar])
+/// stays fixed at the bottom of the screen. "More" opens the full services panel
+/// (7.2).
 ///
 /// Archetype A — service launcher. The chrome is deliberately neutral: this
 /// screen is also shown *after* leaving a service, when `c.brand` still holds
@@ -38,7 +38,7 @@ class ServiceListScreen extends StatelessWidget {
       builder: (controller) {
         final bool isDark = themeController.isDark.value;
         final c = context.dsColors;
-        final List<HomeBanner> lowerBanners = [...controller.lowerBanners, ...controller.bottomBanners];
+        final List<List<HomeBanner>> lowerBanners = HomeServices.bottomBannerRows([...controller.lowerBanners, ...controller.bottomBanners]);
         return Scaffold(
           backgroundColor: c.background,
           bottomNavigationBar: controller.isLoading.value ? null : const HomeMenuBar(),
@@ -72,7 +72,7 @@ class ServiceListScreen extends StatelessWidget {
                       ),
                       if (lowerBanners.isNotEmpty) ...[
                         const DsGap(DsSpace.xl),
-                        _LowerBanners(banners: lowerBanners, onTap: (b) => controller.onBannerTap(context, b)),
+                        _LowerBanners(rows: lowerBanners, onTap: (b) => controller.onBannerTap(context, b)),
                       ],
                     ],
                   ),
@@ -467,13 +467,15 @@ class _TopBannerCarouselState extends State<_TopBannerCarousel> {
   }
 }
 
-/// The banners under the circle, in the rows of [HomeServices.bannerRows]: wide
-/// when a banner has the row to itself, tall when it shares it.
+/// The banners under the circle, in the rows of [HomeServices.bottomBannerRows],
+/// at the sizes of the client's mock-up: wide (5:2) when a banner has the row to
+/// itself, tall (4:5) when it shares it. A picture of another shape is cropped to
+/// fill its place.
 class _LowerBanners extends StatelessWidget {
-  final List<HomeBanner> banners;
+  final List<List<HomeBanner>> rows;
   final ValueChanged<HomeBanner> onTap;
 
-  const _LowerBanners({required this.banners, required this.onTap});
+  const _LowerBanners({required this.rows, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -491,7 +493,6 @@ class _LowerBanners extends StatelessWidget {
         ),
       ),
     );
-    final List<List<HomeBanner>> rows = HomeServices.bannerRows(banners);
     return DsResponsive(
       maxWidth: DsLayout.contentMax,
       child: Padding(
@@ -499,15 +500,15 @@ class _LowerBanners extends StatelessWidget {
         child: Column(
           children: [
             for (int i = 0; i < rows.length; i++) ...[
-              if (i > 0) const DsGap(DsSpace.md),
+              if (i > 0) const DsGap(DsSpace.sm),
               if (rows[i].length == 1)
-                tile(rows[i].single, 2.7)
+                tile(rows[i].single, 5 / 2)
               else
                 Row(
                   children: [
-                    Expanded(child: tile(rows[i].first, 0.8)),
-                    const DsGap(DsSpace.md),
-                    Expanded(child: tile(rows[i].last, 0.8)),
+                    Expanded(child: tile(rows[i].first, 4 / 5)),
+                    const DsGap(DsSpace.sm),
+                    Expanded(child: tile(rows[i].last, 4 / 5)),
                   ],
                 ),
             ],

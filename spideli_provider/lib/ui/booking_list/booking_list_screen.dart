@@ -705,7 +705,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
 
   acceptDialog(OnProviderOrderModel onProviderOrder, themeChange) {
     return DsDialog(
-      title: "Accept Order",
+      title: "Accept Order".tr,
       icon: Icons.event_available_rounded,
       tone: DsTone.brand,
       content: Builder(builder: (context) {
@@ -748,7 +748,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
               style: context.dsText.body,
               decoration: DsInputDecoration.of(
                 context,
-                hint: "Choose Date and Time",
+                hint: "Choose Date and Time".tr,
                 prefixIcon: Icons.event_outlined,
             ),
           ),

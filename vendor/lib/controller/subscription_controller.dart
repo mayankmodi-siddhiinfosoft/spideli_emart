@@ -184,7 +184,7 @@ class SubscriptionController extends GetxController {
 
     if (stripeModel.value.isEnabled == true) {
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
-      Stripe.merchantIdentifier = 'spideli Store'.tr;
+      Stripe.merchantIdentifier = 'spideli Store';
       Stripe.instance.applySettings();
     }
     setRef();

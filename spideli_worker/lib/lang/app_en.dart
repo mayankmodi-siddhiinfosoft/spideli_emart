@@ -296,4 +296,20 @@ const Map<String, String> enUS = {
   "Start task": "Start task",
   "Add file": "Add file",
   "Choose a document": "Choose a document",
+
+  // Words the screens show that did not go through the language file yet (5 Nov 2026).
+  "Terms & condition": "Terms & condition",
+  "Select Theme": "Select Theme",
+  "Light": "Light",
+  "Dark": "Dark",
+  "Privacy Policy": "Privacy Policy",
+  "Total Extra Charges : ": "Total Extra Charges : ",
+  "Camera access is not enabled. Please allow camera permission.": "Camera access is not enabled. Please allow camera permission.",
+  "Generating thumbnail...": "Generating thumbnail...",
+  "Message sent failed": "Message sent failed",
+  "OTP Invalid": "OTP Invalid",
+  "Storage permission is not enabled. Please allow it.": "Storage permission is not enabled. Please allow it.",
+  "Uploading video...": "Uploading video...",
+  "No assigned job found": "No assigned job found",
+  "No job in progress": "No job in progress",
 };

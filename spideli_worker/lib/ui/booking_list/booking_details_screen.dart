@@ -394,7 +394,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                         children: [
                           Expanded(
                             child: DsButton.primary(
-                              label: "Call",
+                              label: "Call".tr,
                               icon: Icons.call,
                               onPressed: () async {
                                 makePhoneCall(onProviderOrder.author.phoneNumber.toString());
@@ -456,7 +456,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 padding: const EdgeInsets.only(bottom: DsSpace.sm),
               ),
             OrderMoneyRow(
-              label: "Total Extra Charges : ",
+              label: "Total Extra Charges : ".tr,
               value: amountShow(currency: currency, amount: onProviderOrder.extraChargesTotal.toString()),
               padding: EdgeInsets.zero,
             ),

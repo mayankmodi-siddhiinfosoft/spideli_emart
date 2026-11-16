@@ -26,7 +26,7 @@ class LanguageScreen extends StatelessWidget {
           final t = context.dsText;
           final l = context.dsLayout;
           return DsScaffold(
-            title: "Select Language",
+            title: "Select Language".tr,
             onBack: () {
               Get.back();
             },

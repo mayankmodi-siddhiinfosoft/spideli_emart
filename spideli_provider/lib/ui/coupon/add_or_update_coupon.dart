@@ -37,7 +37,8 @@ class AddOrUpdateCouponScreen extends StatelessWidget {
         builder: (controller) {
           final c = context.dsColors;
           final t = context.dsText;
-          final bool isPercent = controller.couponType.value == "Percentage".tr;
+          // `discountType` is saved as it is here, and the other apps read it in English.
+          final bool isPercent = controller.couponType.value == "Percentage";
           final bool isEdit = controller.serviceModel.value.id != null;
           return DsScaffold(
             title: isEdit ? "Edit Coupon".tr : "Add Coupon".tr,
@@ -95,7 +96,7 @@ class AddOrUpdateCouponScreen extends StatelessWidget {
                           label: "Select Section".tr,
                           hint: "Select OnDemand section".tr,
                           prefixIcon: Icons.dashboard_customize_outlined,
-                          validator: (value) => value == null ? 'field required' : null,
+                          validator: (value) => value == null ? 'field required'.tr : null,
                           value: controller.selectedSection.value.id == null ? null : controller.selectedSection.value,
                           onChanged: (value) async {
                             controller.selectedSection.value = value!;
@@ -131,21 +132,21 @@ class AddOrUpdateCouponScreen extends StatelessWidget {
                           ],
                           // Exact match, like the old radios: an unknown stored
                           // value selects neither segment.
-                          index: controller.couponType.value == "Fix Price".tr
+                          index: controller.couponType.value == "Fix Price"
                               ? 0
-                              : controller.couponType.value == "Percentage".tr
+                              : controller.couponType.value == "Percentage"
                                   ? 1
                                   : -1,
                           onChanged: (i) {
                             if (i == 0) {
-                              controller.couponType.value = "Fix Price".tr;
+                              controller.couponType.value = "Fix Price";
                             } else {
-                              controller.couponType.value = "Percentage".tr;
+                              controller.couponType.value = "Percentage";
                             }
                           },
                         ),
                         const DsGap(DsSpace.lg),
-                        DsFieldLabel(isPercent ? "Coupon Percentage" : "Coupon amount".tr, required: true),
+                        DsFieldLabel(isPercent ? "Coupon Percentage".tr : "Coupon amount".tr, required: true),
                         TextFormField(
                           controller: controller.addPrice.value,
                           textAlignVertical: TextAlignVertical.center,

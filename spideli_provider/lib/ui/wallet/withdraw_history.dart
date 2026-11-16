@@ -88,7 +88,7 @@ class WithdrawHistoryScreen extends StatelessWidget {
                 ),
               ),
               const DsGap(DsSpace.sm),
-              DsStatusChip(label: withdrawHistory.paymentStatus, status: withdrawHistory.paymentStatus, pulse: !paid),
+              DsStatusChip(label: withdrawHistory.paymentStatus.tr, status: withdrawHistory.paymentStatus, pulse: !paid),
             ],
           ),
           if (withdrawHistory.note.isNotEmpty) ...[
@@ -141,7 +141,7 @@ class WithdrawHistoryScreen extends StatelessWidget {
                       style: t.metric.tabular.withColor(c.tone(tone).strong),
                     ),
                     const DsGap(DsSpace.sm),
-                    DsStatusChip(label: withdrawHistoryModel.paymentStatus, status: withdrawHistoryModel.paymentStatus),
+                    DsStatusChip(label: withdrawHistoryModel.paymentStatus.tr, status: withdrawHistoryModel.paymentStatus),
                   ],
                 ),
               ),

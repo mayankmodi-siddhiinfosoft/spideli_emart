@@ -52,6 +52,34 @@ void main() {
     expect(controller.totalAmount.value, 2700);
   });
 
+  test('a delivery past the minimum distance never costs less than the minimum delivery charge', () async {
+    // 500 up to 5 km, then 50 per km: a 5.56 km delivery used to cost 278.
+    final CartController controller = cart(storeCharge: DeliveryCharge(minimumDeliveryChargesWithinKm: 5, minimumDeliveryCharges: 500, deliveryChargesPerKm: 50, vendorCanModify: true));
+    controller.selectedAddress.value = ShippingAddress(location: UserLocation(latitude: 4.10, longitude: 9.70));
+    await controller.calculatePrice();
+    expect(controller.totalDistance.value, greaterThan(5));
+    expect(controller.deliveryCharges.value, 500);
+    expect(controller.totalAmount.value, 2700);
+  });
+
+  test('the platform\'s delivery charge has the same floor when stores may not set their own', () async {
+    final CartController controller = cart();
+    controller.selectedAddress.value = ShippingAddress(location: UserLocation(latitude: 4.10, longitude: 9.70));
+    controller.deliveryChargeModel.value = DeliveryCharge(minimumDeliveryChargesWithinKm: 5, minimumDeliveryCharges: 500, deliveryChargesPerKm: 50, vendorCanModify: false);
+    await controller.calculatePrice();
+    expect(controller.deliveryCharges.value, 500);
+  });
+
+  test('a delivery has no traffic charge: a price per minute set by the admin is not added (rides only)', () async {
+    final CartController controller = cart();
+    controller.selectedAddress.value = ShippingAddress(location: UserLocation(latitude: 4.10, longitude: 9.70));
+    controller.deliveryChargeModel.value = DeliveryCharge.fromJson({'minimum_delivery_charges_within_km': 1, 'minimum_delivery_charges': 200, 'delivery_charges_per_km': 100, 'vendor_can_modify': false, 'per_minute_charge': 25});
+    expect(controller.deliveryChargeModel.value.perMinuteCharge, 25);
+    await controller.calculatePrice();
+    expect(controller.totalDistance.value, greaterThan(1));
+    expect(controller.deliveryCharges.value, closeTo(controller.totalDistance.value * 100, 0.01));
+  });
+
   test('a bill that fails is not worked out, and says so', () async {
     final CartController controller = cart(withAddress: false);
     await controller.calculatePrice();

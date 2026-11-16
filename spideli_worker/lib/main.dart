@@ -107,6 +107,8 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // After the first frame, so the system permission dialog never sits on
     // top of a blank, not-yet-drawn first screen.
     WidgetsBinding.instance.addPostFrameCallback((_) => notificationInit());
+    // The language chosen in the app, kept across restarts.
+    WidgetsBinding.instance.addPostFrameCallback((_) => LocalizationService().restoreSaved(Preferences.getString(Preferences.languageKey)));
     initializeFlutterFire();
     getCurrentAppTheme();
     WidgetsBinding.instance.addObserver(this);

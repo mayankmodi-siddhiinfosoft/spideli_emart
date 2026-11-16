@@ -23,6 +23,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:customer/utils/pdf_latin1.dart';
 
 /// Amounts of a parcel order, computed exactly as checkout charged them
 /// (`ParcelOrderConfirmationController.calculatePrice`) and exactly as the
@@ -279,7 +280,7 @@ class ParcelReceiptPdf {
     return shown;
   }
 
-  static String _safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   static List<int> _build(ParcelOrderModel o, CurrencyModel? currency, List<int> qr, List<int> logo, PickupPointModel? from, PickupPointModel? to) {
     final PdfDocument doc = PdfDocument();

@@ -14,18 +14,20 @@ class ShowToastDialog {
     EasyLoadingToastPosition position = EasyLoadingToastPosition.top,
   }) {
     if (message == null || message.isEmpty) return;
-    EasyLoading.showToast(message, toastPosition: position);
-    _announce(message);
+    final String text = message.tr;
+    EasyLoading.showToast(text, toastPosition: position);
+    _announce(text);
   }
 
   /// Show a loading indicator with a status message.
   static void showLoader(String message) {
+    final String text = message.tr;
     EasyLoading.show(
-      status: message,
+      status: text,
       dismissOnTap: false,
       maskType: EasyLoadingMaskType.clear,
     );
-    _announce(message);
+    _announce(text);
   }
 
   /// Dismiss any active loading indicator.

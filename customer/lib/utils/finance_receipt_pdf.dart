@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:customer/utils/pdf_latin1.dart';
 
 /// A one-page Spideli Finance receipt (transfers, bill payments): title,
 /// then label / value lines, as the server recorded them. Same fonts and
@@ -12,7 +13,7 @@ class FinanceReceiptPdf {
   static final DateFormat _dateTime = DateFormat('yyyy-MM-dd HH:mm', 'en_US');
 
   /// The standard PDF fonts cover Latin-1 only (direction marks are dropped).
-  static String _safe(String s) => String.fromCharCodes(s.runes.where((r) => r < 0x2066 || r > 0x2069).map((r) => r <= 0xFF ? r : 0x3F));
+  static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.where((r) => r < 0x2066 || r > 0x2069).map((r) => r <= 0xFF ? r : 0x3F));
 
   static List<int> build({
     required String title,

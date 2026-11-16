@@ -1386,4 +1386,17 @@ const Map<String, String> enUS = {
   "Please accept the Terms and Conditions and the Privacy Policy.": "Please accept the Terms and Conditions and the Privacy Policy.",
   "Not available right now.": "Not available right now.",
   "Your account could not be saved. Please check your connection and try again.": "Your account could not be saved. Please check your connection and try again.",
+
+  // Words the screens show that did not go through the language file yet (5 Nov 2026).
+  "Role not assigned.": "Role not assigned.",
+  "Apply Tax": "Apply Tax",
+  "Nothing found here...": "Nothing found here...",
+  "cancelPayment?": "cancelPayment?",
+  "Camera access is not enabled. Please allow camera permission.": "Camera access is not enabled. Please allow camera permission.",
+  "Generating thumbnail...": "Generating thumbnail...",
+  "Invalid response format.": "Invalid response format.",
+  "Message sent failed": "Message sent failed",
+  "Payment successful! Your subscription plan starts today.": "Payment successful! Your subscription plan starts today.",
+  "Please enter product quantity": "Please enter product quantity",
+  "Storage permission is not enabled. Please allow it.": "Storage permission is not enabled. Please allow it.",
 };

@@ -603,7 +603,7 @@ class HomeController extends GetxController {
     if (storePoint != null && (order.status == Constant.orderShipped || order.status == Constant.driverAccepted || isAwaitingAccept(order))) {
       markers['Departure'] = Marker(
         markerId: const MarkerId('Departure'),
-        infoWindow: const InfoWindow(title: "Departure"),
+        infoWindow: InfoWindow(title: "Departure".tr),
         position: storePoint,
         icon: departureIcon!,
       );
@@ -613,7 +613,7 @@ class HomeController extends GetxController {
     if (dropPoint != null && (order.status == Constant.orderInTransit || isAwaitingAccept(order))) {
       markers['Destination'] = Marker(
         markerId: const MarkerId('Destination'),
-        infoWindow: const InfoWindow(title: "Destination"),
+        infoWindow: InfoWindow(title: "Destination".tr),
         position: dropPoint,
         icon: destinationIcon!,
       );
@@ -621,7 +621,7 @@ class HomeController extends GetxController {
 
     markers['Driver'] = Marker(
       markerId: const MarkerId('Driver'),
-      infoWindow: const InfoWindow(title: "Driver"),
+      infoWindow: InfoWindow(title: "Driver".tr),
       position: LatLng(
         driverLoc.latitude ?? 0.0, // ✅ safe fallback
         driverLoc.longitude ?? 0.0, // ✅ safe fallback
@@ -732,7 +732,7 @@ class HomeController extends GetxController {
         // Create new Google Marker
         markers["Driver"] = Marker(
           markerId: const MarkerId("Driver"),
-          infoWindow: const InfoWindow(title: "Driver"),
+          infoWindow: InfoWindow(title: "Driver".tr),
           position: LatLng(current.value.latitude, current.value.longitude),
           icon: taxiIcon!,
           rotation: _safeRotation(),

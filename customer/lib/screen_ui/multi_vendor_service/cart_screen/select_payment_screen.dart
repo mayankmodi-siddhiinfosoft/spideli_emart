@@ -1,4 +1,5 @@
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cart_controller.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -116,7 +117,12 @@ class SelectPaymentScreen extends StatelessWidget {
   }
 
   /// One selectable gateway row. Its own [Obx] keeps the radio in sync.
-  Obx cardDecoration(CartController controller, PaymentGateway value, isDark, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(CartController controller, PaymentGateway value, isDark, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.chargeCurrency, child: _gatewayRow(controller, value, isDark, image));
+
+  Obx _gatewayRow(CartController controller, PaymentGateway value, isDark, String image) {
     return Obx(() {
       final bool selected = controller.selectedPaymentMethod.value == value.name;
       return _PaymentRow(

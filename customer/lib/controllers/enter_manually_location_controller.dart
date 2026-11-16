@@ -1,4 +1,5 @@
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/address_type_label.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -72,18 +73,5 @@ class EnterManuallyLocationController extends GetxController {
     });
   }
 
-  String getLocalizedSaveAs(String key) {
-    switch (key) {
-      case 'Home':
-        return 'Home'.tr;
-      case 'Work':
-        return 'Work'.tr;
-      case 'Hotel':
-        return 'Hotel'.tr;
-      case 'Other':
-        return 'Other'.tr;
-      default:
-        return key;
-    }
-  }
+  String getLocalizedSaveAs(String key) => addressTypeLabel(key);
 }

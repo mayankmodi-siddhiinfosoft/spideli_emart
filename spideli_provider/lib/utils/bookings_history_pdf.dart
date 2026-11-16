@@ -10,6 +10,7 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/utils/booking_receipt_pdf.dart';
 import 'package:spideliprovider/utils/bookings_export.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:spideliprovider/utils/pdf_latin1.dart';
 
 /// PDF of the provider's booking history over a period, built with
 /// syncfusion_flutter_pdf in the style of [BookingReceiptPdf]: a header
@@ -202,11 +203,11 @@ class BookingsHistoryPdf {
   /// cannot be written with the standard PDF fonts (Arabic), so the chosen
   /// status stays readable instead of "????".
   static String pdfLabel(String key) {
-    final String value = key.tr;
+    final String value = pdfLatin1(key.tr);
     return value.runes.every((r) => r <= 0xFF) ? value : key;
   }
 
   /// The standard PDF fonts only cover Latin-1: anything else (Arabic...)
   /// would be dropped silently, so it is written as "?" like the receipt does.
-  static String _safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 }

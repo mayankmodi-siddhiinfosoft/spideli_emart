@@ -328,7 +328,7 @@ class _ConvertFormState extends State<_ConvertForm> {
       lines: [
         ("From".tr, FinanceMoney.format(c.amount, c.from)),
         ("Fee".tr, c.fee == 0 ? "Free".tr : FinanceMoney.format(c.fee, c.from)),
-        ("Rate".tr, _rateText(c.from, c.to, r.rate)),
+        ("Exchange rate".tr, _rateText(c.from, c.to, r.rate)),
       ],
       total: ("You receive".tr, FinanceMoney.format(c.receive, c.to)),
       confirmLabel: "Convert".tr,
@@ -367,7 +367,7 @@ class _ConvertFormState extends State<_ConvertForm> {
               bottomBar: DsStickyBar(
                 child: FinanceKycGate(
                   builder: (context, verified) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    FinMissing([if (amount == null || tooMuch) "Amount".tr, if (r == null && rateSnap.connectionState == ConnectionState.done) "Rate".tr]),
+                    FinMissing([if (amount == null || tooMuch) "Amount".tr, if (r == null && rateSnap.connectionState == ConnectionState.done) "Exchange rate".tr]),
                     DsButton.primary(
                       label: "Convert".tr,
                       size: DsButtonSize.lg,
@@ -412,7 +412,7 @@ class _ConvertFormState extends State<_ConvertForm> {
                     title: "Summary".tr,
                     footnote: '${"Rate published".tr}: ${FinanceUi.date(r.observedAt)}${r.source.isEmpty ? '' : ' · ${r.source}'}',
                     children: [
-                      FinRow("Rate".tr, _rateText(_from, _to, r.rate)),
+                      FinRow("Exchange rate".tr, _rateText(_from, _to, r.rate)),
                       FinRow(
                         "Fee".tr,
                         conversion == null
@@ -549,7 +549,7 @@ class _WalletOperationScreenState extends State<WalletOperationScreen> {
       if (gateway != null) ("Paid with".tr, FinanceGateways.label('${gateway['method'] ?? ''}')),
       if (gateway?['reference'] != null) ("Payment reference".tr, ltrRef(gateway!['reference'])),
       if (type == WalletOps.conversion && op['rate'] is num)
-        ("Rate".tr, ltr('1 $cur = ${NumberFormat('#,##0.######').format(op['rate'])} ${op['toCurrency'] ?? ''}')),
+        ("Exchange rate".tr, ltr('1 $cur = ${NumberFormat('#,##0.######').format(op['rate'])} ${op['toCurrency'] ?? ''}')),
       if (type == WalletOps.conversion) ("You receive".tr, m(op['receiveAmount'], op['toCurrency']?.toString())),
       ("Date".tr, FinanceUi.date(op['createdAt'])),
       if (op['completedAt'] != null) ("Completed on".tr, FinanceUi.date(op['completedAt'])),

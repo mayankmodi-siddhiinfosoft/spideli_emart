@@ -22,6 +22,10 @@ abstract final class WalletOnce {
   /// `cab`, `rental`): distinct from the delivery's [referralRowId].
   static String referralRowIdFor(String kind, String orderId) => 'referral_${kind}_$orderId';
 
+  /// The platform fee and its taxes a driver collected in cash on a Cab or
+  /// Intercity ride, taken off their wallet.
+  static String cabPlatformFeeRowId(String rideId) => 'cab_platformFee_$rideId';
+
   /// Writes [row] as `wallet/{rowId}` and adds [amount] to `users/{userId}.wallet_amount`,
   /// unless that row already exists. Returns true when it paid now.
   static Future<bool> pay({required String rowId, required Map<String, dynamic> row, required String? userId, required num amount}) async {

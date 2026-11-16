@@ -28,7 +28,7 @@ class EditProfileScreen extends StatelessWidget {
         final bool loading = controller.isLoading.value;
         return DsScaffold(
           backgroundColor: c.background,
-          appBar: const DsAppBar(title: "Edit Profile"),
+          appBar: DsAppBar(title: "Edit Profile".tr),
           body: loading
               ? const DsSkeletonForm(fields: 4)
               : Form(
@@ -151,7 +151,7 @@ class EditProfileScreen extends StatelessWidget {
 
   _onCameraClick(context, controller) {
     final action = CupertinoActionSheet(
-      message: const Text('Add Profile Picture', style: TextStyle(fontSize: 15.0)),
+      message: Text('Add Profile Picture'.tr, style: TextStyle(fontSize: 15.0)),
       actions: <Widget>[
         CupertinoActionSheetAction(
           isDestructiveAction: true,
@@ -177,7 +177,7 @@ class EditProfileScreen extends StatelessWidget {
           },
         ),
         CupertinoActionSheetAction(
-          child: const Text('Take a picture'),
+          child: Text('Take a picture'.tr),
           onPressed: () async {
             Get.back();
             XFile? image = await imagePicker.pickImage(source: ImageSource.camera);
@@ -189,7 +189,7 @@ class EditProfileScreen extends StatelessWidget {
         ),
       ],
       cancelButton: CupertinoActionSheetAction(
-        child: const Text('Cancel'),
+        child: Text('Cancel'.tr),
         onPressed: () {
           Get.back();
         },

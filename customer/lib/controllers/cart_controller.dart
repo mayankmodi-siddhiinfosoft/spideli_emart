@@ -1,5 +1,6 @@
-import 'package:customer/service/traffic_pricing_service.dart';
-import 'package:customer/utils/traffic_pricing_rules.dart';
+import 'package:customer/payment/create_razor_pay_order_model.dart';
+import 'package:customer/payment/rozorpay_conroller.dart';
+import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'dart:convert';
@@ -17,6 +18,7 @@ import 'package:customer/models/user_model.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/utils/preferences.dart';
+import 'package:customer/utils/distance_fare.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
@@ -149,7 +151,6 @@ class CartController extends GetxController {
           // settings/DeliveryCharge.
           await _loadProductDeliveryCharges();
           await _loadDeliveryCharge();
-          await _loadDeliveryTraffic();
         }
       } catch (e, s) {
         log("CartController.getCartData: $e", stackTrace: s);
@@ -183,76 +184,14 @@ class CartController extends GetxController {
     });
   }
 
-  // ---- Traffic pricing (client point 103, spec sections 4.1 and 4.4) ----
-
-  TrafficPricingSettings _deliveryTraffic = TrafficPricingSettings.off;
-  int? _deliveryMinutes;
-  String? _deliveryMinutesRoute;
-
-  /// `vendor_orders.trafficPricing` of the delivery charge on screen; null when
-  /// the order records none.
-  final Rxn<Map<String, dynamic>> deliveryTrafficBlock = Rxn<Map<String, dynamic>>();
-
-  /// The delivery charge is the admin's per-km charge, the only one traffic
-  /// pricing touches: a store's own charge, product tiers and the e-commerce flat
-  /// charge stay as they are.
-  bool get _adminDeliveryChargeApplies =>
-      selectedFoodType.value == "Delivery" &&
-      !productDeliveryChargeMode.value &&
-      Constant.sectionConstantModel?.serviceType != 'Ecommerce Service' &&
-      !(vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) &&
-      (deliveryChargeModel.value.vendorCanModify == false || vendorModel.value.deliveryCharge == null);
-
-  /// The store's region's traffic pricing, and the minutes with traffic from the
-  /// store to the customer, asked of Google only when a price per minute is set
-  /// and once per route: the charge does not move while the customer checks out.
-  Future<void> _loadDeliveryTraffic() async {
-    await RegionService.ensureLoaded();
-    _deliveryTraffic = await TrafficPricingService.settings(RegionService.regionOfVendor(vendorModel.value.id == null ? null : vendorModel.value));
-    if (!_adminDeliveryChargeApplies || trafficAmount(deliveryChargeModel.value.perMinuteCharge) <= 0) {
-      _deliveryMinutes = null;
-      _deliveryMinutesRoute = null;
-      return;
-    }
-    final double? fromLat = vendorModel.value.latitude, fromLng = vendorModel.value.longitude;
-    final double? toLat = selectedAddress.value.location?.latitude, toLng = selectedAddress.value.location?.longitude;
-    final String route = '$fromLat,$fromLng;$toLat,$toLng';
-    if (route == _deliveryMinutesRoute) return;
-    _deliveryMinutes = await TrafficPricingService.minutesBetween(fromLat, fromLng, toLat, toLng);
-    _deliveryMinutesRoute = route;
-  }
+  // Traffic pricing (client point 103) is for rides only: a store order's
+  // delivery charge is the distance charge, with no time part and no busy
+  // multiplier, and the order records no `trafficPricing`.
 
   /// The customer chose another delivery address.
   Future<void> deliveryAddressChanged(ShippingAddress address) async {
     selectedAddress.value = address;
-    await _loadDeliveryTraffic();
     calculatePrice();
-  }
-
-  /// The admin's charge [distancePart] with the time part and the busy multiplier
-  /// (the busy zone is the store's position).
-  double _adminDeliveryCharge(double distancePart) {
-    final double perMinute = trafficAmount(deliveryChargeModel.value.perMinuteCharge);
-    final TrafficMultiplier multiplier = TrafficPricingService.multiplierAt(
-      settings: _deliveryTraffic,
-      service: TrafficServices.delivery,
-      regionId: RegionService.regionOfVendor(vendorModel.value),
-      latitude: vendorModel.value.latitude,
-      longitude: vendorModel.value.longitude,
-    );
-    final double price = TrafficPricingRules.price(distancePart: distancePart, minutes: _deliveryMinutes?.toDouble(), perMinute: perMinute, multiplier: multiplier);
-    deliveryTrafficBlock.value = TrafficPricingRules.recorded(settings: _deliveryTraffic, service: TrafficServices.delivery, perMinute: perMinute)
-        ? TrafficPricingRules.block(
-            distanceKm: totalDistance.value,
-            estimatedMinutes: perMinute > 0 ? _deliveryMinutes : null,
-            perKm: trafficAmount(deliveryChargeModel.value.deliveryChargesPerKm),
-            perMinute: perMinute,
-            multiplier: multiplier,
-            estimate: price,
-            trafficCharge: price - distancePart,
-          )
-        : null;
-    return price;
   }
 
   /// Store region the delivery charge was last loaded for ("" = global).
@@ -347,15 +286,11 @@ class CartController extends GetxController {
     if (Constant.sectionConstantModel?.serviceType == 'Ecommerce Service') {
       return double.tryParse(Constant.sectionConstantModel?.deliveryCharge ?? '0.0') ?? 0.0;
     }
+    // Never less than the minimum delivery charge ([DistanceFare]).
     if (deliveryChargeModel.value.vendorCanModify == false) {
-      return totalDistance.value > (deliveryChargeModel.value.minimumDeliveryChargesWithinKm ?? 0)
-          ? totalDistance.value * (deliveryChargeModel.value.deliveryChargesPerKm ?? 0)
-          : (deliveryChargeModel.value.minimumDeliveryCharges ?? 0).toDouble();
+      return DistanceFare.ofDelivery(deliveryChargeModel.value, totalDistance.value);
     }
-    final charge = vendorModel.value.deliveryCharge ?? deliveryChargeModel.value;
-    return totalDistance.value > (charge.minimumDeliveryChargesWithinKm ?? 0)
-        ? totalDistance.value * (charge.deliveryChargesPerKm ?? 0)
-        : (charge.minimumDeliveryCharges ?? 0).toDouble();
+    return DistanceFare.ofDelivery(vendorModel.value.deliveryCharge ?? deliveryChargeModel.value, totalDistance.value);
   }
 
   /// Live prices in the cart / checkout: the store's region currency.
@@ -383,7 +318,6 @@ class CartController extends GetxController {
     // Reset values
     deliveryCharges.value = 0.0;
     productDeliveryBreakdown.clear();
-    deliveryTrafficBlock.value = null;
     subTotal.value = 0.0;
     couponAmount.value = 0.0;
     specialDiscountAmount.value = 0.0;
@@ -427,16 +361,10 @@ class CartController extends GetxController {
         } else if (vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) {
           deliveryCharges.value = 0.0;
         } else if (deliveryChargeModel.value.vendorCanModify == false) {
-          deliveryCharges.value = _adminDeliveryCharge(
-            totalDistance.value > (deliveryChargeModel.value.minimumDeliveryChargesWithinKm ?? 0)
-                ? totalDistance.value * (deliveryChargeModel.value.deliveryChargesPerKm ?? 0)
-                : (deliveryChargeModel.value.minimumDeliveryCharges ?? 0).toDouble(),
-          );
+          // Never less than the minimum delivery charge ([DistanceFare]).
+          deliveryCharges.value = DistanceFare.ofDelivery(deliveryChargeModel.value, totalDistance.value);
         } else {
-          final DeliveryCharge? own = vendorModel.value.deliveryCharge;
-          final charge = own ?? deliveryChargeModel.value;
-          final double distancePart = totalDistance.value > (charge.minimumDeliveryChargesWithinKm ?? 0) ? totalDistance.value * (charge.deliveryChargesPerKm ?? 0) : (charge.minimumDeliveryCharges ?? 0).toDouble();
-          deliveryCharges.value = own == null ? _adminDeliveryCharge(distancePart) : distancePart;
+          deliveryCharges.value = DistanceFare.ofDelivery(vendorModel.value.deliveryCharge ?? deliveryChargeModel.value, totalDistance.value);
         }
       }
     }
@@ -675,7 +603,6 @@ class CartController extends GetxController {
     await OrderTypeMode.set(type);
     if (Get.isRegistered<FoodHomeController>()) Get.find<FoodHomeController>().selectedOrderTypeValue.value = type;
     if (Get.isRegistered<HomeECommerceController>()) Get.find<HomeECommerceController>().selectedOrderTypeValue.value = type;
-    await _loadDeliveryTraffic();
     calculatePrice();
   }
 
@@ -702,7 +629,6 @@ class CartController extends GetxController {
       if (customDelivery != null) productDeliveryChargeMode.value = customDelivery;
       // Turned off since the cart opened: today's charge needs its setting.
       if (!productDeliveryChargeMode.value) await _loadDeliveryCharge();
-      await _loadDeliveryTraffic();
       if (_productDeliverySectionId != sectionId) _productDeliveryTiers.clear();
       _productDeliverySectionId = sectionId;
       for (final CartProductModel line in cartItem.toList()) {
@@ -843,7 +769,6 @@ class CartController extends GetxController {
     orderModel.specialDiscount = specialDiscountMap;
     orderModel.couponCode = selectedCouponModel.value.code;
     orderModel.deliveryCharge = deliveryCharges.value.toString();
-    orderModel.trafficPricing = deliveryTrafficBlock.value;
     orderModel.tipAmount = deliveryTips.value.toString();
     orderModel.notes = reMarkController.value.text;
     orderModel.takeAway = selectedFoodType.value == "Delivery" ? false : true;
@@ -896,7 +821,7 @@ class CartController extends GetxController {
         isTopup: false,
         orderId: orderModel.id,
         note: "Order Amount debited".tr,
-        paymentStatus: "success".tr,
+        paymentStatus: "success",
         regionId: orderModel.regionId,
       );
       final WalletPayOutcome outcome = await WalletCheckout.pay(
@@ -1023,25 +948,25 @@ class CartController extends GetxController {
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
       } else if (cashOnDeliverySettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.cod.name;
-      } else if (stripeModel.value.isEnabled == true) {
+      } else if (stripeModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.stripe.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.stripe.name;
-      } else if (payPalModel.value.isEnabled == true) {
+      } else if (payPalModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.paypal.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.paypal.name;
-      } else if (payStackModel.value.isEnable == true) {
+      } else if (payStackModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payStack.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.payStack.name;
-      } else if (mercadoPagoModel.value.isEnabled == true) {
+      } else if (mercadoPagoModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.mercadoPago.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.mercadoPago.name;
-      } else if (flutterWaveModel.value.isEnable == true) {
+      } else if (flutterWaveModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.flutterWave.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.flutterWave.name;
-      } else if (payFastModel.value.isEnable == true) {
+      } else if (payFastModel.value.isEnable == true && GatewayCharge.canChargeIn(PaymentGateway.payFast.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.payFast.name;
-      } else if (razorPayModel.value.isEnabled == true) {
+      } else if (razorPayModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.razorpay.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.razorpay.name;
-      } else if (midTransModel.value.enable == true) {
+      } else if (midTransModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.midTrans.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.midTrans.name;
-      } else if (orangeMoneyModel.value.enable == true) {
+      } else if (orangeMoneyModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.orangeMoney.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
-      } else if (xenditModel.value.enable == true) {
+      } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, storeRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
       }
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
@@ -1059,11 +984,34 @@ class CartController extends GetxController {
     isLoading.value = false;
   }
 
+  /// The currency this checkout charges: the one its amounts are shown in,
+  /// the store's (GatewayCharge).
+  String? get chargeCurrency => storeCurrency?.code;
+
+  /// What [method] charges for [amount] here, or null after telling the
+  /// customer why it cannot (the gateway is then not opened).
+  GatewayCharge? gatewayCharge(String method, Object? amount) => GatewayCharge.start(method, amount, chargeCurrency);
+
+  /// Razorpay: its order, in the charge's currency and smallest unit, then
+  /// its checkout.
+  Future<void> razorpayMakePayment({required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
+    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
+    if (order == null) {
+      Get.back();
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+      return;
+    }
+    openCheckout(amount: amount, orderId: order.id);
+  }
+
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
-    log(double.parse(amount).toStringAsFixed(0));
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.stripe.name, amount);
+    if (charge == null) return;
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(amount: amount);
+      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
       if (paymentIntentData!.containsKey("error")) {
         Get.back();
         ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
@@ -1072,7 +1020,7 @@ class CartController extends GetxController {
           paymentSheetParameters: SetupPaymentSheetParameters(
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
-            googlePay: const PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: "USD"),
+            googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
             customFlow: true,
             style: ThemeMode.system,
             appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
@@ -1103,11 +1051,11 @@ class CartController extends GetxController {
     }
   }
 
-  Future createStripeIntent({required String amount}) async {
+  Future createStripeIntent({required GatewayCharge charge}) async {
     try {
       Map<String, dynamic> body = {
-        'amount': ((double.parse(amount) * 100).round()).toString(),
-        'currency': "USD",
+        'amount': charge.units.toString(),
+        'currency': charge.currency,
         'payment_method_types[]': 'card',
         "description": "Strip Payment",
         "shipping[name]": userModel.value.fullName(),
@@ -1132,6 +1080,8 @@ class CartController extends GetxController {
 
   //mercadoo
   Future<Null> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.mercadoPago.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final headers = {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'};
 
@@ -1141,8 +1091,8 @@ class CartController extends GetxController {
           "title": "Test",
           "description": "Test Payment",
           "quantity": 1,
-          "currency_id": "BRL", // or your preferred currency
-          "unit_price": double.parse(amount),
+          "currency_id": charge.currency,
+          "unit_price": charge.amountNum,
         },
       ],
       "payer": {"email": userModel.value.email},
@@ -1175,6 +1125,8 @@ class CartController extends GetxController {
 
   //Paypal
   void paypalPaymentSheet(String amount, context) {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
+    if (charge == null) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder:
@@ -1187,9 +1139,9 @@ class CartController extends GetxController {
               transactions: [
                 {
                   "amount": {
-                    "total": amount,
-                    "currency": "USD",
-                    "details": {"subtotal": amount},
+                    "total": charge.amount,
+                    "currency": charge.currency,
+                    "details": {"subtotal": charge.amount},
                   },
                 },
               ],
@@ -1213,10 +1165,12 @@ class CartController extends GetxController {
 
   ///PayStack Payment Method
   Future<void> payStackPayment(String totalAmount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     await PayStackURLGen.payStackURLGen(
-      amount: (double.parse(totalAmount) * 100).round().toString(),
-      currency: "ZAR",
+      amount: charge.units.toString(),
+      currency: charge.currency,
       secretKey: payStackModel.value.secretKey.toString(),
       userModel: userModel.value,
     ).then((value) async {
@@ -1248,14 +1202,16 @@ class CartController extends GetxController {
 
   //flutter wave Payment Method
   Future<Null> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.flutterWave.name, amount);
+    if (charge == null) return null;
     ShowToastDialog.showLoader("Please wait".tr);
     final url = Uri.parse('https://api.flutterwave.com/v3/payments');
     final headers = {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'};
 
     final body = jsonEncode({
       "tx_ref": _ref,
-      "amount": amount,
-      "currency": "NGN",
+      "amount": charge.amount,
+      "currency": charge.currency,
       "redirect_url": "${Constant.globalUrl}payment/success",
       "payment_options": "ussd, card, barter, payattitude",
       "customer": {
@@ -1301,8 +1257,10 @@ class CartController extends GetxController {
 
   // payFast
   void payFastPayment({required BuildContext context, required String amount}) {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payFast.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount.toString(), userModel: userModel.value).then((String? value) async {
+    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value).then((String? value) async {
       ShowToastDialog.closeLoader();
       bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
       if (isDone) {
@@ -1422,12 +1380,14 @@ class CartController extends GetxController {
   final Razorpay razorPay = Razorpay();
 
   void openCheckout({required amount, required orderId}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
+    if (charge == null) return;
     var options = {
       'key': razorPayModel.value.razorpayKey,
-      'amount': amount * 100,
+      'amount': charge.units,
       'name': 'spideli',
       'order_id': orderId,
-      "currency": "INR",
+      "currency": charge.currency,
       'description': 'wallet Topup',
       'retry': {'enabled': true, 'max_count': 1},
       'send_sms_hash': true,
@@ -1464,8 +1424,10 @@ class CartController extends GetxController {
 
   //Midtrans payment
   Future<void> midtransMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.midTrans.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: amount).then((url) {
+    await createPaymentLink(amount: charge.units).then((url) {
       ShowToastDialog.closeLoader();
       if (url != '') {
         Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
@@ -1516,13 +1478,15 @@ class CartController extends GetxController {
   static String amount = '';
 
   Future<void> orangeMakePayment({required String amount, required BuildContext context}) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.orangeMoney.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: amount, currency: 'USD');
+    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
     ShowToastDialog.closeLoader();
     if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
+      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
         if (value == true) {
           ShowToastDialog.showToast("Payment Successful!!".tr);
           placeOrder();
@@ -1604,8 +1568,10 @@ class CartController extends GetxController {
 
   //XenditPayment
   Future<void> xenditPayment(context, amount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.xendit.name, amount);
+    if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: amount).then((model) {
+    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
       ShowToastDialog.closeLoader();
       if (model.id != null) {
         Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
@@ -1621,7 +1587,7 @@ class CartController extends GetxController {
     });
   }
 
-  Future<XenditModel> createXenditInvoice({required dynamic amount}) async {
+  Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {
     const url = 'https://api.xendit.co/v2/invoices';
     var headers = {
       'Content-Type': 'application/json',
@@ -1634,7 +1600,7 @@ class CartController extends GetxController {
       'amount': amount,
       'payer_email': 'customer@domain.com',
       'description': 'Test - VA Successful invoice payment',
-      'currency': 'IDR', //IDR, PHP, THB, VND, MYR
+      'currency': currency,
     });
 
     try {

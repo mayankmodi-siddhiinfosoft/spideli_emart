@@ -604,7 +604,7 @@ class MultiProductTaxBottomSheet extends StatelessWidget {
 
                 /// APPLY BUTTON
                 DsButton.primary(
-                  label: "Apply Tax",
+                  label: "Apply Tax".tr,
                   icon: Icons.check_rounded,
                   expand: true,
                   onPressed: () async {

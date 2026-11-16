@@ -15,11 +15,14 @@ class TrafficPriceNote extends StatelessWidget {
   static String? quote({required int? minutes, required double perMinute, required TrafficMultiplier multiplier}) =>
       _join(minutes: perMinute > 0 && minutes != null && minutes > 0 ? minutes : null, withTraffic: true, multiplier: multiplier.value, reason: multiplier.reason);
 
-  /// An order's `trafficPricing`: the real minutes once a Cab ride has them.
+  /// An order's `trafficPricing`: the real minutes once a Cab ride has them,
+  /// unless its price did not follow them (`finalFollowsTrip: false`, a ride
+  /// paid before the trip ended keeps the price paid): then the estimated
+  /// minutes that price holds.
   static String? ofOrder(Map<String, dynamic>? block) {
     if (block == null) return null;
     final bool charged = trafficAmount(block['perMinute']) > 0;
-    final int actual = trafficAmount(block['actualMinutes']).round();
+    final int actual = block['finalFollowsTrip'] == false ? 0 : trafficAmount(block['actualMinutes']).round();
     final int estimated = trafficAmount(block['estimatedMinutes']).round();
     return _join(
       minutes: !charged ? null : (actual > 0 ? actual : (estimated > 0 ? estimated : null)),

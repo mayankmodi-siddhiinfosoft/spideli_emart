@@ -5,6 +5,7 @@ import 'package:driver/models/currency_model.dart';
 import 'package:driver/utils/order_history_export.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:driver/utils/pdf_latin1.dart';
 
 /// Texts of the PDF, already translated by the caller (see [pdfLabel]).
 class OrderHistoryPdfLabels {
@@ -210,7 +211,7 @@ class _Writer {
   void gap(double value) => y += value;
 
   /// Standard fonts only encode Latin-1; anything else becomes "?".
-  static String safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   double measure(String text, PdfFont font, double w) => text.isEmpty ? 0 : font.measureString(safe(text), layoutArea: Size(w, 0)).height;
 

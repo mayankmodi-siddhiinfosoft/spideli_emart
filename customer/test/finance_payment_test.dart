@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,23 +12,37 @@ void main() {
     const all = {'stripe', 'paypal', 'flutterwave', 'orange_money', 'paystack', 'mercadopago', 'xendit', 'midtrans', 'payfast', 'razorpay'};
     List<String> keys(List<FinanceGateway> l) => l.map((g) => g.key).toList();
 
-    test('mobile money in XAF: Orange Money then Flutterwave; never a gateway the region did not enable', () {
-      expect(keys(FinanceGateways.offered(['wallet', 'mobile_money'], all, 'XAF')), ['orange_money', 'flutterwave']);
+    test("a module that takes gateway payments lists every gateway the region enabled, as the app's checkouts do (client point 98)", () {
+      // Live lending: wallet, Mobile Money and Wave. Stripe is listed too, not only the Mobile Money gateways.
+      expect(keys(FinanceGateways.offered(['wallet', 'mobile_money', 'wave'], {'stripe', 'orange_money', 'flutterwave'}, 'XAF')), ['orange_money', 'flutterwave', 'stripe']);
       expect(keys(FinanceGateways.offered(['mobile_money'], {'flutterwave'}, 'XAF')), ['flutterwave']);
+    });
+
+    test('those that can charge the currency first, the others after them, to be shown as not available', () {
+      expect(keys(FinanceGateways.offered(['wallet', 'mobile_money', 'wave'], all, 'XAF')),
+          ['orange_money', 'flutterwave', 'stripe', 'paypal', 'paystack', 'mercadopago', 'xendit', 'midtrans', 'payfast', 'razorpay']);
+      // India: Razorpay and Stripe can charge INR; Flutterwave is listed after them.
+      expect(keys(FinanceGateways.offered(['wallet', 'mobile_money', 'wave'], {'flutterwave', 'razorpay'}, 'INR')), ['razorpay', 'flutterwave']);
+    });
+
+    test('never a gateway the region did not enable; a wallet-only module lists none', () {
       expect(FinanceGateways.offered(['mobile_money'], const {}, 'XAF'), isEmpty);
-    });
-
-    test('card -> Stripe (and the card checkouts that charge the currency); paypal -> PayPal', () {
-      expect(keys(FinanceGateways.offered(['card'], all, 'XAF')), ['flutterwave', 'stripe']);
-      expect(keys(FinanceGateways.offered(['paypal'], all, 'USD')), ['paypal']);
-      expect(FinanceGateways.offered(['paypal'], all, 'XAF'), isEmpty, reason: 'PayPal cannot charge XAF');
-      expect(keys(FinanceGateways.offered(['card'], all, 'INR')), ['stripe', 'razorpay']);
-    });
-
-    test('wave -> Flutterwave; the wallet alone needs no gateway', () {
-      expect(keys(FinanceGateways.offered(['wave'], all, 'XOF')), ['flutterwave']);
+      expect(FinanceGateways.offered(['wallet'], all, 'XAF'), isEmpty);
       expect(FinanceGateways.wantsGateways(['wallet']), isFalse);
       expect(FinanceGateways.wantsGateways(['wallet', 'wave']), isTrue);
+    });
+
+    test('a module accepts a payment taken by any gateway the sheet could list, and no unknown one', () {
+      expect(FinanceGateways.accepts(['wallet', 'mobile_money', 'wave'], 'stripe'), isTrue);
+      expect(FinanceGateways.accepts(['card'], 'orange_money'), isTrue);
+      expect(FinanceGateways.accepts(['wallet'], 'stripe'), isFalse);
+      expect(FinanceGateways.accepts(['wallet', 'mobile_money'], 'nope'), isFalse);
+    });
+
+    test("each gateway shows the logo of the app's other checkouts", () {
+      for (final g in FinanceGateways.all) {
+        expect(File(g.logo).existsSync(), isTrue, reason: g.logo);
+      }
     });
   });
 
@@ -42,6 +58,18 @@ void main() {
       expect(FinanceGateways.major(1205, 'USD'), '12.05');
       expect(FinanceGateways.majorNum(1250, 'USD'), 12.5);
       expect(FinanceGateways.majorNum(500, 'XAF'), 500);
+    });
+
+    test('Razorpay: in paise, as the order the app creates (exact, not rounded to rupees)', () {
+      expect(FinanceGateways.units('razorpay', 150000, 'INR'), 150000);
+      expect(FinanceGateways.units('razorpay', 150050, 'INR'), 150050);
+      expect(FinanceGateways.chargeable('razorpay', 150050, 'INR'), isTrue);
+    });
+
+    test('Midtrans: whole rupiah only (gross_amount is a whole number)', () {
+      expect(FinanceGateways.units('midtrans', 1500000, 'IDR'), 15000);
+      expect(FinanceGateways.units('midtrans', 1500050, 'IDR'), isNull);
+      expect(FinanceGateways.chargeable('midtrans', 1500050, 'IDR'), isFalse);
     });
 
     test('chargeable only in a currency the integration supports', () {

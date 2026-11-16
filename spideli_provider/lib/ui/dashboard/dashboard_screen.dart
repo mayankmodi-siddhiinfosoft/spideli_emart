@@ -32,7 +32,7 @@ class DashBoardScreen extends StatelessWidget {
           return Scaffold(
             backgroundColor: c.background,
             appBar: DsAppBar(
-              title: controller.drawerItems[controller.selectedDrawerIndex.value].title,
+              title: controller.drawerItems[controller.selectedDrawerIndex.value].title.tr,
               showBack: false,
               leading: Builder(builder: (context) {
                 return DsIconButton(
@@ -112,7 +112,7 @@ class DashBoardScreen extends StatelessWidget {
                       const DsGap(DsSpace.lg),
                       Expanded(
                         child: Text(
-                          d.title,
+                          d.title.tr,
                           style: (selected ? t.label : t.bodyStrong).withColor(fg),
                         ),
                       ),
@@ -171,47 +171,47 @@ class DashBoardScreen extends StatelessWidget {
       context: context,
       builder: (BuildContext context) {
         return DsDialog(
-          title: 'Status Info',
+          title: 'Status Info'.tr,
           icon: Icons.info_outline_rounded,
           tone: DsTone.info,
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
-            children: const [
+            children: [
               _StatusInfoRow(
                 tone: DsTone.brand,
                 icon: Icons.fiber_new_rounded,
-                title: "New Booking : ",
-                description: "This status indicates that a new booking request has been received from a customer.",
+                title: "New Booking : ".tr,
+                description: "This status indicates that a new booking request has been received from a customer.".tr,
               ),
               _StatusInfoRow(
                 tone: DsTone.info,
                 icon: Icons.today_rounded,
-                title: "Today : ",
-                description: "This status refers to bookings that are scheduled for the current day.",
+                title: "Today : ".tr,
+                description: "This status refers to bookings that are scheduled for the current day.".tr,
               ),
               _StatusInfoRow(
                 tone: DsTone.warning,
                 icon: Icons.event_rounded,
-                title: "Upcoming : ",
-                description: "Bookings that are scheduled for future dates but not for the current day fall under this status.",
+                title: "Upcoming : ".tr,
+                description: "Bookings that are scheduled for future dates but not for the current day fall under this status.".tr,
               ),
               _StatusInfoRow(
                 tone: DsTone.success,
                 icon: Icons.task_alt_rounded,
-                title: "Completed : ",
-                description: "This status signifies that the service has been successfully provided to the customer, and the booking process is concluded.",
+                title: "Completed : ".tr,
+                description: "This status signifies that the service has been successfully provided to the customer, and the booking process is concluded.".tr,
               ),
               _StatusInfoRow(
                 tone: DsTone.danger,
                 icon: Icons.cancel_outlined,
-                title: "Canceled",
-                description: "Bookings that have been canceled either by the customer or the service provider are categorized under this status.",
+                title: "Canceled".tr,
+                description: "Bookings that have been canceled either by the customer or the service provider are categorized under this status.".tr,
                 last: true,
               ),
             ],
           ),
-          primaryLabel: 'Close',
+          primaryLabel: 'Close'.tr,
           onPrimary: () {
             Navigator.pop(context); //close Dialog
           },

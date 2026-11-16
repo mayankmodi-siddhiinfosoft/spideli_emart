@@ -25,7 +25,7 @@ class SelectPaymentScreen extends StatelessWidget {
       builder: (controller) {
         final bool walletEnabled = controller.walletSettingModel.value?.isEnabled == true;
         return DsScaffold(
-          title: "Payment Option",
+          title: "Payment Option".tr,
           maxContentWidth: DsLayout.contentMax,
           body: DsAsync(
             isLoading: controller.isLoading.value,
@@ -39,11 +39,11 @@ class SelectPaymentScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: DsFadeSlideIn.stagger([
                   if (walletEnabled) ...[
-                    DsSectionHeader(title: "Preferred Payment", icon: Icons.account_balance_wallet_outlined),
+                    DsSectionHeader(title: "Preferred Payment".tr, icon: Icons.account_balance_wallet_outlined),
                     Visibility(visible: walletEnabled, child: cardDecoration(context, controller, PaymentGateway.wallet, "assets/images/walltet_icons.png")),
-                    DsSectionHeader(title: "Other Payment Options", icon: Icons.credit_card_outlined),
+                    DsSectionHeader(title: "Other Payment Options".tr, icon: Icons.credit_card_outlined),
                   ] else
-                    DsSectionHeader(title: "Preferred Payment", icon: Icons.credit_card_outlined),
+                    DsSectionHeader(title: "Preferred Payment".tr, icon: Icons.credit_card_outlined),
                   DsCard(
                     padding: const EdgeInsets.symmetric(horizontal: DsSpace.sm, vertical: DsSpace.sm),
                     child: Column(

@@ -21,7 +21,7 @@ class ThemChangeScreen extends StatelessWidget {
         final String mode = controller.lightDarkMode.value;
         return DsScaffold(
           backgroundColor: c.background,
-          appBar: const DsAppBar(title: "Select Theme"),
+          appBar: DsAppBar(title: "Select Theme".tr),
           body: controller.isLoading.value
               ? const _ThemeSkeleton()
               : SingleChildScrollView(
@@ -37,7 +37,7 @@ class ThemChangeScreen extends StatelessWidget {
                         Text('Pick how the app looks on this device.'.tr, style: t.bodySecondary),
                         const DsGap(DsSpace.xl),
                         _ThemeOption(
-                          label: "Light",
+                          label: "Light".tr,
                           selected: mode == "Light",
                           preview: const _ThemePreview(dark: false),
                           groupValue: mode,
@@ -48,7 +48,7 @@ class ThemChangeScreen extends StatelessWidget {
                         ),
                         const DsGap(DsSpace.md),
                         _ThemeOption(
-                          label: "Dark",
+                          label: "Dark".tr,
                           selected: mode == "Dark",
                           preview: const _ThemePreview(dark: true),
                           groupValue: mode,

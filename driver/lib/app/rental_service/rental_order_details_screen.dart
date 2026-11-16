@@ -90,7 +90,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
       child: Column(
         children: [
           OrderIdHeader(
-            label: "Booking Id :",
+            label: "Booking Id :".tr,
             id: controller.order.value.id.toString(),
             copiedMessage: "Booking ID copied to clipboard".tr,
             copySemanticLabel: "Copy booking ID".tr,
@@ -117,7 +117,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text("Your Preference", style: t.overline),
+          Text("Your Preference".tr, style: t.overline),
           const DsGap(DsSpace.md),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

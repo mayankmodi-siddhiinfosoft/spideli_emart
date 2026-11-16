@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/chat_screens/chat_screen.dart';
+import 'package:driver/app/wallet_screen/wallet_screen.dart';
+import 'package:driver/utils/driver_bonus.dart';
 import 'package:driver/app/owner_screen/owner_driver_verification_list_screen.dart';
 import 'package:driver/app/owner_screen/owner_driver_verification_screen.dart';
 import 'package:driver/app/verification_screen/verification_screen.dart';
@@ -762,6 +765,15 @@ class NotificationService {
     // cleanly), never adopted by a second copy that then loses its listeners.
     if (type == 'admin_chat') {
       await DashboardNavigation.openDeliveryPage(7);
+    } else if (type == DriverBonusRules.paidPushType) {
+      // A company's driver earns for the company: this push goes to its owner,
+      // whose wallet holds the credit.
+      final UserModel? me = Constant.userModel ?? await FireStoreUtils.getUserProfile(uid);
+      if (me?.isOwner == true) {
+        Get.to(const WalletScreen(isAppBarShow: true));
+      } else {
+        Get.to(() => const DriverBonusScreen());
+      }
     } else if (CarrierParcelRules.ownerPushTypes.contains(type)) {
       // A carrier parcel to assign (new, or handed back by a driver): the
       // company owner's Orders list; any other account just opens the app.

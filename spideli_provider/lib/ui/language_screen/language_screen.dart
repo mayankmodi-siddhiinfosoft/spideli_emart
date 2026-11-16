@@ -22,7 +22,7 @@ class LanguageScreen extends StatelessWidget {
       builder: (controller) {
         return DsScaffold(
           backgroundColor: c.background,
-          appBar: const DsAppBar(title: "Select Language"),
+          appBar: DsAppBar(title: "Select Language".tr),
           body: controller.isLoading.value
               ? const DsSkeletonList(itemCount: 6, trailing: false)
               : DsResponsive(

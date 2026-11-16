@@ -75,7 +75,7 @@ class _PayStackScreenState extends State<PayStackScreen> {
       child: Scaffold(
         appBar: AppBar(
             backgroundColor: AppThemeData.grey50,
-            title: const Text("Payment"),
+            title: Text("Payment".tr),
             centerTitle: false,
             leading: GestureDetector(
               onTap: () {
@@ -101,9 +101,9 @@ class _PayStackScreenState extends State<PayStackScreen> {
       barrierDismissible: true, // user must tap button!
       builder: (BuildContext context) {
         return AlertDialog(
-          title: const Text('Cancel Payment'),
-          content: const SingleChildScrollView(
-            child: Text("cancelPayment?"),
+          title: Text('Cancel Payment'.tr),
+          content: SingleChildScrollView(
+            child: Text("cancelPayment?".tr),
           ),
           actions: <Widget>[
             TextButton(

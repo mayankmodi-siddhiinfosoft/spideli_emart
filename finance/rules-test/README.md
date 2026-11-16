@@ -20,8 +20,9 @@ be downloaded. Each test file loads `../../firestore.rules.draft` into the
 emulator through its rules API (`firebase.json` cannot point at a file outside
 this folder) and re-seeds the data before every test.
 
-Last run (4 Nov 2026): **107 tests, 107 pass**. `test/task_jobs.test.js` covers the
-On Demand task jobs' block, beside the Finance one.
+Last run (5 Nov 2026): **111 tests, 111 pass**. `test/task_jobs.test.js` covers the
+On Demand task jobs' block and `test/driver_bonus.test.js` the driver bonuses' one,
+beside the Finance one.
 
 The Firebase CLI puts its own Node first on the PATH; when `node --test` is
 refused there, give the system Node's full path (`$(which node) --test ...`).

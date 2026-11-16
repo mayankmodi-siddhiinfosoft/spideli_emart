@@ -23,7 +23,7 @@ class PrivacyPolicy extends StatelessWidget {
           final l = context.dsLayout;
           final bool hasContent = controller.privacyPolicy.isNotEmpty;
           return DsScaffold(
-            title: 'Privacy Policy',
+            title: 'Privacy Policy'.tr,
             onBack: () {
               Get.back();
             },
@@ -45,7 +45,7 @@ class PrivacyPolicy extends StatelessWidget {
                             children: [
                               const DsIconWell(icon: Icons.privacy_tip_outlined, size: 40),
                               const DsGap(DsSpace.md),
-                              Expanded(child: Text('Privacy Policy', style: t.titleSm)),
+                              Expanded(child: Text('Privacy Policy'.tr, style: t.titleSm)),
                             ],
                           ),
                           const DsGap(DsSpace.lg),

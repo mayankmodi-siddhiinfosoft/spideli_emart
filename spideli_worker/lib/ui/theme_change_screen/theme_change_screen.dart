@@ -24,7 +24,7 @@ class ThemeChangeScreen extends StatelessWidget {
           final t = context.dsText;
           final l = context.dsLayout;
           return DsScaffold(
-            title: "Select Theme",
+            title: "Select Theme".tr,
             onBack: () {
               Get.back();
             },
@@ -49,7 +49,7 @@ class ThemeChangeScreen extends StatelessWidget {
                             maxColumns: 2,
                             children: [
                               _ThemeOption(
-                                label: "Light",
+                                label: "Light".tr,
                                 value: "Light",
                                 groupValue: mode,
                                 dark: false,
@@ -59,7 +59,7 @@ class ThemeChangeScreen extends StatelessWidget {
                                 onChanged: controller.handleGenderChange,
                               ),
                               _ThemeOption(
-                                label: "Dark",
+                                label: "Dark".tr,
                                 value: "Dark",
                                 groupValue: mode,
                                 dark: true,

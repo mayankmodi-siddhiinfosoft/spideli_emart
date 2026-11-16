@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:vendor/utils/order_history_export.dart';
 import 'package:vendor/utils/order_receipt_pdf.dart';
+import 'package:vendor/utils/pdf_latin1.dart';
 
 /// The store's order history over a period, as a PDF (syncfusion_flutter_pdf,
 /// same look as [OrderReceiptPdf]): who and when, a summary with one total
@@ -23,20 +24,20 @@ class OrderHistoryPdf {
   /// [label] translated, or the English key when the translation cannot be
   /// drawn with the standard fonts.
   static String label(String key) {
-    final String translated = key.tr;
+    final String translated = pdfLatin1(key.tr);
     return OrderReceiptPdf.isLatin1(translated) ? translated : key;
   }
 
   /// [label] with `@name` parameters.
   static String labelParams(String key, Map<String, String> params) {
-    final String translated = key.trParams(params);
+    final String translated = pdfLatin1(key.trParams(params));
     if (OrderReceiptPdf.isLatin1(translated)) return translated;
     String english = key;
     params.forEach((k, v) => english = english.replaceAll('@$k', v));
     return english;
   }
 
-  static String safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   static String periodText(OrderExportRange range) => '${OrderExportRange.dmy(range.from)} - ${OrderExportRange.dmy(range.to)}';
 

@@ -95,7 +95,7 @@ class WalletScreen extends StatelessWidget {
                 const DsGap(DsSpace.md),
                 Expanded(
                   child: DsButton.secondary(
-                    label: 'HISTORY',
+                    label: 'HISTORY'.tr,
                     icon: Icons.history_rounded,
                     expand: true,
                     onPressed: () {
@@ -285,7 +285,7 @@ class WalletScreen extends StatelessWidget {
                         MyAppState.currentUser!.userBankDetails.accountNumber.isEmpty
                             ? SizedBox()
                             : _PayoutOption(
-                                label: "Bank Transfer",
+                                label: "Bank Transfer".tr,
                                 asset: "assets/images/ic_bank_line.png",
                                 tintAsset: themeChange.getTheme(),
                                 value: 0,
@@ -444,7 +444,7 @@ class WalletScreen extends StatelessWidget {
       WithdrawHistoryModel withdrawHistory = WithdrawHistoryModel(
         amount: double.parse(controller.amountController.value.text.toString()),
         vendorID: controller.userId.value.toString(),
-        paymentStatus: "Pending".tr,
+        paymentStatus: "Pending",
         paidDate: Timestamp.now(),
         id: paymentID.toString(),
         note: controller.noteController.value.text,

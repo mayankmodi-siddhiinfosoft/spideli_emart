@@ -497,12 +497,12 @@ class RentalHomeScreen extends StatelessWidget {
   void setFinalKilometerDialog(BuildContext context, RentalHomeController controller, RentalOrderModel rentalBookingData) {
     Get.dialog(
       DsDialog(
-        title: "Enter Kilometer Reading",
+        title: "Enter Kilometer Reading".tr,
         icon: Icons.speed_rounded,
         content: DsTextField(
           controller: controller.completeKilometerController.value,
-          hint: 'Enter Current Kilometer reading',
-          label: ' Current Kilometer reading',
+          hint: 'Enter Current Kilometer reading'.tr,
+          label: ' Current Kilometer reading'.tr,
           prefixIcon: Icons.speed_rounded,
           keyboardType: TextInputType.number,
           inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly],
@@ -546,8 +546,8 @@ class RentalHomeScreen extends StatelessWidget {
   void conformCashPayment(BuildContext context, RentalHomeController controller, RentalOrderModel rentalBookingData) {
     Get.dialog(
       DsDialog(
-        title: "Confirm Cash Collection",
-        message: "Please confirm that you have received the full cash amount from the customer before continuing.",
+        title: "Confirm Cash Collection".tr,
+        message: "Please confirm that you have received the full cash amount from the customer before continuing.".tr,
         icon: Icons.payments_outlined,
         tone: DsTone.success,
         secondaryLabel: "Cancel".tr,

@@ -10,6 +10,7 @@ import 'package:customer/screen_ui/on_demand_service/view_category_service_scree
 import 'package:customer/screen_ui/on_demand_service/widgets/service_open_chip.dart';
 import 'package:customer/screen_ui/notification_center/notification_bell.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
+import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/service_hours.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
@@ -369,7 +370,15 @@ class BannerView extends StatelessWidget {
               final banner = bannerList[index];
               return SizedBox(
                 width: MediaQuery.of(context).size.width * 0.8,
-                child: DsImage(url: banner.photo ?? '', radius: DsRadius.lg, fit: BoxFit.cover),
+                child: DsPressable(
+                  onTap: () async {
+                    final String id = (banner.redirect_id ?? '').trim();
+                    if (id.isEmpty) return;
+                    final provider = await FireStoreUtils.getProviderServiceById(id);
+                    if (provider != null) Get.to(() => OnDemandDetailsScreen(), arguments: {'providerModel': provider});
+                  },
+                  child: DsImage(url: banner.photo ?? '', radius: DsRadius.lg, fit: BoxFit.cover),
+                ),
               );
             },
           ),

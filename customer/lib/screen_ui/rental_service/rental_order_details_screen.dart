@@ -1,12 +1,11 @@
 import 'package:customer/utils/booking_status_tabs.dart';
+import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:customer/utils/ride_receipt_pdf.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
-import 'package:customer/payment/create_razor_pay_order_model.dart';
-import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/screen_ui/rental_service/rental_review_screen.dart';
 import 'package:customer/screen_ui/rental_service/widget/rental_common_widgets.dart';
@@ -441,15 +440,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                     controller.xenditPayment(context, controller.totalAmount.value.toString());
                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                    RazorPayController().createOrderRazorPay(amount: double.parse(controller.totalAmount.value.toString()), razorpayModel: controller.razorPayModel.value).then((value) {
-                      if (value == null) {
-                        Get.back();
-                        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                      } else {
-                        CreateRazorPayOrderModel result = value;
-                        controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
-                      }
-                    });
+                    controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
                   } else {
                     ShowToastDialog.showToast("Please select payment method".tr);
                   }
@@ -522,7 +513,12 @@ class RentalOrderDetailsScreen extends StatelessWidget {
     );
   }
 
-  Obx cardDecoration(RentalOrderDetailsController controller, PaymentGateway value, String image) {
+  /// One gateway row; a gateway that cannot charge this checkout's currency
+  /// is greyed out and not selectable (GatewayAvailability).
+  Widget cardDecoration(RentalOrderDetailsController controller, PaymentGateway value, String image) =>
+      GatewayAvailability(method: value.name, currency: controller.chargeCurrency, child: _gatewayRow(controller, value, image));
+
+  Obx _gatewayRow(RentalOrderDetailsController controller, PaymentGateway value, String image) {
     return Obx(
       () => RentalPaymentRow(
         image: image,

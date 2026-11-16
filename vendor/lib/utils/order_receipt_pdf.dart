@@ -13,6 +13,7 @@ import 'package:vendor/models/cart_product_model.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/models/order_model.dart';
 import 'package:vendor/utils/address_format.dart';
+import 'package:vendor/utils/pdf_latin1.dart';
 
 /// PDF receipt of one order (spec 7.6 / 8.4), built with syncfusion_flutter_pdf
 /// like the wallet statement.
@@ -235,7 +236,7 @@ class _Writer {
   void gap(double value) => y += value;
 
   /// Pdf standard fonts only encode Latin-1; anything else becomes "?".
-  static String safe(String s) => String.fromCharCodes(s.runes.map((r) => r <= 0xFF ? r : 0x3F));
+  static String safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
   double measure(String text, PdfFont font, double w) => font.measureString(safe(text), layoutArea: Size(w, 0)).height;
 
