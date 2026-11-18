@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/utils/business_account.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_region_service.dart';
@@ -220,6 +221,7 @@ abstract final class FinanceGroupService {
             frequency: frequency,
             scheduleAmount: scheduleAmount,
             invitedIds: [for (final p in invitees) p.uid],
+            commissionPercent: cfg.commissionPercent,
           ), regionId));
           FinancePeople.push('savings_invite', [for (final p in invitees) p.uid], {'goalId': goalId}, {'goalName': name, 'inviterName': _myName});
           return goalId;
@@ -478,11 +480,9 @@ abstract final class FinanceGroupService {
         final String? restricted = TontineWrites.restrictionBlocker(await _me());
         if (restricted != null) throw FinanceException(restricted);
         if (type == 'professional') {
-          final me = await _me();
-          final bp = me?['businessProfile'];
-          if (bp == null || bp['status'] != 'approved' || (bp['kind'] ?? 'company') != 'company') {
-            throw const FinanceException('permission_denied');
-          }
+          // F12: a verified company only, read now (the admin may have just
+          // approved or withdrawn it).
+          if (!BusinessAccount.isVerifiedCompany(await _me())) throw const FinanceException('professional_tontine_company_only');
         } else if (type == 'association') {
           final me = await _me();
           final bp = me?['businessProfile'];
@@ -501,7 +501,8 @@ abstract final class FinanceGroupService {
           throw const FinanceException('invalid_state');
         }
         if (contributionAmount < cfg.minFor(currency)) throw const FinanceException('below_minimum');
-        final effectiveSponsor = sponsorId ?? (type == 'group' ? null : uid);
+        // The company that creates a professional tontine is its sponsor (F12).
+        final effectiveSponsor = type == 'professional' ? uid : (sponsorId ?? (type == 'group' ? null : uid));
         return FinanceRequestKeys.send('tontine.create', '$name/$currency/$frequency/$membersLimit', contributionAmount, {'method': payoutOrderMethod}, (key) async {
           final String tontineId = key;
           final existing = await _existing('tontines/$tontineId');
@@ -522,6 +523,7 @@ abstract final class FinanceGroupService {
             startDate: startDate,
             type: type,
             sponsorId: effectiveSponsor,
+            commissionPercent: cfg.commissionPercent,
           ), regionId));
           return tontineId;
         });
@@ -691,12 +693,9 @@ abstract final class FinanceGroupService {
             walletExists: walletExists,
           );
           _applyTx(tx, FinanceRegion.stamp(p.writes, _regionOf(t.regionId)));
-          return (t: t, amount: FinanceSummary.intOf(payout['amount']));
+          return (t: t, split: TontineCommission.split(FinanceSummary.intOf(payout['amount']), t.commissionPercent));
         });
-        FinancePeople.push('tontine_payout_paid', [beneficiary], {'tontineId': tontineId, 'payoutId': payoutId}, {
-          'tontineName': r.t.name,
-          'amount': FinanceMoney.format(r.amount, r.t.currency),
-        });
+        FinancePeople.push('tontine_payout_paid', [beneficiary], {'tontineId': tontineId, 'payoutId': payoutId}, TontinePayoutText.placeholders(r.t.name, number, r.split, r.t.currency));
       });
 
   /// An active member raises a dispute (`open`) for the admins.

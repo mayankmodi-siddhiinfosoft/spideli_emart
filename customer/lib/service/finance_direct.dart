@@ -185,6 +185,7 @@ abstract final class FinanceDirect {
     required Future<Map<String, dynamic>?> Function() existing,
     required List<FinanceWrite> Function(FinancePosting posting) writes,
     required String regionId,
+    int? postingAmount,
   }) async {
     final String uid = FinanceService.uid;
     if (uid.isEmpty) throw const FinanceException('sign_in_required');
@@ -192,19 +193,53 @@ abstract final class FinanceDirect {
     if (!funding.isWallet) await _deposit(uid, funding, currency, amount, sourceKind, sourceId, regionId);
     final done = await existing();
     if (done != null) return {'status': 'succeeded', 'reference': done['reference'] ?? ''};
+    // The wallet must hold [amount]; this posting moves [postingAmount] of it
+    // (F8: a commission then goes as its own posting, see [settleOnce]).
     final String wallet = await walletWith(uid, currency, amount);
     final posting = FinancePay.toPlatform(
       type: type,
       uid: uid,
       currency: currency,
       walletId: wallet,
-      amount: amount,
+      amount: postingAmount ?? amount,
       sourceKind: sourceKind,
       sourceId: sourceId,
       description: description,
     );
     await commit(FinanceRegion.stamp(writes(posting), regionId));
     return {'status': 'succeeded', 'reference': posting.reference};
+  }
+
+  /// A second posting of a request, made once (F8: an investment's commission,
+  /// an insurance premium's insurer share): one batch can post to an account
+  /// only once, so it follows the request's own posting in a transaction of
+  /// its own. The request at [path] is read in it; when its [txField] is set
+  /// (posted already) or [plan] returns nothing, nothing is written. [plan]
+  /// also writes [txField] on the request. Returns whether it posted.
+  static Future<bool> settleOnce(String path, String txField, List<FinanceWrite>? Function(Map<String, dynamic> record) plan, {String? regionId}) async {
+    try {
+      return await _db.runTransaction<bool>((t) async {
+        final record = (await t.get(_db.doc(path))).data();
+        if (record == null || (record[txField] ?? '').toString().isNotEmpty) return false;
+        final writes = plan(record);
+        if (writes == null || writes.isEmpty) return false;
+        FinanceLedger.applyTx(t, regionId == null ? writes : FinanceRegion.stamp(writes, regionId), db: _db);
+        return true;
+      }, timeout: const Duration(seconds: 30), maxAttempts: 1).timeout(const Duration(seconds: 40));
+    } catch (e) {
+      throw _connection(_mapped(e));
+    }
+  }
+
+  /// Whether the account [id] exists: a missing one reads as missing; one
+  /// the rules do not let this user read is refused, so it exists.
+  static Future<bool> accountExists(String id) async {
+    try {
+      return (await _db.doc('financial_accounts/$id').get()).exists;
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') return true;
+      throw _connection(e);
+    }
   }
 
   /// The gateway payment [funding] of [amount] into the user's wallet, once:

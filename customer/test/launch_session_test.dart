@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Order;
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/launch_session.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -42,6 +43,29 @@ void main() {
     test('a profile that cannot be read at all would never open: it signs in again', () {
       expect(LaunchSession.keepsSession(const FormatException('bad')), isFalse);
       expect(LaunchSession.keepsSession(TypeError()), isFalse);
+    });
+  });
+
+  group('a saved sign-in Firebase refuses (it would hold the splash forever)', () {
+    FirebaseAuthException auth(String code, [String? message]) => FirebaseAuthException(code: code, message: message);
+
+    test('expired, revoked, disabled or deleted: sign in again', () {
+      for (final code in ['user-token-expired', 'invalid-user-token', 'user-disabled', 'user-not-found', 'user-mismatch', 'invalid-credential']) {
+        expect(LaunchSession.signInRefused(auth(code)), isTrue, reason: code);
+      }
+      // As Android reports a revoked or unknown refresh token (seen on the QA phone, 17 Nov 2026).
+      expect(LaunchSession.signInRefused(auth('unknown', 'An internal error has occurred. [ INVALID_REFRESH_TOKEN ]')), isTrue);
+      expect(LaunchSession.signInRefused(auth('internal-error', 'An internal error has occurred. [ INVALID_REFRESH_TOKEN ]')), isTrue);
+      expect(LaunchSession.signInRefused(auth('internal-error', 'An internal error has occurred. [ USER_DISABLED ]')), isTrue);
+    });
+
+    test('offline, slow or any other internal error keeps the session', () {
+      expect(LaunchSession.signInRefused(auth('network-request-failed')), isFalse);
+      expect(LaunchSession.signInRefused(auth('too-many-requests')), isFalse);
+      expect(LaunchSession.signInRefused(auth('internal-error', 'An internal error has occurred. [ Unable to resolve host ]')), isFalse);
+      expect(LaunchSession.signInRefused(auth('internal-error')), isFalse);
+      expect(LaunchSession.signInRefused(auth('unknown', 'An internal error has occurred. [ Connection reset ]')), isFalse);
+      expect(LaunchSession.signInRefused(auth('unknown')), isFalse);
     });
   });
 

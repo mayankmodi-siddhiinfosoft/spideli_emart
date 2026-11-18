@@ -5,7 +5,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import {
   setUp, as, stale, ALICE, BOB, CAROL, MALLORY, plan, batchOf, create, update, patch, without, read, newKey, newRef,
-  walletId, platformId, walletFields, gateway, receiptIdOf, SERVER_TIME, inc, WALLET, seed,
+  walletId, platformId, walletFields, gateway, receiptIdOf, SERVER_TIME, inc, WALLET, seed, REGION, OTHER_REGION,
 } from '../lib/fixtures.js';
 import { allowed, denied, assert } from '../lib/expect.js';
 
@@ -256,7 +256,8 @@ describe('ledger core', () => {
     });
 
     it('a bill paid from the wallet', async () => {
-      await seed({ 'utility_billers/eneo': { published: true, name: 'ENEO', category: 'electricity', currency: 'XAF', amountType: 'open', min: 500, max: 500000, feePercent: 0, feeFixed: 100 } });
+      // F4: each biller belongs to a region (the test region here).
+      await seed({ 'utility_billers/eneo': { published: true, name: 'ENEO', category: 'electricity', currency: 'XAF', amountType: 'open', min: 500, max: 500000, feePercent: 0, feeFixed: 100, regionId: REGION } });
       const id = newKey();
       const p = plan({ type: 'bill_payment', from: walletId(ALICE), to: platformId(), amount: 5100, userIds: [ALICE], sourceKind: 'utility_payment_requests', sourceId: id, createdBy: ALICE });
       const rec = create(`utility_payment_requests/${id}`, { id, userId: ALICE, billerId: 'eneo', billerName: 'ENEO', category: 'electricity', account: '123456', currency: 'XAF', amount: 5000, fee: 100, total: 5100, status: 'processing', reference: p.reference, txId: p.txId, funding: WALLET, createdAt: SERVER_TIME });
@@ -264,6 +265,25 @@ describe('ledger core', () => {
       const id2 = newKey();
       const p2 = plan({ type: 'bill_payment', from: walletId(ALICE), to: platformId(), amount: 5000, userIds: [ALICE], sourceKind: 'utility_payment_requests', sourceId: id2, createdBy: ALICE });
       denied(await as(ALICE).commit(batchOf([{ ...rec, path: `utility_payment_requests/${id2}`, data: { ...rec.data, id: id2, fee: 0, total: 5000, txId: p2.txId } }, ...p2.writes])), 'biller fee skipped');
+    });
+
+    it('F4: a bill only to a biller of the request\'s region; a biller without a region is paid nowhere', async () => {
+      await seed({
+        'utility_billers/demo': { published: true, name: 'Demo', category: 'electricity', currency: 'XAF', amountType: 'open', min: 500, max: 500000, feePercent: 0, feeFixed: 0 },
+        'utility_billers/far': { published: true, name: 'Far', category: 'electricity', currency: 'XAF', amountType: 'open', min: 500, max: 500000, feePercent: 0, feeFixed: 0, regionId: OTHER_REGION },
+        'utility_billers/near': { published: true, name: 'Near', category: 'electricity', currency: 'XAF', amountType: 'open', min: 500, max: 500000, feePercent: 0, feeFixed: 0, regionId: REGION },
+      });
+      const bill = (billerId) => {
+        const id = newKey();
+        const p = plan({ type: 'bill_payment', from: walletId(ALICE), to: platformId(), amount: 5000, userIds: [ALICE], sourceKind: 'utility_payment_requests', sourceId: id, createdBy: ALICE });
+        return [create(`utility_payment_requests/${id}`, { id, userId: ALICE, billerId, billerName: billerId, category: 'electricity', account: '123456', currency: 'XAF', amount: 5000, fee: 0, total: 5000, status: 'processing', reference: p.reference, txId: p.txId, funding: WALLET, createdAt: SERVER_TIME }), ...p.writes];
+      };
+      const noLimit = (r) => assert.doesNotMatch(String(r.body), /maximum of 1000 expressions/);
+      let r = await as(ALICE).commit(batchOf(bill('demo')));
+      denied(r, 'a biller without a region'); noLimit(r);
+      r = await as(ALICE).commit(batchOf(bill('far')));
+      denied(r, 'a biller of another region'); noLimit(r);
+      allowed(await as(ALICE).commit(batchOf(bill('near'))));
     });
 
     function conversion(uid, amount, receive, { snapshot = 'eur_xaf' } = {}) {

@@ -247,6 +247,10 @@ class Biller {
   final String category;
   final String country;
   final String currency;
+
+  /// The region it belongs to (F4: `regionId`, set by the admin; its country
+  /// and currency are the region's). Empty: shown nowhere.
+  final String regionId;
   final String accountLabel;
   final String accountHint;
   final RegExp? accountPattern;
@@ -266,6 +270,7 @@ class Biller {
     required this.category,
     required this.country,
     required this.currency,
+    this.regionId = '',
     required this.accountLabel,
     required this.accountHint,
     required this.accountPattern,
@@ -303,6 +308,7 @@ class Biller {
       category: m['category']?.toString() ?? 'other',
       country: m['country']?.toString() ?? '',
       currency: currency,
+      regionId: m['regionId']?.toString() ?? '',
       accountLabel: m['accountLabel']?.toString() ?? '',
       accountHint: m['accountHint']?.toString() ?? '',
       accountPattern: pattern,
@@ -314,6 +320,17 @@ class Biller {
       max: max > 0 ? max : null,
       fee: FeeRule.parse(m),
     );
+  }
+
+  /// Offered in the customer's Finance region [regionId] (F4): only a
+  /// biller of that region; one without a region is offered nowhere.
+  bool offeredIn(String? regionId) => regionId != null && regionId.isNotEmpty && this.regionId == regionId;
+
+  /// The bill categories of [categories] (the region's settings, in their
+  /// order) that have at least one of [billers].
+  static List<String> categoriesWith(List<String> categories, Iterable<Biller> billers) {
+    final present = {for (final b in billers) b.category};
+    return [for (final c in categories) if (present.contains(c)) c];
   }
 
   bool accountValid(String account) {

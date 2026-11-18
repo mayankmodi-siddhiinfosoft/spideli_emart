@@ -14,6 +14,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart' show FieldValue, Timestamp;
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/utils/finance_rules.dart' show FinanceMoney;
 
 int _int(dynamic v) => v is num ? v.round() : int.tryParse('${v ?? ''}') ?? 0;
 
@@ -495,6 +496,74 @@ abstract final class InsuranceWrites {
         }),
         ...posting.writes,
       ];
+
+  /// Spideli's brokerage on each premium (F8): `insurance_policies/{id}.brokeragePercent`,
+  /// fixed by the admin at activation. Null when the policy has none (no
+  /// insurer share is set aside then).
+  static double? brokeragePercentOf(Map<String, dynamic>? policy) {
+    final v = policy?['brokeragePercent'];
+    if (v is! num || !v.isFinite) return null;
+    return v < 0 ? 0.0 : (v > 100 ? 100.0 : v.toDouble());
+  }
+
+  /// A premium shared between Spideli and the insurer (F8): brokerage =
+  /// round(premium x % / 100), the insurer's share = the rest.
+  static ({int brokerage, int insurer}) brokerageSplit(int premium, double percent) {
+    final int brokerage = premium <= 0 ? 0 : math.min(premium, (premium * percent / 100).round());
+    return (brokerage: brokerage, insurer: premium - brokerage);
+  }
+
+  /// What is set aside for the insurer, per currency (`kind: "insurer_payable"`).
+  static String insurerAccountId(String currency) => 'insurance_payable_$currency';
+
+  /// The insurer's share of the premium [premium] (its `insurance_premiums`
+  /// document with `id`) of [policy] (F8): `insurance_insurer_share`
+  /// `platform_{CUR}` → [insurerAccountId] (created by its first credit when
+  /// [insurerExists] is false), in the holder's history, recorded as
+  /// `insurerShareTxId`. Null when there is nothing to post: not paid yet, the
+  /// first premium (the admin sets its share aside at activation), a policy
+  /// without `brokeragePercent`, a 100 % brokerage, or posted already.
+  static List<FinanceWrite>? insurerShare({
+    required Map<String, dynamic> premium,
+    required Map<String, dynamic>? policy,
+    required String uid,
+    bool insurerExists = true,
+    String? txId,
+    String? reference,
+  }) {
+    final String id = premium['id'].toString();
+    final String policyId = premium['policyId']?.toString() ?? '';
+    if (premium['status'] != 'paid' || id == firstPremiumIdOf(policyId) || (premium['insurerShareTxId'] ?? '').toString().isNotEmpty) return null;
+    // Only a premium the app collected (it records `payment`): the admin sets
+    // aside the share of the premiums it handles itself.
+    if (premium['payment'] is! Map) return null;
+    final double? percent = brokeragePercentOf(policy);
+    if (percent == null) return null;
+    final String currency = premium['currency']?.toString() ?? '';
+    final split = brokerageSplit(_int(premium['amount']), percent);
+    if (split.insurer <= 0 || currency.isEmpty) return null;
+    final String to = insurerAccountId(currency);
+    final String pct = percent.toStringAsFixed(4).replaceFirst(RegExp(r'\.?0+$'), '');
+    final posting = FinanceLedger.plan(
+      type: 'insurance_insurer_share',
+      currency: currency,
+      from: FinanceLedger.platformId(currency),
+      to: to,
+      amount: split.insurer,
+      newAccounts: insurerExists ? const {} : {to: {'kind': 'insurer_payable'}},
+      userIds: [uid],
+      sourceKind: 'insurance_premiums',
+      sourceId: id,
+      createdBy: uid,
+      description: "Insurer's share of the premium (Spideli brokerage $pct %: ${FinanceMoney.plain(split.brokerage, currency)})",
+      txId: txId,
+      reference: reference,
+    );
+    return [
+      ...posting.writes,
+      FinanceWrite('insurance_premiums/$id', 'update', {'insurerShareTxId': posting.txId, 'updatedAt': _now}),
+    ];
+  }
 
   /// The renewal of a `renewal_due` policy, [amount] (its `renewalPremium`)
   /// paid by [posting]: `renewalRequestedAt`. The admin renews it with the

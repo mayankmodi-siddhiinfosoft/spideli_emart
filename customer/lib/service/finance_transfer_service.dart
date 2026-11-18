@@ -206,15 +206,43 @@ abstract final class FinanceTransferService {
   /// (`finance_settings/{regionId}_bills`), or null.
   static Future<BillsConfig?> billsConfig() async => BillsConfig.parse(await FinanceRegion.settings(FinanceModules.bills));
 
-  static Stream<List<Biller>> billers(String category) =>
-      _db.collection('utility_billers').where('published', isEqualTo: true).where('category', isEqualTo: category).limit(100).snapshots().map((s) {
-        final docs = s.docs.toList()
-          ..sort((a, b) {
-            final int o = _order(a.data()).compareTo(_order(b.data()));
-            return o != 0 ? o : '${a.data()['name']}'.compareTo('${b.data()['name']}');
-          });
-        return docs.map((d) => Biller.fromMap({...d.data(), 'id': d.id})).whereType<Biller>().toList();
-      });
+  /// The published billers of [category] in the customer's Finance region
+  /// [regionId] (F4: each biller belongs to a region; one without a region
+  /// is shown nowhere). Equality filters only, sorted here: no composite
+  /// index is needed. No region: none.
+  static Stream<List<Biller>> billers(String category, {String? regionId}) => _regionBillers(regionId, category: category);
+
+  /// Every published biller of the customer's Finance region [regionId]
+  /// (F4), to show only the categories that have one.
+  static Stream<List<Biller>> regionBillers(String? regionId) => _regionBillers(regionId);
+
+  static Stream<List<Biller>> _regionBillers(String? regionId, {String? category}) {
+    if (regionId == null || regionId.isEmpty) return Stream.value(const []);
+    Query<Map<String, dynamic>> q = _db.collection('utility_billers').where('published', isEqualTo: true).where('regionId', isEqualTo: regionId);
+    if (category != null) q = q.where('category', isEqualTo: category);
+    return q.limit(category == null ? 300 : 100).snapshots().map((s) {
+      final docs = s.docs.toList()
+        ..sort((a, b) {
+          final int o = _order(a.data()).compareTo(_order(b.data()));
+          return o != 0 ? o : '${a.data()['name']}'.compareTo('${b.data()['name']}');
+        });
+      return docs.map((d) => Biller.fromMap({...d.data(), 'id': d.id})).whereType<Biller>().where((b) => b.offeredIn(regionId)).toList();
+    });
+  }
+
+  /// Refuses [billerId] unless it is published in the customer's Finance
+  /// region now (F4): read before anything is charged.
+  static Future<void> requireBillerInRegion(String billerId) async {
+    final String regionId = await FinanceRegion.require();
+    final Map<String, dynamic>? data;
+    try {
+      data = (await _db.collection('utility_billers').doc(billerId).get()).data();
+    } catch (e) {
+      throw FinancePaymentService.mapError(e);
+    }
+    final b = data == null || data['published'] != true ? null : Biller.fromMap({...data, 'id': billerId});
+    if (b == null || !b.offeredIn(regionId)) throw const FinanceException('biller_not_in_region');
+  }
 
   static Stream<Biller?> biller(String id) =>
       _db.collection('utility_billers').doc(id).snapshots().map((s) => s.data() == null ? null : Biller.fromMap({...s.data()!, 'id': s.id}));
@@ -258,6 +286,10 @@ abstract final class FinanceTransferService {
     if (!funding.isWallet) {
       await FinanceWalletService.depositGateway(funding: funding, currency: b.currency, amount: d.total, purposeKind: 'utility_payment_requests', purposeId: id, regionId: regionId);
     }
+    // Only a biller of the customer's Finance region (F4). Checked before the
+    // payment sheet opens ([requireBillerInRegion]); here again after any
+    // gateway charge is in the wallet, so a refusal never loses money.
+    if (!b.offeredIn(regionId)) throw const FinanceException('biller_not_in_region');
     final already = await FinancePaymentService.read(guard).catchError((_) => null);
     if (already != null && already['userId'] == _uid) {
       FinanceRequestKeys.done(intent);

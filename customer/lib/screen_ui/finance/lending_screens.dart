@@ -1,8 +1,12 @@
+import 'dart:async' show unawaited;
 import 'dart:developer';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
+import 'package:customer/screen_ui/finance/guarantor_screens.dart';
+import 'package:customer/screen_ui/finance/finance_banners.dart';
+import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart' show FinanceRestrictionNotice;
 import 'package:customer/screen_ui/finance/finance_ui.dart';
@@ -35,11 +39,59 @@ String _date(DateTime? d) => d == null ? '-' : ltr(DateFormat('dd MMM yyyy').for
 
 String _monthsLabel(int n) => FinanceUi.count(n, "month", "months");
 
+/// A loan fee's percentage (F18): "2", "2.5", kept left to right.
+String _feePct(double percent) => ltr(LoanFees.label(percent));
+
+/// "Good score": the borrower's risk band, as the insurance row names it.
+String _riskScore(String band) => switch (LoanRisk.label(band)) {
+      'Excellent' => "Excellent score",
+      'Good' => "Good score",
+      'Fair' => "Fair score",
+      _ => "Poor score",
+    }
+        .tr;
+
+/// Whether a loan was paid out to its borrower.
+bool _paidOut(Loan l) => const ['active', 'overdue', 'repaid', 'defaulted'].contains(l.status);
+
+/// Spideli's fees kept from a pay-out of [principal] (F18): the origination
+/// fee, the insurance premium (with the borrower's risk band) and what the
+/// borrower is left with, under [received]. None when nothing is kept.
+List<Widget> _feeRows(LoanFees fees, int principal, String currency, {required String received, String? sub}) {
+  final split = fees.disbursement(principal);
+  if (split.retained <= 0) return const [];
+  return [
+    if (fees.originationPercent > 0)
+      FinRow("Origination fee (@percent %)".trParams({'percent': _feePct(fees.originationPercent)}), FinanceMoney.format(split.origination, currency), sub: sub),
+    if (fees.insurancePremiumPercent > 0)
+      FinRow(
+        "Insurance (@percent %, @score)".trParams({'percent': _feePct(fees.insurancePremiumPercent), 'score': _riskScore(fees.riskBand)}),
+        FinanceMoney.format(split.premium, currency),
+        sub: sub,
+      ),
+    FinRow(received.tr, FinanceMoney.format(split.toBorrower, currency)),
+  ];
+}
+
+/// What Spideli takes from a lender's share of a loan (F18): its commission
+/// on the interest and, when it has one, its share of the late fees. None for
+/// a loan without fees.
+List<(String, String)> _lenderTerms(Loan l) => [
+      if (l.fees case final f?) ...[
+        ("Spideli commission".tr, "@percent % of your interest".trParams({'percent': _feePct(f.lenderCommissionPercent)})),
+        if (f.lateFeePlatformSharePercent > 0) ("Spideli share of late fees".tr, ltr('${LoanFees.label(f.lateFeePlatformSharePercent)} %')),
+      ],
+    ];
+
 /// Inner padding of a form section (each field carries its own bottom spacing).
 const EdgeInsets _formPadding = EdgeInsets.all(DsSpace.lg);
 
 /// The message of a refused loan step (translated).
 String _error(String? reason) => (LoanErrors.message(reason) ?? FinanceErrors.messageKey(reason)).tr;
+
+/// A loan step behind the loader, for the other Finance screens (F15: the
+/// guarantor's answer): a refusal is said with the loan's own messages.
+Future<bool> runLoanStep(Future<void> Function() action, {String? success}) => _run(action, success: success);
 
 /// A loan step behind the loader; a refusal is said in words.
 Future<bool> _run(Future<void> Function() action, {String? success}) async {
@@ -149,8 +201,11 @@ class _LoansScreenState extends State<LoansScreen> {
                 placeholder
               else ...[
                 const _RestrictionNotice(),
+                // The admin's banners (F7): top, middle and bottom.
+                const FinanceBannerArea(screen: FinanceBannerScreen.loan, place: FinanceBannerPlace.top),
                 const _GuarantorRequestsBanner(),
                 const _MyCreditScoreCard(),
+                const FinanceBannerArea(screen: FinanceBannerScreen.loan, place: FinanceBannerPlace.middle),
                 DsSegmentedTabs(
                   scrollable: true,
                   segments: [
@@ -178,6 +233,7 @@ class _LoansScreenState extends State<LoansScreen> {
                     _ => "You have not funded a loan yet.",
                   },
                 ),
+                const FinanceBannerArea(screen: FinanceBannerScreen.loan, place: FinanceBannerPlace.bottom),
               ],
             ],
           ),
@@ -233,12 +289,14 @@ class _LoanTile extends StatelessWidget {
   const _LoanTile({required this.loan, this.lent = false});
 
   /// "You lent 5 000 XAF · Available to collect 1 200 XAF", or the amount
-  /// still being confirmed; null when none.
-  static String? _myLending(Loan l, List<Map<String, dynamic>> fundings) {
+  /// still being confirmed; null when none. A loan Spideli withholds from
+  /// (F18) needs its schedule [installments]: none is said to be available
+  /// until it is read ([known]).
+  static String? _myLending(Loan l, List<Map<String, dynamic>> fundings, {List<Map<String, dynamic>>? installments, bool known = true}) {
     int sum(bool Function(String) f) => fundings.where((x) => f(x['status']?.toString() ?? '')).fold(0, (s, x) => s + FinanceSummary.intOf(x['amount']));
     final int done = sum((s) => s == 'succeeded');
     final int confirming = sum((s) => s == 'pending' || s == 'processing');
-    final int available = LenderShare.available(l, fundings);
+    final int available = known ? LenderShare.available(l, fundings, installments: installments) : 0;
     if (done > 0) {
       return [
         '${"You lent".tr} ${FinanceMoney.format(done, l.currency)}',
@@ -252,11 +310,18 @@ class _LoanTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!lent) return _tile(null);
+    if (!LenderShare.withholds(loan)) return _withFundings(null, true);
+    // Spideli's commission (F18) is worked out from the schedule.
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: FinanceLendingService.myFundings(loan.id),
-      builder: (context, snap) => _tile(snap.data == null ? null : _myLending(loan, snap.data!)),
+      stream: FinanceLendingService.schedule(loan.id),
+      builder: (context, ss) => _withFundings(ss.data, ss.hasData),
     );
   }
+
+  Widget _withFundings(List<Map<String, dynamic>>? installments, bool known) => StreamBuilder<List<Map<String, dynamic>>>(
+        stream: FinanceLendingService.myFundings(loan.id),
+        builder: (context, snap) => _tile(snap.data == null ? null : _myLending(loan, snap.data!, installments: installments, known: known)),
+      );
 
   Widget _tile(String? mine) {
     final l = loan;
@@ -328,6 +393,10 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
   bool _showSchedule = false;
   final List<_Doc> _documents = [];
   late Stream<List<Tontine>> _groups = FinanceGroupService.myTontines();
+
+  /// Spideli's fees on this request (F18), for the user's risk band: shown
+  /// once read, never in the way of the form.
+  late final Future<LoanFees> _fees = FinanceLendingService.feesFor(widget.config);
 
   /// The id of this request, chosen once: a retry after a lost answer
   /// writes the same request (create-only), never a second one.
@@ -650,30 +719,41 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
               ),
             ),
           ),
-          if (estimate != null) ...[
-            FinSection(
-              title: "Estimated repayments".tr,
-              divided: true,
-              children: [
-                FinRow("Each installment".tr, FinanceMoney.format(estimate.installmentAmount, _currency), sub: Frequency.label(_frequency).tr),
-                FinRow("Number of installments".tr, '${estimate.installments.length}'),
-                FinRow(
-                  "Interest".tr,
-                  '${_pct(cfg.annualInterestPercent)} ${"a year".tr}',
-                  sub: (cfg.interestMethod == 'flat' ? 'flat rate' : 'on the remaining balance').tr,
-                ),
-                if (cfg.latePenaltyPercent > 0) FinRow("Late payment penalty".tr, _pct(cfg.latePenaltyPercent)),
-                FinRow("Total interest".tr, FinanceMoney.format(estimate.totalInterest, _currency)),
-                FinRow("Fee".tr, FinanceMoney.format(estimate.fee, _currency)),
-                FinRow("Total to repay".tr, FinanceMoney.format(estimate.totalRepaid, _currency), strong: true),
-                _Toggle(
-                  label: (_showSchedule ? "Hide the schedule" : "See the schedule").tr,
-                  expanded: _showSchedule,
-                  onTap: () => setState(() => _showSchedule = !_showSchedule),
-                ),
-                if (_showSchedule)
-                  for (final i in estimate.installments) FinRow('${i.number}. ${_date(i.dueDate)}', FinanceMoney.format(i.total, _currency)),
-              ],
+          if (estimate != null && amount != null) ...[
+            FutureBuilder<LoanFees>(
+              future: _fees,
+              builder: (context, fs) {
+                final LoanFees? fees = fs.data;
+                final feeRows = fees == null ? const <Widget>[] : _feeRows(fees, amount, _currency, received: "You receive");
+                return FinSection(
+                  title: "Estimated repayments".tr,
+                  divided: true,
+                  footnote: feeRows.isEmpty ? null : "You repay the full amount borrowed plus interest: Spideli's fees are taken from the pay-out.".tr,
+                  children: [
+                    FinRow("Each installment".tr, FinanceMoney.format(estimate.installmentAmount, _currency), sub: Frequency.label(_frequency).tr),
+                    FinRow("Number of installments".tr, '${estimate.installments.length}'),
+                    FinRow(
+                      "Interest".tr,
+                      '${_pct(cfg.annualInterestPercent)} ${"a year".tr}',
+                      sub: (cfg.interestMethod == 'flat' ? 'flat rate' : 'on the remaining balance').tr,
+                    ),
+                    if (cfg.latePenaltyPercent > 0) FinRow("Late payment penalty".tr, _pct(cfg.latePenaltyPercent)),
+                    FinRow("Total interest".tr, FinanceMoney.format(estimate.totalInterest, _currency)),
+                    // Spideli's fees (F18) once read; the admin's fee alone if they
+                    // could not be.
+                    if (fs.hasError) FinRow("Fee".tr, FinanceMoney.format(estimate.fee, _currency)),
+                    ...feeRows,
+                    FinRow("Total to repay".tr, FinanceMoney.format(estimate.totalRepaid, _currency), strong: true),
+                    _Toggle(
+                      label: (_showSchedule ? "Hide the schedule" : "See the schedule").tr,
+                      expanded: _showSchedule,
+                      onTap: () => setState(() => _showSchedule = !_showSchedule),
+                    ),
+                    if (_showSchedule)
+                      for (final i in estimate.installments) FinRow('${i.number}. ${_date(i.dueDate)}', FinanceMoney.format(i.total, _currency)),
+                  ],
+                );
+              },
             ),
             FinNotice(
               "This is an estimate. The binding amounts, dates and fees are in the loan agreement you accept before any money is paid out.".tr,
@@ -840,6 +920,20 @@ class _LoanScreenState extends State<LoanScreen> {
   /// Live; without it the loan still shows (wallet payments only).
   late final Stream<LendingConfig?> _config = FinanceRegion.live(() => FinanceLendingService.config().catchError((_) => null));
 
+  /// The pay-out fees were checked on this opening (F18).
+  bool _feesChecked = false;
+
+  /// Once per opening, the borrower of a paid-out loan with fees posts those
+  /// an interrupted pay-out left (F18). Quietly: the next opening retries.
+  void _settleFees(Loan l) {
+    if (_feesChecked || l.fees == null || l.borrowerId != FinanceService.uid || !_paidOut(l)) return;
+    _feesChecked = true;
+    unawaited(FinanceLendingService.settleDisbursementFees(l.id).then<void>(
+      (_) {},
+      onError: (Object e) => log('finance: loan ${l.id} fees not posted yet (${e.runtimeType})'),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<LendingConfig?>(
@@ -856,6 +950,7 @@ class _LoanScreenState extends State<LoanScreen> {
           if (state != null || l == null) {
             return FinScaffold(title: "Loan".tr, body: FinBody(children: [state ?? FinState.loading(rows: 4)]));
           }
+          _settleFees(l);
           final methods = cfgSnap.data?.paymentMethods ?? const ['wallet'];
           // The binding schedule (borrower and lenders only; empty for the others).
           return StreamBuilder<List<Map<String, dynamic>>>(
@@ -866,7 +961,7 @@ class _LoanScreenState extends State<LoanScreen> {
               return FinScaffold(
                 title: "Loan".tr,
                 bottomBar: repay ? DsStickyBar(child: _RepayButton(loan: l, next: nextInstallment(installments), methods: methods)) : null,
-                body: _LoanBody(loan: l, config: cfgSnap.data, installments: installments),
+                body: _LoanBody(loan: l, config: cfgSnap.data, installments: installments, scheduleRead: ss.hasData),
               );
             },
           );
@@ -881,7 +976,10 @@ class _LoanBody extends StatelessWidget {
   final LendingConfig? config;
   final List<Map<String, dynamic>> installments;
 
-  const _LoanBody({required this.loan, required this.config, required this.installments});
+  /// Whether [installments] was read (an empty one may just be loading).
+  final bool scheduleRead;
+
+  const _LoanBody({required this.loan, required this.config, required this.installments, this.scheduleRead = false});
 
   @override
   Widget build(BuildContext context) {
@@ -894,6 +992,18 @@ class _LoanBody extends StatelessWidget {
       children: [
         _LoanHeader(loan: l, installments: installments),
         const _RestrictionNotice(),
+        // The invited guarantor reads the note, signs and answers (F15).
+        if (l.guarantorUserId == uid && l.status == 'guarantor_pending' && l.isGuarantorPending)
+          Padding(
+            padding: const EdgeInsets.only(top: DsSpace.md),
+            child: DsInlineAlert(
+              tone: DsTone.warning,
+              title: "Guarantor Request".tr,
+              message: "Read the note, sign it and give your answer.".tr,
+              actionLabel: "Respond".tr,
+              onAction: () => Get.to(() => GuarantorRequestScreen(loanId: l.id)),
+            ),
+          ),
         if (l.description.isNotEmpty)
           FinSection(
             title: "Description".tr,
@@ -906,8 +1016,12 @@ class _LoanBody extends StatelessWidget {
           ),
         if (borrower) _Assessment(loanId: l.id),
         if (l.status == 'voting') _Voting(loan: l, config: config),
-        if (l.status == 'funding' || l.lenderIds.contains(uid)) _Funding(loan: l, methods: methods, config: config),
+        if (l.status == 'funding' || l.lenderIds.contains(uid)) _Funding(loan: l, methods: methods, config: config, installments: scheduleRead ? installments : null),
         _Agreement(loan: l, config: config),
+        // What the borrower's pay-out was made of (F18).
+        if (borrower && _paidOut(l) && l.fees != null)
+          if (_feeRows(l.fees!, l.fundedAmount, l.currency, received: "You received") case final rows when rows.isNotEmpty)
+            FinSection(title: "Pay-out".tr, divided: true, children: rows),
         if (installments.isNotEmpty) ...[
           _Schedule(loan: l, installments: installments),
           _Repayments(loanId: l.id, currency: l.currency, borrower: borrower),
@@ -976,6 +1090,8 @@ class _LoanHeader extends StatelessWidget {
       ],
       if (l.status == 'guarantor_pending') FinNotice("Your guarantor has been asked to confirm. The request moves on once they accept.".tr, tone: FinStatus.tone(l.status)),
       if ((l.reason ?? '').isNotEmpty) FinNotice(_reason(l.reason!), title: "Reason".tr, tone: FinStatus.tone(l.status)),
+      // The borrower sees who their guarantor is and their answer (F15).
+      if (l.borrowerId == FinanceService.uid) ?_guarantorRows(context, l),
     ];
     return FinHeader(
       overline: "Amount".tr,
@@ -988,6 +1104,26 @@ class _LoanHeader extends StatelessWidget {
       below: below.isEmpty ? null : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: below),
     );
   }
+}
+
+/// The borrower's guarantor (F15): their name, their answer and when, and
+/// the reason they gave for a refusal. Null without a guarantor.
+Widget? _guarantorRows(BuildContext context, Loan l) {
+  final v = LoanActions.guarantorView(l, FinanceGroupService.toDate);
+  if (v == null) return null;
+  final c = DsColors.of(context);
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Divider(height: DsSpace.xl, thickness: 1, color: c.divider),
+      FutureBuilder<String>(
+        future: FinanceLendingService.nameOf(l.guarantorUserId!),
+        builder: (context, snap) => FinRow("Guarantor".tr, (snap.data ?? '').isEmpty ? '-' : snap.data!),
+      ),
+      FinRow("Answer".tr, v.at == null ? v.statusLabel.tr : '${v.statusLabel.tr} · ${_date(v.at)}'),
+      if (v.declineReason != null) FinRow("Their reason".tr, v.declineReason!),
+    ],
+  );
 }
 
 /// The borrower's credit assessment: score, band and the main factors (explained).
@@ -1145,7 +1281,11 @@ class _Funding extends StatelessWidget {
   final List<String> methods;
   final LendingConfig? config;
 
-  const _Funding({required this.loan, required this.methods, required this.config});
+  /// The loan's schedule, null until read: what Spideli withholds from the
+  /// lenders (F18) is worked out from it.
+  final List<Map<String, dynamic>>? installments;
+
+  const _Funding({required this.loan, required this.methods, required this.config, this.installments});
 
   /// Lending is a risk: the amount, the terms and that risk, confirmed
   /// before the payment step.
@@ -1162,6 +1302,7 @@ class _Funding extends StatelessWidget {
         ("Duration".tr, _monthsLabel(l.durationMonths)),
         ("Repayments".tr, Frequency.label(l.frequency).tr),
         if (l.groupName.isNotEmpty) ("Group".tr, l.groupName),
+        ..._lenderTerms(l),
       ],
       total: ("Amount".tr, FinanceMoney.format(amount, l.currency)),
       confirmLabel: "Continue".tr,
@@ -1184,12 +1325,16 @@ class _Funding extends StatelessWidget {
     );
   }
 
-  /// The lender's share of the repayments received, into their wallet.
-  Future<void> _collect(int available) async {
+  /// The lender's share of the repayments received, into their wallet; what
+  /// Spideli withholds from it now (F18), [withholding], is said first.
+  Future<void> _collect(int available, int withholding) async {
     final l = loan;
     final ok = await finConfirm(
       title: "Collect your share?".tr,
       message: "Your share of the repayments received so far is paid into your Spideli Finance wallet.".tr,
+      lines: [
+        if (withholding > 0) ("Spideli withholds".tr, FinanceMoney.format(withholding, l.currency)),
+      ],
       total: ("Amount".tr, FinanceMoney.format(available, l.currency)),
       confirmLabel: "Collect".tr,
     );
@@ -1208,8 +1353,20 @@ class _Funding extends StatelessWidget {
         // A funding still being confirmed is shown as such.
         final int confirming = sum((s) => s == 'pending' || s == 'processing');
         final int collected = LenderShare.collected(mine);
-        final int available = LenderShare.available(l, mine);
+        // A loan Spideli withholds from (F18) needs its schedule: nothing is
+        // offered to collect until it is read.
+        final bool withholds = LenderShare.withholds(l);
+        final bool known = !withholds || installments != null;
+        final int available = known ? LenderShare.available(l, mine, installments: installments) : 0;
+        final int withheld = LenderShare.withheld(mine);
+        final int withholding = !withholds || !known
+            ? 0
+            : mine.where((f) => (f['status'] ?? 'succeeded') == 'succeeded').fold(0, (s, f) {
+                final p = LenderShare.parts(l, f, installments: installments);
+                return s + p.commissionNow + p.lateNow;
+              });
         final bool collect = LoanActions.canCollect(l, FinanceService.uid, available);
+        final bool lender = FinanceService.uid != l.borrowerId;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1228,8 +1385,11 @@ class _Funding extends StatelessWidget {
                 if (lent > 0) FinRow("You lent".tr, FinanceMoney.format(lent, l.currency)),
                 if (confirming > 0) FinRow("Being confirmed".tr, FinanceMoney.format(confirming, l.currency)),
                 if (collected > 0) FinRow("Collected".tr, FinanceMoney.format(collected, l.currency)),
-                if (lent > 0 && l.repaidAmount > 0)
+                if (withheld > 0) FinRow("Withheld by Spideli".tr, FinanceMoney.format(withheld, l.currency)),
+                if (lent > 0 && l.repaidAmount > 0 && known)
                   FinRow("Available to collect".tr, FinanceMoney.format(available, l.currency), strong: available > 0, sub: "In proportion to what you lent".tr),
+                // What Spideli takes from a lender's share (F18).
+                if (lender) for (final (label, value) in _lenderTerms(l)) FinRow(label, value),
               ],
             ),
             if (collect)
@@ -1239,7 +1399,7 @@ class _Funding extends StatelessWidget {
                   label: '${"Collect".tr} ${FinanceMoney.format(available, l.currency)}',
                   icon: Icons.south_west_rounded,
                   expand: true,
-                  onPressed: () => _collect(available),
+                  onPressed: () => _collect(available, withholding),
                 ),
               ),
             if (LoanActions.canFund(l, FinanceService.uid))
@@ -1346,9 +1506,15 @@ class _AgreementState extends State<_Agreement> {
               divided: true,
               children: [
                 FinRow("Amount".tr, FinanceMoney.format(principal, cur)),
-                FinRow("Fee".tr, FinanceMoney.format(fee, cur), sub: fee > 0 ? "Taken from the pay-out".tr : null),
-                // The fee is taken from the pay-out.
-                if (fee > 0 && principal > fee) FinRow((borrower ? "You receive" : "Paid out to the borrower").tr, FinanceMoney.format(principal - fee, cur)),
+                // Spideli's fees fixed on the loan (F18), kept from the pay-out.
+                if (l.fees case final fees?)
+                  ..._feeRows(fees, l.fundedAmount > 0 ? l.fundedAmount : principal, cur,
+                      received: borrower ? "You receive" : "Paid out to the borrower", sub: "Taken from the pay-out".tr)
+                else ...[
+                  FinRow("Fee".tr, FinanceMoney.format(fee, cur), sub: fee > 0 ? "Taken from the pay-out".tr : null),
+                  // The fee is taken from the pay-out.
+                  if (fee > 0 && principal > fee) FinRow((borrower ? "You receive" : "Paid out to the borrower").tr, FinanceMoney.format(principal - fee, cur)),
+                ],
                 FinRow("Interest".tr, '${_pctOf(a['annualInterestPercent'])} ${"a year".tr}'),
                 if (a['latePenaltyPercent'] != null) FinRow("Late payment penalty".tr, _pctOf(a['latePenaltyPercent'])),
                 FinRow("Total to repay".tr, FinanceMoney.format(FinanceSummary.intOf(a['totalRepayable']), cur), strong: true),
@@ -1456,7 +1622,11 @@ class _InstallmentRow extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(FinanceMoney.format(FinanceSummary.intOf(i['amount']), currency), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary).tabular),
+                // With the late fee the admin added, as the repayment asks for it.
+                Text(FinanceMoney.format(installmentDue(i), currency), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary).tabular),
+                if (FinanceSummary.intOf(i['penalty']) > 0)
+                  Text('${"Late payment penalty".tr}: ${FinanceMoney.format(FinanceSummary.intOf(i['penalty']), currency)}',
+                      style: DsTypography.caption.copyWith(color: c.dangerStrong)),
                 const DsGap(DsSpace.xxs),
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1682,7 +1852,8 @@ class _GuarantorRequestsBanner extends StatelessWidget {
                     'amount': FinanceMoney.format(r.amount, r.currency),
                   }),
                   actionLabel: "Respond".tr,
-                  onAction: () => _showGuarantorResponseDialog(context, r),
+                  // F15: the loan, the note to read and sign, then the answer.
+                  onAction: () => Get.to(() => GuarantorRequestScreen(loanId: r.id)),
                 ),
             ],
           ),
@@ -1691,48 +1862,6 @@ class _GuarantorRequestsBanner extends StatelessWidget {
     );
   }
 
-  static void _showGuarantorResponseDialog(BuildContext context, Loan loan) {
-    Get.dialog(
-      AlertDialog(
-        title: Text("Guarantor Request".tr),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text("You have been requested to guarantee this loan:".tr, style: DsTypography.bodySm),
-            const DsGap(DsSpace.sm),
-            Text("Amount: @amount".trParams({'amount': FinanceMoney.format(loan.amount, loan.currency)}), style: DsTypography.bodyStrong),
-            Text("Purpose: @purpose".trParams({'purpose': GroupLabels.purpose(loan.purpose).tr}), style: DsTypography.body),
-            const DsGap(DsSpace.md),
-            Text("Important: As a guarantor, you may be held liable to repay the outstanding debt if the borrower defaults.".tr,
-                style: DsTypography.caption.copyWith(color: Colors.red)),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              Get.back();
-              await FinanceUi.run(
-                () => FinanceLendingService.respondGuarantor(loan.id, false),
-                success: "Guarantor request declined".tr,
-              );
-            },
-            child: Text("Decline".tr, style: const TextStyle(color: Colors.red)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Get.back();
-              await FinanceUi.run(
-                () => FinanceLendingService.respondGuarantor(loan.id, true),
-                success: "Guarantor request accepted".tr,
-              );
-            },
-            child: Text("Accept & Guarantee".tr),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _MyCreditScoreCard extends StatelessWidget {

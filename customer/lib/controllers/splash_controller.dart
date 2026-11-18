@@ -66,6 +66,21 @@ class SplashController extends GetxController {
 
   Future<void> _redirect() async {
     getLanguage();
+    // A saved sign-in Firebase no longer accepts would hold every read below
+    // forever (they wait for a token that never comes): sign in again. Offline
+    // or slow, the app goes on as before.
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      try {
+        await user.getIdToken().timeout(const Duration(seconds: 10));
+      } on FirebaseAuthException catch (e) {
+        if (LaunchSession.signInRefused(e)) {
+          log("Splash: sign-in refused (${e.code})");
+          await _toLogin();
+          return;
+        }
+      } on TimeoutException catch (_) {}
+    }
     if (await FireStoreUtils.isMaintenanceMode() == true) {
       Get.offAll(() => MaintenanceModeScreen());
       return;

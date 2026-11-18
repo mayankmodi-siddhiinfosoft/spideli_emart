@@ -103,7 +103,8 @@ void main() {
       expect(TontineWrites.inviteBlocker(forming, 'a', 'r', members), 'permission_denied');
       expect(TontineWrites.inviteBlocker(forming, 'b', 'd', members), 'permission_denied', reason: 'an admin only');
       expect(TontineWrites.inviteBlocker(t(), 'a', 'd', members), 'invalid_state', reason: 'members are fixed once started');
-      expect(TontineWrites.inviteBlocker(forming, 'a', 'd', [...members, {'userId': 'e', 'status': 'active'}, {'userId': 'f', 'status': 'invited'}]), 'group_full');
+      // e joined (in memberIds); 4 seats: a, e and the invited b and f.
+      expect(TontineWrites.inviteBlocker(t(status: 'forming', members: ['a', 'e']), 'a', 'd', [...members, {'userId': 'e', 'status': 'active'}, {'userId': 'f', 'status': 'invited'}]), 'group_full');
     });
 
     test('accept: own membership active and memberIds += self; decline: declined only', () {

@@ -1,3 +1,5 @@
+import 'dart:developer' show log;
+
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_direct.dart';
@@ -110,11 +112,15 @@ abstract final class FinanceInvestmentService {
     final cfg = await config(regionId: regionId);
     if (cfg == null || !cfg.currencies.contains(now.currency)) throw const FinanceException('fund_closed');
     final String path = 'investment_subscriptions/$requestKey';
-    return FinanceDirect.payPlatform(
+    // Spideli's commission (F8): the fund's fee first, then the region's rate
+    // on what is left; paid as its own posting right after the subscription's.
+    final estimate = InvestmentCalculator.subscription(now, amount, commissionPercent: cfg.subscriptionCommissionPercent);
+    final reply = await FinanceDirect.payPlatform(
       funding: funding,
       type: 'investment_subscription',
       currency: now.currency,
       amount: amount,
+      postingAmount: amount - estimate.commission,
       sourceKind: 'investment_subscriptions',
       sourceId: requestKey,
       description: 'Investment: ${now.name}',
@@ -125,11 +131,41 @@ abstract final class FinanceInvestmentService {
         uid: _uid,
         fund: now,
         amount: amount,
-        fee: InvestmentCalculator.subscription(now, amount).fee,
+        fee: estimate.fee,
         signatureName: signatureName,
         posting: posting,
         paidWith: funding.toMap(),
+        commissionPercent: cfg.subscriptionCommissionPercent,
+        commission: estimate.commission,
       ),
+    );
+    // The commission's own posting; a retry of the step (same key) or the
+    // order screen posts it if this one did not go through.
+    try {
+      await settleSubscriptionCommission(requestKey);
+    } catch (e) {
+      log('finance: subscription $requestKey commission not posted yet (${e.runtimeType})');
+    }
+    return reply;
+  }
+
+  /// Posts Spideli's commission on the subscription [subscriptionId] when it
+  /// has one not posted yet (F8): `investment_commission` wallet →
+  /// `platform_{CUR}`, recorded as `commissionTxId`, once. Returns whether it
+  /// posted.
+  static Future<bool> settleSubscriptionCommission(String subscriptionId) async {
+    final String path = 'investment_subscriptions/$subscriptionId';
+    final record = await FinanceDirect.existing(path);
+    if (record == null || record['userId'] != _uid || FinanceSummary.intOf(record['commission']) <= 0 || (record['commissionTxId'] ?? '').toString().isNotEmpty) return false;
+    // A refused, cancelled or failed order is never charged (checked again in the transaction).
+    if (InvestmentOrders.ended(record['status']?.toString())) return false;
+    final String currency = record['currency'].toString();
+    final String wallet = await FinanceDirect.walletWith(_uid, currency, FinanceSummary.intOf(record['commission']));
+    return FinanceDirect.settleOnce(
+      path,
+      'commissionTxId',
+      (now) => InvestmentWrites.subscriptionCommission(subscription: {...now, 'id': subscriptionId}, uid: _uid, walletId: wallet),
+      regionId: record['regionId']?.toString(),
     );
   }
 
@@ -145,7 +181,11 @@ abstract final class FinanceInvestmentService {
     final done = await FinanceDirect.existing(path);
     if (done != null) return {'status': 'submitted', 'reference': done['reference'] ?? ''};
     final String reference = FinanceLedger.newReference();
-    await FinanceDirect.commit(InvestmentWrites.redeem(
+    // Spideli's commission at execution (F8): the region's rate, fixed now.
+    final String regionId = await FinanceRegion.require();
+    final cfg = await config(regionId: regionId);
+    if (cfg == null) throw const FinanceException('service_unavailable');
+    await FinanceDirect.commit(FinanceRegion.stamp(InvestmentWrites.redeem(
       id: requestKey,
       uid: _uid,
       fundId: holding.fundId,
@@ -155,7 +195,8 @@ abstract final class FinanceInvestmentService {
       amount: amount,
       destination: destination,
       reference: reference,
-    ));
+      commissionPercent: cfg.redemptionCommissionPercent,
+    ), regionId));
     return {'status': 'submitted', 'reference': reference};
   }
 

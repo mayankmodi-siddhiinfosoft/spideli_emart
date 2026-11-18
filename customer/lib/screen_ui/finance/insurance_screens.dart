@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -1113,6 +1114,9 @@ class PolicyScreen extends StatelessWidget {
           children: [
             FinRow("Cover period".tr, '${_date(p['coverStart'])} – ${_date(p['coverEnd'])}'),
             if (p['deductible'] != null) FinRow("Deductible".tr, _m(p['deductible'], cur)),
+            // How each premium is shared with the insurer (F8), fixed at activation.
+            if (InsuranceWrites.brokeragePercentOf(p) case final brokerage?)
+              FinRow("Spideli brokerage".tr, ltr('${brokerage.toStringAsFixed(4).replaceFirst(RegExp(r'\.?0+$'), '')} %'), sub: "Included in your premium".tr),
           ],
         ),
         _Premiums(policyId: policyId, currency: cur, onPay: (pr) => _payPremium(context, pr, cur)),
@@ -1204,6 +1208,14 @@ class _PremiumsState extends State<_Premiums> {
 
   late Stream<List<Map<String, dynamic>>> _stream = FinanceInsuranceService.premiums(widget.policyId);
   bool _all = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Once per opening: the insurer's share of a premium an interrupted
+    // payment left (F8). It never throws; the next opening retries.
+    unawaited(FinanceInsuranceService.settleInsurerShares(widget.policyId));
+  }
 
   @override
   Widget build(BuildContext context) {

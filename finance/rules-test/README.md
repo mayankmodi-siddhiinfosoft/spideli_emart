@@ -20,7 +20,7 @@ be downloaded. Each test file loads `../../firestore.rules.draft` into the
 emulator through its rules API (`firebase.json` cannot point at a file outside
 this folder) and re-seeds the data before every test.
 
-Last run (5 Nov 2026): **111 tests, 111 pass**. `test/task_jobs.test.js` covers the
+Last run (17 Nov 2026): **135 tests, 135 pass**. `test/task_jobs.test.js` covers the
 On Demand task jobs' block and `test/driver_bonus.test.js` the driver bonuses' one,
 beside the Finance one.
 
@@ -41,6 +41,7 @@ seed a Finance region (`REGION`), one without Finance and one that is nobody's;
 | `lib/fixtures.js` | seed data (users, `platform_settings/*`, platform and user accounts) and `plan()`, a port of the app's `FinanceLedger.plan`, so each test builds the batch the app builds and then breaks one thing |
 | `test/ledger.test.js` | ledger core, deposits, transfers, withdrawals, bills, conversions, replay, reads |
 | `test/groups.test.js` | savings goals and tontines |
+| `test/salaries.test.js` | professional tontine salaries, tontine blacklist |
 | `test/loans.test.js` | member loans |
 | `test/kyc_cards.test.js` | KYC, users' finance fields, virtual cards |
 | `test/products.test.js` | chat, catalogs, investments, insurance, financing, intelligence, restriction scopes |

@@ -280,12 +280,14 @@ abstract final class FinanceErrors {
     'withdrawal_not_allowed': 'This goal does not allow withdrawals before its target is reached.',
     'payout_self_approval': 'You cannot approve your own payout: another administrator, or Spideli, approves it.',
     'invitation_closed': 'This invitation is no longer open: the tontine is full or has started.',
+    'professional_tontine_company_only': 'Only a verified company can create a professional tontine.',
     'message_invalid': 'Write a message of 1 to 1000 characters.',
     'payment_not_completed': 'The payment was not completed.',
     'gateway_unavailable': 'This payment method cannot be used right now. Choose another one.',
     'network': 'Could not reach Spideli Finance. Check your connection and try again.',
     'service_unavailable': 'This service is not available right now.',
     'finance_region_unavailable': 'Spideli Finance is not available in this region.',
+    'biller_not_in_region': 'This biller is not available in your region.',
     'rate_unavailable': 'No exchange rate is available for these currencies right now.',
     'recipient_ambiguous': 'Several accounts use this number. Enter it with the country code.',
     'not_cancellable': 'This transfer can no longer be cancelled.',
@@ -353,7 +355,76 @@ abstract final class LedgerView {
   /// What a ledger transaction says to the customer: its `description`,
   /// but none for an admin's adjustment, whose description is the admin's
   /// internal reason (client point 93).
-  static String descriptionFor(Map<String, dynamic> tx) => tx['type'] == 'manual_adjustment' ? '' : (tx['description'] ?? '').toString();
+  /// Spideli's fees on a loan (F18): posted from the loan account, in the
+  /// name of who bears them (the borrower for the pay-out fees, the lender for
+  /// what is withheld from their share), so each shows on its own line.
+  static const Set<String> loanChargeTypes = {
+    'loan_origination_fee',
+    'loan_insurance_premium',
+    'loan_insurance_brokerage',
+    'loan_interest_commission',
+    'loan_late_fee_share',
+  };
+
+  /// A tontine payout reads "{name} #{cycle}" (F21).
+  /// A loan fee (F18) reads as its translated type.
+  /// The insurer's share of a premium (F8) reads as its translated type.
+  static String descriptionFor(Map<String, dynamic> tx) {
+    if (tx['type'] == 'manual_adjustment' || loanChargeTypes.contains(tx['type']) || infoTypes.contains(tx['type'])) return '';
+    final String d = (tx['description'] ?? '').toString();
+    final int? cycle = tx['type'] == 'tontine_payout' ? tontinePayout(tx)?.cycle : null;
+    return cycle == null || d.isEmpty ? d : '$d #$cycle';
+  }
+
+  /// Postings in a user's history that move none of their money, shown for
+  /// information, without a sign, so the list adds up to the balance: the
+  /// insurer's share of a premium they paid, set aside by Spideli (F8), and
+  /// Spideli's fees on a loan ([loanChargeTypes], F18: taken from the loan
+  /// account before the pay-out or the lender's share reached the wallet).
+  static const Set<String> infoTypes = {'insurance_insurer_share', ...loanChargeTypes};
+
+  /// Why a loan fee row (F18) moved none of the user's money, for its
+  /// details; null for any other row.
+  static String? infoNote(String? type) => switch (type) {
+        'loan_origination_fee' || 'loan_insurance_premium' || 'loan_insurance_brokerage' => 'Taken from the loan before it was paid out: not from your wallet.',
+        'loan_interest_commission' || 'loan_late_fee_share' => 'Withheld from your share of the repayments: not from your wallet.',
+        _ => null,
+      };
+
+  /// The amount an information row shows ([infoTypes]), else null.
+  static int? infoAmount(Map<String, dynamic> tx) {
+    if (!infoTypes.contains(tx['type'])) return null;
+    final lines = (tx['lines'] as List?) ?? const [];
+    final first = lines.isEmpty ? null : lines.first;
+    return first is Map ? (first['amount'] as num?)?.toInt() ?? 0 : 0;
+  }
+
+  /// A payout with Spideli's commission as its third line (F21 tontine
+  /// payout, F8 savings withdrawal): what left the pool, the commission and
+  /// what the member received. Null for any other transaction.
+  static ({int gross, int commission, int received})? commissionSplit(Map<String, dynamic> tx) {
+    if (tx['type'] != 'tontine_payout' && tx['type'] != 'savings_withdrawal') return null;
+    final lines = ((tx['lines'] as List?) ?? const []).whereType<Map>().toList();
+    if (lines.length < 2) return null;
+    int amountOf(Map l) => (l['amount'] as num?)?.toInt() ?? 0;
+    final int commission = lines.length > 2 && lines[2]['direction'] == 'credit' ? amountOf(lines[2]) : 0;
+    return (gross: amountOf(lines[0]), commission: commission, received: amountOf(lines[1]));
+  }
+
+  /// A tontine payout's split, from its lines (F21): the pot's debit is what
+  /// the cycle collected, the wallet's credit what the member received, and
+  /// a third line Spideli's commission. Null for any other transaction.
+  static ({int collected, int commission, int received, int? cycle})? tontinePayout(Map<String, dynamic> tx) {
+    if (tx['type'] != 'tontine_payout') return null;
+    final lines = ((tx['lines'] as List?) ?? const []).whereType<Map>().toList();
+    if (lines.length < 2) return null;
+    int amountOf(Map l) => (l['amount'] as num?)?.toInt() ?? 0;
+    final int commission = lines.length > 2 && lines[2]['direction'] == 'credit' ? amountOf(lines[2]) : 0;
+    final source = tx['source'];
+    final String id = source is Map ? (source['id'] ?? '').toString() : '';
+    final m = RegExp(r'_(\d+)$').firstMatch(id);
+    return (collected: amountOf(lines[0]), commission: commission, received: amountOf(lines[1]), cycle: m == null ? null : int.tryParse(m.group(1)!));
+  }
 
   /// Translation key of a ledger transaction type.
   static String typeLabel(String? type) => switch (type) {
@@ -375,6 +446,15 @@ abstract final class LedgerView {
         'loan_disbursement' => 'Loan disbursement',
         'loan_repayment' => 'Loan repayment',
         'loan_lender_payout' => 'Loan repayment received',
+        'loan_origination_fee' => 'Loan origination fee',
+        'loan_insurance_premium' => 'Loan insurance premium',
+        'loan_insurance_brokerage' => 'Loan insurance brokerage',
+        'loan_interest_commission' => 'Spideli commission on interest',
+        'loan_late_fee_share' => 'Spideli share of late fees',
+        // F8: Spideli's commission on an investment, and the insurer's share
+        // of an insurance premium set aside (Spideli keeps its brokerage).
+        'investment_commission' => 'Spideli commission',
+        'insurance_insurer_share' => "Insurer's share of the premium",
         'investment_subscription' => 'Investment',
         'investment_redemption' => 'Investment redemption',
         'insurance_premium' => 'Insurance premium',
@@ -383,6 +463,32 @@ abstract final class LedgerView {
         'fee' => 'Fee',
         _ => 'Transaction',
       };
+}
+
+/// The words of a tontine payout (F21): "Tontine payout: {name} #{cycle} —
+/// 10,000 collected, 500 commission, 9,500 received".
+abstract final class TontinePayoutText {
+  /// The `tontine_payout_paid` push's placeholders. `amount` stays what the
+  /// member received, so the existing template still reads right.
+  static Map<String, String> placeholders(String name, int cycle, ({int gross, int commission, int paid}) split, String currency) {
+    final String collected = FinanceMoney.format(split.gross, currency);
+    final String commission = FinanceMoney.format(split.commission, currency);
+    final String received = FinanceMoney.format(split.paid, currency);
+    return {
+      'tontineName': name,
+      'amount': received,
+      'cycle': '$cycle',
+      'collected': collected,
+      'commission': commission,
+      'received': received,
+      'summary': summary(name, cycle, split.gross, split.commission, split.paid, currency),
+    };
+  }
+
+  /// One line, in English like the push templates.
+  static String summary(String name, int? cycle, int collected, int commission, int received, String currency) =>
+      'Tontine payout: $name${cycle == null ? '' : ' #$cycle'} — ${FinanceMoney.format(collected, currency)} collected, '
+      '${FinanceMoney.format(commission, currency)} commission, ${FinanceMoney.format(received, currency)} received';
 }
 
 /// `finance_summaries/{uid}`: the dashboard totals, maintained by the SERVER
@@ -497,7 +603,11 @@ class StatementRow {
   final int signedAmount;
   final String currency;
 
-  const StatementRow({required this.at, required this.reference, required this.type, required this.status, required this.signedAmount, required this.currency});
+  /// For a row that moves none of the user's money ([LedgerView.infoTypes]):
+  /// the amount shown for information, without a sign; it counts in no total.
+  final int? infoAmount;
+
+  const StatementRow({required this.at, required this.reference, required this.type, required this.status, required this.signedAmount, required this.currency, this.infoAmount});
 }
 
 abstract final class FinanceStatement {
@@ -513,6 +623,7 @@ abstract final class FinanceStatement {
         status: t['status']?.toString() ?? '',
         signedAmount: LedgerView.signedAmount(lines, accountSides),
         currency: t['currency']?.toString() ?? '',
+        infoAmount: LedgerView.infoAmount(t),
       );
     }).toList();
     out.sort((a, b) => (a.at ?? DateTime(0)).compareTo(b.at ?? DateTime(0)));

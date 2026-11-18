@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:customer/screen_ui/finance/finance_banners.dart';
+import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_chat_screens.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart';
@@ -90,9 +92,13 @@ class _TontineListScreenState extends State<TontineListScreen> {
                   else ...[
                     // What is restricted, why, since when, and how to reach support.
                     if (restricted) FinanceRestrictionNotice.of(pSnap.data),
+                    // The admin's banners (F7): top, middle and bottom.
+                    const FinanceBannerArea(screen: FinanceBannerScreen.tontine, place: FinanceBannerPlace.top),
                     const _TontinesHero(),
+                    const FinanceBannerArea(screen: FinanceBannerScreen.tontine, place: FinanceBannerPlace.middle),
                     _TontineInvitations(restricted: restricted),
                     const _TontineList(),
+                    const FinanceBannerArea(screen: FinanceBannerScreen.tontine, place: FinanceBannerPlace.bottom),
                   ],
                 ],
               ),
@@ -167,6 +173,10 @@ class _Invitation extends StatelessWidget {
 /// The terms an invitation carries (copied from `tontines/{id}` by the
 /// admin who invited, same names): an invitee cannot read the tontine
 /// itself until they join. Empty when the invitation has none.
+/// Spideli's commission on each payout (F21): "2 % of each payout", or None.
+String _commissionText(double percent) =>
+    percent > 0 ? "@percent % of each payout".trParams({'percent': ltr(TontineCommission.label(percent))}) : "No commission".tr;
+
 List<(String, String)> _inviteTerms(Map<String, dynamic> i) {
   final String cur = i['currency']?.toString() ?? '';
   final int amount = FinanceSummary.intOf(i['contributionAmount']);
@@ -179,6 +189,8 @@ List<(String, String)> _inviteTerms(Map<String, dynamic> i) {
     if (Frequency.all.contains(frequency)) ("Frequency".tr, Frequency.label(frequency).tr),
     if (limit > 0) members == null ? ("Number of members".tr, '$limit') : ("Members".tr, '${members.length}/$limit'),
     if (start != null) ("First contribution date".tr, _date(start)),
+    // Copied by the inviter (F21); an older invitation has none to show.
+    if (i.containsKey('commissionPercent')) ("Spideli commission".tr, _commissionText(TontineCommission.percentOf(i['commissionPercent']))),
   ];
 }
 
@@ -307,6 +319,27 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
   DateTime? _start;
 
   @override
+  void initState() {
+    super.initState();
+    // The admin may have approved (or withdrawn) the business account since
+    // the session began (F12).
+    _refreshBusiness();
+  }
+
+  /// Reads the account's business status again; a type no longer allowed
+  /// falls back to Group.
+  Future<void> _refreshBusiness() async {
+    try {
+      await BusinessAccount.refresh();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      if (_type == 'professional' && !BusinessAccount.canCreateProfessionalTontine) _type = 'group';
+      if (_type == 'association' && !BusinessAccount.canCreateAssociationTontine) _type = 'group';
+    });
+  }
+
+  @override
   void dispose() {
     for (final c in [_name, _description, _rules, _amount, _limit, _startText]) {
       c.dispose();
@@ -393,39 +426,34 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
                     selected: _type == 'group',
                     onSelected: (_) => setState(() => _type = 'group'),
                   ),
-                  ChoiceChip(
-                    label: Text("Professional (Company)".tr),
-                    selected: _type == 'professional',
-                    onSelected: (_) => setState(() => _type = 'professional'),
-                  ),
-                  ChoiceChip(
-                    label: Text("Association".tr),
-                    selected: _type == 'association',
-                    onSelected: (_) => setState(() => _type = 'association'),
-                  ),
+                  // F12: Professional only for a verified company; Association
+                  // only for a verified association (F13).
+                  if (BusinessAccount.canCreateProfessionalTontine)
+                    ChoiceChip(
+                      label: Text("Professional (Company)".tr),
+                      selected: _type == 'professional',
+                      onSelected: (_) => setState(() => _type = 'professional'),
+                    ),
+                  if (BusinessAccount.canCreateAssociationTontine)
+                    ChoiceChip(
+                      label: Text("Association".tr),
+                      selected: _type == 'association',
+                      onSelected: (_) => setState(() => _type = 'association'),
+                    ),
                 ],
               ),
               const DsGap(DsSpace.md),
-              if (_type == 'professional' && !BusinessAccount.canCreateProfessionalTontine)
+              // A customer who wants a professional tontine is told why, and
+              // where to ask for a business account.
+              if (!BusinessAccount.canCreateProfessionalTontine && !BusinessAccount.canCreateAssociationTontine)
                 Padding(
                   padding: const EdgeInsets.only(bottom: DsSpace.md),
                   child: DsInlineAlert(
-                    tone: DsTone.warning,
-                    title: "Company Account Required".tr,
-                    message: "Only verified company business accounts can create a professional tontine.".tr,
-                    actionLabel: "Verify Business".tr,
-                    onAction: () => Get.to(() => const BusinessAccountScreen())?.then((_) => setState(() {})),
-                  ),
-                ),
-              if (_type == 'association' && !BusinessAccount.canCreateAssociationTontine)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: DsSpace.md),
-                  child: DsInlineAlert(
-                    tone: DsTone.warning,
-                    title: "Association Account Required".tr,
-                    message: "Only verified association accounts can create an association tontine.".tr,
-                    actionLabel: "Verify Association".tr,
-                    onAction: () => Get.to(() => const BusinessAccountScreen())?.then((_) => setState(() {})),
+                    tone: DsTone.info,
+                    title: "For a company?".tr,
+                    message: "Only a verified company can create a professional tontine.".tr,
+                    actionLabel: "Request a business account".tr,
+                    onAction: () => Get.to(() => const BusinessAccountScreen())?.then((_) => _refreshBusiness()),
                   ),
                 ),
               DsTextField(label: "Name".tr, controller: _name, requiredMark: true, onChanged: (_) => setState(() {})),
@@ -503,6 +531,9 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
                 FinRow("Who receives the pot first".tr, _orderLabel(_order).tr),
                 FinRow("Tontine type".tr, _type == 'professional' ? "Professional (Company)".tr : (_type == 'association' ? "Association".tr : "Group".tr)),
                 FinRow("Pot per cycle".tr, FinanceMoney.format(amount * limit, _currency), strong: true),
+                FinRow("Spideli commission".tr, _commissionText(cfg.commissionPercent)),
+                if (cfg.commissionPercent > 0)
+                  FinRow("Each beneficiary receives".tr, FinanceMoney.format(TontineCommission.split(amount * limit, cfg.commissionPercent).paid, _currency)),
               ],
             ),
         ],
@@ -722,7 +753,9 @@ class _Overview extends StatelessWidget {
                       FinNotice("The first cycle starts on the first contribution date.".tr)
                     else
                       _CurrentCycle(tontine: t, cycle: current, members: members, config: config),
-                    if (t.isActive && t.memberIds.contains(uid)) _PendingPayouts(tontine: t, members: members),
+                    // Members see their payout; admins approve them, a professional
+                    // tontine's HR administrator too, who is not a member (F12).
+                    if (t.isActive && (t.memberIds.contains(uid) || t.isAdmin(uid))) _PendingPayouts(tontine: t, members: members),
                     if (schedule.isNotEmpty) _schedule(context, schedule, cycles),
                   ],
                 );
@@ -743,6 +776,7 @@ class _Overview extends StatelessWidget {
               ),
             FinRow("Who receives the pot first".tr, _orderLabel(t.payoutOrderMethod).tr),
             if (t.startDate != null) FinRow("First contribution date".tr, _date(t.startDate)),
+            FinRow("Spideli commission".tr, _commissionText(t.commissionPercent)),
           ],
         ),
         if (t.rules.isNotEmpty)
@@ -1023,7 +1057,12 @@ class _PendingPayouts extends StatelessWidget {
 
   Widget _approval(BuildContext context, Map<String, dynamic> p) {
     final String name = _nameOf(members, p['beneficiaryUserId']?.toString(), tontine.memberIds);
-    final String amount = FinanceMoney.format(FinanceSummary.intOf(p['amount']), tontine.currency);
+    // Awaiting approval, the amount is what the cycle collected; Spideli's
+    // commission comes off it at the payout (F21).
+    final split = TontineCommission.ofPayout(p, tontine.commissionPercent);
+    final String amount = FinanceMoney.format(split.gross, tontine.currency);
+    final String commission = FinanceMoney.format(split.commission, tontine.currency);
+    final String received = FinanceMoney.format(split.paid, tontine.currency);
     final String cycle = '${p['cycleNumber'] ?? '-'}';
     final bool own = p['beneficiaryUserId'] == FinanceService.uid;
     return Column(
@@ -1033,8 +1072,11 @@ class _PendingPayouts extends StatelessWidget {
           icon: Icons.north_east_rounded,
           iconTone: DsTone.warning,
           title: name,
-          subtitle: '${"Cycle".tr} $cycle',
-          amount: amount,
+          subtitle: [
+            '${"Cycle".tr} $cycle',
+            if (split.commission > 0) "@amount commission".trParams({'amount': commission}),
+          ].join(' · '),
+          amount: split.commission > 0 ? received : amount,
         ),
         if (own)
           Padding(
@@ -1063,8 +1105,15 @@ class _PendingPayouts extends StatelessWidget {
                   // Releasing a payout cannot be taken back: confirm the figures first.
                   final ok = await finConfirm(
                     title: "Approve this payout?".tr,
-                    lines: [("Receives the pot".tr, name), ("Cycle".tr, cycle)],
-                    total: ("Amount".tr, amount),
+                    lines: [
+                      ("Receives the pot".tr, name),
+                      ("Cycle".tr, cycle),
+                      if (split.commission > 0) ...[
+                        ("Total collected".tr, amount),
+                        ('${"Spideli commission".tr} (${ltr(TontineCommission.label(tontine.commissionPercent))} %)', commission),
+                      ],
+                    ],
+                    total: ((split.commission > 0 ? "Amount received" : "Amount").tr, split.commission > 0 ? received : amount),
                     confirmLabel: "Approve".tr,
                   );
                   if (ok) await FinanceUi.run(() => FinanceGroupService.approvePayout(p['id'].toString()), success: "Payout approved");
@@ -1095,7 +1144,9 @@ class _Members extends StatelessWidget {
     final c = DsColors.of(context);
     final t = tontine;
     final uid = FinanceService.uid;
-    final active = members.where((m) => m['status'] == 'active').toList();
+    // A professional tontine's HR administrator is not in the payout order (F12).
+    final active = TontineActions.contributing(t, members);
+    final staff = TontineActions.staff(t, members);
     final others = members.where((m) => m['status'] != 'active').toList();
     final bool editOrder = t.isAdmin(uid) && t.isForming && t.payoutOrderMethod == 'fixed';
     final saved = active.map((m) => m['userId'].toString()).toList();
@@ -1108,7 +1159,7 @@ class _Members extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (TontineActions.canInvite(t, uid, members.where((m) => m['status'] == 'active' || m['status'] == 'invited').length))
+        if (TontineActions.canInvite(t, uid, TontineActions.seatsTaken(t, members)))
           Padding(
             padding: const EdgeInsets.only(top: DsSpace.lg),
             child: DsButton.secondary(
@@ -1121,111 +1172,126 @@ class _Members extends StatelessWidget {
               },
             ),
           ),
-        FinSection(
-          title: (editOrder ? "Payout order (drag to change)" : "Members and payout order").tr,
-          top: DsSpace.lg,
-          divided: !editOrder,
-          children: [
-            if (editOrder)
-              // Scrolls by itself (and while dragging) when the members do not fit.
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-                child: ReorderableListView(
-                  primary: false,
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  buildDefaultDragHandles: false,
-                  onReorderItem: (from, to) {
-                    final list = [...current];
-                    list.insert(to, list.removeAt(from));
-                    onOrderChanged(list);
-                  },
-                  children: [
-                    for (final (i, id) in current.indexed)
-                      ReorderableDelayedDragStartListener(
-                        key: ValueKey(id),
-                        index: i,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
-                          child: Row(
-                            children: [
-                              _Position(i + 1),
-                              const DsGap(DsSpace.md),
-                              Expanded(child: Text(_nameOf(members, id, t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary))),
-                              ReorderableDragStartListener(
-                                index: i,
-                                child: SizedBox(
-                                  width: 48,
-                                  height: 48,
-                                  child: Icon(Icons.drag_handle_rounded, color: c.textMuted, semanticLabel: "Drag to change the order".tr),
+        // Nobody has joined yet (a professional tontine's HR administrator is not in it).
+        if (active.isNotEmpty)
+          FinSection(
+            title: (editOrder ? "Payout order (drag to change)" : "Members and payout order").tr,
+            top: DsSpace.lg,
+            divided: !editOrder,
+            children: [
+              if (editOrder)
+                // Scrolls by itself (and while dragging) when the members do not fit.
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+                  child: ReorderableListView(
+                    primary: false,
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (from, to) {
+                      final list = [...current];
+                      list.insert(to, list.removeAt(from));
+                      onOrderChanged(list);
+                    },
+                    children: [
+                      for (final (i, id) in current.indexed)
+                        ReorderableDelayedDragStartListener(
+                          key: ValueKey(id),
+                          index: i,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
+                            child: Row(
+                              children: [
+                                _Position(i + 1),
+                                const DsGap(DsSpace.md),
+                                Expanded(child: Text(_nameOf(members, id, t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary))),
+                                ReorderableDragStartListener(
+                                  index: i,
+                                  child: SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: Icon(Icons.drag_handle_rounded, color: c.textMuted, semanticLabel: "Drag to change the order".tr),
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              )
-            else
-              for (final m in active)
-                MergeSemantics(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
-                    child: Row(
-                      children: [
-                        _Position(m['payoutPosition']),
-                        const DsGap(DsSpace.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(_nameOf(members, m['userId']?.toString(), t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
-                              if (m['role'] == 'admin') Text("Administrator".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
-                            ],
-                          ),
-                        ),
-                        if (t.isAssociation && t.isAdmin(uid) && m['userId'] != uid)
-                          DsButton.ghost(
-                            label: "Remove".tr,
-                            icon: Icons.person_remove_outlined,
-                            size: DsButtonSize.sm,
-                            color: c.dangerStrong,
-                            onPressed: () => _confirmRemoveMember(context, t.id, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds)),
-                          ),
-                        // A direct conversation with another member.
-                        if (m['userId'] != uid && (m['userId'] ?? '').toString().isNotEmpty)
-                          DsButton.ghost(
-                            label: "Message".tr,
-                            icon: Icons.chat_bubble_outline_rounded,
-                            size: DsButtonSize.sm,
-                            onPressed: () => Get.to(
-                              () => FinanceChatScreen(target: FinanceChatTarget.direct(uid, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds))),
+                              ],
                             ),
                           ),
-                      ],
+                        ),
+                    ],
+                  ),
+                )
+              else
+                for (final m in active)
+                  MergeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
+                      child: Row(
+                        children: [
+                          _Position(m['payoutPosition']),
+                          const DsGap(DsSpace.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(_nameOf(members, m['userId']?.toString(), t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                                if (m['role'] == 'admin') Text("Administrator".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
+                              ],
+                            ),
+                          ),
+                          if (t.isAssociation && t.isAdmin(uid) && m['userId'] != uid)
+                            DsButton.ghost(
+                              label: "Remove".tr,
+                              icon: Icons.person_remove_outlined,
+                              size: DsButtonSize.sm,
+                              color: c.dangerStrong,
+                              onPressed: () => _confirmRemoveMember(context, t.id, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds)),
+                            ),
+                          // A direct conversation with another member.
+                          if (m['userId'] != uid && (m['userId'] ?? '').toString().isNotEmpty)
+                            DsButton.ghost(
+                              label: "Message".tr,
+                              icon: Icons.chat_bubble_outline_rounded,
+                              size: DsButtonSize.sm,
+                              onPressed: () => Get.to(
+                                () => FinanceChatScreen(target: FinanceChatTarget.direct(uid, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds))),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
+              if (editOrder && (draftValid || incomplete))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DsButton.primary(
+                        label: "Save payout order".tr,
+                        expand: true,
+                        onPressed: () async {
+                          if (await FinanceUi.run(() => FinanceGroupService.setPayoutOrder(t.id, current), success: "Payout order saved")) onOrderChanged(null);
+                        },
+                      ),
+                      if (draftValid) DsButton.ghost(label: "Discard changes".tr, expand: true, onPressed: () => onOrderChanged(null)),
+                    ],
+                  ),
                 ),
-            if (editOrder && (draftValid || incomplete))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    DsButton.primary(
-                      label: "Save payout order".tr,
-                      expand: true,
-                      onPressed: () async {
-                        if (await FinanceUi.run(() => FinanceGroupService.setPayoutOrder(t.id, current), success: "Payout order saved")) onOrderChanged(null);
-                      },
-                    ),
-                    if (draftValid) DsButton.ghost(label: "Discard changes".tr, expand: true, onPressed: () => onOrderChanged(null)),
-                  ],
+            ],
+          ),
+        if (staff.isNotEmpty)
+          FinSection(
+            title: "Administration".tr,
+            divided: true,
+            children: [
+              for (final m in staff)
+                FinListTile(
+                  icon: Icons.admin_panel_settings_outlined,
+                  title: _nameOf(members, m['userId']?.toString(), t.memberIds),
+                  subtitle: "Manages the tontine; does not contribute or receive the pot.".tr,
                 ),
-              ),
-          ],
-        ),
+            ],
+          ),
         if (others.isNotEmpty)
           FinSection(
             title: "Invited and former members".tr,
@@ -1297,17 +1363,21 @@ class _History extends StatelessWidget {
                 children: [
                   if (payouts.isEmpty) _quiet(context, "No payout yet.".tr),
                   for (final p in payouts)
-                    FinListTile(
-                      icon: Icons.north_east_rounded,
-                      title: _nameOf(members, p['beneficiaryUserId']?.toString(), tontine.memberIds),
-                      subtitle: [
-                        '${"Cycle".tr} ${p['cycleNumber'] ?? '-'}',
-                        if ((p['reference'] ?? '').toString().isNotEmpty) ltrRef(p['reference']),
-                      ].join(' · '),
-                      amount: FinanceMoney.format(FinanceSummary.intOf(p['amount']), tontine.currency),
-                      status: _st(p['status']?.toString()),
-                      statusLabel: GroupLabels.payout(p['status']?.toString()).tr,
-                    ),
+                    // What the member receives and Spideli's commission, the
+                    // same for a payout awaiting approval as once paid (F21).
+                    if (TontineCommission.ofPayout(p, tontine.commissionPercent) case final split)
+                      FinListTile(
+                        icon: Icons.north_east_rounded,
+                        title: _nameOf(members, p['beneficiaryUserId']?.toString(), tontine.memberIds),
+                        subtitle: [
+                          '${"Cycle".tr} ${p['cycleNumber'] ?? '-'}',
+                          if (split.commission > 0) "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, tontine.currency)}),
+                          if ((p['reference'] ?? '').toString().isNotEmpty) ltrRef(p['reference']),
+                        ].join(' · '),
+                        amount: FinanceMoney.format(split.paid, tontine.currency),
+                        status: _st(p['status']?.toString()),
+                        statusLabel: GroupLabels.payout(p['status']?.toString()).tr,
+                      ),
                 ],
               );
             },
@@ -1329,15 +1399,18 @@ class _Disputes extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: DsSpace.lg),
-          child: DsButton.secondary(
-            label: "Raise a dispute".tr,
-            icon: Icons.report_outlined,
-            expand: true,
-            onPressed: () => finSheet<void>(title: "Raise a dispute".tr, child: _DisputeSheet(tontine: tontine, members: members)),
+        // Only a member raises one (a professional tontine's HR administrator
+        // is not one, F12); every reader sees the list.
+        if (tontine.memberIds.contains(FinanceService.uid))
+          Padding(
+            padding: const EdgeInsets.only(top: DsSpace.lg),
+            child: DsButton.secondary(
+              label: "Raise a dispute".tr,
+              icon: Icons.report_outlined,
+              expand: true,
+              onPressed: () => finSheet<void>(title: "Raise a dispute".tr, child: _DisputeSheet(tontine: tontine, members: members)),
+            ),
           ),
-        ),
         FinReload(
           builder: (context, retry) => StreamBuilder<List<Map<String, dynamic>>>(
             stream: FinanceGroupService.disputes(tontine.id),

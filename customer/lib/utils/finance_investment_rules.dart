@@ -37,12 +37,20 @@ class InvestmentConfig {
   final String riskDisclosure;
   final int simulatorMaxYears;
 
+  /// Spideli's commission (F8, `commission.subscriptionPercent` and
+  /// `commission.redemptionPercent`, 0 to 99; absent = 0), on top of the
+  /// fund's own fees. Copied onto each subscription / redemption request.
+  final double subscriptionCommissionPercent;
+  final double redemptionCommissionPercent;
+
   const InvestmentConfig({
     required this.currencies,
     required this.assetClasses,
     required this.paymentMethods,
     required this.riskDisclosure,
     required this.simulatorMaxYears,
+    this.subscriptionCommissionPercent = 0.0,
+    this.redemptionCommissionPercent = 0.0,
   });
 
   static InvestmentConfig? parse(Map<String, dynamic>? raw) {
@@ -58,6 +66,8 @@ class InvestmentConfig {
       paymentMethods: methods,
       riskDisclosure: disclosure,
       simulatorMaxYears: years < 1 ? 30 : math.min(years, 50),
+      subscriptionCommissionPercent: InvestmentCalculator.percentOf(_map(raw['commission'])['subscriptionPercent']),
+      redemptionCommissionPercent: InvestmentCalculator.percentOf(_map(raw['commission'])['redemptionPercent']),
     );
   }
 }
@@ -276,30 +286,57 @@ abstract final class InvestmentOrders {
   static bool canCancelRedemption(String? s) => s == 'submitted';
 }
 
-/// Fee, net amount and units, ESTIMATED at the last published unit price.
+/// Fee, Spideli's commission (F8), net amount and units, ESTIMATED at the
+/// last published unit price.
 class OrderEstimate {
   final int gross;
   final int fee;
   final double? units;
+  final int commission;
 
-  const OrderEstimate(this.gross, this.fee, this.units);
+  const OrderEstimate(this.gross, this.fee, this.units, [this.commission = 0]);
 
-  int get net => gross - fee;
+  int get net => gross - fee - commission;
 }
 
 abstract final class InvestmentCalculator {
-  /// Investing [amount]: the fee is taken first, the rest buys units.
-  static OrderEstimate subscription(Fund f, int amount) {
-    final int fee = (amount * f.subscriptionFeePercent / 100).round();
-    final double? units = f.navPerUnit == null ? null : _floor4((amount - fee) / f.navPerUnit!);
-    return OrderEstimate(amount, fee, units);
+  /// A stored commission percentage (F8): a number (or numeric text) from 0
+  /// to 99; anything else, blank or absent, is 0.
+  static double percentOf(dynamic v) {
+    final double? d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}'.trim());
+    if (d == null || !d.isFinite || d <= 0) return 0.0;
+    return d > 99 ? 99.0 : d;
   }
 
-  /// Redeeming [amount] of value (or the whole position): the fee is taken from it.
-  static OrderEstimate redemption(Fund f, int amount) {
+  /// Spideli's commission on [base] (what is left after the fund's fee):
+  /// round(base x % / 100), never all of it.
+  static int commissionOn(int base, double percent) {
+    final double pct = percentOf(percent);
+    if (base <= 0 || pct <= 0) return 0;
+    return math.max(0, math.min((base * pct / 100).round(), base - 1));
+  }
+
+  /// Investing [amount]: the fund's fee is taken first, then Spideli's
+  /// commission (F8) on what is left; the rest buys units.
+  static OrderEstimate subscription(Fund f, int amount, {double commissionPercent = 0}) {
+    final int fee = (amount * f.subscriptionFeePercent / 100).round();
+    final int commission = commissionOn(amount - fee, commissionPercent);
+    final double? units = f.navPerUnit == null ? null : _floor4((amount - fee - commission) / f.navPerUnit!);
+    return OrderEstimate(amount, fee, units, commission);
+  }
+
+  /// Redeeming [amount] of value (or the whole position): the fund's fee is
+  /// taken from it, then Spideli's commission (F8) on what is left.
+  static OrderEstimate redemption(Fund f, int amount, {double commissionPercent = 0}) {
     final int fee = (amount * f.redemptionFeePercent / 100).round();
     final double? units = f.navPerUnit == null ? null : _floor4(amount / f.navPerUnit!);
-    return OrderEstimate(amount, fee, units);
+    return OrderEstimate(amount, fee, units, commissionOn(amount - fee, commissionPercent));
+  }
+
+  /// "2", "2.5", "0.125": a percentage without trailing zeros.
+  static String percentLabel(double percent) {
+    final String s = percentOf(percent).toStringAsFixed(4);
+    return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
   }
 
   static double _floor4(double v) => (v * 10000).floorToDouble() / 10000;
@@ -460,6 +497,8 @@ abstract final class InvestmentWrites {
     required String signatureName,
     required FinancePosting posting,
     required Map<String, dynamic> paidWith,
+    double commissionPercent = 0,
+    int commission = 0,
   }) =>
       [
         FinanceWrite('investment_subscriptions/$id', 'create', {
@@ -471,6 +510,11 @@ abstract final class InvestmentWrites {
           'currency': fund.currency,
           'amount': amount,
           'fee': fee,
+          // Spideli's commission (F8): its rate, fixed now, and the amount
+          // (the fund's fee first, then the rate on what is left), paid as
+          // its own posting ([subscriptionCommission]).
+          'commissionPercent': percentOf(commissionPercent),
+          'commission': commission,
           'termsVersion': fund.termsVersion,
           'signatureName': signatureName,
           'riskAcknowledged': true,
@@ -484,6 +528,40 @@ abstract final class InvestmentWrites {
         }),
         ...posting.writes,
       ];
+
+  /// Spideli's commission on the subscription [subscription] (its
+  /// `investment_subscriptions` document with `id`; F8): the posting
+  /// `investment_commission` wallet → `platform_{CUR}` of its `commission`, in
+  /// the user's history as its own line, recorded as `commissionTxId`. Null
+  /// when there is none to post.
+  static List<FinanceWrite>? subscriptionCommission({required Map<String, dynamic> subscription, required String uid, required String walletId, String? txId, String? reference}) {
+    final int commission = _int(subscription['commission']);
+    if (commission <= 0 || (subscription['commissionTxId'] ?? '').toString().isNotEmpty) return null;
+    // Only while the order is live: never on one refused, cancelled or failed.
+    if (InvestmentOrders.ended(subscription['status']?.toString())) return null;
+    final String id = subscription['id'].toString();
+    final String currency = subscription['currency'].toString();
+    final posting = FinanceLedger.plan(
+      type: 'investment_commission',
+      currency: currency,
+      from: walletId,
+      to: FinanceLedger.platformId(currency),
+      amount: commission,
+      userIds: [uid],
+      sourceKind: 'investment_subscriptions',
+      sourceId: id,
+      createdBy: uid,
+      description: 'Spideli commission: ${subscription['fundName'] ?? ''}',
+      txId: txId,
+      reference: reference,
+    );
+    return [
+      ...posting.writes,
+      FinanceWrite('investment_subscriptions/$id', 'update', {'commissionTxId': posting.txId, 'updatedAt': _now}),
+    ];
+  }
+
+  static double percentOf(double v) => InvestmentCalculator.percentOf(v);
 
   /// A redemption, `investment_redemptions/{id}` `submitted`: [amount] of
   /// value, or the whole redeemable position when [full] (`amount` null).
@@ -500,6 +578,7 @@ abstract final class InvestmentWrites {
     int? amount,
     required Map<String, dynamic> destination,
     required String reference,
+    double commissionPercent = 0,
   }) =>
       [
         FinanceWrite('investment_redemptions/$id', 'create', {
@@ -511,6 +590,8 @@ abstract final class InvestmentWrites {
           'full': full,
           'amount': full ? null : amount,
           'destination': destination,
+          // Spideli's commission at execution (F8), fixed now.
+          'commissionPercent': percentOf(commissionPercent),
           'status': 'submitted',
           'reference': reference,
           'createdAt': _now,

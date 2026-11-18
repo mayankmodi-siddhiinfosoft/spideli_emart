@@ -1,3 +1,5 @@
+import 'package:customer/screen_ui/finance/finance_banners.dart';
+import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
@@ -57,8 +59,11 @@ class FinanceHomeScreen extends StatelessWidget {
             FinGreeting(firstName: Constant.userModel?.firstName),
             const FinanceRestrictionNotice(),
             const _VerificationNotice(),
+            // The admin's banners (F7): top, middle and bottom.
+            const FinanceBannerArea(screen: FinanceBannerScreen.home, place: FinanceBannerPlace.top),
             _BalanceHero(summary: s),
             const FinanceActionsSection(),
+            const FinanceBannerArea(screen: FinanceBannerScreen.home, place: FinanceBannerPlace.middle),
             if (s != null) _Upcoming(summary: s),
             if (s != null) _ThisMonth(summary: s),
             FinanceProducts(summary: s, loading: sumSnap.connectionState == ConnectionState.waiting, error: sumSnap.hasError),
@@ -69,6 +74,7 @@ class FinanceHomeScreen extends StatelessWidget {
               padding: EdgeInsets.zero,
               children: const [_RecentActivity()],
             ),
+            const FinanceBannerArea(screen: FinanceBannerScreen.home, place: FinanceBannerPlace.bottom),
           ]);
         },
       ),

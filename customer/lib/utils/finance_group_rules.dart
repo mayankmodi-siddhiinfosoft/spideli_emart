@@ -70,6 +70,10 @@ class SavingsConfig {
   final bool earlyWithdrawal;
   final List<String> paymentMethods;
 
+  /// Spideli's commission on each payout from a goal, in % (F8: the admin's
+  /// `commissionPercent`, 0 to 99; absent = 0). Copied onto each new goal.
+  final double commissionPercent;
+
   const SavingsConfig({
     required this.purposes,
     required this.currencies,
@@ -78,6 +82,7 @@ class SavingsConfig {
     required this.maxMembers,
     required this.earlyWithdrawal,
     required this.paymentMethods,
+    this.commissionPercent = 0.0,
   });
 
   static SavingsConfig? parse(Map<String, dynamic>? raw) {
@@ -95,6 +100,7 @@ class SavingsConfig {
       maxMembers: _int(raw['maxMembers']) < 2 ? 2 : _int(raw['maxMembers']),
       earlyWithdrawal: ew is Map ? ew['allowed'] == true : ew == true,
       paymentMethods: methods,
+      commissionPercent: TontineCommission.percentOf(raw['commissionPercent']),
     );
   }
 }
@@ -113,6 +119,10 @@ class TontineConfig {
   final double commissionContributionPercent;
   final double commissionPayoutPercent;
 
+  /// Spideli's commission on each payout, in % (F21: the admin's
+  /// `commissionPercent`, 0 to 99; absent = 0). Copied onto each new tontine.
+  final double commissionPercent;
+
   /// Minimum contribution per currency, minor units.
   final Map<String, int> minContribution;
 
@@ -129,6 +139,7 @@ class TontineConfig {
     this.groupGuarantorRequired = true,
     this.commissionContributionPercent = 0.0,
     this.commissionPayoutPercent = 0.0,
+    this.commissionPercent = 0.0,
   });
 
   static TontineConfig? parse(Map<String, dynamic>? raw) {
@@ -161,6 +172,7 @@ class TontineConfig {
       groupGuarantorRequired: grpGuarantor,
       commissionContributionPercent: comContrib,
       commissionPayoutPercent: comPayout,
+      commissionPercent: TontineCommission.percentOf(raw['commissionPercent']),
     );
   }
 
@@ -189,6 +201,11 @@ class SavingsGoal {
   /// The region it was created in (`regionId`): its savings settings apply.
   final String regionId;
 
+  /// Spideli's commission on each payout from the goal, in %, fixed when the
+  /// goal was created (F8). A goal without the field (created before F8)
+  /// pays none.
+  final double commissionPercent;
+
   const SavingsGoal({
     required this.id,
     required this.name,
@@ -205,6 +222,7 @@ class SavingsGoal {
     required this.frequency,
     required this.scheduleAmount,
     this.regionId = '',
+    this.commissionPercent = 0.0,
   });
 
   static SavingsGoal fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) {
@@ -225,6 +243,7 @@ class SavingsGoal {
       frequency: Frequency.all.contains(schedule['frequency']) ? schedule['frequency'].toString() : null,
       scheduleAmount: _int(schedule['amount']),
       regionId: m['regionId']?.toString() ?? '',
+      commissionPercent: TontineCommission.percentOf(m['commissionPercent']),
     );
   }
 
@@ -312,6 +331,11 @@ class Tontine {
   /// The company / association uid sponsoring this tontine (professional and association only).
   final String? sponsorId;
 
+  /// Spideli's commission on each payout, in %, fixed when the tontine was
+  /// created (F21). A tontine without the field (created before 16 Nov
+  /// 2026) pays none.
+  final double commissionPercent;
+
   const Tontine({
     required this.id,
     required this.name,
@@ -331,6 +355,7 @@ class Tontine {
     this.regionId = '',
     this.type = 'group',
     this.sponsorId,
+    this.commissionPercent = 0.0,
   });
 
   static Tontine fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) => Tontine(
@@ -352,6 +377,7 @@ class Tontine {
         regionId: m['regionId']?.toString() ?? '',
         type: m['type']?.toString().isNotEmpty == true ? m['type']!.toString() : 'group',
         sponsorId: m['sponsorId']?.toString(),
+        commissionPercent: TontineCommission.percentOf(m['commissionPercent']),
       );
 
   bool isAdmin(String uid) => adminIds.contains(uid);
@@ -399,10 +425,64 @@ class Tontine {
 }
 
 /// Admin actions the app offers (the security rules re-check every one).
+/// Spideli's commission on a tontine payout (F21,
+/// APP-SPEC-F21-TONTINE-COMMISSION section 3), as the admin's payout takes it.
+abstract final class TontineCommission {
+  /// A stored percentage: a number (or numeric text) from 0 to 99; anything
+  /// else, blank or absent, is 0.
+  static double percentOf(dynamic v) {
+    final double? d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}'.trim());
+    if (d == null || !d.isFinite || d <= 0) return 0.0;
+    return d > 99 ? 99.0 : d;
+  }
+
+  /// The split of a cycle that collected [gross] (minor units):
+  /// commission = round(gross x [percent] / 100), never all of it (the
+  /// member always receives something); paid = gross - commission.
+  static ({int gross, int commission, int paid}) split(int gross, double percent) {
+    final double pct = percentOf(percent);
+    int commission = gross <= 0 || pct <= 0 ? 0 : (gross * pct / 100).round();
+    if (commission > gross - 1) commission = gross - 1;
+    if (commission < 0) commission = 0;
+    return (gross: gross, commission: commission, paid: gross - commission);
+  }
+
+  /// A payout record's split: once paid, what it stored (`amount` received,
+  /// `grossAmount`, `commission`; a payout made before F21 has neither, so
+  /// all of it was received); awaiting approval, its `amount` is what the
+  /// cycle collected and the commission is still to come off at [percent].
+  static ({int gross, int commission, int paid}) ofPayout(Map<String, dynamic> payout, double percent) {
+    final int amount = _int(payout['amount']);
+    if (payout['status'] != 'paid') return split(amount, percent);
+    final int commission = _int(payout['commission']);
+    return (gross: payout['grossAmount'] == null ? amount + commission : _int(payout['grossAmount']), commission: commission, paid: amount);
+  }
+
+  /// "2", "2.5", "0.25", "0.125": the percentage without trailing zeros.
+  static String label(double percent) {
+    final String s = percentOf(percent).toStringAsFixed(4);
+    return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
+  }
+}
+
 abstract final class TontineActions {
   /// Inviting: an admin, while the tontine is forming (the members, amount
   /// and order are fixed once it starts), below its size.
   static bool canInvite(Tontine t, String uid, int activeAndInvited) => t.isAdmin(uid) && t.isForming && activeAndInvited < t.membersLimit;
+
+  /// The members who take part: active and in `memberIds`. A professional
+  /// tontine's HR administrator has an active membership but is not a member
+  /// (F12): no seat, no payout position, no contribution.
+  static List<Map<String, dynamic>> contributing(Tontine t, List<Map<String, dynamic>> members) =>
+      members.where((m) => m['status'] == 'active' && t.memberIds.contains(m['userId'])).toList();
+
+  /// The administrators who are not members (a professional tontine's HR administrator).
+  static List<Map<String, dynamic>> staff(Tontine t, List<Map<String, dynamic>> members) =>
+      members.where((m) => m['status'] == 'active' && t.isHrAdmin(m['userId']?.toString() ?? '')).toList();
+
+  /// The seats of [Tontine.membersLimit] taken: the members and the people invited.
+  static int seatsTaken(Tontine t, List<Map<String, dynamic>> members) =>
+      members.where((m) => m['status'] == 'invited' || (m['status'] == 'active' && t.memberIds.contains(m['userId']))).length;
 
   /// Start: an admin, while forming, with enough members and a complete payout order.
   static String? startBlocker(Tontine t, String uid, TontineConfig cfg, List<String> payoutOrder) {
@@ -646,6 +726,7 @@ abstract final class SavingsWrites {
     String? frequency,
     int? scheduleAmount,
     List<String> invitedIds = const [],
+    double commissionPercent = 0.0,
   }) {
     final String account = FinanceLedger.goalAccountId(goalId);
     return [
@@ -664,6 +745,9 @@ abstract final class SavingsWrites {
         if (frequency != null && (scheduleAmount ?? 0) > 0) 'schedule': {'frequency': frequency, 'amount': scheduleAmount},
         'status': 'active',
         'accountId': account,
+        // Fixed for the goal's life: a later change of the setting never
+        // alters a goal already running (F8).
+        'commissionPercent': TontineCommission.percentOf(commissionPercent),
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       }),
@@ -790,12 +874,17 @@ abstract final class SavingsWrites {
         FinanceWrite('savings_withdrawals/$withdrawalId', 'create', {...record, 'status': 'requested'}),
       ]);
     }
+    // Spideli's commission at the goal's own rate (F8) comes off what leaves
+    // the goal, as a third line to platform_{CUR}; the goal and the member's
+    // share fall by the whole amount.
+    final split = TontineCommission.split(amount, goal.commissionPercent);
     final p = FinanceLedger.plan(
       type: 'savings_withdrawal',
       currency: goal.currency,
       from: goal.accountId,
       to: walletId,
-      amount: amount,
+      amount: split.paid,
+      fee: split.commission,
       newAccounts: walletExists ? const {} : {walletId: FinanceLedger.walletFields(uid, goal.currency)},
       userIds: [uid],
       sourceKind: 'savings_withdrawals',
@@ -809,6 +898,8 @@ abstract final class SavingsWrites {
       FinanceWrite('savings_withdrawals/$withdrawalId', 'create', {
         ...record,
         'status': 'completed',
+        'paidAmount': split.paid,
+        'commission': split.commission,
         'reference': p.reference,
         'txId': p.txId,
         'completedAt': FieldValue.serverTimestamp(),
@@ -847,12 +938,14 @@ abstract final class SavingsWrites {
         }),
       ]);
     }
+    final split = TontineCommission.split(balance, goal.commissionPercent);
     final p = FinanceLedger.plan(
       type: 'savings_withdrawal',
       currency: goal.currency,
       from: goal.accountId,
       to: walletId,
-      amount: balance,
+      amount: split.paid,
+      fee: split.commission,
       newAccounts: walletExists ? const {} : {walletId: FinanceLedger.walletFields(uid, goal.currency)},
       userIds: [uid],
       sourceKind: 'savings_goals',
@@ -901,8 +994,7 @@ abstract final class TontineWrites {
     final String status = existing?['status']?.toString() ?? '';
     if (status == 'active' || status == 'invited') return 'already_member';
     if (status == 'restricted' || status == 'removed') return 'permission_denied';
-    final int taken = members.where((m) => m['status'] == 'active' || m['status'] == 'invited').length;
-    if (taken >= t.membersLimit) return 'group_full';
+    if (TontineActions.seatsTaken(t, members) >= t.membersLimit) return 'group_full';
     return null;
   }
 
@@ -949,6 +1041,7 @@ abstract final class TontineWrites {
     required DateTime startDate,
     String type = 'group',
     String? sponsorId,
+    double commissionPercent = 0.0,
   }) {
     final String pot = FinanceLedger.tontineAccountId(tontineId);
     final bool isProfessional = type == 'professional';
@@ -971,6 +1064,9 @@ abstract final class TontineWrites {
         'memberIds': isProfessional ? <String>[] : [uid],
         'currentCycle': 0,
         'potAccountId': pot,
+        // Fixed for the tontine's life: a later change of the setting never
+        // alters a tontine already running (F21).
+        'commissionPercent': TontineCommission.percentOf(commissionPercent),
         'createdBy': uid,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
@@ -1035,6 +1131,8 @@ abstract final class TontineWrites {
         if (t.startDate != null) 'startDate': _ts(t.startDate!),
         'rules': t.rules,
         'payoutOrderMethod': t.payoutOrderMethod,
+        // The invitee cannot read the tontine: what Spideli takes of each payout.
+        'commissionPercent': t.commissionPercent,
         'invitedAt': FieldValue.serverTimestamp(),
         if (!again) 'createdAt': FieldValue.serverTimestamp(),
       }),
@@ -1190,7 +1288,10 @@ abstract final class TontineWrites {
 
   /// An admin approves [payout]: the posting `tontine_{id} -> the
   /// beneficiary's wallet` (`tontine_payout`; the wallet is created when
-  /// [walletExists] is false), the payout `paid`, its cycle `paid`, and the
+  /// [walletExists] is false), with Spideli's commission at the tontine's own
+  /// `commissionPercent` credited to `platform_{currency}` in the same posting
+  /// (F21: the pot is debited what it collected), the payout `paid` with
+  /// `amount` what the member received, its cycle `paid`, and the
   /// next cycle `collecting` with `currentCycle` + 1 — or, after the last
   /// cycle, the tontine `completed`.
   static FinancePosting approvePayout({
@@ -1207,12 +1308,15 @@ abstract final class TontineWrites {
     final String cid = (payout['cycleId'] ?? pid).toString();
     final String beneficiary = payout['beneficiaryUserId'].toString();
     final int number = _int(payout['cycleNumber']);
+    // Awaiting approval, the payout's amount is what the cycle collected.
+    final split = TontineCommission.split(_int(payout['amount']), t.commissionPercent);
     final p = FinanceLedger.plan(
       type: 'tontine_payout',
       currency: t.currency,
       from: t.potAccountId,
       to: walletId,
-      amount: _int(payout['amount']),
+      amount: split.paid,
+      fee: split.commission,
       newAccounts: walletExists ? const {} : {walletId: FinanceLedger.walletFields(beneficiary, t.currency)},
       userIds: [beneficiary],
       sourceKind: 'tontine_payouts',
@@ -1226,6 +1330,10 @@ abstract final class TontineWrites {
       ...p.writes,
       FinanceWrite('tontine_payouts/$pid', 'update', {
         'status': 'paid',
+        'amount': split.paid,
+        'grossAmount': split.gross,
+        'commission': split.commission,
+        'commissionPercent': t.commissionPercent,
         'txId': p.txId,
         'reference': p.reference,
         'approvedBy': approverUid,

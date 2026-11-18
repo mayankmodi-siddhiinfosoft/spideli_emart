@@ -245,6 +245,8 @@ abstract final class FinancePayErrors {
     'rate_unavailable': 'No exchange rate is available for these currencies right now.',
     'recipient_ambiguous': 'Several accounts use this number. Enter it with the country code.',
     'not_cancellable': 'This transfer can no longer be cancelled.',
+    // F4: a biller of another region (or none), e.g. a saved bill after a region change.
+    'biller_not_in_region': 'This biller is not available in your region.',
   };
 
   static String messageKey(String? reason) =>

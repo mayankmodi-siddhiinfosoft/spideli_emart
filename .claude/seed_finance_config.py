@@ -269,7 +269,8 @@ TEMPLATES = [
     ('tontine_contribution_received', 'Contribution received', 'Your contribution of {amount} to "{tontineName}" was received.'),
     ('tontine_contribution_overdue', 'Contribution overdue', 'Your contribution of {amount} to "{tontineName}" is overdue.'),
     ('tontine_payout_pending_approval', 'Payout to approve', 'The payout of {amount} to {beneficiaryName} in "{tontineName}" is waiting for your approval.'),
-    ('tontine_payout_paid', 'Tontine payout', '{amount} was paid out from "{tontineName}".'),
+    # Also given: {cycle}, {collected}, {commission}, {received} (F21).
+    ('tontine_payout_paid', 'Tontine payout', 'Tontine payout: {tontineName} #{cycle} — {collected} collected, {commission} commission, {received} received.'),
     ('tontine_dispute_raised', 'New dispute', 'A dispute was raised in "{tontineName}": {subject}'),
     ('loan_submitted', 'Loan request received', 'Your loan request of {amount} was received. We will review it shortly.'),
     ('loan_vote_requested', 'Vote on a loan request', '{borrowerName} asks {groupName} for a loan of {amount}. Vote before {votingEndsAt}.'),

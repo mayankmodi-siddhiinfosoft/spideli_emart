@@ -428,6 +428,9 @@ class _TransactionListState extends State<TransactionList> {
     final String currency = t['currency']?.toString() ?? '';
     final bool reversed = t['status'] == 'reversed';
     final String description = LedgerView.descriptionFor(t);
+    // The insurer's share of a premium (F8) or a loan fee (F18): for
+    // information, not the user's money (already out of the pay-out or share).
+    final int? info = LedgerView.infoAmount(t);
     final d = FinanceGroupService.toDate(t['createdAt']);
     final c = DsColors.of(context);
     final bool income = signed > 0;
@@ -438,18 +441,20 @@ class _TransactionListState extends State<TransactionList> {
         width: 40,
         height: 40,
         decoration: BoxDecoration(shape: BoxShape.circle, color: income ? c.tone(DsTone.success).soft : FinColors.soft(context)),
-        child: Icon(income ? Icons.south_west_rounded : Icons.north_east_rounded, size: 20, color: income ? c.successStrong : FinColors.brand(context)),
+        child: Icon(info != null ? Icons.info_outline_rounded : (income ? Icons.south_west_rounded : Icons.north_east_rounded), size: 20, color: info != null ? c.textMuted : (income ? c.successStrong : FinColors.brand(context))),
       ),
       icon: signed >= 0 ? Icons.south_west_rounded : Icons.north_east_rounded,
       iconTone: signed >= 0 ? DsTone.success : DsTone.neutral,
       title: description.isNotEmpty ? description : LedgerView.typeLabel(t['type']?.toString()).tr,
       subtitle: [
         if (description.isNotEmpty) LedgerView.typeLabel(t['type']?.toString()).tr,
+        if (LedgerView.commissionSplit(t) case final split? when split.commission > 0)
+          "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, currency)}),
         if (d != null) ltr(DateFormat(widget.grouped ? 'HH:mm' : 'dd MMM, HH:mm').format(d)),
         ltrRef(t['reference']),
       ].join(' · '),
-      amount: FinanceMoney.signed(signed, currency),
-      amountColor: reversed ? DsColors.of(context).textMuted : finAmountColor(context, signed),
+      amount: info != null ? FinanceMoney.format(info, currency) : FinanceMoney.signed(signed, currency),
+      amountColor: reversed || info != null ? DsColors.of(context).textMuted : finAmountColor(context, signed),
       status: reversed ? 'reversed' : null,
       statusLabel: reversed ? "Reversed".tr : null,
       onTap: () => _details(context, t, signed),
@@ -466,12 +471,26 @@ class _TransactionListState extends State<TransactionList> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(children: [
-              Expanded(child: Text(FinanceMoney.signed(signed, currency), style: FinText.amount.copyWith(color: finAmountColor(context, signed)))),
+              Expanded(
+                  child: LedgerView.infoAmount(t) != null
+                      ? Text(FinanceMoney.format(LedgerView.infoAmount(t)!, currency), style: FinText.amount.copyWith(color: DsColors.of(context).textMuted))
+                      : Text(FinanceMoney.signed(signed, currency), style: FinText.amount.copyWith(color: finAmountColor(context, signed)))),
               FinStatusChip(status: reversed ? 'reversed' : 'posted', label: (reversed ? "Reversed" : "Completed").tr, icon: true),
             ]),
+            if (LedgerView.infoNote(t['type']?.toString()) case final note?) ...[
+              const DsGap(DsSpace.xs),
+              Text(note.tr, style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary)),
+            ],
             const DsGap(DsSpace.md),
             if (LedgerView.descriptionFor(t).isNotEmpty) FinRow("Description".tr, LedgerView.descriptionFor(t)),
             FinRow("Type".tr, LedgerView.typeLabel(t['type']?.toString()).tr),
+            // A tontine payout or a savings withdrawal: what left the pool,
+            // Spideli's commission and what the member received (F21, F8).
+            if (LedgerView.commissionSplit(t) case final split? when split.commission > 0) ...[
+              FinRow((t['type'] == 'tontine_payout' ? "Total collected" : "Amount withdrawn").tr, FinanceMoney.format(split.gross, currency)),
+              FinRow("Spideli commission".tr, FinanceMoney.format(split.commission, currency)),
+              FinRow("Amount received".tr, FinanceMoney.format(split.received, currency), strong: true),
+            ],
             FinRow("Date".tr, FinanceUi.date(t['createdAt'])),
             FinRow(
               "Reference".tr,

@@ -38,7 +38,7 @@ export const OFF_REGION = 'reg_douala'; // Finance not switched on
 
 export const REGION_COLLECTIONS = new Set([
   'wallet_operations', 'money_transfers', 'utility_payment_requests', 'virtual_cards', 'card_funding_requests',
-  'savings_goals', 'tontines', 'loan_applications', 'investment_subscriptions', 'insurance_quotes',
+  'savings_goals', 'tontines', 'loan_applications', 'investment_subscriptions', 'investment_redemptions', 'insurance_quotes',
   'financing_projects', 'financing_applications', 'kyc_applications', 'ledger_transactions',
 ]);
 
@@ -133,12 +133,16 @@ export function baseDocs() {
         },
       },
       bills: { currencies: ['XAF'], categories: ['electricity'], paymentMethods: ['wallet'], security: { reauthAbove: { XAF: 100000 } } },
-      savings: { purposes: ['travel', 'other'], currencies: ['XAF'], frequencies: ['monthly'], groupGoals: true, maxMembers: 5, earlyWithdrawal: { allowed: true }, paymentMethods: ['wallet'] },
+      // F8: Spideli's commission on each payout from a goal (copied onto each new goal).
+      savings: { purposes: ['travel', 'other'], currencies: ['XAF'], frequencies: ['monthly'], groupGoals: true, maxMembers: 5, earlyWithdrawal: { allowed: true }, paymentMethods: ['wallet'], commissionPercent: 5 },
       tontines: { currencies: ['XAF'], frequencies: ['monthly'], minMembers: 2, maxMembers: 10, payoutOrderMethods: ['fixed', 'random'], paymentMethods: ['wallet'], minContribution: { XAF: 1000 } },
       lending: {
         currencies: ['XAF'], minAmount: { XAF: 10000 }, maxAmount: { XAF: 1000000 }, durationsMonths: [3, 6], repaymentFrequencies: ['monthly'],
         purposes: ['business', 'other'], interest: { method: 'flat', annualPercent: 12 }, feePercent: 2, latePenaltyPercent: 5,
         voting: { quorumPercent: 50, approvalPercent: 60, durationHours: 48 }, paymentMethods: ['wallet'],
+        // F18: Spideli's fees on a loan (feePercent above is the origination fee).
+        insurance: { premiumPercent: { excellent: 2, good: 3, fair: 4, poor: 5 }, insurerSharePercent: 80 },
+        lenderCommissionPercent: 10, lateFee: { platformSharePercent: 50, capPercent: 10 },
       },
       cards: {
         currencies: ['XAF'], issuerName: 'Issuer', network: 'visa', maxCardsPerUser: 3, issuanceFee: { XAF: 1000 }, renewalFee: { XAF: 0 },
@@ -151,8 +155,10 @@ export function baseDocs() {
         levels: { basic: { accountTypes: ['individual'], requiredDocuments: [{ anyOf: ['national_id'] }] } },
         allowedContentTypes: ['image/jpeg', 'application/pdf'], maxFileBytes: 10485760,
       },
-      investments: { currencies: ['XAF'], paymentMethods: ['wallet'] },
-      insurance: { currencies: ['XAF'], paymentMethods: ['wallet'] },
+      // F8: Spideli's commission on subscriptions and redemptions (on top of the fund's fees).
+      investments: { currencies: ['XAF'], paymentMethods: ['wallet'], commission: { subscriptionPercent: 2, redemptionPercent: 2 } },
+      // F8: the brokerage the admin copies onto a policy at activation (no rule reads it).
+      insurance: { currencies: ['XAF'], paymentMethods: ['wallet'], brokeragePercent: 20 },
     }),
 
     // Accounts: the platform's (admin-made) and two wallets.

@@ -120,7 +120,8 @@ class FinanceStatementPdf {
         row.reference.isEmpty ? '-' : row.reference,
         typeLabel(row.type),
         label(row.status == 'reversed' ? 'Reversed' : 'Completed'),
-        '${row.signedAmount > 0 ? '+' : ''}${FinanceMoney.format(row.signedAmount, row.currency)}',
+        // A loan fee or an insurer's share: for information, without a sign (F18, F8).
+        row.infoAmount != null ? FinanceMoney.format(row.infoAmount!, row.currency) : '${row.signedAmount > 0 ? '+' : ''}${FinanceMoney.format(row.signedAmount, row.currency)}',
       ];
       for (int i = 0; i < values.length; i++) {
         line.cells[i].value = _safe(values[i]);

@@ -71,6 +71,22 @@ class LendingConfig {
   /// Whether group tontine loans require a guarantor (spec section 1 & 9).
   final bool groupGuarantorRequired;
 
+  /// Spideli's fees on a loan (F18): the insurance premium (% of the
+  /// principal) per risk band, the insurer's share of it, Spideli's
+  /// commission on the lenders' interest, its share of the late fees and the
+  /// cap of a loan's late fees (% of the principal; null = no cap).
+  /// `feePercent` is the origination fee.
+  final Map<String, double> insurancePremiumPercent;
+  final double insurerSharePercent;
+  final double lenderCommissionPercent;
+  final double lateFeePlatformSharePercent;
+  final double? lateFeeCapPercent;
+
+  /// The note a guarantor reads and signs (F15: `guarantor.noteText`, with
+  /// the placeholders {guarantor}, {borrower}, {amount}); empty: the default
+  /// ([GuarantorNote.defaultText]).
+  final String guarantorNoteText;
+
   const LendingConfig({
     required this.currencies,
     required this.minAmount,
@@ -98,6 +114,12 @@ class LendingConfig {
     this.blacklistAfterDays = 30,
     this.blacklistAutomatic = true,
     this.disbursementCommissionPercent = 0.0,
+    this.insurancePremiumPercent = const {},
+    this.insurerSharePercent = 0.0,
+    this.lenderCommissionPercent = 0.0,
+    this.lateFeePlatformSharePercent = 0.0,
+    this.lateFeeCapPercent,
+    this.guarantorNoteText = '',
   });
 
   static Map<String, int> _amounts(dynamic v) => v is Map ? {for (final e in v.entries) e.key.toString(): _int(e.value)} : const {};
@@ -114,6 +136,9 @@ class LendingConfig {
     final ext = raw['extension'] is Map ? Map<String, dynamic>.from(raw['extension'] as Map) : const <String, dynamic>{};
     final bl = raw['blacklist'] is Map ? Map<String, dynamic>.from(raw['blacklist'] as Map) : const <String, dynamic>{};
     final com = raw['commission'] is Map ? Map<String, dynamic>.from(raw['commission'] as Map) : const <String, dynamic>{};
+    final ins = raw['insurance'] is Map ? Map<String, dynamic>.from(raw['insurance'] as Map) : const <String, dynamic>{};
+    final premiums = ins['premiumPercent'] is Map ? Map<String, dynamic>.from(ins['premiumPercent'] as Map) : const <String, dynamic>{};
+    final late = raw['lateFee'] is Map ? Map<String, dynamic>.from(raw['lateFee'] as Map) : const <String, dynamic>{};
     final method = interest['method']?.toString();
     final quorum = _int(voting['quorumPercent']);
     final approval = _int(voting['approvalPercent']);
@@ -146,6 +171,12 @@ class LendingConfig {
       blacklistAfterDays: _int(bl['afterDays']) > 0 ? _int(bl['afterDays']) : 30,
       blacklistAutomatic: bl['automatic'] != false,
       disbursementCommissionPercent: _num(com['disbursementPercent']),
+      insurancePremiumPercent: {for (final b in LoanRisk.bands) b: LoanFees.percentOf(premiums[b])},
+      insurerSharePercent: LoanFees.percentOf(ins['insurerSharePercent']),
+      lenderCommissionPercent: LoanFees.percentOf(raw['lenderCommissionPercent']),
+      lateFeePlatformSharePercent: LoanFees.percentOf(late['platformSharePercent']),
+      lateFeeCapPercent: late['capPercent'] == null || '${late['capPercent']}'.trim().isEmpty ? null : LoanFees.percentOf(late['capPercent']),
+      guarantorNoteText: (raw['guarantor'] is Map ? (raw['guarantor'] as Map)['noteText'] : null)?.toString().trim() ?? '',
     );
   }
 
@@ -286,6 +317,10 @@ class Loan {
   /// The member's credit score band ("good" | "fair" | "poor").
   final String? scoreBand;
 
+  /// Spideli's fees, fixed when the request was made (F18). Null for a loan
+  /// made before them: it costs nothing extra and pays its lenders in full.
+  final LoanFees? fees;
+
   final DateTime? createdAt;
 
   const Loan({
@@ -317,6 +352,7 @@ class Loan {
     this.guarantor,
     this.liablePartyId,
     this.scoreBand,
+    this.fees,
     this.createdAt,
   });
 
@@ -354,6 +390,7 @@ class Loan {
       guarantor: m['guarantor'] is Map ? Map<String, dynamic>.from(m['guarantor'] as Map) : null,
       liablePartyId: m['liablePartyId']?.toString(),
       scoreBand: m['scoreBand']?.toString(),
+      fees: LoanFees.fromMap(m['fees']),
       createdAt: toDate(m['createdAt']),
     );
   }
@@ -368,6 +405,172 @@ class Loan {
 
   int get fundingRemaining => amount - fundedAmount > 0 ? amount - fundedAmount : 0;
   double get fundingProgress => amount <= 0 ? 0 : (fundedAmount / amount).clamp(0, 1).toDouble();
+}
+
+/// The risk band of a credit score (F18): Excellent >= 750, Good >= 670,
+/// Fair >= 580, Poor below; an unknown band is Poor.
+abstract final class LoanRisk {
+  static const List<String> bands = ['excellent', 'good', 'fair', 'poor'];
+
+  static String bandOfScore(int score) => score >= 750
+      ? 'excellent'
+      : score >= 670
+          ? 'good'
+          : score >= 580
+              ? 'fair'
+              : 'poor';
+
+  /// The band of a `credit_assessments/{loanId}` or `credit_scores/{uid}`
+  /// document: its `band`, else from its `score`, else Poor.
+  static String bandOf(Map<String, dynamic>? doc) {
+    final String band = (doc?['band'] ?? '').toString().trim().toLowerCase();
+    if (bands.contains(band)) return band;
+    final dynamic score = doc?['score'];
+    if (score is num && score > 0) return bandOfScore(score.round());
+    return 'poor';
+  }
+
+  static String label(String band) => switch (band) {
+        'excellent' => 'Excellent',
+        'good' => 'Good',
+        'fair' => 'Fair',
+        _ => 'Poor',
+      };
+}
+
+/// What a loan's pay-out leaves the borrower (F18, spec section 3), in minor
+/// units: the origination fee and the insurance premium (the insurer's share
+/// and Spideli's brokerage) are kept from the principal.
+class LoanDisbursementSplit {
+  final int principal;
+  final int origination;
+  final int premium;
+  final int insurer;
+  final int brokerage;
+
+  const LoanDisbursementSplit({required this.principal, required this.origination, required this.premium, required this.insurer, required this.brokerage});
+
+  /// What the borrower receives: always at least 1.
+  int get toBorrower => principal - origination - premium;
+
+  /// What stays in the loan account for the fee postings.
+  int get retained => origination + premium;
+}
+
+/// Spideli's fees on a loan (F18), copied from the region's lending settings
+/// onto `loan_applications/{id}.fees` when the request is made, so a later
+/// change never alters a loan.
+class LoanFees {
+  final double originationPercent;
+  final String riskBand;
+  final double insurancePremiumPercent;
+  final double insurerSharePercent;
+  final double lenderCommissionPercent;
+  final double lateFeePlatformSharePercent;
+
+  const LoanFees({
+    required this.originationPercent,
+    required this.riskBand,
+    required this.insurancePremiumPercent,
+    required this.insurerSharePercent,
+    required this.lenderCommissionPercent,
+    required this.lateFeePlatformSharePercent,
+  });
+
+  /// A stored percentage: a number (or numeric text) from 0 to 100; anything
+  /// else, blank or absent, is 0.
+  static double percentOf(dynamic v) {
+    final double? d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}'.trim());
+    if (d == null || !d.isFinite || d <= 0) return 0.0;
+    return d > 100 ? 100.0 : d;
+  }
+
+  /// The fees of a new request in [config], for a borrower of [riskBand].
+  static LoanFees fromConfig(LendingConfig config, String riskBand) {
+    final String band = LoanRisk.bands.contains(riskBand) ? riskBand : 'poor';
+    return LoanFees(
+      originationPercent: percentOf(config.feePercent),
+      riskBand: band,
+      insurancePremiumPercent: config.insurancePremiumPercent[band] ?? 0.0,
+      insurerSharePercent: config.insurerSharePercent,
+      lenderCommissionPercent: config.lenderCommissionPercent,
+      lateFeePlatformSharePercent: config.lateFeePlatformSharePercent,
+    );
+  }
+
+  /// `loan_applications/{id}.fees`, or null when the loan has none.
+  static LoanFees? fromMap(dynamic v) {
+    if (v is! Map) return null;
+    final String band = (v['riskBand'] ?? '').toString();
+    return LoanFees(
+      originationPercent: percentOf(v['originationPercent']),
+      riskBand: LoanRisk.bands.contains(band) ? band : 'poor',
+      insurancePremiumPercent: percentOf(v['insurancePremiumPercent']),
+      insurerSharePercent: percentOf(v['insurerSharePercent']),
+      lenderCommissionPercent: percentOf(v['lenderCommissionPercent']),
+      lateFeePlatformSharePercent: percentOf(v['lateFeePlatformSharePercent']),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'originationPercent': originationPercent,
+        'riskBand': riskBand,
+        'insurancePremiumPercent': insurancePremiumPercent,
+        'insurerSharePercent': insurerSharePercent,
+        'lenderCommissionPercent': lenderCommissionPercent,
+        'lateFeePlatformSharePercent': lateFeePlatformSharePercent,
+      };
+
+  static int _pct(int amount, double percent) => percent <= 0 || amount <= 0 ? 0 : (amount * percent / 100).round();
+
+  /// The pay-out of [principal]: origination = round(principal x % / 100),
+  /// premium = round(principal x % / 100), insurer = round(premium x share /
+  /// 100), brokerage = premium - insurer; the borrower always receives at
+  /// least 1 (the fees are cut, origination first kept).
+  LoanDisbursementSplit disbursement(int principal) {
+    final int origination = math.min(_pct(principal, originationPercent), math.max(0, principal - 1));
+    final int premium = math.min(_pct(principal, insurancePremiumPercent), math.max(0, principal - 1 - origination));
+    final int insurer = math.min(_pct(premium, insurerSharePercent), premium);
+    return LoanDisbursementSplit(principal: principal, origination: origination, premium: premium, insurer: insurer, brokerage: premium - insurer);
+  }
+
+  /// "2", "2.5", "0.125": a percentage without trailing zeros.
+  static String label(double percent) {
+    final String s = percentOf(percent).toStringAsFixed(4);
+    return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
+  }
+}
+
+/// What a guarantor reads, signs and agrees to (F15,
+/// APP-SPEC-F15-LOAN-GUARANTOR).
+abstract final class GuarantorNote {
+  /// The note when the region's setting is empty (the admin form fills in
+  /// the same text).
+  static const String defaultText =
+      'I, {guarantor}, agree to be the guarantor of the loan of {amount} requested by {borrower} on Spideli Finance. '
+      'I understand that if {borrower} does not repay this loan as agreed, Spideli may debit my Spideli Finance wallet to '
+      'repay what is still due on it. I have read this note and I sign it freely.';
+
+  /// The note shown and kept (`guarantor.noteText`): [template] (the
+  /// region's, else [defaultText]) with its placeholders replaced.
+  static String fill(String template, {required String guarantor, required String borrower, required String amount}) =>
+      (template.trim().isEmpty ? defaultText : template.trim())
+          .replaceAll('{guarantor}', guarantor.trim())
+          .replaceAll('{borrower}', borrower.trim())
+          .replaceAll('{amount}', amount);
+
+  /// A name with its case and extra spaces ignored.
+  static String normalized(String name) => name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  /// The typed full name matches the account's ([accountName]), ignoring
+  /// case and extra spaces. An account without a name never matches.
+  static bool nameMatches(String typed, String accountName) {
+    final String account = normalized(accountName);
+    return account.isNotEmpty && normalized(typed) == account;
+  }
+
+  /// Where the drawn signature is stored.
+  static String signaturePath(String loanId, String uid) => 'loan_guarantors/$loanId/$uid/signature.png';
 }
 
 /// A member's credit score (`credit_scores/{uid}`, spec section 5).
@@ -528,6 +731,24 @@ abstract final class LoanActions {
   /// A lender with a share of the repayments still to collect.
   static bool canCollect(Loan l, String uid, int available) => uid.isNotEmpty && uid != l.borrowerId && l.lenderIds.contains(uid) && available > 0;
 
+  /// What the borrower sees of their guarantor (F15): their answer and, for
+  /// a refusal, the reason they gave. Null when the loan has no guarantor.
+  static ({String statusLabel, String? declineReason, DateTime? at})? guarantorView(Loan l, DateTime? Function(dynamic) toDate) {
+    final g = l.guarantor;
+    if (!l.hasGuarantor || g == null) return null;
+    final String status = (g['status'] ?? '').toString();
+    final String reason = (g['declineReason'] ?? '').toString().trim();
+    return (
+      statusLabel: switch (status) {
+        'accepted' => 'Accepted',
+        'declined' => 'Declined',
+        _ => 'Waiting for their answer',
+      },
+      declineReason: status == 'declined' && reason.isNotEmpty ? reason : null,
+      at: toDate(g['respondedAt'] ?? g['acceptedAt']),
+    );
+  }
+
   static String statusLabel(String? s) => const {
         'guarantor_pending': 'Waiting for the guarantor',
         'submitted': 'Submitted',
@@ -566,12 +787,12 @@ Map<String, dynamic>? nextInstallment(List<Map<String, dynamic>> installments) {
   return null;
 }
 
+/// An installment's amount due: its amount with any penalty the admin added.
+int installmentDue(Map<String, dynamic> i) => i['amountDue'] != null ? _int(i['amountDue']) : _int(i['amount']) + _int(i['penalty']);
+
 /// What is left to pay on an installment: its amount due (with any
 /// penalty the admin added) less what was already paid on it.
-int installmentRemaining(Map<String, dynamic> i) {
-  final int due = i['amountDue'] != null ? _int(i['amountDue']) : _int(i['amount']) + _int(i['penalty']);
-  return math.max(0, due - _int(i['paidAmount']));
-}
+int installmentRemaining(Map<String, dynamic> i) => math.max(0, installmentDue(i) - _int(i['paidAmount']));
 
 // --------------------------------------------------------------- lenders
 
@@ -591,18 +812,136 @@ abstract final class LenderShare {
 
   static bool _counts(Map<String, dynamic> f) => (f['status'] ?? 'succeeded') == 'succeeded';
 
-  /// (funding id, amount) of each funding with something to collect.
-  static List<(String, int)> collectable(Loan l, List<Map<String, dynamic>> fundings) => [
+  static int _floorShare(int value, int lent, int principal) =>
+      principal <= 0 || lent <= 0 || value <= 0 ? 0 : (BigInt.from(value) * BigInt.from(lent) ~/ BigInt.from(principal)).toInt();
+
+  static int _floorPct(int value, double percent) => percent <= 0 || value <= 0 ? 0 : (value * percent / 100).floor();
+
+  /// Whether collecting on [l] withholds anything (F18): it needs the
+  /// schedule to know the interest and late fees repaid so far.
+  static bool withholds(Loan l) => (l.fees?.lenderCommissionPercent ?? 0) > 0 || (l.fees?.lateFeePlatformSharePercent ?? 0) > 0;
+
+  /// One funding's share of the repayments so far (F18, spec section 4),
+  /// cumulative, and what is new: Spideli's commission on the interest and
+  /// its share of the late fees are withheld; a loan without fees pays the
+  /// whole share ([LenderParts.gross]) as before. [installments] is the
+  /// loan's schedule (needed only when [withholds]).
+  static LenderParts parts(Loan l, Map<String, dynamic> funding, {List<Map<String, dynamic>>? installments}) {
+    final int lent = _int(funding['amount']);
+    final int gross = _floorShare(l.repaidAmount, lent, l.amount);
+    final fees = l.fees;
+    int interest = 0, penalty = 0, commission = 0, lateShare = 0;
+    if (fees != null && withholds(l)) {
+      final covered = LoanCoverage.covered(installments ?? const [], l.repaidAmount);
+      interest = _floorShare(covered.interest, lent, l.amount);
+      penalty = _floorShare(covered.penalty, lent, l.amount);
+      commission = _floorPct(interest, fees.lenderCommissionPercent);
+      lateShare = _floorPct(penalty, fees.lateFeePlatformSharePercent);
+    }
+    return LenderParts(
+      gross: gross,
+      interest: interest,
+      penalty: penalty,
+      commission: commission,
+      lateShare: lateShare,
+      collected: _int(funding['collected']),
+      commissionWithheld: _int(funding['commissionWithheld']),
+      lateFeeWithheld: _int(funding['lateFeeWithheld']),
+    );
+  }
+
+  /// (funding id, amount) of each funding with something to collect (what
+  /// the lender receives, after what Spideli withholds).
+  static List<(String, int)> collectable(Loan l, List<Map<String, dynamic>> fundings, {List<Map<String, dynamic>>? installments}) => [
         for (final f in fundings)
           if (_counts(f) && (f['id'] ?? '').toString().isNotEmpty)
-            if (due(repaid: l.repaidAmount, lent: _int(f['amount']), loanAmount: l.amount, collected: _int(f['collected'])) case final int d when d > 0) (f['id'].toString(), d),
+            if (parts(l, f, installments: installments).payNow case final int d when d > 0) (f['id'].toString(), d),
       ];
 
-  static int available(Loan l, List<Map<String, dynamic>> fundings) => collectable(l, fundings).fold(0, (s, c) => s + c.$2);
+  static int available(Loan l, List<Map<String, dynamic>> fundings, {List<Map<String, dynamic>>? installments}) =>
+      collectable(l, fundings, installments: installments).fold(0, (s, c) => s + c.$2);
+
+  /// What Spideli has withheld from these fundings so far (commission and
+  /// late fee share).
+  static int withheld(List<Map<String, dynamic>> fundings) =>
+      fundings.where(_counts).fold(0, (s, f) => s + _int(f['commissionWithheld']) + _int(f['lateFeeWithheld']));
 
   static int lent(List<Map<String, dynamic>> fundings) => fundings.where(_counts).fold(0, (s, f) => s + _int(f['amount']));
 
   static int collected(List<Map<String, dynamic>> fundings) => fundings.where(_counts).fold(0, (s, f) => s + _int(f['collected']));
+}
+
+/// A funding's cumulative share of a loan's repayments (F18, spec section 4)
+/// and what is new since the last collect.
+class LenderParts {
+  /// floor(repaid x lent / principal): the whole share.
+  final int gross;
+
+  /// The interest and late fees in it.
+  final int interest;
+  final int penalty;
+
+  /// Spideli's commission on [interest] and its share of [penalty].
+  final int commission;
+  final int lateShare;
+
+  /// What was paid / withheld so far (`loan_fundings` fields).
+  final int collected;
+  final int commissionWithheld;
+  final int lateFeeWithheld;
+
+  const LenderParts({
+    required this.gross,
+    required this.interest,
+    required this.penalty,
+    required this.commission,
+    required this.lateShare,
+    required this.collected,
+    required this.commissionWithheld,
+    required this.lateFeeWithheld,
+  });
+
+  /// What Spideli takes, counting what it already withheld: a late fee added
+  /// later to a part-paid installment turns repaid interest into late fee,
+  /// so the commission due can fall below what was withheld; that is never
+  /// handed back here, and never paid out twice.
+  int get _commissionTaken => math.max(commission, commissionWithheld);
+  int get _lateTaken => math.max(lateShare, lateFeeWithheld);
+
+  /// What is left of the share to pay or withhold: everything planned stays
+  /// within [gross] (the security rules refuse anything beyond it).
+  int get _room => math.max(0, gross - collected - commissionWithheld - lateFeeWithheld);
+
+  /// What the lender receives in all: the share less what Spideli withholds.
+  int get net => math.max(0, gross - _commissionTaken - _lateTaken);
+
+  int get commissionNow => math.min(math.max(0, commission - commissionWithheld), _room);
+  int get lateNow => math.min(math.max(0, lateShare - lateFeeWithheld), _room - commissionNow);
+  int get payNow => math.min(math.max(0, net - collected), _room - commissionNow - lateNow);
+
+  /// Settled: everything of the share is paid or withheld.
+  bool get settled => collected + commissionWithheld + lateFeeWithheld >= gross;
+}
+
+/// The interest and late fees the repayments have covered (F18, spec
+/// section 4): repayments fill the installments in order, and inside each
+/// its late fee first, then its interest, then its principal.
+abstract final class LoanCoverage {
+  static ({int interest, int penalty}) covered(List<Map<String, dynamic>> installments, int repaid) {
+    final sorted = [...installments]..sort((a, b) => _int(a['number']).compareTo(_int(b['number'])));
+    int left = math.max(0, repaid), interest = 0, penalty = 0;
+    for (final i in sorted) {
+      if (left <= 0) break;
+      final int p = math.min(left, math.max(0, _int(i['penalty'])));
+      left -= p;
+      penalty += p;
+      final int n = math.min(left, math.max(0, _int(i['interest'])));
+      left -= n;
+      interest += n;
+      left -= math.min(left, math.max(0, _int(i['principal'])));
+    }
+    return (interest: interest, penalty: penalty);
+  }
 }
 
 // ---------------------------------------------------------------- checks
@@ -730,6 +1069,7 @@ abstract final class LoanPlans {
     String? guarantorUserId,
     String? liablePartyId,
     String? scoreBand,
+    LoanFees? fees,
   }) {
     final bool hasGuarantor = guarantorUserId != null && guarantorUserId.isNotEmpty;
     final String initialStatus = hasGuarantor ? 'guarantor_pending' : 'submitted';
@@ -751,6 +1091,8 @@ abstract final class LoanPlans {
           },
         if (liablePartyId != null && liablePartyId.isNotEmpty) 'liablePartyId': liablePartyId,
         if (scoreBand != null && scoreBand.isNotEmpty) 'scoreBand': scoreBand,
+        // Spideli's fees, fixed for the loan's life (F18).
+        'fees': ?fees?.toMap(),
         'status': initialStatus,
         'currency': currency,
         'amount': amount,
@@ -840,12 +1182,44 @@ abstract final class LoanPlans {
   }
 
   /// Guarantor accepts or declines being a guarantor for a loan (spec section 4).
+  /// An acceptance keeps the note signed (F15, [acceptGuarantor]).
   static List<FinanceWrite> respondGuarantor(String loanId, String uid, bool accept) => [
         FinanceWrite(_loan(loanId), 'update', {
           'guarantor.status': accept ? 'accepted' : 'declined',
           if (accept) 'guarantor.acceptedAt': _now,
+          'guarantor.respondedAt': _now,
           'status': accept ? 'submitted' : 'rejected',
           if (!accept) 'reason': 'guarantor_declined',
+          'updatedAt': _now,
+        }),
+      ];
+
+  /// The invited guarantor accepts (F15): the exact note shown ([noteText],
+  /// placeholders replaced), the full name typed and the drawn signature
+  /// (already uploaded to [GuarantorNote.signaturePath]); the request moves on
+  /// (`submitted`), as before.
+  static List<FinanceWrite> acceptGuarantor(String loanId, String uid, {required String noteText, required String signatureName}) => [
+        FinanceWrite(_loan(loanId), 'update', {
+          'guarantor.status': 'accepted',
+          'guarantor.acceptedAt': _now,
+          'guarantor.respondedAt': _now,
+          'guarantor.noteText': noteText,
+          'guarantor.signatureName': signatureName.trim(),
+          'guarantor.signaturePath': GuarantorNote.signaturePath(loanId, uid),
+          'status': 'submitted',
+          'updatedAt': _now,
+        }),
+      ];
+
+  /// The invited guarantor declines, with an optional [reason] (F15): the
+  /// request ends (`rejected`, `guarantor_declined`) and the borrower is told.
+  static List<FinanceWrite> declineGuarantor(String loanId, {String reason = ''}) => [
+        FinanceWrite(_loan(loanId), 'update', {
+          'guarantor.status': 'declined',
+          'guarantor.respondedAt': _now,
+          if (reason.trim().isNotEmpty) 'guarantor.declineReason': reason.trim(),
+          'status': 'rejected',
+          'reason': 'guarantor_declined',
           'updatedAt': _now,
         }),
       ];
@@ -890,8 +1264,9 @@ abstract final class LoanPlans {
       feePercent: cfg.feePercent,
       firstDue: Frequency.next(now, l.frequency),
     );
-    // The fee is taken from the pay-out: never all of it.
-    final int fee = math.min(e.fee, math.max(0, l.amount - 1));
+    // The fee is taken from the pay-out: never all of it. A loan with its own
+    // fees (F18) keeps the origination fee it was requested with.
+    final int fee = l.fees != null ? l.fees!.disbursement(l.amount).origination : math.min(e.fee, math.max(0, l.amount - 1));
     return {
       'loanId': l.id,
       'borrowerId': l.borrowerId,
@@ -1029,14 +1404,19 @@ abstract final class LoanPlans {
     String? reference,
   }) {
     final int funded = loan.fundedAmount;
-    final int fee = math.min(math.max(0, _int(agreement['fee'])), math.max(0, funded - 1));
+    final LoanDisbursementSplit? split = loan.fees?.disbursement(funded);
+    // A loan with its own fees (F18) pays the borrower what is left of the
+    // principal and keeps the fees in its account: each goes out as its own
+    // posting ([disbursementFee]), since one batch can post to an account
+    // only once. An older loan sends its fee to the platform on this posting.
+    final int fee = split != null ? 0 : math.min(math.max(0, _int(agreement['fee'])), math.max(0, funded - 1));
     final int version = _int(agreement['version']);
     final posting = FinanceLedger.plan(
       type: 'loan_disbursement',
       currency: loan.currency,
       from: FinanceLedger.loanAccountId(loan.id),
       to: walletId,
-      amount: funded - fee,
+      amount: split != null ? split.toBorrower : funded - fee,
       fee: fee,
       newAccounts: walletExists ? const {} : {walletId: FinanceLedger.walletFields(uid, loan.currency)},
       userIds: [uid],
@@ -1053,8 +1433,15 @@ abstract final class LoanPlans {
         'id': loan.id,
         'loanId': loan.id,
         'borrowerId': uid,
-        'amount': funded - fee,
+        'amount': split != null ? split.toBorrower : funded - fee,
         'fee': fee,
+        if (split != null) ...{
+          'originationFee': split.origination,
+          'insurancePremium': split.premium,
+          'insurerShare': split.insurer,
+          'brokerage': split.brokerage,
+          'retained': split.retained,
+        },
         'currency': loan.currency,
         'status': 'succeeded',
         'reference': posting.reference,
@@ -1204,6 +1591,109 @@ abstract final class LoanPlans {
     ]);
   }
 
+  /// The fee postings of a pay-out (F18), in the order they are made; each
+  /// names the `loan_disbursements` field that records its posting.
+  static const List<({String type, String amountField, String txField})> disbursementFees = [
+    (type: 'loan_origination_fee', amountField: 'originationFee', txField: 'originationTxId'),
+    (type: 'loan_insurance_premium', amountField: 'insurerShare', txField: 'insuranceTxId'),
+    (type: 'loan_insurance_brokerage', amountField: 'brokerage', txField: 'brokerageTxId'),
+  ];
+
+  /// The insurer's holding account in [currency] (`loan_insurance_{CUR}`,
+  /// `kind: "insurer_payable"`): what is owed to the insurer.
+  static String insurerAccountId(String currency) => 'loan_insurance_$currency';
+
+  /// The fee postings of [disbursement] (`loan_disbursements/{loanId}`) not
+  /// made yet: (type, amount field, tx field) with an amount above 0.
+  static List<({String type, String amountField, String txField})> pendingFees(Map<String, dynamic>? disbursement) => [
+        if (disbursement != null)
+          for (final f in disbursementFees)
+            if (_int(disbursement[f.amountField]) > 0 && (disbursement[f.txField] ?? '').toString().isEmpty) f,
+      ];
+
+  /// One fee of a pay-out (F18, spec section 3) out of the loan account:
+  /// the origination fee and the brokerage to `platform_{CUR}`, the
+  /// insurer's share of the premium to [insurerAccountId] (created by its
+  /// first credit when [insurerExists] is false). The posting names the
+  /// borrower, so it shows in their history, and is recorded on
+  /// `loan_disbursements/{loanId}` ([fee].txField).
+  static FinancePosting disbursementFee({
+    required Loan loan,
+    required Map<String, dynamic> disbursement,
+    required ({String type, String amountField, String txField}) fee,
+    required String uid,
+    bool insurerExists = true,
+    String? txId,
+    String? reference,
+  }) {
+    final int amount = _int(disbursement[fee.amountField]);
+    final bool insurer = fee.type == 'loan_insurance_premium';
+    final String to = insurer ? insurerAccountId(loan.currency) : FinanceLedger.platformId(loan.currency);
+    final posting = FinanceLedger.plan(
+      type: fee.type,
+      currency: loan.currency,
+      from: FinanceLedger.loanAccountId(loan.id),
+      to: to,
+      amount: amount,
+      newAccounts: insurer && !insurerExists ? {to: {'kind': 'insurer_payable'}} : const {},
+      userIds: [loan.borrowerId],
+      sourceKind: 'loan_disbursements',
+      sourceId: loan.id,
+      createdBy: uid,
+      description: switch (fee.type) {
+        'loan_origination_fee' => 'Loan origination fee',
+        'loan_insurance_premium' => 'Loan insurance premium',
+        _ => 'Loan insurance brokerage',
+      },
+      txId: txId,
+      reference: reference,
+    );
+    return FinancePosting(posting.txId, posting.reference, [
+      ...posting.writes,
+      FinanceWrite('loan_disbursements/${loan.id}', 'update', {fee.txField: posting.txId}),
+    ]);
+  }
+
+  /// What Spideli withholds from a lender's share (F18, spec section 4):
+  /// [kind] `commission` (on the interest, `loan_interest_commission`) or
+  /// `late` (its share of the late fees, `loan_late_fee_share`), posted
+  /// `loan_{loanId} → platform_{CUR}` in the lender's name, with the funding's
+  /// `commissionWithheld` / `lateFeeWithheld` raised by [amount].
+  static FinancePosting withhold({
+    required Loan loan,
+    required Map<String, dynamic> funding,
+    required String uid,
+    required String kind,
+    required int amount,
+    String? txId,
+    String? reference,
+  }) {
+    final String id = funding['id'].toString();
+    final bool commission = kind == 'commission';
+    final String field = commission ? 'commissionWithheld' : 'lateFeeWithheld';
+    final posting = FinanceLedger.plan(
+      type: commission ? 'loan_interest_commission' : 'loan_late_fee_share',
+      currency: loan.currency,
+      from: FinanceLedger.loanAccountId(loan.id),
+      to: FinanceLedger.platformId(loan.currency),
+      amount: amount,
+      userIds: [uid],
+      sourceKind: 'loan_fundings',
+      sourceId: id,
+      createdBy: uid,
+      description: commission ? 'Spideli commission on interest' : 'Spideli share of late fees',
+      txId: txId,
+      reference: reference,
+    );
+    return FinancePosting(posting.txId, posting.reference, [
+      ...posting.writes,
+      FinanceWrite('loan_fundings/$id', 'update', {
+        field: _int(funding[field]) + amount,
+        'updatedAt': _now,
+      }),
+    ]);
+  }
+
   /// The borrower withdraws the request (no money is committed yet).
   static List<FinanceWrite> cancel(Loan l) => [
         FinanceWrite(_loan(l.id), 'update', {'status': 'cancelled', 'cancelledAt': _now, 'updatedAt': _now}),
@@ -1223,6 +1713,11 @@ abstract final class LoanErrors {
     'salary_cap_exceeded': 'The requested amount exceeds your salary cap (1/3 of confirmed salary).',
     'guarantor_required': 'A guarantor is required for this loan request.',
     'invite_self': 'You cannot select yourself as a guarantor.',
+    // F15: the guarantor's signature.
+    'signature_name_mismatch': 'Type your full name exactly as it is on your account.',
+    'signature_missing': 'Read the note, type your name and sign before accepting.',
+    'signature_upload_failed': 'Your signature could not be saved. Check your connection and try again.',
+    'guarantor_note_unavailable': 'The note could not be prepared: a name is missing. Try again, or contact support.',
   };
 
   static String? message(String? reason) => messages[reason];

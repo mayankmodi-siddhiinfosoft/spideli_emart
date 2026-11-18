@@ -4,6 +4,7 @@ import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_transfer_service.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -61,26 +62,7 @@ class BillsScreen extends StatelessWidget {
             if (placeholder != null || cfg == null)
               placeholder ?? FinState.loading()
             else ...[
-              // One row per category: the full name and what it covers
-              // stay readable on a small phone and in long languages.
-              FinSection(
-                title: "What do you want to pay?".tr,
-                top: 0,
-                divided: true,
-                padding: paymentListPadding,
-                children: [
-                  for (final c in cfg.categories)
-                    FinListTile(
-                      icon: _icon(c),
-                      iconTone: DsTone.brand,
-                      title: BillLabels.category(c).tr,
-                      subtitle: _about(c)?.tr,
-                      chevron: true,
-                      onTap: () => Get.to(() => BillerListScreen(category: c, config: cfg)),
-                    ),
-                ],
-              ),
-              _SavedAccounts(config: cfg),
+              _Categories(config: cfg, saved: (ids) => _SavedAccounts(config: cfg, billerIds: ids)),
               _BillHistory(config: cfg),
             ],
           ]),
@@ -90,10 +72,88 @@ class BillsScreen extends StatelessWidget {
   }
 }
 
+/// The bill categories of the customer's Finance region that have a biller
+/// there (F4: each biller belongs to a region), or "No bill payment is
+/// available in your region yet." Rebuilt with the region (FinConfig).
+class _Categories extends StatefulWidget {
+  final BillsConfig config;
+
+  /// The saved bills, shown under the categories, limited to [ids]: the
+  /// region's billers (F4).
+  final Widget Function(Set<String> ids) saved;
+
+  const _Categories({required this.config, required this.saved});
+
+  @override
+  State<_Categories> createState() => _CategoriesState();
+}
+
+class _CategoriesState extends State<_Categories> {
+  String? _region;
+  late Stream<List<Biller>> _stream;
+
+  void _open() {
+    _region = FinanceRegion.currentId;
+    _stream = FinanceTransferService.regionBillers(_region);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_region != FinanceRegion.currentId) _open();
+    return StreamBuilder<List<Biller>>(
+      stream: _stream,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return FinState.error("Could not load the billers.".tr, onRetry: () => setState(_open));
+        }
+        if (!snap.hasData) return FinState.loading(rows: 3);
+        final billers = snap.data!.where((b) => widget.config.currencies.contains(b.currency)).toList();
+        final categories = Biller.categoriesWith(widget.config.categories, billers);
+        if (categories.isEmpty) return FinState.empty(Icons.receipt_outlined, "No bill payment is available in your region yet.".tr);
+        // One row per category: the full name and what it covers
+        // stay readable on a small phone and in long languages.
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FinSection(
+              title: "What do you want to pay?".tr,
+              top: 0,
+              divided: true,
+              padding: paymentListPadding,
+              children: [
+                for (final c in categories)
+                  FinListTile(
+                    icon: _icon(c),
+                    iconTone: DsTone.brand,
+                    title: BillLabels.category(c).tr,
+                    subtitle: _about(c)?.tr,
+                    chevron: true,
+                    onTap: () => Get.to(() => BillerListScreen(category: c, config: widget.config)),
+                  ),
+              ],
+            ),
+            widget.saved({for (final b in billers) b.id}),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _SavedAccounts extends StatelessWidget {
   final BillsConfig config;
 
-  const _SavedAccounts({required this.config});
+  /// The billers of the customer's Finance region: a saved bill of any other
+  /// (another region, or none) is not listed (F4).
+  final Set<String> billerIds;
+
+  const _SavedAccounts({required this.config, required this.billerIds});
 
   Future<void> _remove(Map<String, dynamic> a, String title) async {
     final String account = (a['account'] ?? '').toString();
@@ -112,7 +172,7 @@ class _SavedAccounts extends StatelessWidget {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: FinanceTransferService.savedAccounts(),
       builder: (context, snap) {
-        final list = snap.data ?? const [];
+        final list = (snap.data ?? const []).where((a) => billerIds.contains(a['billerId']?.toString())).toList();
         if (list.isEmpty) return const SizedBox.shrink();
         return FinSection(
           title: "My bills".tr,
@@ -206,7 +266,9 @@ class _BillerListScreenState extends State<BillerListScreen> {
   /// From this many billers a search field is shown.
   static const int _searchFrom = 7;
 
-  late Stream<List<Biller>> _stream = FinanceTransferService.billers(widget.category);
+  // Only the billers of the customer's Finance region (F4).
+  late final String? _region = FinanceRegion.currentId;
+  late Stream<List<Biller>> _stream = FinanceTransferService.billers(widget.category, regionId: _region);
   String _query = '';
 
   @override
@@ -218,7 +280,7 @@ class _BillerListScreenState extends State<BillerListScreen> {
         builder: (context, snap) {
           if (snap.hasError) {
             return FinBody(children: [
-              FinState.error("Could not load the billers.".tr, onRetry: () => setState(() => _stream = FinanceTransferService.billers(widget.category))),
+              FinState.error("Could not load the billers.".tr, onRetry: () => setState(() => _stream = FinanceTransferService.billers(widget.category, regionId: _region))),
             ]);
           }
           if (!snap.hasData) return FinBody(children: [FinState.loading()]);
@@ -353,6 +415,14 @@ class _BillPayScreenState extends State<BillPayScreen> {
               else
                 FinState.empty(Icons.search_off_rounded, "This biller is not available.".tr),
             ]),
+          );
+        }
+        // A saved bill of another region (F4: the customer changed region, or
+        // the biller moved): not offered here.
+        if (!b.offeredIn(FinanceRegion.currentId)) {
+          return FinScaffold(
+            title: b.name,
+            body: FinBody(children: [FinState.empty(Icons.public_off_rounded, "This biller is not available in your region.".tr)]),
           );
         }
         final c = DsColors.of(context);
@@ -495,8 +565,10 @@ class BillConfirmScreen extends StatelessWidget {
   Future<void> _confirm(BuildContext context) async {
     final d = draft;
     final String cur = d.biller.currency;
-    // Before anything is charged: a restricted account is told now.
+    // Before anything is charged: a restricted account is told now, and a
+    // biller no longer in the customer's Finance region (F4) is refused.
     if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('payments'))) return;
+    if (!await financeDirectRun(() => FinanceTransferService.requireBillerInRegion(d.biller.id))) return;
     if (config.needsReauth(d.total, cur) && !await FinanceReauth.confirm()) return;
     if (!context.mounted) return;
     String? requestId;

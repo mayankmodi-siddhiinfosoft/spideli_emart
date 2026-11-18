@@ -1,3 +1,4 @@
+import 'dart:developer' show log;
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -167,7 +168,7 @@ abstract final class FinanceInsuranceService {
     final pr = await _owned(path, 'policy_not_active');
     final String? status = pr['status']?.toString();
     if (pr['policyId'] != policyId || (status != 'paid' && !PolicyActions.premiumPayable(status))) throw const FinanceException('policy_not_active');
-    return FinanceDirect.payPlatform(
+    final reply = await FinanceDirect.payPlatform(
       funding: funding,
       type: 'insurance_premium',
       currency: pr['currency']?.toString() ?? currency,
@@ -182,6 +183,49 @@ abstract final class FinanceInsuranceService {
       },
       writes: (posting) => InsuranceWrites.payPremium(premiumId: premiumId, posting: posting, paidWith: funding.toMap()),
     );
+    // The insurer's share, set aside right after (F8); a retry or the policy
+    // screen posts it if this one did not go through.
+    try {
+      await settleInsurerShare(premiumId);
+    } catch (e) {
+      log('finance: premium $premiumId insurer share not posted yet (${e.runtimeType})');
+    }
+    return reply;
+  }
+
+  /// Sets the insurer's share of the paid premium [premiumId] aside when it
+  /// is due and not done yet (F8, [InsuranceWrites.insurerShare]). Returns
+  /// whether it posted.
+  static Future<bool> settleInsurerShare(String premiumId) async {
+    final String path = 'insurance_premiums/$premiumId';
+    final pr = await FinanceDirect.existing(path);
+    if (pr == null || pr['userId'] != _uid) return false;
+    final policy = await FinanceDirect.existing('insurance_policies/${pr['policyId']}');
+    // Nothing to do: checked before reading the insurer's account.
+    if (InsuranceWrites.insurerShare(premium: {...pr, 'id': premiumId}, policy: policy, uid: _uid) == null) return false;
+    final bool exists = await FinanceDirect.accountExists(InsuranceWrites.insurerAccountId(pr['currency'].toString()));
+    return FinanceDirect.settleOnce(
+      path,
+      'insurerShareTxId',
+      (now) => InsuranceWrites.insurerShare(premium: {...now, 'id': premiumId}, policy: policy, uid: _uid, insurerExists: exists),
+      regionId: await _regionOf(pr),
+    );
+  }
+
+  /// Sets aside the insurer's share of every paid premium of [policyId] that
+  /// still lacks it (an interrupted payment; F8). Never fails the screen.
+  static Future<int> settleInsurerShares(String policyId) async {
+    int posted = 0;
+    try {
+      final s = await _db.collection('insurance_premiums').where('userId', isEqualTo: _uid).where('policyId', isEqualTo: policyId).get();
+      for (final d in s.docs) {
+        if (d.data()['status'] != 'paid' || d.data()['payment'] is! Map || (d.data()['insurerShareTxId'] ?? '').toString().isNotEmpty) continue;
+        if (await settleInsurerShare(d.id)) posted++;
+      }
+    } catch (e) {
+      log('finance: insurer shares of $policyId not all posted (${e.runtimeType})');
+    }
+    return posted;
   }
 
   /// Pays the `renewalPremium` the insurer set on a `renewal_due` policy

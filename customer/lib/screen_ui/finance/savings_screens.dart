@@ -21,6 +21,13 @@ String _statusLabel(String s) =>
     const {'active': 'Active', 'completed': 'Completed', 'cancelled': 'Cancelled', 'cancellation_requested': 'Cancellation requested'}[s] ??
     (s.trim().isEmpty ? 'Unknown' : s[0].toUpperCase() + s.substring(1).replaceAll('_', ' '));
 
+/// Spideli's commission on each payout of a goal (F8): "2 % of each payout", or None.
+String _commissionText(double percent) =>
+    percent > 0 ? "@percent % of each payout".trParams({'percent': ltr(TontineCommission.label(percent))}) : "No commission".tr;
+
+/// "Spideli commission (2 %)", the label of a commission amount.
+String _commissionLabel(double percent) => '${"Spideli commission".tr} (${ltr(TontineCommission.label(percent))} %)';
+
 bool _emailOk(String e) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e);
 
 /// Why an invitation was refused, naming the address when it is the reason.
@@ -215,6 +222,7 @@ class _GoalInvitations extends StatelessWidget {
         if (g.deadline != null) ("Deadline".tr, _date(g.deadline)),
         if (g.frequency != null) ("Schedule".tr, '${FinanceMoney.format(g.scheduleAmount, cur)} · ${Frequency.label(g.frequency).tr}'),
         ("Members".tr, '${g.memberIds.length}'),
+        ("Spideli commission".tr, _commissionText(g.commissionPercent)),
       ],
       confirmLabel: "Join".tr,
       cancelLabel: "Not now".tr,
@@ -473,6 +481,8 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
     final bool canClearDeadline = _deadline != null && _goal?.deadline == null;
     final String? invitesError = _invitesProblem(typing: _invitesFocus.hasFocus);
     final frequencies = [...cfg.frequencies, if (_frequency != null && !cfg.frequencies.contains(_frequency)) _frequency!];
+    // Known before the goal is created (F8); a goal keeps the rate it was created with.
+    final double commissionPercent = _goal?.commissionPercent ?? cfg.commissionPercent;
     return FinScaffold(
       title: (_editing ? "Edit the goal" : "New savings goal").tr,
       bottomBar: DsStickyBar(
@@ -576,6 +586,11 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
                 ),
               ],
             ),
+          FinSection(
+            divided: true,
+            footnote: commissionPercent > 0 ? "Spideli takes it from each withdrawal or payout of the goal, never from the contributions.".tr : null,
+            children: [FinRow("Spideli commission".tr, _commissionText(commissionPercent))],
+          ),
         ],
       ),
     );
@@ -721,6 +736,7 @@ class _GoalBody extends StatelessWidget {
             if (goal.deadline != null) FinRow("Deadline".tr, _date(goal.deadline)),
             FinRow("Schedule".tr, goal.frequency == null ? Frequency.label(null).tr : '${FinanceMoney.format(goal.scheduleAmount, cur)} · ${Frequency.label(goal.frequency).tr}'),
             if (goal.isGroup) FinRow("Members".tr, '${goal.memberIds.length}'),
+            FinRow("Spideli commission".tr, _commissionText(goal.commissionPercent)),
           ],
         ),
         if (canProject || showNeeded)
@@ -785,17 +801,31 @@ class _GoalBody extends StatelessWidget {
   Future<void> _cancel() async {
     final g = goal;
     final String saved = FinanceMoney.format(g.savedAmount, g.currency);
+    // Spideli's commission at the goal's rate comes off what goes back (F8):
+    // at once for a solo goal, by Spideli's payout for a group goal.
+    final split = TontineCommission.split(g.savedAmount, g.commissionPercent);
+    final bool soloCommission = g.isSolo && split.commission > 0;
+    final String message = (g.isSolo
+            ? (soloCommission
+                ? "Nobody can add money to this goal any more. The @amount saved goes back to your Spideli Finance wallet now, less Spideli's commission of @commission: you receive @paid. This cannot be undone."
+                : "Nobody can add money to this goal any more. The @amount saved goes back to your Spideli Finance wallet now. This cannot be undone.")
+            : "Spideli closes the goal for all its members and returns the @amount saved according to the withdrawal rules. Nobody can add money to it any more. This cannot be undone.")
+        .trParams({
+      'amount': saved,
+      'commission': FinanceMoney.format(split.commission, g.currency),
+      'paid': FinanceMoney.format(split.paid, g.currency),
+    });
     final ok = await finConfirm(
       title: "Cancel this goal?".tr,
-      message: (g.isSolo
-              ? "Nobody can add money to this goal any more. The @amount saved goes back to your Spideli Finance wallet now. This cannot be undone."
-              : "Spideli closes the goal for all its members and returns the @amount saved according to the withdrawal rules. Nobody can add money to it any more. This cannot be undone.")
-          .trParams({'amount': saved}),
+      message: message,
       lines: [
         ("Saved so far".tr, saved),
         ("Target amount".tr, FinanceMoney.format(g.targetAmount, g.currency)),
         if (g.isGroup) ("Members".tr, '${g.memberIds.length}'),
+        if (g.isGroup && g.commissionPercent > 0) ("Spideli commission".tr, _commissionText(g.commissionPercent)),
+        if (soloCommission) (_commissionLabel(g.commissionPercent), FinanceMoney.format(split.commission, g.currency)),
       ],
+      total: soloCommission ? ("You receive".tr, FinanceMoney.format(split.paid, g.currency)) : null,
       confirmLabel: (g.isSolo ? "Cancel goal" : "Ask to cancel").tr,
       destructive: true,
     );
@@ -855,14 +885,25 @@ class _GoalBody extends StatelessWidget {
       hint: g.isGroup ? '${"At most".tr} ${FinanceMoney.format(g.savedAmount, cur)}. ${"Group rules decide how much each member may withdraw.".tr}' : null,
     );
     if (amount == null || !context.mounted) return;
+    // Spideli's commission at the goal's rate (F8): taken at once from a solo
+    // goal's withdrawal; from a group goal's, when Spideli pays it.
+    final split = TontineCommission.split(amount, g.commissionPercent);
+    final bool soloCommission = g.isSolo && split.commission > 0;
     final bool confirmed = await finConfirm(
       title: (g.isSolo ? "Withdraw to your wallet?" : "Ask to withdraw?").tr,
       message: (g.isSolo
               ? "The money goes to your Spideli Finance wallet at once."
               : "Spideli checks your request against the group's rules, then sends the money to your Spideli Finance wallet. You can follow it here.")
           .tr,
-      lines: [("To".tr, GroupLabels.method('wallet').tr)],
-      total: ("Amount".tr, FinanceMoney.format(amount, cur)),
+      lines: [
+        ("To".tr, GroupLabels.method('wallet').tr),
+        if (soloCommission) ...[
+          ("Amount withdrawn".tr, FinanceMoney.format(amount, cur)),
+          (_commissionLabel(g.commissionPercent), FinanceMoney.format(split.commission, cur)),
+        ],
+        if (g.isGroup && g.commissionPercent > 0) ("Spideli commission".tr, _commissionText(g.commissionPercent)),
+      ],
+      total: soloCommission ? ("You receive".tr, FinanceMoney.format(split.paid, cur)) : ("Amount".tr, FinanceMoney.format(amount, cur)),
       confirmLabel: (g.isSolo ? "Withdraw" : "Send the request").tr,
     );
     if (!confirmed) return;
@@ -948,12 +989,25 @@ class _GoalBody extends StatelessWidget {
     final String reason = (w['reason'] ?? '').toString().trim();
     // The admin's reason for refusing it; the member's own reason stays.
     final String refusal = status == 'rejected' ? (w['rejectionReason'] ?? '').toString().trim() : '';
-    final String subtitle = [if (reason.isNotEmpty) reason, if (refusal.isNotEmpty) "Refused: @reason".trParams({'reason': refusal})].join('\n');
+    // Spideli's commission (F8): what the member received, and what it took.
+    final String cur = w['currency']?.toString() ?? goal.currency;
+    final int commission = FinanceSummary.intOf(w['commission']);
+    final String paid = commission > 0
+        ? [
+            '${"Amount received".tr}: ${FinanceMoney.format(w['paidAmount'] == null ? FinanceSummary.intOf(w['amount']) - commission : FinanceSummary.intOf(w['paidAmount']), cur)}',
+            "@amount commission".trParams({'amount': FinanceMoney.format(commission, cur)}),
+          ].join(' · ')
+        : '';
+    final String subtitle = [
+      if (paid.isNotEmpty) paid,
+      if (reason.isNotEmpty) reason,
+      if (refusal.isNotEmpty) "Refused: @reason".trParams({'reason': refusal}),
+    ].join('\n');
     return FinListTile(
       icon: Icons.north_east_rounded,
       title: FinanceUi.date(w['createdAt']),
       subtitle: subtitle.isEmpty ? null : subtitle,
-      amount: FinanceMoney.signed(-FinanceSummary.intOf(w['amount']), w['currency']?.toString() ?? goal.currency),
+      amount: FinanceMoney.signed(-FinanceSummary.intOf(w['amount']), cur),
       amountColor: status == 'rejected' ? DsColors.of(context).textMuted : null,
       status: status,
       statusLabel: GroupLabels.withdrawal(w['status']?.toString()).tr,

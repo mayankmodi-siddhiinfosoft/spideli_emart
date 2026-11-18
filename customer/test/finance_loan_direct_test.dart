@@ -325,6 +325,14 @@ void main() {
       expect(installmentRemaining(i[1]), 34333 - 5667);
     });
 
+    test('an installment is due with the late fee the admin added (the schedule row shows it)', () {
+      expect(installmentDue({'amount': 34333}), 34333);
+      expect(installmentDue({'amount': 34333, 'penalty': 687}), 35020, reason: 'no amountDue yet: amount + penalty');
+      expect(installmentDue({'amount': 34333, 'penalty': 687, 'amountDue': 35020}), 35020);
+      expect(installmentRemaining({'amount': 34333, 'penalty': 687, 'amountDue': 35020, 'paidAmount': 35020}), 0);
+      expect(installmentRemaining({'amount': 34333, 'penalty': 687, 'paidAmount': 20000}), 15020);
+    });
+
     test('the last repayment: repaid, every installment paid', () {
       final l0 = loan('overdue', funded: 100000, outstanding: 2000, repaid: 101000);
       final p = LoanPlans.repay(

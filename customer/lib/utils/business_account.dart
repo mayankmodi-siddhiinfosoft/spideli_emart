@@ -38,8 +38,19 @@ class BusinessAccount {
   static bool get isCompany => kind == kindCompany;
   static bool get isAssociation => kind == kindAssociation;
 
-  /// Only an approved company can create a professional tontine.
-  static bool get canCreateProfessionalTontine => isApproved && isCompany;
+  /// A verified company (F12): a business account (`accountType`
+  /// "business") whose profile the admin approved, of kind "company" (absent
+  /// = company). Pending or rejected accounts, associations and personal
+  /// accounts are not. [user] is a `users/{uid}` document.
+  static bool isVerifiedCompany(Map<String, dynamic>? user) {
+    final bp = user?['businessProfile'];
+    if (user?['accountType']?.toString() != 'business' || bp is! Map) return false;
+    return bp['status']?.toString() == statusApproved && (bp['kind']?.toString() ?? kindCompany) == kindCompany;
+  }
+
+  /// Only a verified company can create a professional tontine (F12).
+  static bool get canCreateProfessionalTontine =>
+      isVerifiedCompany({'accountType': Constant.userModel?.accountType, 'businessProfile': profile});
 
   /// Only an approved association can create an association tontine.
   static bool get canCreateAssociationTontine => isApproved && isAssociation;

@@ -6,10 +6,25 @@ rules_version = '2';
 // signed-in user. The live Storage rules are not part of this folder.
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{folder}/{uid}/{rest=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    // F15: a guarantor's drawn signature, written only by that guarantor
+    // (the loan's invited guarantor, a PNG under 2 MB), read by them and the
+    // borrower; the admin reads it with a signed link (Admin SDK).
+    match /loan_guarantors/{loanId}/{uid}/{file} {
+      allow write: if request.auth != null && request.auth.uid == uid && file == 'signature.png'
+        && request.resource.size < 2 * 1024 * 1024 && request.resource.contentType == 'image/png'
+        && firestore.get(/databases/(default)/documents/loan_applications/$(loanId)).data.guarantor.userId == uid;
+      allow read: if request.auth != null && (request.auth.uid == uid
+        || firestore.get(/databases/(default)/documents/loan_applications/$(loanId)).data.borrowerId == request.auth.uid);
     }
-    match /{path=**} {
+    // Every other folder; never the guarantors' signatures (rules allow when
+    // any match allows, so these must not match them).
+    match /{folder}/{uid}/{rest=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid && folder != 'loan_guarantors';
+    }
+    match /{top}/{rest=**} {
+      allow read, write: if request.auth != null && top != 'loan_guarantors';
+    }
+    match /{file} {
       allow read, write: if request.auth != null;
     }
   }

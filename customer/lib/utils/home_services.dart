@@ -1,6 +1,7 @@
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/banner_model.dart';
@@ -167,8 +168,14 @@ class HomeServices {
   /// Which of [banners] (see [loadBottomBanners]) this customer sees: those of
   /// their regions, and not those of a service that is switched off, which
   /// would open nothing when tapped.
+  /// A Spideli Finance screen's banner (F7: sectionId "finance", or the
+  /// Tontine / Loan / Investment section) is never one of the main home's.
   static List<HomeBanner> bottomBannersFor(List<HomeBanner> banners, {required List<SectionModel> sections, required List<String> customerRegions}) {
-    return banners.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions) && (b.sectionId == null || sections.any((s) => s.id == b.sectionId))).toList();
+    String? flagOf(String id) => sections.firstWhereOrNull((s) => s.id == id)?.serviceTypeFlag;
+    return banners
+        .where((b) => RegionService.isBannerShown(b.regionIds, customerRegions) && (b.sectionId == null || sections.any((s) => s.id == b.sectionId)))
+        .where((b) => !FinanceBanners.isFinanceSection(b.sectionId, flagOf))
+        .toList();
   }
 
   /// The rows under the circle, as in the client's mock-up: at most four banners.

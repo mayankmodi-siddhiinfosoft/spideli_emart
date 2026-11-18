@@ -1257,7 +1257,17 @@ service cloud.firestore {
     // reported; receipts are verified:false until the PHP panel checks the
     // provider), daily / monthly limits, "one open request" uniqueness, list
     // contents (loan schedules, payout order fairness), counts across
-    // documents (maxCardsPerUser, tontine active + invited <= membersLimit).
+    // documents (maxCardsPerUser, tontine active + invited <= membersLimit),
+    // the interest base of Spideli's commission on a lender's share (F18: the
+    // interest and late fees the repayments covered come from the schedule;
+    // the rules only bound collected + commissionWithheld + lateFeeWithheld
+    // by the lender's share of the repayments), and that the second posting
+    // of a request comes at all (F8: an investment subscription's commission,
+    // commissionTxId, and a later premium's insurer share, insurerShareTxId,
+    // are each their own transaction after the request's posting; the rules
+    // check each when it comes, once and of the exact amount; a subscription
+    // with a commission and no commissionTxId, or a paid premium without
+    // insurerShareTxId, is the admin's to settle).
     // =========================================================================
 
     // ---- Finance: small helpers ---------------------------------------------
@@ -1306,6 +1316,17 @@ service cloud.firestore {
       return cap is number && cap > 0 && raw > cap ? cap : raw;
     }
 
+    // A commission rate of the settings or of a record (F21, F8), as the app
+    // reads it (TontineCommission.percentOf, InvestmentCalculator.percentOf):
+    // a number from 0 to 99, anything else 0.
+    function fComPct(v) { return v is number && v > 0 ? (v > 99 ? 99 : v) : 0; }
+    // Spideli's commission on [amount] at [pct] (F8): round(amount x pct /
+    // 100), never all of it (at least 1 minor unit left), 0 on nothing.
+    function fComOn(amount, pct) {
+      let raw = fFeeRound(amount, pct);
+      return amount > 0 && raw > amount - 1 ? amount - 1 : raw;
+    }
+
     // Re-authenticated in the last 5 minutes (design 2.4): the ID token's
     // auth_time (seconds) after request.time - 5 min.
     function fFresh() { return request.auth.token.get('auth_time', 0) * 1000 > request.time.toMillis() - 300000; }
@@ -1340,12 +1361,18 @@ service cloud.firestore {
     // creates it can see. Never an older posting replayed.
     function fTxNow(id) { return fTxIdOk(id) && fTx(id).createdAt == request.time; }
 
-    // Types a client may post (reversal, manual_adjustment, fee: admin only).
+    // Types a client may post (reversal, manual_adjustment, fee: admin only),
+    // as one pattern (one expression; a list literal costs one per type and
+    // the heaviest batch, an older loan's 3-line pay-out, sits at the
+    // 1000-expression limit). F18 added Spideli's fees on a loan, each its
+    // own posting out of loan_{id}: loan_origination_fee,
+    // loan_insurance_premium, loan_insurance_brokerage,
+    // loan_interest_commission, loan_late_fee_share. F8 added Spideli's
+    // commission on an investment subscription (investment_commission, wallet
+    // -> platform) and the insurer's share of a later premium
+    // (insurance_insurer_share, platform -> insurance_payable_{CUR}).
     function fClientTxTypes() {
-      return ['deposit', 'withdrawal', 'transfer', 'transfer_out', 'bill_payment', 'card_funding', 'card_fee',
-              'savings_contribution', 'savings_withdrawal', 'tontine_contribution', 'tontine_payout',
-              'loan_funding', 'loan_disbursement', 'loan_repayment', 'loan_lender_payout',
-              'investment_subscription', 'insurance_premium', 'conversion'];
+      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion)$';
     }
 
     // Postings paid by the user (from their wallet, or a gateway payment):
@@ -1354,7 +1381,8 @@ service cloud.firestore {
       return {'deposit': 'wallet', 'withdrawal': 'platform', 'conversion': 'platform', 'transfer': 'wallet',
               'transfer_out': 'platform', 'bill_payment': 'platform', 'card_funding': 'platform', 'card_fee': 'platform',
               'savings_contribution': 'savings_goal', 'tontine_contribution': 'tontine_pot', 'loan_funding': 'loan',
-              'loan_repayment': 'loan', 'investment_subscription': 'platform', 'insurance_premium': 'platform'};
+              'loan_repayment': 'loan', 'investment_subscription': 'platform', 'investment_commission': 'platform',
+              'insurance_premium': 'platform'};
     }
     function fRecordOf() {
       return {'deposit': 'wallet_operations', 'withdrawal': 'wallet_operations', 'conversion': 'wallet_operations',
@@ -1399,7 +1427,7 @@ service cloud.firestore {
       return fTxIdOk(txId)
         && t.keys().hasOnly(['id', 'type', 'status', 'reference', 'currency', 'lines', 'userIds', 'accountIds', 'source', 'funding', 'gateway', 'description', 'regionId', 'createdBy', 'createdAt'])
         && t.keys().hasAll(['id', 'type', 'status', 'reference', 'currency', 'lines', 'userIds', 'accountIds', 'source', 'funding', 'createdBy', 'createdAt'])
-        && t.id == txId && t.status == 'posted' && t.type in fClientTxTypes()
+        && t.id == txId && t.status == 'posted' && t.type is string && t.type.matches(fClientTxTypes())
         && fStr(t.reference, 1, 40) && fCurOk(t.currency)
         && t.createdBy == uid() && t.createdAt == request.time
         && fOptStr(t, 'description', 500) && (!('regionId' in t) || fIdOk(t.regionId))
@@ -1431,16 +1459,19 @@ service cloud.firestore {
       return (a0.get('kind', '') == 'wallet' ? [a0.userId] : []).concat(a1.get('kind', '') == 'wallet' ? [a1.userId] : []);
     }
     function fTxUsersOk(t, a0, a1) {
-      return t.userIds.toSet().hasAll(fOwners(a0, a1)) && t.userIds.toSet().hasOnly(fOwners(a0, a1).concat([uid()]));
+      let o = fOwners(a0, a1);
+      let u = t.userIds.toSet();
+      return u.hasAll(o) && u.hasOnly(o.concat([uid()]));
     }
 
     // Who may debit what (design table 2.1).
     function fTxDebitOk(t, txId, a0, a1) {
-      return a0.get('kind', '') == 'wallet' ? fWalletDebitOk(t, txId, a0, a1)
-        : a0.get('kind', '') == 'platform' ? fPlatformDebitOk(t, txId, a1)
-        : a0.get('kind', '') == 'savings_goal' ? fGoalDebitOk(t, txId, a0, a1)
-        : a0.get('kind', '') == 'tontine_pot' ? fPotDebitOk(t, txId, a0, a1)
-        : a0.get('kind', '') == 'loan' ? fLoanDebitOk(t, txId, a0, a1)
+      let k = a0.get('kind', '');
+      return k == 'wallet' ? fWalletDebitOk(t, txId, a0, a1)
+        : k == 'platform' ? fPlatformDebitOk(t, txId, a1)
+        : k == 'savings_goal' ? fGoalDebitOk(t, txId, a0, a1)
+        : k == 'tontine_pot' ? fPotDebitOk(t, txId, a0, a1)
+        : k == 'loan' ? fLoanDebitOk(t, txId, a0, a1)
         : false;
     }
 
@@ -1449,7 +1480,10 @@ service cloud.firestore {
       let r = fAfter(t.source.kind, t.source.id);
       return (t.source.kind == fRecordOf().get(t.type, '') && (r.get('txId', '') == txId || (t.type == 'conversion' && txId in r.get('txIds', []))))
         || (t.type == 'card_fee' && t.source.kind == 'virtual_cards' && (r.get('feeTxId', '') == txId || r.get('renewalTxId', '') == txId))
-        || (t.type == 'insurance_premium' && t.source.kind == 'insurance_policies' && r.get('renewalTxId', '') == txId);
+        || (t.type == 'insurance_premium' && t.source.kind == 'insurance_policies' && r.get('renewalTxId', '') == txId)
+        // F8: a subscription's commission, its own posting after the
+        // subscription's (txId); its amount is the update rule's.
+        || (t.type == 'investment_commission' && t.source.kind == 'investment_subscriptions' && r.get('commissionTxId', '') == txId);
     }
 
     // The user's own wallet pays one of their requests.
@@ -1460,8 +1494,12 @@ service cloud.firestore {
     }
 
     // platform_{CUR} is debited by a client only for money a gateway has
-    // just received (with its receipt, created in this batch), or for the
-    // second leg of a conversion (checked by its wallet_operations record).
+    // just received (with its receipt, created in this batch), for the
+    // second leg of a conversion (checked by its wallet_operations record),
+    // or for the insurer's share of a premium the holder paid (F8: to the
+    // insurer's own account, insurance_payable_{CUR}, of kind
+    // insurer_payable; the amount and the holder are the premium's update
+    // rule's, fInsurerShareOk).
     function fPlatformDebitOk(t, txId, a1) {
       return (t.funding == 'gateway' && t.type in fGatewayTypes() && fCreditKind().get(t.type, '-') == a1.get('kind', '')
               && fRecordOk(t, txId)
@@ -1470,16 +1508,22 @@ service cloud.firestore {
               && t.source.kind == 'wallet_operations'
               && fAfter('wallet_operations', t.source.id).get('userId', '') == uid()
               && txId in fAfter('wallet_operations', t.source.id).get('txIds', [])
-              && fAfter('wallet_operations', t.source.id).get('txId', '') != txId);
+              && fAfter('wallet_operations', t.source.id).get('txId', '') != txId)
+        || (t.funding == 'wallet' && t.type == 'insurance_insurer_share' && t.lines.size() == 2
+              && t.lines[1].accountId == 'insurance_payable_' + t.currency && a1.get('kind', '') == 'insurer_payable'
+              && t.source.kind == 'insurance_premiums'
+              && fAfter('insurance_premiums', t.source.id).get('insurerShareTxId', '') == txId);
     }
 
     // A savings goal account: its owner, for a SOLO goal, to their own
     // wallet (a withdrawal, or the whole balance when cancelling). The goal's
     // savedAmount moves in the same batch (lastTxId == this posting; the
-    // goal rule checks the delta).
+    // goal rule checks the delta). F8: Spideli's commission at the goal's
+    // own commissionPercent is a third line to platform_{CUR} (fLinesOk);
+    // its amount is the goal rule's (fGoalCounterOk).
     function fGoalDebitOk(t, txId, a0, a1) {
       let g = fGet('savings_goals', a0.refId);
-      return t.type == 'savings_withdrawal' && t.funding == 'wallet' && t.lines.size() == 2
+      return t.type == 'savings_withdrawal' && t.funding == 'wallet'
         && a1.get('kind', '') == 'wallet' && a1.get('userId', '') == uid()
         && g.ownerId == uid() && g.memberIds.toSet() == [uid()].toSet() && g.status == 'active'
         && fAfter('savings_goals', a0.refId).get('lastTxId', '') == txId
@@ -1487,43 +1531,70 @@ service cloud.firestore {
             || (t.source.kind == 'savings_goals' && t.source.id == a0.refId && fAfter('savings_goals', a0.refId).status == 'cancelled'));
     }
 
-    // A tontine pot: an admin of the tontine (never the beneficiary)
-    // approving the current cycle's payout, to the beneficiary's wallet.
+    // A tontine pot, paid out to the beneficiary's wallet: only with its
+    // payout record turning paid in this batch. That record's rule
+    // (fPayoutPaidOk, its own write and expression budget: a 3-line posting
+    // with every check here passed the 1000-expression limit) checks the
+    // approver, the beneficiary, the pot's amount and Spideli's commission.
     function fPotDebitOk(t, txId, a0, a1) {
-      let tn = fGet('tontines', a0.refId);
       let p = fGet('tontine_payouts', t.source.id);
-      return t.type == 'tontine_payout' && t.funding == 'wallet' && t.lines.size() == 2 && a1.get('kind', '') == 'wallet'
+      return t.type == 'tontine_payout' && t.funding == 'wallet' && a1.get('kind', '') == 'wallet'
         && t.source.kind == 'tontine_payouts'
-        && uid() in tn.adminIds && tn.status == 'active'
-        && p.tontineId == a0.refId && p.status == 'pending_approval' && p.cycleNumber == tn.currentCycle
-        && p.beneficiaryUserId == a1.get('userId', '') && p.beneficiaryUserId != uid()
-        && t.lines[0].amount == p.amount
+        && p.tontineId == a0.refId && p.beneficiaryUserId == a1.get('userId', '')
         && fAfter('tontine_payouts', t.source.id).status == 'paid' && fAfter('tontine_payouts', t.source.id).get('txId', '') == txId;
     }
 
-    // A loan account: the borrower's disbursement (the whole funded amount,
-    // when accepting the agreement), or a lender collecting their share.
+    // A loan account: the borrower's disbursement (when accepting the
+    // agreement), a lender collecting their share (both to the caller's own
+    // wallet), or Spideli's fees on a loan (F18, to platform_{CUR} or the
+    // insurer's account). The disbursement debits the whole funded amount,
+    // less what a loan with fees keeps for its fee postings (`retained` of
+    // its loan_disbursements record, checked by that record's rule).
+    // Each fee is its own posting (an account takes one posting per batch).
+    // These checks stay light (1000 expressions per write; an older loan's
+    // 3-line pay-out is the heaviest posting): the loan turning active in the
+    // same batch is fLoanAcceptOk's (the borrower, not restricted for loans),
+    // the split kept by a loan with fees is the pay-out record's
+    // (fDisbursementOk), and the amounts of the pay-out fees are checked by
+    // the loan_disbursements update rule (fDisbursementFeeOk).
     function fLoanDebitOk(t, txId, a0, a1) {
       let l = fGet('loan_applications', a0.refId);
-      return t.funding == 'wallet' && a1.get('kind', '') == 'wallet' && a1.get('userId', '') == uid()
-        && ((t.type == 'loan_disbursement' && t.source.kind == 'loan_disbursements' && t.source.id == a0.refId
-              && l.borrowerId == uid() && l.status == 'agreement_pending' && t.lines[0].amount == l.fundedAmount
+      let toMe = a1.get('kind', '') == 'wallet' && a1.get('userId', '') == uid();
+      return t.funding == 'wallet'
+        && ((toMe && t.type == 'loan_disbursement' && t.source.kind == 'loan_disbursements' && t.source.id == a0.refId
+              && l.borrowerId == uid() && l.status == 'agreement_pending'
+              && t.lines[0].amount == l.fundedAmount - fAfter('loan_disbursements', a0.refId).get('retained', 0)
+              && (t.lines.size() == 2 || !(l.get('fees', null) is map))
               && fAfter('loan_applications', a0.refId).status == 'active'
-              && fAfter('loan_disbursements', a0.refId).get('txId', '') == txId
-              && !fRestricted('loans'))
-          || (t.type == 'loan_lender_payout' && t.lines.size() == 2 && t.source.kind == 'loan_fundings'
+              && fAfter('loan_disbursements', a0.refId).get('txId', '') == txId)
+          || (toMe && t.type == 'loan_lender_payout' && t.lines.size() == 2 && t.source.kind == 'loan_fundings'
               && uid() in l.lenderIds && l.status in ['active', 'overdue', 'repaid', 'defaulted']
+              && fLenderShareOk(t, l, a0.refId))
+          // F18: a pay-out fee, by the borrower, recorded on loan_disbursements.
+          || (t.type in ['loan_origination_fee', 'loan_insurance_premium', 'loan_insurance_brokerage'] && t.lines.size() == 2
+              && l.borrowerId == uid() && l.status in ['active', 'overdue', 'repaid', 'defaulted']
+              && t.source == {'kind': 'loan_disbursements', 'id': a0.refId}
+              && fAfter('loan_disbursements', a0.refId).get({'loan_origination_fee': 'originationTxId', 'loan_insurance_premium': 'insuranceTxId', 'loan_insurance_brokerage': 'brokerageTxId'}[t.type], '') == txId)
+          // F18: what Spideli withholds from a lender's share, by that lender,
+          // only on a loan whose fees have the matching percentage.
+          || (t.type in ['loan_interest_commission', 'loan_late_fee_share'] && t.lines.size() == 2
+              && t.lines[1].accountId == 'platform_' + t.currency && t.source.kind == 'loan_fundings'
+              && uid() in l.lenderIds && l.status in ['active', 'overdue', 'repaid', 'defaulted']
+              && l.get('fees', {}).get(t.type == 'loan_interest_commission' ? 'lenderCommissionPercent' : 'lateFeePlatformSharePercent', 0) > 0
               && fLenderShareOk(t, l, a0.refId)));
     }
 
-    // Each funding collects at most floor(repaid x lent / amount) - collected
-    // (LenderShare.due): `collected` grows by exactly this posting.
+    // Each funding takes at most floor(repaid x lent / amount) of the
+    // repayments in all: what the lender collected plus what Spideli withheld
+    // from it (F18: commissionWithheld, lateFeeWithheld). The counter of this
+    // posting's type grows by exactly this posting.
     function fLenderShareOk(t, l, loanId) {
       let f0 = fGet('loan_fundings', t.source.id);
       let f1 = fAfter('loan_fundings', t.source.id);
+      let k = t.type == 'loan_lender_payout' ? 'collected' : (t.type == 'loan_interest_commission' ? 'commissionWithheld' : 'lateFeeWithheld');
       return f0.lenderId == uid() && f0.loanId == loanId && f0.get('status', 'succeeded') == 'succeeded'
-        && f1.get('collected', 0) - f0.get('collected', 0) == t.lines[0].amount
-        && f1.get('collected', 0) <= l.get('repaidAmount', 0) * f0.amount / l.amount;
+        && f1.get(k, 0) - f0.get(k, 0) == t.lines[0].amount
+        && f1.get('collected', 0) + f1.get('commissionWithheld', 0) + f1.get('lateFeeWithheld', 0) <= l.get('repaidAmount', 0) * f0.amount / l.amount;
     }
 
     match /ledger_transactions/{txId} {
@@ -1542,7 +1613,7 @@ service cloud.firestore {
     function fAccountReadOk(a) {
       return a.get('userId', '') == uid() || uid() in a.get('memberIds', [])
         || (a.get('kind', '') == 'savings_goal' && uid() in fGet('savings_goals', a.refId).memberIds)
-        || (a.get('kind', '') == 'tontine_pot' && uid() in fGet('tontines', a.refId).memberIds)
+        || (a.get('kind', '') == 'tontine_pot' && (uid() in fGet('tontines', a.refId).memberIds || uid() in fGet('tontines', a.refId).get('adminIds', [])))
         || (a.get('kind', '') == 'loan' && fLoanParty(fGet('loan_applications', a.refId)));
     }
 
@@ -1559,8 +1630,18 @@ service cloud.firestore {
               && id == 'wallet_' + a.userId + '_' + a.currency && fFirstCreditOk(id, a))
           || (a.kind in ['savings_goal', 'tontine_pot', 'loan'] && !('userId' in a) && fIdOk(a.refId)
               && id == fPoolPrefix(a.kind) + a.refId
+              // loan_insurance_{CUR} is the insurer's account (F18), never a loan's.
+              && !(a.kind == 'loan' && a.refId.matches('^insurance_.*'))
               && (!('memberIds' in a) || (a.kind == 'savings_goal' && a.memberIds == fAfter('savings_goals', a.refId).memberIds))
-              && (fFirstCreditOk(id, a) || fPoolOpenOk(a))));
+              && (fFirstCreditOk(id, a) || fPoolOpenOk(a)))
+          // F18: what is owed to the loan insurer, loan_insurance_{CUR},
+          // created by its first credit (a loan's insurance premium). F8:
+          // the insurers' share of the premiums, insurance_payable_{CUR}, the
+          // same way (no wallet or pool id can take it: theirs start with
+          // wallet_, goal_, tontine_ or loan_). No client reads them (the
+          // app reads a refusal as "exists").
+          || (a.kind == 'insurer_payable' && !a.keys().hasAny(['userId', 'refId', 'memberIds'])
+              && (id == 'loan_insurance_' + a.currency || id == 'insurance_payable_' + a.currency) && fFirstCreditOk(id, a)));
     }
 
     function fFirstCreditOk(id, a) {
@@ -1809,6 +1890,8 @@ service cloud.firestore {
         && d.get('id', id) == id && d.userId == uid() && d.status == 'processing' && d.createdAt == request.time
         && fStr(d.account, 1, 64) && fStr(d.reference, 1, 40) && fIdOk(d.billerId)
         && b.get('published', false) == true && d.currency == b.currency
+        // F4: a biller of the request's region only (one without a region: none).
+        && b.get('regionId', '') == d.regionId
         && fPos(d.amount) && fNonNeg(d.fee) && d.total == d.amount + d.fee
         && fMinOk(b, d.currency, d.amount) && fMaxOk(b, d.currency, d.amount) && d.fee >= fFee(b, d.currency, d.amount)
         && fReauthOk(fRegionSettings(d.regionId, 'bills'), d.currency, d.total)
@@ -1967,8 +2050,11 @@ service cloud.firestore {
     function fGoalCreateOk(id) {
       let d = request.resource.data;
       let cfg = fRegionSettings(d.regionId, 'savings');
-      return d.keys().hasOnly(['id', 'ownerId', 'memberIds', 'invitedIds', 'name', 'purpose', 'description', 'currency', 'targetAmount', 'savedAmount', 'deadline', 'schedule', 'status', 'accountId', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'ownerId', 'memberIds', 'invitedIds', 'name', 'purpose', 'description', 'currency', 'targetAmount', 'savedAmount', 'deadline', 'schedule', 'status', 'accountId', 'commissionPercent', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null))
+        // F8: the region's commission on each payout, fixed at creation
+        // (every new goal carries it; 0 when the region has none).
+        && d.commissionPercent == fComPct(cfg.get('commissionPercent', 0))
         && d.get('id', id) == id && d.ownerId == uid() && d.memberIds == [uid()]
         && d.get('invitedIds', []) is list && !(uid() in d.get('invitedIds', []))
         && (d.get('invitedIds', []).size() == 0 || cfg.get('groupGoals', false) == true)
@@ -2001,7 +2087,11 @@ service cloud.firestore {
 
     // savedAmount moves only with a posting of this request on the goal's
     // account (lastTxId): + a member's contribution, - the solo owner's
-    // withdrawal / the whole balance when cancelling.
+    // withdrawal / the whole balance when cancelling. F8: what leaves the
+    // goal (lines[0], the whole amount) pays Spideli's commission at the
+    // goal's own commissionPercent (absent = 0) = round(amount x % / 100), at
+    // most amount - 1: the wallet gets the rest (lines[1]), so a commission
+    // due is the third line to platform_{CUR} and none is two lines.
     function fGoalCounterOk(id, o, n) {
       let t = fTx(n.lastTxId);
       return fTxNow(n.lastTxId) && o.status == 'active' && uid() in o.memberIds
@@ -2009,6 +2099,7 @@ service cloud.firestore {
               && n.savedAmount == o.savedAmount + t.lines[1].amount && n.status == o.status)
           || (t.type == 'savings_withdrawal' && t.lines[0].accountId == 'goal_' + id && o.ownerId == uid()
               && n.savedAmount == o.savedAmount - t.lines[0].amount && n.savedAmount >= 0
+              && t.lines[1].amount == t.lines[0].amount - fComOn(t.lines[0].amount, fComPct(o.get('commissionPercent', 0)))
               && (n.status == o.status
                   || (n.status == 'cancelled' && n.savedAmount == 0 && t.source == {'kind': 'savings_goals', 'id': id}))));
     }
@@ -2054,19 +2145,23 @@ service cloud.firestore {
     function fWithdrawalOk(id) {
       let d = request.resource.data;
       let g = fGet('savings_goals', d.goalId);
-      return d.keys().hasOnly(['id', 'goalId', 'userId', 'amount', 'currency', 'destination', 'reason', 'status', 'reference', 'txId', 'createdAt', 'completedAt'])
+      return d.keys().hasOnly(['id', 'goalId', 'userId', 'amount', 'paidAmount', 'commission', 'currency', 'destination', 'reason', 'status', 'reference', 'txId', 'createdAt', 'completedAt'])
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.goalId) && uid() in g.memberIds && g.status == 'active' && d.currency == g.currency
         && fPos(d.amount) && d.amount <= g.savedAmount && d.createdAt == request.time && fOptStr(d, 'reason', 500)
-        && ((d.status == 'requested' && !d.keys().hasAny(['txId', 'completedAt']) && g.memberIds.size() > 1)
+        && ((d.status == 'requested' && !d.keys().hasAny(['txId', 'completedAt', 'paidAmount', 'commission']) && g.memberIds.size() > 1)
           || (d.status == 'completed' && g.ownerId == uid() && g.memberIds.size() == 1 && fSoloWithdrawalOk(id, d, g)));
     }
 
+    // F8: amount is what leaves the goal (the share falls by it), paidAmount
+    // what the wallet received, commission Spideli's (its rate: the goal
+    // rule, fGoalCounterOk).
     function fSoloWithdrawalOk(id, d, g) {
       let t = fTx(d.txId);
       return (g.savedAmount >= g.targetAmount || fRegionSettings(fRegionOf(g), 'savings').get('earlyWithdrawal', {}).get('allowed', false) == true)
         && d.completedAt == request.time
         && fTxNow(d.txId) && t.type == 'savings_withdrawal' && t.source == {'kind': 'savings_withdrawals', 'id': id}
         && t.lines[0].accountId == 'goal_' + d.goalId && t.lines[0].amount == d.amount
+        && d.paidAmount == t.lines[1].amount && d.commission == d.amount - d.paidAmount
         && fAfter('savings_goals', d.goalId).get('lastTxId', '') == d.txId;
     }
 
@@ -2098,13 +2193,42 @@ service cloud.firestore {
     // start (invitations and joining only while forming).
 
     function fTontineMember(tid) { return uid() in fGet('tontines', tid).memberIds; }
+    // Who reads a tontine's records: its members, and its admins, among them
+    // a professional tontine's HR administrator, who is not a member (F12).
+    function fTontineReader(tid) {
+      let t = fGet('tontines', tid);
+      return uid() in t.memberIds || uid() in t.get('adminIds', []);
+    }
+
+    // F12: a verified company (an approved business account of kind
+    // "company", absent kind = company); pending or rejected accounts,
+    // associations and personal accounts are not.
+    function fVerifiedCompany(id) {
+      let u = fGet('users', id);
+      return u.get('accountType', '') == 'business' && u.get('businessProfile', {}).get('status', '') == 'approved'
+        && u.get('businessProfile', {}).get('kind', 'company') == 'company';
+    }
+
+    // The tontine's type (absent = group). A professional one is created by a
+    // verified company, its sponsor, which is not one of its members (its HR
+    // administrator is an admin only); an association one names its creator
+    // as sponsor (F13 adds its verification).
+    function fTontineTypeOk(d) {
+      let type = d.get('type', 'group');
+      return (type == 'group' && !('sponsorId' in d) && d.memberIds == [uid()])
+        || (type == 'professional' && d.get('sponsorId', '') == uid() && fVerifiedCompany(uid()) && d.memberIds == [])
+        || (type == 'association' && d.get('sponsorId', '') == uid() && d.memberIds == [uid()]);
+    }
 
     function fTontineCreateOk(id) {
       let d = request.resource.data;
       let cfg = fRegionSettings(d.regionId, 'tontines');
-      return d.keys().hasOnly(['id', 'name', 'description', 'rules', 'currency', 'contributionAmount', 'frequency', 'membersLimit', 'payoutOrderMethod', 'startDate', 'status', 'adminIds', 'memberIds', 'currentCycle', 'potAccountId', 'regionId', 'createdBy', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'name', 'description', 'rules', 'currency', 'contributionAmount', 'frequency', 'membersLimit', 'payoutOrderMethod', 'startDate', 'status', 'type', 'sponsorId', 'adminIds', 'memberIds', 'currentCycle', 'potAccountId', 'commissionPercent', 'regionId', 'createdBy', 'createdAt', 'updatedAt'])
+        && fTontineTypeOk(d)
         && fFinanceRegion(d.get('regionId', null))
-        && d.get('id', id) == id && d.createdBy == uid() && d.adminIds == [uid()] && d.memberIds == [uid()]
+        // F21: the region's commission, fixed at creation (absent = 0).
+        && d.get('commissionPercent', 0) == (cfg.get('commissionPercent', 0) is number ? cfg.get('commissionPercent', 0) : 0)
+        && d.get('id', id) == id && d.createdBy == uid() && d.adminIds == [uid()]
         && d.status == 'forming' && d.get('currentCycle', 0) == 0 && d.get('potAccountId', 'tontine_' + id) == 'tontine_' + id
         && fStr(d.name, 1, 80) && fOptStr(d, 'description', 1000) && fOptStr(d, 'rules', 5000)
         && d.currency in cfg.get('currencies', []) && d.frequency in cfg.get('frequencies', []) && d.payoutOrderMethod in cfg.get('payoutOrderMethods', [])
@@ -2145,8 +2269,12 @@ service cloud.firestore {
     // The creator's own admin membership, with the new tontine.
     function fMemberSelfAdminOk(d) {
       let t = fAfter('tontines', d.tontineId);
-      return d.keys().hasOnly(['id', 'tontineId', 'tontineName', 'userId', 'displayName', 'email', 'role', 'status', 'payoutPosition', 'joinedAt', 'createdAt'])
-        && d.userId == uid() && d.role == 'admin' && d.status == 'active' && d.payoutPosition == 1
+      // A professional tontine's creator (its HR administrator) is an admin
+      // without a payout position; the sponsor is the tontine's (F12).
+      return d.keys().hasOnly(['id', 'tontineId', 'tontineName', 'userId', 'displayName', 'email', 'role', 'status', 'payoutPosition', 'sponsoredBy', 'joinedAt', 'createdAt'])
+        && d.userId == uid() && d.role == 'admin' && d.status == 'active'
+        && (t.get('type', 'group') == 'professional' ? !('payoutPosition' in d) : d.payoutPosition == 1)
+        && d.get('sponsoredBy', t.get('sponsorId', null)) == t.get('sponsorId', null)
         && t.createdBy == uid() && t.createdAt == request.time;
     }
 
@@ -2154,7 +2282,9 @@ service cloud.firestore {
     // carries the tontine's terms (the invitee cannot read the tontine).
     function fInviteOk(d) {
       let t = fGet('tontines', d.tontineId);
-      return d.keys().hasOnly(['id', 'tontineId', 'tontineName', 'userId', 'displayName', 'email', 'role', 'status', 'invitedBy', 'invitedByName', 'contributionAmount', 'currency', 'frequency', 'membersLimit', 'startDate', 'rules', 'payoutOrderMethod', 'invitedAt', 'createdAt', 'respondedAt', 'joinedAt'])
+      return d.keys().hasOnly(['id', 'tontineId', 'tontineName', 'userId', 'displayName', 'email', 'role', 'status', 'invitedBy', 'invitedByName', 'contributionAmount', 'currency', 'frequency', 'membersLimit', 'startDate', 'rules', 'payoutOrderMethod', 'commissionPercent', 'sponsoredBy', 'invitedAt', 'createdAt', 'respondedAt', 'joinedAt'])
+        && d.get('commissionPercent', 0) == t.get('commissionPercent', 0)
+        && d.get('sponsoredBy', t.get('sponsorId', null)) == t.get('sponsorId', null)
         && d.role == 'member' && d.status == 'invited' && d.invitedBy == uid() && fIdOk(d.userId) && d.userId != uid()
         && uid() in t.adminIds && t.status == 'forming' && !(d.userId in t.memberIds) && t.memberIds.size() < t.membersLimit
         && d.contributionAmount == t.contributionAmount && d.currency == t.currency && d.frequency == t.frequency && d.membersLimit == t.membersLimit
@@ -2257,15 +2387,31 @@ service cloud.firestore {
         && c.status == 'collecting' && fAfter('tontine_cycles', id).status == 'payout_pending';
     }
 
-    // Approved (paid) with its posting tontine_{tid} -> beneficiary wallet;
-    // the posting's rule checks the approver.
+    // Approved (paid) with its posting tontine_{tid} -> beneficiary wallet,
+    // by an admin of the active tontine who is not the beneficiary, for the
+    // current cycle. The pot is debited what it collected (amount, awaiting
+    // approval); Spideli's commission (F21) at the tontine's own
+    // commissionPercent (absent = 0) = round(collected x % / 100), at most
+    // collected - 1, is the posting's third line to platform_{CUR}. The record
+    // then says what the posting did: amount = what the member received.
     function fPayoutPaidOk(id) {
       let o = resource.data;
       let n = request.resource.data;
+      let t = fTx(n.txId);
+      let tn = fGet('tontines', o.tontineId);
+      let pct = tn.get('commissionPercent', 0);
+      let raw = math.round(float(o.amount) * pct / 100);
+      let com = raw > o.amount - 1 ? o.amount - 1 : raw;
       return o.status == 'pending_approval' && n.status == 'paid'
-        && fChanged().hasOnly(['status', 'txId', 'reference', 'approvedBy', 'approvedAt', 'paidAt', 'updatedAt'])
+        && fChanged().hasOnly(['status', 'amount', 'grossAmount', 'commission', 'commissionPercent', 'txId', 'reference', 'approvedBy', 'approvedAt', 'paidAt', 'updatedAt'])
         && n.approvedBy == uid() && fStamp(n, 'paidAt') && fStamp(n, 'approvedAt')
-        && fTxNow(n.txId) && fTx(n.txId).type == 'tontine_payout' && fTx(n.txId).source == {'kind': 'tontine_payouts', 'id': id};
+        && uid() in tn.adminIds && tn.status == 'active' && o.cycleNumber == tn.currentCycle && o.beneficiaryUserId != uid()
+        && fTxNow(n.txId) && t.type == 'tontine_payout' && t.source == {'kind': 'tontine_payouts', 'id': id}
+        && t.lines[0].accountId == 'tontine_' + o.tontineId && t.lines[1].accountId == 'wallet_' + o.beneficiaryUserId + '_' + t.currency
+        && t.lines[0].amount == o.amount && t.lines[1].amount == o.amount - com
+        && (com > 0 ? (t.lines.size() == 3 && t.lines[2].amount == com) : t.lines.size() == 2)
+        && n.amount == o.amount - com && n.get('grossAmount', o.amount) == o.amount
+        && n.get('commission', 0) == com && n.get('commissionPercent', 0) == pct;
     }
 
     function fDisputeOk(id) {
@@ -2286,35 +2432,70 @@ service cloud.firestore {
     // Active members read the tontine's records; an invited user reads only
     // its own member document.
     match /tontine_members/{memberId} {
-      allow get: if signedIn() && (resource == null || resource.data.userId == uid() || fTontineMember(resource.data.tontineId));
-      allow list: if signedIn() && (resource.data.userId == uid() || fTontineMember(resource.data.tontineId));
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid() || fTontineReader(resource.data.tontineId));
+      allow list: if signedIn() && (resource.data.userId == uid() || fTontineReader(resource.data.tontineId));
       allow create: if signedIn() && fMemberCreateOk(memberId);
       allow update: if signedIn() && fMemberUpdateOk(memberId);
     }
 
     match /tontine_cycles/{cycleId} {
-      allow get: if signedIn() && (resource == null || fTontineMember(resource.data.tontineId));
-      allow list: if signedIn() && fTontineMember(resource.data.tontineId);
+      allow get: if signedIn() && (resource == null || fTontineReader(resource.data.tontineId));
+      allow list: if signedIn() && fTontineReader(resource.data.tontineId);
       allow create: if signedIn() && fCycleCreateOk(cycleId);
       allow update: if signedIn() && fCycleUpdateOk(cycleId);
     }
 
     match /tontine_contributions/{id} {
-      allow get: if signedIn() && (resource == null || resource.data.userId == uid() || fTontineMember(resource.data.tontineId));
-      allow list: if signedIn() && (resource.data.userId == uid() || fTontineMember(resource.data.tontineId));
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid() || fTontineReader(resource.data.tontineId));
+      allow list: if signedIn() && (resource.data.userId == uid() || fTontineReader(resource.data.tontineId));
       allow create: if signedIn() && fTontineContributionOk(id);
     }
 
     match /tontine_payouts/{payoutId} {
-      allow get: if signedIn() && (resource == null || fTontineMember(resource.data.tontineId));
-      allow list: if signedIn() && fTontineMember(resource.data.tontineId);
+      allow get: if signedIn() && (resource == null || fTontineReader(resource.data.tontineId));
+      allow list: if signedIn() && fTontineReader(resource.data.tontineId);
       allow create: if signedIn() && fPayoutCreateOk(payoutId);
       allow update: if signedIn() && fPayoutPaidOk(payoutId);
     }
 
+    // A professional tontine's salaries (spec section 3, SalaryWrites): the
+    // member declares their own (again: the confirmation goes), the HR
+    // administrator (an admin who is not the member) confirms it once. The
+    // member and the tontine's admins read them; nobody deletes one.
+    match /member_salaries/{id} {
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid() || uid() in fGet('tontines', resource.data.tontineId).get('adminIds', []));
+      allow list: if signedIn() && (resource.data.userId == uid() || uid() in fGet('tontines', resource.data.tontineId).get('adminIds', []));
+      allow create, update: if signedIn() && (fSalaryDeclareOk(id) || (resource != null && fSalaryConfirmOk()));
+    }
+
+    function fSalaryDeclareOk(id) {
+      let d = request.resource.data;
+      let t = fGet('tontines', d.get('tontineId', ''));
+      return d.keys().hasOnly(['tontineId', 'userId', 'monthlySalary', 'currency', 'declaredAt', 'confirmedBy', 'confirmedAt'])
+        && fIdOk(d.get('tontineId', null)) && id == d.tontineId + '_' + uid() && d.userId == uid()
+        && t.get('type', 'group') == 'professional' && uid() in t.memberIds
+        && fPos(d.monthlySalary) && d.currency == t.currency
+        && d.declaredAt == request.time && d.confirmedBy == null && d.confirmedAt == null;
+    }
+
+    function fSalaryConfirmOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return fChanged().hasOnly(['confirmedBy', 'confirmedAt']) && o.confirmedBy == null
+        && n.confirmedBy == uid() && n.confirmedAt == request.time && o.userId != uid()
+        && uid() in fGet('tontines', o.tontineId).get('adminIds', []);
+    }
+
+    // Members blacklisted for an unpaid debt (spec section 6): written by
+    // Spideli only; the tontine's members and admins read them.
+    match /tontine_blacklist/{id} {
+      allow get: if signedIn() && (resource == null || fTontineReader(resource.data.tontineId));
+      allow list: if signedIn() && fTontineReader(resource.data.tontineId);
+    }
+
     match /tontine_disputes/{id} {
-      allow get: if signedIn() && (resource == null || resource.data.raisedBy == uid() || fTontineMember(resource.data.tontineId));
-      allow list: if signedIn() && (resource.data.raisedBy == uid() || fTontineMember(resource.data.tontineId));
+      allow get: if signedIn() && (resource == null || resource.data.raisedBy == uid() || fTontineReader(resource.data.tontineId));
+      allow list: if signedIn() && (resource.data.raisedBy == uid() || fTontineReader(resource.data.tontineId));
       allow create: if signedIn() && fDisputeOk(id);
     }
 
@@ -2348,15 +2529,87 @@ service cloud.firestore {
         && d.eligibleVoterIds.toSet() == g.memberIds.toSet().difference([uid()].toSet());
     }
 
+    // ---- F18: Spideli's fees on a loan (APP-SPEC-F18-LOAN-FEES) ----
+    // A settings percentage as the app reads it (LoanFees.percentOf): a
+    // number from 0 to 100; anything else, blank or absent, is 0.
+    function fPct(v) { return v is number && v > 0 ? (v > 100 ? 100 : v) : 0; }
+
+    // The risk band of a credit_scores document (LoanRisk.bandOf): its band,
+    // else from its score (round(score) >= 750 Excellent, >= 670 Good, >= 580
+    // Fair), else Poor. The caller's own; no document is Poor.
+    function fBandOf(m) {
+      let b = m.get('band', '') is string ? m.get('band', '').trim().lower() : '';
+      let sc = m.get('score', 0);
+      return b in ['excellent', 'good', 'fair', 'poor'] ? b
+        : (!(sc is number) || sc <= 0 ? 'poor' : (sc >= 749.5 ? 'excellent' : (sc >= 669.5 ? 'good' : (sc >= 579.5 ? 'fair' : 'poor'))));
+    }
+    function fMyBand() { return exists(fPath('credit_scores', uid())) ? fBandOf(fGet('credit_scores', uid())) : 'poor'; }
+
+    // loan_applications.fees, fixed at the request: the region's settings
+    // (LoanFees.fromConfig) for the borrower's risk band.
+    function fLoanFeesOk(f, cfg) {
+      let ins = cfg.get('insurance', {});
+      return f is map
+        && f.keys().hasOnly(['originationPercent', 'riskBand', 'insurancePremiumPercent', 'insurerSharePercent', 'lenderCommissionPercent', 'lateFeePlatformSharePercent'])
+        && f.keys().hasAll(['originationPercent', 'riskBand', 'insurancePremiumPercent', 'insurerSharePercent', 'lenderCommissionPercent', 'lateFeePlatformSharePercent'])
+        && f.riskBand in ['excellent', 'good', 'fair', 'poor'] && f.riskBand == fMyBand()
+        && f.originationPercent == fPct(cfg.get('feePercent', 0))
+        && f.insurancePremiumPercent == fPct(ins.get('premiumPercent', {}).get(f.riskBand, 0))
+        && f.insurerSharePercent == fPct(ins.get('insurerSharePercent', 0))
+        && f.lenderCommissionPercent == fPct(cfg.get('lenderCommissionPercent', 0))
+        && f.lateFeePlatformSharePercent == fPct(cfg.get('lateFee', {}).get('platformSharePercent', 0));
+    }
+
+    // round(amount x percent / 100), 0 for no percentage (LoanFees._pct):
+    // math.round of a positive value rounds half up, as Dart's round does.
+    function fFeeRound(amount, pct) { return pct <= 0 || amount <= 0 ? 0 : math.round(float(amount) * pct / 100); }
+    // The origination fee of [p] (LoanFees.disbursement): at most p - 1.
+    function fOriginationOf(p, f) {
+      let o = fFeeRound(p, f.originationPercent);
+      return o > p - 1 ? p - 1 : o;
+    }
+    // The pay-out record of a loan with fees: what LoanFees.disbursement of
+    // the funded amount keeps (the borrower always gets at least 1; the
+    // insurer's share never above the premium). No fee on the pay-out posting.
+    function fDisbursementSplitOk(d, l) {
+      let p = l.fundedAmount;
+      let o = fOriginationOf(p, l.fees);
+      let pr0 = fFeeRound(p, l.fees.insurancePremiumPercent);
+      let pr = pr0 > p - 1 - o ? p - 1 - o : pr0;
+      let i0 = fFeeRound(pr, l.fees.insurerSharePercent);
+      let i = i0 > pr ? pr : i0;
+      return d.fee == 0 && d.originationFee is int && d.insurancePremium is int && d.insurerShare is int && d.brokerage is int && d.retained is int
+        && d.originationFee == o && d.insurancePremium == pr && d.insurerShare == i && d.brokerage == pr - i && d.retained == o + pr;
+    }
+
+    // F15: only the invited guarantor answers, once. Accepting keeps the exact
+    // note shown (placeholders replaced), the typed full name and the path of
+    // the drawn signature (loan_guarantors/{loanId}/{uid}/signature.png, in
+    // Storage); declining may give a reason. userId and invitedAt never change.
+    function fGuarantorAnswerOk(id, g0, g, n, ch) {
+      let gch = g.diff(g0).affectedKeys();
+      return g.userId == uid() && g.get('invitedAt', null) == g0.get('invitedAt', null) && g.get('respondedAt', request.time) == request.time
+        && ((n.status == 'submitted' && g.status == 'accepted' && !('reason' in ch)
+              && gch.hasOnly(['status', 'acceptedAt', 'respondedAt', 'noteText', 'signatureName', 'signaturePath'])
+              && gch.hasAll(['status', 'respondedAt', 'noteText', 'signatureName', 'signaturePath'])
+              && g.get('acceptedAt', request.time) == request.time
+              && fStr(g.get('noteText', ''), 1, 10000) && fStr(g.get('signatureName', ''), 1, 200)
+              && g.get('signaturePath', '') == 'loan_guarantors/' + id + '/' + uid() + '/signature.png')
+          || (n.status == 'rejected' && g.status == 'declined' && n.reason == 'guarantor_declined'
+              && gch.hasOnly(['status', 'respondedAt', 'declineReason']) && gch.hasAll(['status', 'respondedAt']) && fOptStr(g, 'declineReason', 500)));
+    }
+
     function fLoanApplyOk(id) {
       let d = request.resource.data;
       let cfg = fRegionSettings(d.regionId, 'lending');
-      return d.keys().hasOnly(['id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'visibility', 'anonymous', 'interestPercent', 'salaryCap', 'guarantor', 'liablePartyId', 'scoreBand', 'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'visibility', 'anonymous', 'interestPercent', 'salaryCap', 'guarantor', 'liablePartyId', 'scoreBand', 'fees', 'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null))
         && d.get('id', id) == id && d.borrowerId == uid() && fOptStr(d, 'groupName', 200)
         // With a guarantor it waits for their answer.
         && ('guarantor' in d
               ? d.status == 'guarantor_pending' && d.guarantor.status == 'invited' && d.guarantor.userId is string && d.guarantor.userId != uid()
+                // F15: only the invitation; the answer is the guarantor's alone.
+                && d.guarantor.keys().hasOnly(['userId', 'status', 'invitedAt']) && fStamp(d.guarantor, 'invitedAt')
               : d.status == 'submitted')
         // The Loan Centre has no group and no voters.
         && (d.get('visibility', 'group') == 'public' ? (d.groupId == '' && d.eligibleVoterIds == []) : (d.get('visibility', 'group') == 'group' && fLoanGroupOk(d)))
@@ -2368,6 +2621,8 @@ service cloud.firestore {
         && d.votes == {'yes': 0, 'no': 0} && d.fundedAmount == 0 && d.outstandingAmount == 0 && d.get('repaidAmount', 0) == 0
         && d.lenderIds == [] && d.get('documents', []) == [] && fOptStr(d, 'description', 2000)
         && d.createdAt == request.time && fStamp(d, 'updatedAt')
+        // F18: Spideli's fees, fixed for the loan's life (required).
+        && fLoanFeesOk(d.get('fees', null), cfg)
         && !fRestricted('loans');
     }
 
@@ -2382,11 +2637,9 @@ service cloud.firestore {
         // the borrower cancels before any money is committed
         || (ch.hasOnly(['status', 'cancelledAt', 'updatedAt']) && o.borrowerId == uid() && o.status in ['guarantor_pending', 'submitted', 'under_review', 'voting']
           && n.status == 'cancelled' && fStampCh(ch, n, 'cancelledAt'))
-        // the invited guarantor accepts or declines
+        // the invited guarantor accepts (the note signed, F15) or declines
         || (ch.hasOnly(['guarantor', 'status', 'reason', 'updatedAt']) && o.status == 'guarantor_pending' && o.guarantor.userId == uid() && o.guarantor.status == 'invited'
-          && n.guarantor.userId == uid()
-          && ((n.status == 'submitted' && n.guarantor.status == 'accepted' && !('reason' in ch))
-            || (n.status == 'rejected' && n.guarantor.status == 'declined' && n.reason == 'guarantor_declined')))
+          && fGuarantorAnswerOk(id, o.guarantor, n.guarantor, n, ch))
         // a vote counted (+1 with the voter's own new vote)
         || (ch.hasOnly(['votes', 'updatedAt']) && fVoteCountOk(id, o, n))
         // a participant closes the vote (ended, or everyone voted)
@@ -2469,16 +2722,30 @@ service cloud.firestore {
       let d = request.resource.data;
       let l = fGet('loan_applications', d.loanId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'loanId', 'lenderId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'reference', 'txId', 'requestKey', 'collected', 'createdAt'])
+      return d.keys().hasOnly(['id', 'loanId', 'lenderId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'reference', 'txId', 'requestKey', 'collected', 'commissionWithheld', 'lateFeeWithheld', 'createdAt'])
         && fIdOk(d.loanId) && id.matches('^' + d.loanId + '_' + uid() + '_[0-9]{1,4}$') && d.get('id', id) == id && d.lenderId == uid()
         && d.get('borrowerId', l.borrowerId) == l.borrowerId
         && fLoanLender(l) && l.status == 'funding'
         && fPos(d.amount) && l.fundedAmount + d.amount <= l.amount && d.currency == l.currency
-        && d.status == 'succeeded' && d.get('collected', 0) == 0 && d.createdAt == request.time && fStr(d.reference, 1, 40)
+        && d.status == 'succeeded' && d.get('collected', 0) == 0 && d.get('commissionWithheld', 0) == 0 && d.get('lateFeeWithheld', 0) == 0
+        && d.createdAt == request.time && fStr(d.reference, 1, 40)
         && fAfter('loan_applications', d.loanId).fundedAmount == l.fundedAmount + d.amount
         && fTxNow(d.txId) && t.type == 'loan_funding' && t.source == {'kind': 'loan_fundings', 'id': id}
         && t.lines[1].accountId == 'loan_' + d.loanId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding
         && !fRestricted('loans');
+    }
+
+    function fFundingCountersOk(id) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = fChanged();
+      return o.lenderId == uid() && ch.hasOnly(['collected', 'commissionWithheld', 'lateFeeWithheld', 'updatedAt'])
+        && ch.difference(['updatedAt'].toSet()).size() == 1
+        && n.get('collected', 0) is int && n.get('collected', 0) >= o.get('collected', 0)
+        && n.get('commissionWithheld', 0) is int && n.get('commissionWithheld', 0) >= o.get('commissionWithheld', 0)
+        && n.get('lateFeeWithheld', 0) is int && n.get('lateFeeWithheld', 0) >= o.get('lateFeeWithheld', 0)
+        && fStampCh(ch, n, 'updatedAt')
+        && fLoanTxNow(o.loanId) && fLoanTx(o.loanId).source == {'kind': 'loan_fundings', 'id': id};
     }
 
     // The agreement the last funder issues (version 1), on the lending
@@ -2496,7 +2763,10 @@ service cloud.firestore {
         && d.get('durationMonths', l.durationMonths) == l.durationMonths && d.get('repaymentFrequency', l.repaymentFrequency) == l.repaymentFrequency
         && d.interestMethod == cfg.get('interest', {}).get('method', '') && d.annualInterestPercent == cfg.get('interest', {}).get('annualPercent', -1)
         && d.get('latePenaltyPercent', 0) == cfg.get('latePenaltyPercent', 0)
-        && fNonNeg(d.fee) && d.fee <= math.round(float(l.amount) * cfg.get('feePercent', 0) / 100) && d.fee < l.amount
+        // A loan with fees (F18): its origination fee; an older one at most
+        // the configured fee.
+        && fNonNeg(d.fee) && d.fee < l.amount
+        && (l.get('fees', null) is map ? d.fee == fOriginationOf(l.amount, l.fees) : d.fee <= math.round(float(l.amount) * cfg.get('feePercent', 0) / 100))
         && d.installments is list && d.installments.size() >= 1 && d.installments.size() <= 600
         && fPos(d.totalRepayable) && d.totalRepayable >= d.principal
         && d.totalRepayable <= d.principal + math.ceil(float(d.principal) * d.annualInterestPercent * (l.durationMonths + 1) / 1200) + d.installments.size()
@@ -2507,11 +2777,38 @@ service cloud.firestore {
       let d = request.resource.data;
       let l = fGet('loan_applications', loanId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'loanId', 'borrowerId', 'amount', 'fee', 'currency', 'status', 'reference', 'txId', 'paidAt'])
+      return d.keys().hasOnly(['id', 'loanId', 'borrowerId', 'amount', 'fee', 'originationFee', 'insurancePremium', 'insurerShare', 'brokerage', 'retained', 'currency', 'status', 'reference', 'txId', 'paidAt'])
         && d.get('id', loanId) == loanId && d.loanId == loanId && d.borrowerId == uid() && l.borrowerId == uid() && d.currency == l.currency
         && d.status == 'succeeded' && fStamp(d, 'paidAt')
         && fTxNow(d.txId) && t.type == 'loan_disbursement' && t.source == {'kind': 'loan_disbursements', 'id': loanId}
-        && d.amount == t.lines[1].amount && d.fee == (t.lines.size() == 3 ? t.lines[2].amount : 0);
+        && d.amount == t.lines[1].amount && d.fee == (t.lines.size() == 3 ? t.lines[2].amount : 0)
+        // F18: a loan with fees keeps them (fDisbursementSplitOk); an older
+        // loan has none of their fields.
+        && (l.get('fees', null) is map ? fDisbursementSplitOk(d, l) : !d.keys().hasAny(['originationFee', 'insurancePremium', 'insurerShare', 'brokerage', 'retained']));
+    }
+
+    // F18: one pay-out fee posted (LoanPlans.disbursementFee), by the
+    // borrower, in its own batch: exactly one of originationTxId /
+    // insuranceTxId / brokerageTxId added (never twice), naming this
+    // request's posting loan_{id} -> platform_{CUR} (origination fee,
+    // brokerage) or loan_insurance_{CUR} (the insurer's share), of the
+    // record's amount. The posting's rule checks the loan and the caller.
+    function fDisbursementFeeOk(loanId) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = fChanged();
+      let k = 'originationTxId' in ch ? 'originationTxId' : ('insuranceTxId' in ch ? 'insuranceTxId' : 'brokerageTxId');
+      let t = fTx(n.get(k, ''));
+      return ch.size() == 1 && ch.hasAny(['originationTxId', 'insuranceTxId', 'brokerageTxId']) && !(k in o)
+        && o.borrowerId == uid() && fGet('loan_applications', loanId).get('fees', null) is map
+        && fTxNow(n[k]) && t.type == {'originationTxId': 'loan_origination_fee', 'insuranceTxId': 'loan_insurance_premium', 'brokerageTxId': 'loan_insurance_brokerage'}[k]
+        && t.source == {'kind': 'loan_disbursements', 'id': loanId} && t.lines.size() == 2
+        && t.lines[0].accountId == 'loan_' + loanId
+        && t.lines[0].amount == o.get({'originationTxId': 'originationFee', 'insuranceTxId': 'insurerShare', 'brokerageTxId': 'brokerage'}[k], 0)
+        && t.lines[1].accountId == (k == 'insuranceTxId' ? 'loan_insurance_' : 'platform_') + o.currency
+        // The account itself, not only its id: a member's loan account can
+        // never stand in for the insurer's or the platform's.
+        && fAcct(t.lines[1].accountId).get('kind', '') == (k == 'insuranceTxId' ? 'insurer_payable' : 'platform');
     }
 
     function fRepaymentOk(id) {
@@ -2575,11 +2872,11 @@ service cloud.firestore {
       allow get: if signedIn() && (resource == null || resource.data.lenderId == uid() || resource.data.get('borrowerId', '') == uid());
       allow list: if signedIn() && (resource.data.lenderId == uid() || resource.data.borrowerId == uid());
       allow create: if signedIn() && fFundingOk(fundingId);
-      // The lender's `collected` only grows (the posting's rule bounds it by
-      // the lender's share of the repayments).
-      allow update: if signedIn() && resource.data.lenderId == uid() && fChanged().hasOnly(['collected', 'updatedAt'])
-        && request.resource.data.collected is int && request.resource.data.collected > resource.data.get('collected', 0)
-        && fStampCh(fChanged(), request.resource.data, 'updatedAt');
+      // The lender's counters only grow: `collected`, and what Spideli
+      // withholds (F18: commissionWithheld, lateFeeWithheld), one per batch,
+      // with this funding's posting (its rule bounds their total by the
+      // lender's share of the repayments).
+      allow update: if signedIn() && fFundingCountersOk(fundingId);
     }
 
     match /loan_agreements/{loanId} {
@@ -2607,6 +2904,7 @@ service cloud.firestore {
     match /loan_disbursements/{loanId} {
       allow get: if signedIn() && (resource == null || fLoanBorrowerOrLender(loanId));
       allow create: if signedIn() && fDisbursementOk(loanId);
+      allow update: if signedIn() && fDisbursementFeeOk(loanId);
     }
 
     match /loan_repayments/{id} {
@@ -2619,27 +2917,61 @@ service cloud.firestore {
 
     function fNum(v) { return v is number ? v : 0; }
 
+    // F8: Spideli's commission, the region's commission.subscriptionPercent
+    // copied as commissionPercent (absent = 0), on what is left after the
+    // fund's own fee (fees.subscriptionPercent): commission = round((amount
+    // - fee) x % / 100), at most amount - fee - 1. The subscription's posting
+    // moves amount - commission; the commission is its own posting after it
+    // (investment_commission, fSubscriptionCommissionOk).
     function fSubscriptionOk(id) {
       let d = request.resource.data;
       let f = fGet('investment_funds', d.fundId);
       let t = fTx(d.txId);
+      let cfg = fRegionSettings(d.regionId, 'investments');
+      let fee = fFeeRound(d.amount, fPct(f.get('fees', {}).get('subscriptionPercent', 0)));
       let holder = exists(fPath('investment_holdings', uid() + '_' + d.fundId)) && fGet('investment_holdings', uid() + '_' + d.fundId).get('units', 0) > 0;
-      return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'assetClass', 'currency', 'amount', 'fee', 'termsVersion', 'signatureName', 'riskAcknowledged', 'acceptedAt', 'status', 'txId', 'reference', 'payment', 'regionId', 'createdAt', 'updatedAt'])
-        && fFinanceRegion(d.get('regionId', null)) && d.currency in fRegionSettings(d.regionId, 'investments').get('currencies', [])
+      return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'assetClass', 'currency', 'amount', 'fee', 'commissionPercent', 'commission', 'termsVersion', 'signatureName', 'riskAcknowledged', 'acceptedAt', 'status', 'txId', 'reference', 'payment', 'regionId', 'createdAt', 'updatedAt'])
+        && fFinanceRegion(d.get('regionId', null)) && d.currency in cfg.get('currencies', [])
+        && d.get('commissionPercent', 0) == fComPct(cfg.get('commission', {}).get('subscriptionPercent', 0))
+        && d.get('commission', 0) == fComOn(d.amount - fee, fComPct(cfg.get('commission', {}).get('subscriptionPercent', 0)))
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.fundId) && f.get('published', false) == true && f.get('status', '') == 'open'
         && d.currency == f.currency && d.termsVersion == f.termsVersion && d.riskAcknowledged == true && fStr(d.signatureName, 2, 120)
         && d.acceptedAt == request.time && d.createdAt == request.time && fStamp(d, 'updatedAt') && d.status == 'paid'
         && fPos(d.amount) && fNonNeg(d.get('fee', 0))
         && d.amount >= (holder ? fNum(f.get('minAdditional', f.get('minInvestment', 0))) : fNum(f.get('minInvestment', 0)))
         && fTxNow(d.txId) && t.type == 'investment_subscription' && t.source == {'kind': 'investment_subscriptions', 'id': id}
-        && t.currency == d.currency && t.lines[0].amount == d.amount;
+        && t.currency == d.currency && t.lines[0].amount == d.amount - d.get('commission', 0);
     }
 
+    // F8: the subscription's commission posted once, by its owner, in its own
+    // transaction: commissionTxId added, naming this request's posting
+    // investment_commission from the owner's wallet to platform_{CUR} of the
+    // subscription's commission.
+    function fSubscriptionCommissionOk(id) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = fChanged();
+      let t = fTx(n.get('commissionTxId', ''));
+      // Only while the order is live (never on one refused, cancelled or
+      // failed), from the wallet the subscription's own posting debited (an
+      // older wallet id included).
+      return o.userId == uid() && ch.hasOnly(['commissionTxId', 'updatedAt']) && !('commissionTxId' in o) && fStampCh(ch, n, 'updatedAt')
+        && o.status in ['paid', 'processing', 'completed']
+        && fTxNow(n.commissionTxId) && t.type == 'investment_commission' && t.source == {'kind': 'investment_subscriptions', 'id': id}
+        && t.lines.size() == 2 && t.lines[0].accountId == fTx(o.txId).lines[0].accountId && t.lines[1].accountId == 'platform_' + o.currency
+        && t.lines[0].amount == o.get('commission', 0);
+    }
+
+    // F8: a redemption names its region (FinanceRegionRules.stamp), whose
+    // commission.redemptionPercent it carries as commissionPercent (absent =
+    // 0) for the admin's execution.
     function fRedemptionOk(id) {
       let d = request.resource.data;
       let f = fGet('investment_funds', d.fundId);
       let h = fGet('investment_holdings', uid() + '_' + d.fundId);
-      return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'currency', 'full', 'amount', 'destination', 'status', 'reference', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'currency', 'full', 'amount', 'destination', 'commissionPercent', 'status', 'reference', 'regionId', 'createdAt', 'updatedAt'])
+        && fFinanceRegion(d.get('regionId', null))
+        && d.get('commissionPercent', 0) == fComPct(fRegionSettings(d.regionId, 'investments').get('commission', {}).get('redemptionPercent', 0))
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.fundId) && h.userId == uid() && h.get('units', 0) > 0
         && f.get('status', '') != 'suspended' && f.get('redemption', {}).get('allowed', false) == true && d.currency == f.currency
         && d.status == 'submitted' && d.createdAt == request.time && fStamp(d, 'updatedAt') && d.destination is map && d.destination.size() <= 12
@@ -2651,6 +2983,7 @@ service cloud.firestore {
       allow get: if signedIn() && (resource == null || resource.data.userId == uid());
       allow list: if signedIn() && resource.data.userId == uid();
       allow create: if signedIn() && fSubscriptionOk(id);
+      allow update: if signedIn() && fSubscriptionCommissionOk(id);
     }
 
     match /investment_redemptions/{id} {
@@ -2741,6 +3074,28 @@ service cloud.firestore {
         && fTx(n.txId).currency == o.currency && fTx(n.txId).lines[0].amount == o.amount;
     }
 
+    // F8: the insurer's share of a later premium (not {policyId}_1, set
+    // aside by the admin at activation), set aside by the holder once it is
+    // paid, in its own transaction: insurerShareTxId added, naming this
+    // request's posting insurance_insurer_share platform_{CUR} ->
+    // insurance_payable_{CUR} of premium - round(premium x the policy's
+    // brokeragePercent / 100) (only a policy with a brokeragePercent).
+    function fInsurerShareOk(id) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = fChanged();
+      let t = fTx(n.get('insurerShareTxId', ''));
+      let p = fGet('insurance_policies', o.policyId);
+      // A premium the app collected (it records `payment`): the admin sets
+      // aside the share of the ones it handles itself.
+      return o.userId == uid() && o.status == 'paid' && id != o.policyId + '_1' && o.get('payment', null) is map
+        && ch.hasOnly(['insurerShareTxId', 'updatedAt']) && !('insurerShareTxId' in o) && fStampCh(ch, n, 'updatedAt')
+        && p.userId == uid() && p.get('brokeragePercent', null) is number
+        && fTxNow(n.insurerShareTxId) && t.type == 'insurance_insurer_share' && t.source == {'kind': 'insurance_premiums', 'id': id}
+        && t.lines.size() == 2 && t.lines[0].accountId == 'platform_' + o.currency && t.lines[1].accountId == 'insurance_payable_' + o.currency
+        && t.lines[0].amount == o.amount - fFeeRound(o.amount, fPct(p.brokeragePercent));
+    }
+
     function fPolicyUpdateOk(id) {
       let o = resource.data;
       let n = request.resource.data;
@@ -2798,7 +3153,7 @@ service cloud.firestore {
       allow get: if signedIn() && (resource == null || resource.data.userId == uid());
       allow list: if signedIn() && resource.data.userId == uid();
       allow create: if signedIn() && fPremiumCreateOk(premiumId);
-      allow update: if signedIn() && fPremiumPayOk(premiumId);
+      allow update: if signedIn() && (fPremiumPayOk(premiumId) || fInsurerShareOk(premiumId));
     }
 
     match /insurance_claims/{claimId} {

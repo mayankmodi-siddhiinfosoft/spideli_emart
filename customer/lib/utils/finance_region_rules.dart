@@ -93,6 +93,8 @@ abstract final class FinanceRegionRules {
     'tontines',
     'loan_applications',
     'investment_subscriptions',
+    // F8: a redemption names its region, whose commission rate it carries.
+    'investment_redemptions',
     'insurance_quotes',
     'financing_projects',
     'financing_applications',

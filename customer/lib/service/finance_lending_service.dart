@@ -1,8 +1,10 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:developer' show log;
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_direct.dart' show FinancePay;
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_ledger.dart';
@@ -122,6 +124,20 @@ abstract final class FinanceLendingService {
 
   // ── Steps ─────────────────────────────────────────────────────────────
 
+  /// The signed-in member's risk band (F18): their credit score's
+  /// (`credit_scores/{uid}`), Poor when they have none. A request's own
+  /// assessment does not exist yet when it is made.
+  static Future<String> myRiskBand() async {
+    // No score yet is Poor; a failed read (offline) is an error, so the
+    // form and the request never take the Poor premium by mistake.
+    final doc = await _db.collection('credit_scores').doc(_uid).get();
+    return LoanRisk.bandOf(doc.data());
+  }
+
+  /// Spideli's fees on a new request in [config] (F18), for the signed-in
+  /// member: what the request form shows and what the request keeps.
+  static Future<LoanFees> feesFor(LendingConfig config) async => LoanFees.fromConfig(config, await myRiskBand());
+
   /// A new id for a request: kept by the screen, so a retry writes the same
   /// request (create-only) instead of a second one.
   static String newLoanId() => _db.collection('loan_applications').doc().id;
@@ -181,6 +197,7 @@ abstract final class FinanceLendingService {
     final String regionId = await FinanceRegion.require();
     final LendingConfig? regional = await FinanceLendingService.config(regionId: regionId);
     if (regional == null || !regional.currencies.contains(currency)) throw const FinanceException('service_unavailable');
+    final LoanFees fees = await feesFor(regional);
     await _commit(FinanceRegion.stamp(
       LoanPlans.apply(
         loanId: loanId,
@@ -201,6 +218,7 @@ abstract final class FinanceLendingService {
         guarantorUserId: guarantorUserId,
         liablePartyId: liablePartyId,
         scoreBand: scoreBand,
+        fees: fees,
       ),
       regionId,
     ));
@@ -223,6 +241,68 @@ abstract final class FinanceLendingService {
         'borrowerName': anonymous ? 'A member' : await _name(uid),
       }));
     }
+  });
+
+  /// What the invited guarantor reads before answering (F15): the borrower's
+  /// name, the account's own name and the note of the loan's region with its
+  /// placeholders replaced, exactly as it will be kept.
+  /// Never a placeholder in a text someone signs: a name that cannot be
+  /// read (offline, a profile without one) fails, and the screen offers
+  /// Retry.
+  static Future<({String borrowerName, String myName, String noteText})> guarantorNote(Loan loan) async {
+    final u = (await _db.collection('users').doc(loan.borrowerId).get()).data() ?? const {};
+    final String borrower = '${u['firstName'] ?? ''} ${u['lastName'] ?? ''}'.trim();
+    final String me = (Constant.userModel?.fullName() ?? '').trim();
+    if (borrower.isEmpty || me.isEmpty) throw const FinanceException('guarantor_note_unavailable');
+    final cfg = await config(regionId: _regionOf(loan));
+    return (
+      borrowerName: borrower,
+      myName: me,
+      noteText: GuarantorNote.fill(cfg?.guarantorNoteText ?? '', guarantor: me, borrower: borrower, amount: FinanceMoney.plain(loan.amount, loan.currency)),
+    );
+  }
+
+  /// The invited guarantor accepts (F15) after reading [noteText] (as shown),
+  /// typing their full name [signatureName] (it must match the account's,
+  /// ignoring case and extra spaces) and drawing their signature [signaturePng]
+  /// (uploaded to `loan_guarantors/{loanId}/{uid}/signature.png` first).
+  static Future<void> acceptGuarantor(String loanId, {required String noteText, required String signatureName, required Uint8List signaturePng}) => _guard(() async {
+    final String uid = _signedIn();
+    final loan = await _loanOnce(loanId);
+    if (loan == null) throw const FinanceException('state_changed');
+    final String? problem = LoanChecks.respondGuarantor(loan, uid);
+    if (problem != null) throw FinanceException(problem);
+    if (!GuarantorNote.nameMatches(signatureName, Constant.userModel?.fullName() ?? '')) throw const FinanceException('signature_name_mismatch');
+    if (noteText.trim().isEmpty || signaturePng.isEmpty) throw const FinanceException('signature_missing');
+    try {
+      await FirebaseStorage.instance.ref(GuarantorNote.signaturePath(loanId, uid)).putData(signaturePng, SettableMetadata(contentType: 'image/png'));
+    } on FirebaseException catch (e) {
+      log('finance: guarantor signature not uploaded (${e.code})');
+      throw const FinanceException('signature_upload_failed');
+    }
+    await _commit(FinanceRegion.stamp(LoanPlans.acceptGuarantor(loanId, uid, noteText: noteText, signatureName: signatureName), _regionOf(loan)));
+    unawaited(_syncOffer(loanId));
+    unawaited(_notify('loan_guarantor_accepted', [loan.borrowerId], loan, {
+      'guarantorName': await _name(uid),
+      'amount': FinanceMoney.format(loan.amount, loan.currency),
+    }));
+  });
+
+  /// The invited guarantor declines, with an optional [reason] (F15); the
+  /// borrower is told and can ask someone else.
+  static Future<void> declineGuarantor(String loanId, {String reason = ''}) => _guard(() async {
+    final String uid = _signedIn();
+    final loan = await _loanOnce(loanId);
+    if (loan == null) throw const FinanceException('state_changed');
+    final String? problem = LoanChecks.respondGuarantor(loan, uid);
+    if (problem != null) throw FinanceException(problem);
+    await _commit(FinanceRegion.stamp(LoanPlans.declineGuarantor(loanId, reason: reason), _regionOf(loan)));
+    unawaited(_syncOffer(loanId));
+    unawaited(_notify('loan_guarantor_declined', [loan.borrowerId], loan, {
+      'guarantorName': await _name(uid),
+      'amount': FinanceMoney.format(loan.amount, loan.currency),
+      'reason': reason.trim(),
+    }));
   });
 
   /// The guarantor responds to a guarantee request (accept or decline).
@@ -379,27 +459,27 @@ abstract final class FinanceLendingService {
     final ({Loan loan, FinancePosting posting, bool last}) r;
     try {
       r = await _transaction((tx) async {
-        final loan = _parse(await tx.get(_loanRef(loanId)));
-        if (loan == null) throw const FinanceException('state_changed');
-        final int? balance = funding.isWallet ? _int((await tx.get(_db.doc('financial_accounts/${wallet.id}'))).data()?['balance']) : null;
-        final String? problem = LoanChecks.fund(loan, uid, amount, restricted: false, walletBalance: balance);
-        if (problem != null) throw FinanceException(problem);
-        final bool last = loan.fundedAmount + amount >= loan.amount;
-        final posting = LoanPlans.fund(
-          loan: loan,
-          uid: uid,
-          amount: amount,
-          n: n,
-          requestKey: requestKey,
-          funding: funding,
-          walletId: wallet.id,
-          // Only fundings credit the loan account: none yet = no account yet.
-          loanAccountExists: loan.fundedAmount > 0,
-          agreement: last ? LoanPlans.agreement(loan, cfg, now) : null,
-        );
-        _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
-        return (loan: loan, posting: posting, last: last);
-      });
+          final loan = _parse(await tx.get(_loanRef(loanId)));
+          if (loan == null) throw const FinanceException('state_changed');
+          final int? balance = funding.isWallet ? _int((await tx.get(_db.doc('financial_accounts/${wallet.id}'))).data()?['balance']) : null;
+          final String? problem = LoanChecks.fund(loan, uid, amount, restricted: false, walletBalance: balance);
+          if (problem != null) throw FinanceException(problem);
+          final bool last = loan.fundedAmount + amount >= loan.amount;
+          final posting = LoanPlans.fund(
+            loan: loan,
+            uid: uid,
+            amount: amount,
+            n: n,
+            requestKey: requestKey,
+            funding: funding,
+            walletId: wallet.id,
+            // Only fundings credit the loan account: none yet = no account yet.
+            loanAccountExists: loan.fundedAmount > 0,
+            agreement: last ? LoanPlans.agreement(loan, cfg, now) : null,
+          );
+          _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
+          return (loan: loan, posting: posting, last: last);
+        });
     } on FirebaseException catch (e) {
       // The same funding made by a first attempt whose answer was lost.
       if (e.code == 'permission-denied') {
@@ -435,7 +515,55 @@ abstract final class FinanceLendingService {
     });
     unawaited(_syncOffer(loanId));
     if (r != null) unawaited(_notify('loan_disbursed', r.lenderIds, r, {'amount': FinanceMoney.format(r.fundedAmount, r.currency)}, except: uid));
+    // The fees kept from the pay-out (F18), each its own posting. The pay-out
+    // is done whatever happens here: what is left is posted next time.
+    try {
+      await settleDisbursementFees(loanId);
+    } catch (e) {
+      log('finance: loan $loanId fees not all posted yet (${e.runtimeType})');
+    }
   });
+
+  /// Posts the fees kept from a loan's pay-out that are not posted yet (F18,
+  /// spec section 3): origination fee, insurer's premium, brokerage, one
+  /// transaction each, recorded on `loan_disbursements/{loanId}` so none is
+  /// ever posted twice. The borrower only; nothing to do for an older loan.
+  /// Returns how many were posted.
+  static Future<int> settleDisbursementFees(String loanId) => _guard(() async {
+    final String uid = _signedIn();
+    final loan0 = await _loanOnce(loanId);
+    if (loan0 == null || loan0.fees == null || loan0.borrowerId != uid) return 0;
+    final ref = _db.collection('loan_disbursements').doc(loanId);
+    int posted = 0;
+    for (final fee in LoanPlans.disbursementFees) {
+      final bool insurer = fee.type == 'loan_insurance_premium';
+      // The insurer's account is read outside the transaction, as a wallet is
+      // (one the rules do not let the borrower read exists).
+      final bool insurerExists = !insurer || await _accountExists(LoanPlans.insurerAccountId(loan0.currency));
+      final bool done = await _transaction((tx) async {
+        final loan = _parse(await tx.get(_loanRef(loanId)));
+        final record = (await tx.get(ref)).data();
+        if (loan == null || record == null) return false;
+        if (!LoanPlans.pendingFees(record).any((f) => f.type == fee.type)) return false;
+        final posting = LoanPlans.disbursementFee(loan: loan, disbursement: record, fee: fee, uid: uid, insurerExists: insurerExists);
+        _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
+        return true;
+      });
+      if (done) posted++;
+    }
+    return posted;
+  });
+
+  /// Whether the account [id] exists: a missing one reads as missing, one
+  /// the rules hide from this user is refused, so it exists.
+  static Future<bool> _accountExists(String id) async {
+    try {
+      return (await _db.doc('financial_accounts/$id').get()).exists;
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') return true;
+      rethrow;
+    }
+  }
 
   /// The borrower repays [amount] from their wallet or by the gateway
   /// payment [funding] (`loan_repayments/{loanId}_{requestKey}`, once).
@@ -531,25 +659,51 @@ abstract final class FinanceLendingService {
     bool walletExists = wallet.exists;
     int total = 0;
     String reference = '';
+    Object? refused;
     for (final f in await _myFundingsOnce(loanId)) {
-      final r = await _transaction((tx) async {
-        final loan = _parse(await tx.get(_loanRef(loanId)));
-        final snap = await tx.get(_db.collection('loan_fundings').doc(f['id'].toString()));
-        if (loan == null || snap.data() == null) return null;
-        final funding = {...snap.data()!, 'id': snap.id};
-        if (funding['lenderId'] != uid || (funding['status'] ?? 'succeeded') != 'succeeded') return null;
-        final int due = LenderShare.due(repaid: loan.repaidAmount, lent: _int(funding['amount']), loanAmount: loan.amount, collected: _int(funding['collected']));
-        if (due <= 0) return null;
-        final posting = LoanPlans.collect(loan: loan, funding: funding, uid: uid, amount: due, walletId: wallet.id, walletExists: walletExists);
-        _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
-        return (due, posting.reference);
-      });
-      if (r != null) {
-        total += r.$1;
-        reference = r.$2;
-        walletExists = true;
+      // Spideli's commission and late fee share first (F18), then the payout:
+      // one posting each (they all leave the loan account), each worked out
+      // again from the funding's totals, so a retry only does what is left.
+      for (final kind in const ['commission', 'late', 'payout']) {
+        final (int, String)? r;
+        try {
+          r = await _transaction((tx) async {
+          final loan = _parse(await tx.get(_loanRef(loanId)));
+          final snap = await tx.get(_db.collection('loan_fundings').doc(f['id'].toString()));
+          if (loan == null || snap.data() == null) return null;
+          final funding = {...snap.data()!, 'id': snap.id};
+          if (funding['lenderId'] != uid || (funding['status'] ?? 'succeeded') != 'succeeded') return null;
+          final installments = LenderShare.withholds(loan) ? _installments((await tx.get(_db.collection('loan_schedules').doc(loanId))).data()) : null;
+          final parts = LenderShare.parts(loan, funding, installments: installments);
+          final int amount = switch (kind) {
+            'commission' => parts.commissionNow,
+            'late' => parts.lateNow,
+            _ => parts.payNow,
+          };
+          if (amount <= 0) return null;
+          final posting = kind == 'payout'
+              ? LoanPlans.collect(loan: loan, funding: funding, uid: uid, amount: amount, walletId: wallet.id, walletExists: walletExists)
+              : LoanPlans.withhold(loan: loan, funding: funding, uid: uid, kind: kind, amount: amount);
+          _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
+          return (amount, posting.reference);
+          });
+        } on FirebaseException catch (e) {
+          // One part refused: the parts already posted stay, the other
+          // fundings are still collected; the refusal is shown only when
+          // nothing was paid out.
+          if (e.code != 'permission-denied') rethrow;
+          refused ??= e;
+          log('finance: loan $loanId $kind not collected (${e.code})');
+          break;
+        }
+        if (r != null && kind == 'payout') {
+          total += r.$1;
+          reference = r.$2;
+          walletExists = true;
+        }
       }
     }
+    if (total == 0 && refused != null) throw const FinanceException('permission_denied');
     if (total == 0) throw const FinanceException('nothing_to_collect');
     return {'status': 'succeeded', 'reference': reference, 'amount': total};
   });
@@ -582,6 +736,10 @@ abstract final class FinanceLendingService {
       await _notify('loan_repaid', [l.borrowerId, ...l.lenderIds], l, {'amount': FinanceMoney.format(l.amount, l.currency), 'borrowerName': name}, except: by);
     }
   }
+
+  /// A member's full name (`users/{uid}`), '' when it cannot be read: the
+  /// borrower's view of their guarantor (F15).
+  static Future<String> nameOf(String uid) => _name(uid);
 
   static Future<String> _name(String uid) async {
     try {
