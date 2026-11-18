@@ -2,6 +2,7 @@ import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/wallet_controller.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
+import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/payment_list_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
 import '../../../constant/collection_name.dart';
@@ -98,6 +99,16 @@ class WalletScreen extends StatelessWidget {
                                 format: (v) => Constant.amountShow(amount: v.toString(), currency: RegionService.customerCurrency),
                               ),
                             ],
+                          ),
+                        ),
+                      ),
+                      // F6: to and from the Spideli Finance wallet, when offered.
+                      SliverToBoxAdapter(
+                        child: DsResponsive(
+                          maxWidth: DsLayout.contentMax,
+                          child: MainWalletMoveButtons(
+                            onMoved: controller.getWalletTransaction,
+                            padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.lg, DsSpace.lg, 0),
                           ),
                         ),
                       ),
@@ -199,7 +210,8 @@ class WalletScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(transactionModel.note.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                // A note that is a known phrase ("To Spideli Finance") reads in the app's language.
+                Text(transactionModel.note.toString().tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
                 const DsGap(DsSpace.xxs),
                 Text(Constant.timestampToDateTime(transactionModel.date!), style: t.caption.tabular),
               ],

@@ -69,7 +69,11 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
   }
 
   void _refresh() {
-    if (mounted) setState(() => _future = _load());
+    if (mounted) {
+      setState(() {
+        _future = _load();
+      });
+    }
   }
 
   @override

@@ -2,11 +2,12 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 
-/// How a money movement is funded: the user's Spideli Finance wallet, or a
+/// How a money movement is funded: the user's Spideli Finance wallet, a
 /// payment a gateway has just taken (Stripe, PayPal, Flutterwave, Orange
-/// Money…: the app's own gateways, `settings/*`, per region).
+/// Money…: the app's own gateways, `settings/*`, per region), or the
+/// customer's main Spideli wallet (`users/{uid}.wallet_amount`, F6).
 class FinanceFunding {
-  /// `wallet`, or the gateway key (`stripe`, `paypal`, `flutterwave`…).
+  /// `wallet`, `main_wallet`, or the gateway key (`stripe`, `paypal`, `flutterwave`…).
   final String method;
 
   /// The gateway's transaction id (gateway funding only).
@@ -18,10 +19,23 @@ class FinanceFunding {
 
   const FinanceFunding.gateway(this.method, this.reference);
 
+  /// F6: money moved between the main wallet and the Finance wallet.
+  const FinanceFunding.mainWallet()
+      : method = 'main_wallet',
+        reference = null;
+
   bool get isWallet => method == 'wallet';
 
+  bool get isMainWallet => method == 'main_wallet';
+
+  /// A payment a gateway has just taken (it has a receipt).
+  bool get isGateway => !isWallet && !isMainWallet;
+
+  /// The posting's `funding` field: `wallet`, `main_wallet` or `gateway`.
+  String get kind => isWallet ? 'wallet' : (isMainWallet ? 'main_wallet' : 'gateway');
+
   /// The `payment_receipts` id of a gateway payment: one posting per payment.
-  String? get receiptId => isWallet || (reference ?? '').isEmpty ? null : '${method}_$reference'.replaceAll('/', '_');
+  String? get receiptId => !isGateway || (reference ?? '').isEmpty ? null : '${method}_$reference'.replaceAll('/', '_');
 
   Map<String, dynamic> toMap() => {'method': method, if (reference != null) 'reference': reference};
 
@@ -133,8 +147,8 @@ abstract final class FinanceLedger {
         'userIds': userIds.toSet().toList(),
         'accountIds': [for (final l in lines) l['accountId']],
         'source': {'kind': sourceKind, 'id': sourceId},
-        'funding': funding.isWallet ? 'wallet' : 'gateway',
-        if (!funding.isWallet) 'gateway': funding.toMap(),
+        'funding': funding.kind,
+        if (funding.isGateway) 'gateway': funding.toMap(),
         'description': description,
         'createdBy': createdBy,
         'createdAt': FieldValue.serverTimestamp(),

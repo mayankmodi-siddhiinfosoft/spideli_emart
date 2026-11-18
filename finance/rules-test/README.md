@@ -20,7 +20,8 @@ be downloaded. Each test file loads `../../firestore.rules.draft` into the
 emulator through its rules API (`firebase.json` cannot point at a file outside
 this folder) and re-seeds the data before every test.
 
-Last run (17 Nov 2026): **135 tests, 135 pass**. `test/task_jobs.test.js` covers the
+Last run (17 Nov 2026): **147 tests, 147 pass**. `test/main_wallet.test.js` covers F6
+(the main wallet <-> the Finance wallet). `test/task_jobs.test.js` covers the
 On Demand task jobs' block and `test/driver_bonus.test.js` the driver bonuses' one,
 beside the Finance one.
 

@@ -342,7 +342,11 @@ class _ConvertFormState extends State<_ConvertForm> {
     });
     if (done && id != null && mounted) Get.off(() => WalletOperationScreen(operationId: id!));
     // The rate moved: show the new one.
-    if (!done && mounted) setState(() => _rate = _loadRate());
+    if (!done && mounted) {
+      setState(() {
+        _rate = _loadRate();
+      });
+    }
   }
 
   static String _rateText(String from, String to, double rate) => ltr('1 $from = ${NumberFormat('#,##0.######').format(rate)} $to');
@@ -404,7 +408,9 @@ class _ConvertFormState extends State<_ConvertForm> {
                 if (rateSnap.connectionState != ConnectionState.done)
                   FinState.loading(rows: 1)
                 else if (rateSnap.hasError)
-                  FinState.error("Could not load the exchange rate.".tr, onRetry: () => setState(() => _rate = _loadRate()))
+                  FinState.error("Could not load the exchange rate.".tr, onRetry: () => setState(() {
+                        _rate = _loadRate();
+                      }))
                 else if (r == null)
                   FinNotice("No exchange rate is available for these currencies right now.".tr, tone: DsTone.warning)
                 else

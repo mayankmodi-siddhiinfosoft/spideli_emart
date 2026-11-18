@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
 import 'package:customer/screen_ui/finance/wallet_screens.dart';
@@ -42,7 +43,7 @@ class TransactionsScreen extends StatefulWidget {
 }
 
 class _TransactionsScreenState extends State<TransactionsScreen> {
-  static const List<String?> _types = [null, 'deposit', 'withdrawal', 'transfer', 'transfer_out', 'bill_payment', 'conversion', 'manual_adjustment', 'reversal'];
+  static const List<String?> _types = [null, 'deposit', 'withdrawal', 'transfer', 'transfer_out', 'bill_payment', 'conversion', 'main_wallet_in', 'main_wallet_out', 'manual_adjustment', 'reversal'];
   final _search = TextEditingController();
 
   /// What the admin offers for the wallet (null: none of its own actions yet).
@@ -138,6 +139,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
             ),
           ),
+          // F6: to and from the main wallet, when offered.
+          const MainWalletMoveButtons(financeSide: true, padding: EdgeInsets.only(top: DsSpace.lg)),
           const WalletInProgress(),
           const DsGap(FinSpace.section),
           TextField(

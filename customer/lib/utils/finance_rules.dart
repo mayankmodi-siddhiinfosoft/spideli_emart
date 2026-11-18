@@ -460,6 +460,9 @@ abstract final class LedgerView {
         'insurance_premium' => 'Insurance premium',
         'insurance_claim_payout' => 'Insurance claim payment',
         'conversion' => 'Currency conversion',
+        // F6: between the customer's main wallet and their Finance wallet.
+        'main_wallet_in' => 'From main wallet',
+        'main_wallet_out' => 'To main wallet',
         'fee' => 'Fee',
         _ => 'Transaction',
       };

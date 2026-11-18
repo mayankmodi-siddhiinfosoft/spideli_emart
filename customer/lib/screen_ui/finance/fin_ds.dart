@@ -1210,7 +1210,11 @@ class _FinConfigState<T> extends State<FinConfig<T>> {
     super.dispose();
   }
 
-  void _retry() => setState(() => _future = widget.load());
+  // A block body: a setState callback that returns the new Future throws in
+  // debug builds before it rebuilds (test/fin_config_test.dart).
+  void _retry() => setState(() {
+        _future = widget.load();
+      });
 
   @override
   Widget build(BuildContext context) => FutureBuilder<T?>(

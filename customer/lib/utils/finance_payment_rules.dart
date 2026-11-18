@@ -247,6 +247,13 @@ abstract final class FinancePayErrors {
     'not_cancellable': 'This transfer can no longer be cancelled.',
     // F4: a biller of another region (or none), e.g. a saved bill after a region change.
     'biller_not_in_region': 'This biller is not available in your region.',
+    // F6: a move between the main wallet and the Finance wallet.
+    'main_wallet_insufficient': 'Not enough money in your main wallet',
+    'finance_wallet_insufficient': 'Not enough money in your Finance wallet',
+    'finance_wallet_inactive': 'Your Spideli Finance wallet is not active. Contact Spideli Finance.',
+    // The admin changed the limits since the form was checked.
+    'amount_below_min': 'The amount is below the minimum.',
+    'amount_above_max': 'The amount is above the maximum.',
   };
 
   static String messageKey(String? reason) =>

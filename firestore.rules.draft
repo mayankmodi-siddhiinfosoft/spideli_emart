@@ -1370,9 +1370,12 @@ service cloud.firestore {
     // loan_interest_commission, loan_late_fee_share. F8 added Spideli's
     // commission on an investment subscription (investment_commission, wallet
     // -> platform) and the insurer's share of a later premium
-    // (insurance_insurer_share, platform -> insurance_payable_{CUR}).
+    // (insurance_insurer_share, platform -> insurance_payable_{CUR}). F6 added
+    // the moves between the customer's main wallet and their Finance wallet
+    // (main_wallet_in: platform -> their wallet; main_wallet_out: their wallet
+    // -> platform), funding 'main_wallet', each with its wallet_moves record.
     function fClientTxTypes() {
-      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion)$';
+      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion|main_wallet_in|main_wallet_out)$';
     }
 
     // Postings paid by the user (from their wallet, or a gateway payment):
@@ -1382,7 +1385,7 @@ service cloud.firestore {
               'transfer_out': 'platform', 'bill_payment': 'platform', 'card_funding': 'platform', 'card_fee': 'platform',
               'savings_contribution': 'savings_goal', 'tontine_contribution': 'tontine_pot', 'loan_funding': 'loan',
               'loan_repayment': 'loan', 'investment_subscription': 'platform', 'investment_commission': 'platform',
-              'insurance_premium': 'platform'};
+              'insurance_premium': 'platform', 'main_wallet_out': 'platform'};
     }
     function fRecordOf() {
       return {'deposit': 'wallet_operations', 'withdrawal': 'wallet_operations', 'conversion': 'wallet_operations',
@@ -1432,7 +1435,10 @@ service cloud.firestore {
         && t.createdBy == uid() && t.createdAt == request.time
         && fOptStr(t, 'description', 500) && (!('regionId' in t) || fIdOk(t.regionId))
         && t.source is map && t.source.keys().hasOnly(['kind', 'id']) && t.source.kind is string && t.source.kind.matches('^[a-z_]{1,40}$') && fIdOk(t.source.id)
-        && (t.funding == 'wallet' ? !('gateway' in t) : (t.funding == 'gateway' && fGatewayOk(t.gateway)))
+        && (t.funding == 'wallet' ? !('gateway' in t)
+            : t.funding == 'main_wallet' ? (!('gateway' in t) && t.type.matches('^main_wallet_(in|out)$'))
+            : (t.funding == 'gateway' && fGatewayOk(t.gateway)))
+        && (t.funding == 'main_wallet' || !t.type.matches('^main_wallet_(in|out)$'))
         && t.userIds is list && t.userIds.size() >= 1 && t.userIds.size() <= 3
         && fLinesOk(t.lines, t.currency)
         && t.accountIds == fIdsOf(t.lines);
@@ -1483,12 +1489,14 @@ service cloud.firestore {
         || (t.type == 'insurance_premium' && t.source.kind == 'insurance_policies' && r.get('renewalTxId', '') == txId)
         // F8: a subscription's commission, its own posting after the
         // subscription's (txId); its amount is the update rule's.
-        || (t.type == 'investment_commission' && t.source.kind == 'investment_subscriptions' && r.get('commissionTxId', '') == txId);
+        || (t.type == 'investment_commission' && t.source.kind == 'investment_subscriptions' && r.get('commissionTxId', '') == txId)
+        // F6: a move's posting, named by its wallet_moves record (fMoveOk).
+        || (t.type == 'main_wallet_out' && t.source.kind == 'wallet_moves' && r.get('ledgerTxId', '') == txId && r.get('userId', '') == uid());
     }
 
     // The user's own wallet pays one of their requests.
     function fWalletDebitOk(t, txId, a0, a1) {
-      return a0.get('userId', '') == uid() && t.funding == 'wallet' && t.type != 'deposit'
+      return a0.get('userId', '') == uid() && (t.funding == 'wallet' || t.type == 'main_wallet_out') && t.type != 'deposit'
         && fCreditKind().get(t.type, '-') == a1.get('kind', '')
         && fRecordOk(t, txId);
     }
@@ -1509,6 +1517,13 @@ service cloud.firestore {
               && fAfter('wallet_operations', t.source.id).get('userId', '') == uid()
               && txId in fAfter('wallet_operations', t.source.id).get('txIds', [])
               && fAfter('wallet_operations', t.source.id).get('txId', '') != txId)
+        // F6: money the customer brings from their main wallet, into their
+        // own Finance wallet only, with its wallet_moves record created by
+        // this request (fMoveOk checks the main wallet went down as much).
+        || (t.type == 'main_wallet_in' && t.lines.size() == 2 && a1.get('kind', '') == 'wallet' && a1.get('userId', '') == uid()
+              && t.source.kind == 'wallet_moves'
+              && fAfter('wallet_moves', t.source.id).get('ledgerTxId', '') == txId
+              && fAfter('wallet_moves', t.source.id).get('userId', '') == uid())
         || (t.funding == 'wallet' && t.type == 'insurance_insurer_share' && t.lines.size() == 2
               && t.lines[1].accountId == 'insurance_payable_' + t.currency && a1.get('kind', '') == 'insurer_payable'
               && t.source.kind == 'insurance_premiums'
@@ -1808,6 +1823,80 @@ service cloud.firestore {
       allow get: if signedIn() && (resource == null || resource.data.userId == uid());
       allow list: if signedIn() && resource.data.userId == uid();
       allow create: if signedIn() && fOpCreateOk(opId);
+    }
+
+    // ---- Finance F6: the main wallet <-> the Finance wallet -----------------
+    // wallet_moves/{id} (APP-SPEC-F6-MAIN-WALLET-TRANSFER, 17 Nov 2026): the
+    // customer moves money between their own two wallets, the main wallet
+    // (users/{uid}.wallet_amount, main units) and their Finance wallet (minor
+    // units), in the region's currency, with no fee. ONE batch: the move, its
+    // posting (platform_{CUR} <-> the caller's own wallet, the account rules
+    // check each balance), the main history record wallet/{id}, and the main
+    // wallet itself. The platform account moves only with the caller's own
+    // Finance wallet (the posting's two lines) AND their main wallet moving by
+    // the same amount (checked here, before vs after this request).
+    // KNOWN GAP (users rules, selfPrivilegedOk): the main wallet is still
+    // credited from the phone by top-ups and refunds, so a forged main
+    // balance can be moved into Finance. Only a server can close it.
+
+    function fMoveOk(id) {
+      let d = request.resource.data;
+      let toF = d.get('direction', '') == 'toFinance';
+      let cfg = fRegionSettings(d.get('regionId', ''), 'wallet').get('mainWallet', {}).get(d.get('direction', ''), {});
+      return d.keys().hasOnly(['id', 'userId', 'regionId', 'currency', 'direction', 'amount', 'mainAmount', 'ledgerTxId', 'reference', 'mainWalletRecordId', 'status', 'createdAt'])
+        && d.keys().hasAll(['id', 'userId', 'regionId', 'currency', 'direction', 'amount', 'mainAmount', 'ledgerTxId', 'reference', 'mainWalletRecordId', 'status', 'createdAt'])
+        && d.id == id && d.userId == uid() && d.mainWalletRecordId == id
+        && d.direction in ['toFinance', 'toMain'] && d.status == 'completed' && d.createdAt == request.time
+        && fStr(d.reference, 1, 40) && fPos(d.amount)
+        // The region offers Finance, and the move is in its own currency.
+        && fFinanceRegion(d.regionId) && fCurOk(d.currency)
+        && fGet('currencies', fGet('regions', d.regionId).get('currencyId', '-')).get('code', '') == d.currency
+        // The admin's switch and limits for this direction (minor units).
+        && cfg is map && cfg.get('enabled', false) == true && fMinOk(cfg, d.currency, d.amount) && fMaxOk(cfg, d.currency, d.amount)
+        && !fRestricted('wallet')
+        // The same amount in the main unit.
+        && d.mainAmount is number && d.mainAmount > 0
+        && math.abs(d.mainAmount * math.pow(10, fExp(d.currency)) - d.amount) < 0.001
+        && fMovePostingOk(id, d, toF, fTx(d.ledgerTxId))
+        && fMoveMainOk(d, toF, myProfile().get('wallet_amount', 0), getAfter(userDoc(uid())).data)
+        && fMoveRecordOk(id, d, toF, getAfter(/databases/$(database)/documents/wallet/$(id)).data);
+    }
+
+    // Its posting, created by this request: exactly the amount, between the
+    // platform account and the caller (whose own wallet the ledger rules
+    // check: fPlatformDebitOk for in, fWalletDebitOk for out).
+    function fMovePostingOk(id, d, toF, t) {
+      return fTxNow(d.ledgerTxId) && t.type == (toF ? 'main_wallet_in' : 'main_wallet_out') && t.funding == 'main_wallet'
+        && t.source == {'kind': 'wallet_moves', 'id': id} && t.currency == d.currency && t.reference == d.reference
+        && t.userIds == [uid()] && t.lines.size() == 2 && t.lines[0].amount == d.amount
+        && (toF ? t.lines[0].accountId == 'platform_' + d.currency : t.lines[1].accountId == 'platform_' + d.currency);
+    }
+
+    // The main wallet, before and after this request: down by mainAmount
+    // (never below zero) for a move in, up by it for a move out. The app
+    // rounds the result to 2 decimals. The users write names this move
+    // (lastWalletMoveId): one change of the main wallet pays for one move
+    // only, never for two moves in two currencies in the same batch.
+    function fMoveMainOk(d, toF, before, u1) {
+      let after = u1.get('wallet_amount', 0);
+      return u1.get('lastWalletMoveId', '') == d.id && before is number && after is number
+        && (toF
+            ? (before >= d.mainAmount - 0.000001 && after >= 0 && math.abs((before - after) - d.mainAmount) < 0.006)
+            : math.abs((after - before) - d.mainAmount) < 0.006);
+    }
+
+    // The main wallet's history record of the move, written by this request.
+    function fMoveRecordOk(id, d, toF, w) {
+      return w.get('id', '') == id && w.get('user_id', '') == uid() && w.get('amount', 0) == d.mainAmount
+        && w.get('isTopUp', toF) == !toF && w.get('payment_method', '') == 'Spideli Finance'
+        && w.get('payment_status', '') == 'success' && w.get('date', null) == request.time;
+    }
+
+    match /wallet_moves/{moveId} {
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid());
+      allow list: if signedIn() && resource.data.userId == uid();
+      allow create: if signedIn() && fMoveOk(moveId);
+      // No client update or delete: a move is reversed by the admin.
     }
 
     // ---- Finance: transfers and bills (design 3.3, 3.4) ---------------------

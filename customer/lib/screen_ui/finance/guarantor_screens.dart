@@ -126,7 +126,9 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
           future: _note,
           builder: (context, n) {
             if (n.hasError) {
-              return only(FinState.error("Could not load the note.".tr, onRetry: () => setState(() => _note = FinanceLendingService.guarantorNote(loan))));
+              return only(FinState.error("Could not load the note.".tr, onRetry: () => setState(() {
+                    _note = FinanceLendingService.guarantorNote(loan);
+                  })));
             }
             if (!n.hasData) return only(FinState.loading(rows: 4));
             final note = n.data!;
