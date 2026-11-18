@@ -1,6 +1,7 @@
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
+import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
 import 'package:customer/screen_ui/finance/transfer_screens.dart' show financeDirectRun, PaymentReceiptButton, paymentFormPadding, paymentListPadding;
@@ -11,6 +12,7 @@ import 'package:customer/service/finance_wallet_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/finance_wallet_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -99,6 +101,12 @@ class _AddMoneyFormState extends State<_AddMoneyForm> {
         final reply = await FinanceWalletService.deposit(currency: _currency, amount: amount, funding: payment.funding);
         added = true;
         return reply;
+      },
+      // F14: these gateways' top-ups run on the website, which credits the wallet.
+      website: (gateway) async {
+        final status = await financeWebsiteTopup(gateway: gateway, amount: amount, currency: _currency);
+        // Paid (credited, or to be credited by the team): back to the wallet.
+        added = status == TopupStatus.completed || status == TopupStatus.paidNotCredited;
       },
     );
     if (added && mounted) Get.back();

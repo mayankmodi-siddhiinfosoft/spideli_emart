@@ -15,6 +15,7 @@ import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_scr
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/controllers/cab_ride_options.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/cab_ride_options_widgets.dart';
@@ -48,7 +49,11 @@ class CabBookingScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GetX(
+    // A full-screen light map with no bar of its own: dark status bar icons,
+    // whatever the last screen left (the black payment screens leave light ones).
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: GetX(
       init: CabBookingController(),
       builder: (controller) {
         return Scaffold(
@@ -137,6 +142,7 @@ class CabBookingScreen extends StatelessWidget {
                 ),
         );
       },
+    ),
     );
   }
 

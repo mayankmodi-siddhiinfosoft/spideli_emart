@@ -12,6 +12,7 @@ import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_security_rules.dart';
+import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -31,7 +32,10 @@ class FinanceCheckout {
   /// Loads the gateway settings of the user's Finance region (the region
   /// chosen in Spideli Finance's profile, client point 97; the shopping region
   /// when there is none). Never throws: no gateway when they cannot be read.
-  static Future<FinanceCheckout> open() async {
+  /// With [website] (F14, "Add money"), MyCoolPay, MyPVIT, Sebpay and PI-SPI
+  /// are offered by their settings documents as the website reads them
+  /// (FinanceTopups.offeredIn), since the website takes those payments.
+  static Future<FinanceCheckout> open({bool website = false}) async {
     // Not registered with Get: its onInit (the shopping wallet's history) does not run.
     final ctrl = WalletController();
     try {
@@ -54,10 +58,28 @@ class FinanceCheckout {
       if (ctrl.payFastModel.value.isEnable == true) FinanceGateways.payFast,
       if (ctrl.razorPayModel.value.isEnabled == true) FinanceGateways.razorpay,
       // MyCoolPay, MyPVIT, Sebpay: only in their own country (RegionService.gatewaySettings).
-      for (final g in HostedGateways.all)
-        if (ctrl.hostedSettings[g.method]?.enable == true) g.financeKey,
+      if (!website)
+        for (final g in HostedGateways.all)
+          if (ctrl.hostedSettings[g.method]?.enable == true) g.financeKey,
     };
+    if (website) enabled.addAll(await _websiteGateways(FinanceRegion.currentId ?? RegionService.customerRegionId));
     return FinanceCheckout._(ctrl, enabled);
+  }
+
+  /// F14: the website gateways a top-up in [regionId] may use.
+  static Future<Set<String>> _websiteGateways(String? regionId) async {
+    final out = <String>{};
+    await Future.wait([
+      for (final g in HostedGateways.all)
+        if (FinanceTopups.isWebsite(g.financeKey))
+          FirebaseFirestore.instance.collection('settings').doc(g.settingsDoc).get().then((s) {
+            // Spec section 1, as the website offers them: an empty regionIds
+            // is every region (the currency then decides), not the gateway's
+            // own country as the app's in-app #92 checkouts read it.
+            if (FinanceTopups.offeredIn(s.data(), regionId)) out.add(g.financeKey);
+          }).catchError((Object e) => debugPrint('finance top-up: ${g.settingsDoc} not read: ${e.runtimeType}')),
+    ]);
+    return out;
   }
 
   /// Runs [gateway]'s checkout for [amount] (minor units of [currency]).

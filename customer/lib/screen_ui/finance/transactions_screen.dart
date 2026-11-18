@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
@@ -142,6 +143,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           // F6: to and from the main wallet, when offered.
           const MainWalletMoveButtons(financeSide: true, padding: EdgeInsets.only(top: DsSpace.lg)),
           const WalletInProgress(),
+          // F14: top-ups run on the website, still at the gateway or waiting for the team.
+          const FinanceTopupsInProgress(),
           const DsGap(FinSpace.section),
           TextField(
             controller: _search,

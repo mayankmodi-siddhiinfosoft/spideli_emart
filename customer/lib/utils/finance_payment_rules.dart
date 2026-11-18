@@ -66,7 +66,8 @@ abstract final class FinanceGateways {
   static const List<FinanceGateway> all = [
     FinanceGateway(orangeMoney, 'Orange Money', {'mobile_money'}, {'XAF'}, 'assets/images/orange_money.png'),
     FinanceGateway(myCoolPay, 'MyCoolPay', {'mobile_money', 'card'}, {'XAF'}, 'assets/images/mycoolpay.png'),
-    FinanceGateway(myPvit, 'MyPVIT', {'mobile_money'}, {'XAF'}, 'assets/images/mypvit.png'),
+    // F14: MyPVIT also takes Visa / Mastercard (its own page).
+    FinanceGateway(myPvit, 'MyPVIT', {'mobile_money', 'card'}, {'XAF'}, 'assets/images/mypvit.png'),
     FinanceGateway(sebpayCm, 'Sebpay', {'mobile_money'}, {'XAF'}, 'assets/images/sebpay.png'),
     FinanceGateway(sebpayGn, 'Sebpay', {'mobile_money'}, {'GNF'}, 'assets/images/sebpay.png'),
     FinanceGateway(pispi, 'PI-SPI', {'mobile_money'}, {'XOF'}, 'assets/images/pispi.png'),

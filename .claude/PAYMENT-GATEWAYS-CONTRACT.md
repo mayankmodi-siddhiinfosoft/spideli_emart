@@ -105,6 +105,8 @@ These follow from working like the other gateways:
 
 ## 5. Where the apps offer them
 
+- **Spideli Finance "Add money" (F14, 17 Nov 2026)**: these gateways' top-ups run on the website (`finance_topups`, `https://spideli.com/finance/topup/{id}`), which keeps their keys and credits the wallet; the app only creates the request and follows it (`.claude/FINANCE-DIRECT-FIRESTORE.md` section 3.2). Every other checkout below still calls the providers from the app.
+
 - **Customer**: store cart (all store sections), Cab, Intercity, My cab bookings, Parcel, On-demand services, Rental, Gift cards, Wallet top-up, store and customer plan purchases, every Spideli Finance payment.
 - **Driver**: wallet top-up. **Store (vendor)**: platform plan purchase. **Provider**: platform plan purchase. **Worker**: no payments.
 

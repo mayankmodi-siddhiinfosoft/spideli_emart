@@ -1,0 +1,516 @@
+import 'dart:async';
+
+import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_ui.dart';
+import 'package:customer/screen_ui/finance/transfer_screens.dart' show paymentListPadding;
+import 'package:customer/service/finance_topup_service.dart';
+import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/finance_payment_rules.dart';
+import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/finance_topup_rules.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+// Spideli Finance F14: "Add money" with MyCoolPay, MyPVIT, Sebpay or PI-SPI
+// runs on the website (APP-SPEC-F14-FINANCE-TOPUP-GATEWAYS). The app
+// creates the request, opens the website's page in this in-app browser
+// (the gateway's return comes back to the same page session), and follows
+// the request's status. The website credits the wallet, never the app.
+
+/// Runs a website top-up of [amount] (minor units of [currency]) with
+/// [gateway]: creates the request, opens the page, then shows the result.
+/// Returns the final status (null when the customer left before it).
+/// Throws only when the request could not be made (nothing was charged):
+/// the pay sheet then says why and offers to try again.
+Future<TopupStatus?> financeWebsiteTopup({required String gateway, required int amount, required String currency}) async {
+  ShowToastDialog.showLoader("Please wait...".tr);
+  final String id;
+  try {
+    id = await FinanceTopupService.create(gateway: gateway, amount: amount, currency: currency);
+  } finally {
+    ShowToastDialog.closeLoader();
+  }
+  try {
+    final Map<String, dynamic>? last = await Get.to<Map<String, dynamic>?>(
+      () => FinanceTopupScreen(topupId: id, title: FinanceGateways.label(gateway)),
+    );
+    final TopupStatus? status = TopupStatus.of(last?['status']);
+    await _result(status, amount: amount, currency: currency, failureReason: last?['failureReason']?.toString(), reference: last?['ledgerReference']?.toString());
+    return status;
+  } catch (e) {
+    // The request exists and the website follows it: never "try again"
+    // (that would be a second top-up). Its row on the Wallet tab says where it is.
+    debugPrint('finance top-up: after the page: ${e.runtimeType}');
+    return null;
+  }
+}
+
+/// The answer once the browser closed (spec section 2, the status table).
+Future<void> _result(TopupStatus? status, {required int amount, required String currency, String? failureReason, String? reference}) async {
+  int? balance;
+  if (status == TopupStatus.completed) {
+    // Never long: the credit is already in the wallet, the sheet says so anyway.
+    ShowToastDialog.showLoader("Please wait...".tr);
+    try {
+      balance = await FinanceTopupService.balance(currency).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      balance = null;
+    } finally {
+      ShowToastDialog.closeLoader();
+    }
+  }
+  final bool ok = status == TopupStatus.completed || status == TopupStatus.paidNotCredited;
+  final bool bad = status == TopupStatus.failed || status == TopupStatus.created;
+  await finSheet<void>(
+    title: FinanceTopups.title(status).tr,
+    child: Builder(
+      builder: (context) {
+        final c = DsColors.of(context);
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            DsIconWell(
+              icon: ok ? Icons.check_circle_rounded : (bad ? Icons.error_outline_rounded : Icons.hourglass_top_rounded),
+              tone: ok ? DsTone.success : (bad ? DsTone.danger : DsTone.info),
+              size: 44,
+            ),
+            const DsGap(DsSpace.md),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(FinanceMoney.format(amount, currency), style: FinText.amount.copyWith(color: c.textPrimary)),
+              ),
+            ),
+          ]),
+          const DsGap(DsSpace.lg),
+          Text(FinanceTopups.message(status).tr, style: DsTypography.body.copyWith(color: c.textPrimary)),
+          if (status == TopupStatus.failed && (failureReason ?? '').trim().isNotEmpty) ...[
+            const DsGap(DsSpace.sm),
+            Text('${"Reason".tr}: ${failureReason!.trim()}', style: DsTypography.caption.copyWith(color: c.textSecondary)),
+          ],
+          if (balance != null) ...[
+            const DsGap(DsSpace.md),
+            FinRow("Available balance".tr, FinanceMoney.format(balance, currency), strong: true),
+          ],
+          // The ledger posting's reference, as Finance > Ledger shows it.
+          if (status == TopupStatus.completed && (reference ?? '').trim().isNotEmpty) FinRow("Reference".tr, ltrRef(reference!.trim())),
+          const DsGap(DsSpace.lg),
+          DsButton.primary(label: "Done".tr, expand: true, onPressed: () => Get.back()),
+        ]);
+      },
+    ),
+  );
+}
+
+/// The website's page of one top-up, with its status live. Pops with the
+/// request's last data once its status is final, or with what it last read
+/// when the customer leaves first (the payment may still complete: the
+/// website credits it).
+class FinanceTopupScreen extends StatefulWidget {
+  final String topupId;
+  final String title;
+
+  /// Off in widget tests (no platform WebView there).
+  final bool showWebView;
+
+  /// The request's status (tests give their own).
+  final Stream<Map<String, dynamic>?>? status;
+
+  /// The request as the server has it now, read when the customer leaves
+  /// (tests give their own).
+  final Future<Map<String, dynamic>?> Function()? readNow;
+
+  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow});
+
+  @override
+  State<FinanceTopupScreen> createState() => FinanceTopupScreenState();
+}
+
+class FinanceTopupScreenState extends State<FinanceTopupScreen> {
+  WebViewController? _web;
+  StreamSubscription<Map<String, dynamic>?>? _sub;
+  Map<String, dynamic>? _last;
+  bool _loading = true;
+  bool _done = false;
+
+  /// The page could not be loaded (offline, the site down), or the
+  /// website's page answered "not found" or a server error ([_offline]
+  /// false: not uploaded yet, the request unknown).
+  bool _pageFailed = false;
+  bool _offline = false;
+
+  /// The page the browser last started loading: iOS reports an HTTP error
+  /// without its address.
+  Uri? _started;
+
+  /// The page was shown once (it loaded without an error answer): later
+  /// error answers belong to the page itself (its forms, its polls, its
+  /// own messages), never to this screen.
+  bool _shown = false;
+
+  /// This load answered an error (until the next load starts).
+  bool _loadFailed = false;
+
+  /// Retry is reloading: the panel stays, with a spinner, until the page
+  /// answers (it never flashes the error page again).
+  bool _retrying = false;
+
+  /// The customer chose to leave: the request is read once more.
+  bool _leaving = false;
+
+  /// The theme's brightness, for the status bar once this screen closes.
+  Brightness _brightness = Brightness.light;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showWebView) {
+      final web = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(const Color(0x00000000))
+        ..setNavigationDelegate(NavigationDelegate(
+          onNavigationRequest: (request) => navigationRequest(request.url, isMainFrame: request.isMainFrame),
+          onPageStarted: pageStarted,
+          onPageFinished: pageFinished,
+          onWebResourceError: (error) {
+            // Only the page, never one of its images or scripts.
+            if (error.isForMainFrame != false) loadError(code: error.errorCode);
+          },
+          onHttpError: (error) => httpError(error.response?.statusCode ?? 0, error.request?.uri),
+        ));
+      // The pages' own alert / confirm / prompt (silently dropped on iOS otherwise).
+      unawaited(web.setOnJavaScriptAlertDialog((r) => _alert(r.message)));
+      unawaited(web.setOnJavaScriptConfirmDialog((r) => _confirm(r.message)));
+      unawaited(web.setOnJavaScriptTextInputDialog((r) => _prompt(r.message, r.defaultText)));
+      unawaited(web.loadRequest(FinanceTopups.page(widget.topupId)));
+      _web = web;
+    } else {
+      _loading = false;
+    }
+    _sub = (widget.status ?? FinanceTopupService.watch(widget.topupId)).listen((t) {
+      if (!mounted || _done) return;
+      setState(() => _last = t ?? _last);
+      if (TopupStatus.of(t?['status'])?.isFinal == true) _finish(t);
+    }, onError: (Object _) {
+      // Not readable this time: the page still shows where the payment is.
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _brightness = Theme.of(context).brightness;
+  }
+
+  /// The browser started loading [url] (the main page; called by the WebView).
+  /// It never clears [_loadFailed]: Android reports a page's HTTP error
+  /// BEFORE it reports the page started (seen on the phone, 18 Nov 2026:
+  /// http 404, started, finished), so only a new load this screen asks for
+  /// (the first one, Retry) starts clean.
+  void pageStarted(String url) {
+    _started = Uri.tryParse(url);
+  }
+
+  /// A main-frame navigation the page (or a redirect) asks for: the page
+  /// it goes to becomes the one loading, which iOS's HTTP errors stand for
+  /// (review: a redirect to the gateway is never the website's page).
+  NavigationDecision navigationRequest(String url, {required bool isMainFrame}) {
+    final NavigationDecision decision = onNavigation(url);
+    if (decision == NavigationDecision.navigate && isMainFrame) _started = Uri.tryParse(url);
+    return decision;
+  }
+
+  /// A load finished. Without an error answer the page is shown: the panel
+  /// goes, and later errors are the page's own. Only the page the browser
+  /// went to counts: Android also reports a cancelled redirect step as
+  /// finished (review).
+  void pageFinished(String url) {
+    if (!mounted) return;
+    final bool current = _started == null || FinanceTopups.sameAddress(Uri.tryParse(url), _started);
+    setState(() {
+      _loading = false;
+      if (!_loadFailed && current) {
+        _pageFailed = false;
+        _retrying = false;
+        _shown = true;
+      }
+    });
+  }
+
+  /// The page could not be loaded at all (offline, the site unreachable).
+  /// A load that was only replaced or stopped ([code]: iOS, see
+  /// FinanceTopups.cancelledLoad) is none: the page shows on.
+  void loadError({int code = 0}) {
+    if (!mounted || FinanceTopups.cancelledLoad(code)) return;
+    _loadFailed = true;
+    setState(() {
+      _loading = false;
+      _pageFailed = true;
+      _offline = true;
+      _retrying = false;
+    });
+  }
+
+  /// An HTTP error answer [status] from [uri] (null on iOS): the panel with
+  /// Retry when it means the website's page could not be opened
+  /// (FinanceTopups.pageError); the page shows any other answer itself.
+  void httpError(int status, Uri? uri) {
+    // Retry's reload is this screen's own load of the website's page: its
+    // answer counts as the first one did, even after the page was shown.
+    if (!mounted || !FinanceTopups.pageError(status: status, uri: uri, started: _started, shown: _shown && !_retrying, id: widget.topupId)) return;
+    _loadFailed = true;
+    setState(() {
+      _loading = false;
+      _pageFailed = true;
+      _offline = false;
+      _retrying = false;
+    });
+  }
+
+  void _retry() {
+    _loadFailed = false;
+    setState(() => _retrying = true);
+    unawaited(_web?.loadRequest(FinanceTopups.page(widget.topupId)));
+  }
+
+  /// A link to another app (a mobile money app, a phone call) opens outside
+  /// the browser; every web page stays inside it.
+  NavigationDecision onNavigation(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri != null && !const {'http', 'https', 'about', 'data', 'blob', 'javascript'}.contains(uri.scheme)) {
+      unawaited(_openOutside(url, uri));
+      return NavigationDecision.prevent;
+    }
+    return NavigationDecision.navigate;
+  }
+
+  /// Opens [uri] in its app. An Android `intent:` link opens the app it
+  /// names, else its web fallback here, else the app's store page.
+  Future<void> _openOutside(String url, Uri uri) async {
+    Future<bool> open(Uri u) => launchUrl(u, mode: LaunchMode.externalApplication).catchError((Object _) => false);
+    final intent = FinanceTopups.intentLink(url);
+    if (intent == null) {
+      if (!await open(uri) && mounted) ShowToastDialog.showToast("No app on this phone can open this link.".tr);
+      return;
+    }
+    if (intent.app != null && await open(intent.app!)) return;
+    if (intent.fallback != null) {
+      unawaited(_web?.loadRequest(intent.fallback!));
+      return;
+    }
+    if (intent.package != null && await open(Uri.parse('market://details?id=${Uri.encodeComponent(intent.package!)}'))) return;
+    if (mounted) ShowToastDialog.showToast("No app on this phone can open this link.".tr);
+  }
+
+  /// A page's alert, as the page would show it (tests open one).
+  @visibleForTesting
+  Future<void> pageAlert(String message) => _alert(message);
+
+  // The pages' dialogs wait for nothing once the customer leaves: Leave
+  // closes the screen, never one of them (review).
+  bool get _closing => _leaving || _done;
+
+  Future<void> _alert(String message) async {
+    if (!mounted || _closing) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(content: Text(message), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text('OK'.tr))]),
+    );
+  }
+
+  Future<bool> _confirm(String message) async {
+    if (!mounted || _closing) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(content: Text(message), actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text('Cancel'.tr)),
+        TextButton(onPressed: () => Navigator.of(context).pop(true), child: Text('OK'.tr)),
+      ]),
+    );
+    return ok ?? false;
+  }
+
+  Future<String> _prompt(String message, String? initial) async {
+    if (!mounted || _closing) return '';
+    final field = TextEditingController(text: initial ?? '');
+    final String? text = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(message), TextField(controller: field, autofocus: true)]),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: Text('Cancel'.tr)),
+          TextButton(onPressed: () => Navigator.of(context).pop(field.text), child: Text('OK'.tr)),
+        ],
+      ),
+    );
+    field.dispose();
+    return text ?? '';
+  }
+
+  void _finish(Map<String, dynamic>? data) {
+    if (_done) return;
+    _done = true;
+    _sub?.cancel();
+    if (!mounted) return;
+    // "Leave the payment?" (or a page's dialog) may be open: it goes too.
+    final NavigatorState navigator = Navigator.of(context);
+    final ModalRoute<dynamic>? route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) navigator.popUntil((r) => r == route);
+    navigator.pop<Map<String, dynamic>?>(data);
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_done || _leaving) return;
+    final leave = await finConfirm(
+      title: "Leave the payment?".tr,
+      message: "If you already paid, the money reaches your wallet once the payment is confirmed, even if you leave.".tr,
+      confirmLabel: "Leave".tr,
+      cancelLabel: "Stay".tr,
+    );
+    if (!leave || !mounted || _done) return;
+    // The website may have just started (or ended) the payment: its own last
+    // word decides what the customer is told, not the last one this screen
+    // heard (review: "not started" while a payment prompt was open). The
+    // status keeps being followed meanwhile: a final one closes as usual.
+    setState(() => _leaving = true);
+    Map<String, dynamic>? now;
+    try {
+      now = await (widget.readNow ?? () => FinanceTopupService.read(widget.topupId))().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      now = null;
+    }
+    if (!mounted || _done) return;
+    // As a final status closes it: anything the page opened meanwhile goes
+    // first, then the screen (review: Leave closed a page's dialog instead).
+    _finish(now ?? _last);
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    // Its light icons would stay over a screen that sets none of its own
+    // (review): back to the theme's.
+    SystemChrome.setSystemUIOverlayStyle(_brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool paying = TopupStatus.of(_last?['status']) == TopupStatus.paying;
+    final c = DsColors.of(context);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          // Light status bar icons on the black bar (the theme's are dark: they vanished).
+          systemOverlayStyle: SystemUiOverlayStyle.light,
+          leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _confirmLeave),
+          title: Text('Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
+        ),
+        body: Column(children: [
+          if (paying)
+            Container(
+              width: double.infinity,
+              color: c.surface,
+              padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: DsSpace.sm),
+              child: Row(children: [
+                const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                const DsGap(DsSpace.sm),
+                Expanded(child: Text("Payment in progress".tr, style: DsTypography.caption.copyWith(color: c.textPrimary))),
+              ]),
+            ),
+          Expanded(
+            child: Stack(children: [
+              if (_web != null) WebViewWidget(controller: _web!),
+              if (_loading) const Center(child: CircularProgressIndicator()),
+              if (_pageFailed)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: c.background,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(DsSpace.xl),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(_offline ? Icons.wifi_off_rounded : Icons.error_outline_rounded, size: 40, color: c.textSecondary),
+                          const DsGap(DsSpace.md),
+                          Text("Could not open the payment page.".tr, textAlign: TextAlign.center, style: DsTypography.body.copyWith(color: c.textPrimary)),
+                          const DsGap(DsSpace.lg),
+                          if (_retrying)
+                            const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 3))
+                          else
+                            DsButton.primary(label: "Retry".tr, icon: Icons.refresh_rounded, onPressed: _retry),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_leaving) const Positioned.fill(child: ColoredBox(color: Color(0x33000000), child: Center(child: CircularProgressIndicator()))),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The customer's recent website top-ups, under the Wallet tab: at the
+/// gateway, paid and waiting for the team, or failed (FinanceTopups.shown);
+/// nothing when there are none.
+class FinanceTopupsInProgress extends StatelessWidget {
+  /// The customer's top-ups (tests give their own): FinanceTopupService.recent.
+  final Stream<List<Map<String, dynamic>>>? topups;
+
+  const FinanceTopupsInProgress({super.key, this.topups});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: topups ?? FinanceTopupService.recent(),
+      builder: (context, snap) {
+        final DateTime now = DateTime.now();
+        final list = (snap.data ?? const []).where((t) => FinanceTopups.shown(t, now, FinanceUi.toDate(t['createdAt']))).toList();
+        if (list.isEmpty) return const SizedBox.shrink();
+        return FinSection(
+          title: "Recent top-ups".tr,
+          divided: true,
+          padding: paymentListPadding,
+          children: [
+            for (final t in list) _row(t),
+          ],
+        );
+      },
+    );
+  }
+
+  /// One top-up: what its status means, or for a failed one the website's
+  /// reason (spec section 2: "the reason; the customer was not charged",
+  /// for the customer who left before it came; review of the phone test).
+  /// A tap shows all of it, as when the browser closed.
+  Widget _row(Map<String, dynamic> t) {
+    final TopupStatus? s = TopupStatus.of(t['status']);
+    final String? reason = FinanceTopups.failureReason(t);
+    final int amount = FinanceSummary.intOf(t['amount']);
+    final String currency = t['currency']?.toString() ?? '';
+    return FinListTile(
+      icon: Icons.add_card_rounded,
+      iconTone: DsTone.brand,
+      title: FinanceGateways.label(t['gateway']?.toString() ?? ''),
+      subtitle: [FinanceUi.date(t['createdAt']), reason == null ? FinanceTopups.message(s).tr : '${"Reason".tr}: $reason'].where((x) => x.isNotEmpty).join(' · '),
+      amount: FinanceTopups.amountText(s, amount, currency),
+      // Hidden with the other amounts when the customer hides them.
+      private: true,
+      status: FinanceTopups.chip(s),
+      statusLabel: FinanceTopups.chipLabel(s).tr,
+      onTap: () => _result(s, amount: amount, currency: currency, failureReason: reason),
+    );
+  }
+}

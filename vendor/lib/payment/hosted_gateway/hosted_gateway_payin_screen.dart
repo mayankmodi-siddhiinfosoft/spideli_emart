@@ -67,8 +67,20 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
   bool _asking = false;
   bool _done = false;
 
+  /// The theme's brightness, for the status bar once this black screen closes.
+  Brightness _brightness = Brightness.light;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _brightness = Theme.of(context).brightness;
+  }
+
   @override
   void dispose() {
+    // Its light icons would stay over a screen that sets none of its own
+    // (the cab booking and intercity maps): back to the theme's.
+    SystemChrome.setSystemUIOverlayStyle(_brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);
     _timer?.cancel();
     _deadline?.cancel();
     _phone.dispose();
@@ -351,6 +363,8 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
         appBar: AppBar(
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
+          // Light status bar icons on the black bar (the theme's are dark: they vanished).
+          systemOverlayStyle: SystemUiOverlayStyle.light,
           leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _confirmLeave),
           title: Text('Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
         ),

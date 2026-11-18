@@ -5,6 +5,7 @@ import 'package:vendor/models/payment_model/hosted_gateway_settings.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateway_payin_screen.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
@@ -91,6 +92,8 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(HostedPayinScreen), findsNothing);
     expect((result?.state, result?.paymentId), (HostedPaymentState.paid, 'P1'));
+    await tester.pump();
+    expect(SystemChrome.latestStyle, SystemUiOverlayStyle.dark, reason: "the theme's status bar again, under a screen with no bar of its own (review)");
   });
 
   testWidgets('PI-SPI (#92): the customer\'s alias, checked before anything is sent, then accept in the bank app', (tester) async {
@@ -107,6 +110,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('PI-SPI payment address'), findsOneWidget);
+    expect(tester.widget<AppBar>(find.byType(AppBar)).systemOverlayStyle, SystemUiOverlayStyle.light, reason: 'light status bar icons on the black bar');
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty, reason: 'never the phone number');
     await tester.enterText(find.byType(TextField), '3f2b8c1e-9a4d');
     await tester.tap(find.byType(FilledButton));

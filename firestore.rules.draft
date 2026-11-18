@@ -1759,7 +1759,12 @@ service cloud.firestore {
         // payment of a request (purpose) lands in the wallet whatever it is,
         // naming the region of the request it pays.
         && (('purpose' in d) ? (d.purpose is map && d.purpose.keys().hasOnly(['kind', 'id']) && fIdOk(d.get('regionId', null)))
-                             : (fDepositSettingsOk(d) && !fRestricted('wallet')));
+                             : (fDepositSettingsOk(d) && !fRestricted('wallet')
+                                // F14: "Add money" with these runs on the website, which
+                                // credits the wallet; the app reports no such deposit. A
+                                // consistency guard only, not a security control: a gateway
+                                // payment is device-reported whatever its name (see header).
+                                && !(d.gateway.method in ['mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi'])));
     }
 
     function fDepositSettingsOk(d) {
@@ -1890,6 +1895,59 @@ service cloud.firestore {
       return w.get('id', '') == id && w.get('user_id', '') == uid() && w.get('amount', 0) == d.mainAmount
         && w.get('isTopUp', toF) == !toF && w.get('payment_method', '') == 'Spideli Finance'
         && w.get('payment_status', '') == 'success' && w.get('date', null) == request.time;
+    }
+
+    // ---- Finance F14: top-ups run on the website ---------------------------
+    // finance_topups/{id} (APP-SPEC-F14-FINANCE-TOPUP-GATEWAYS, 17 Nov 2026):
+    // "Add money" with MyCoolPay, MyPVIT, Sebpay or PI-SPI. The customer
+    // creates the request (status created) and reads it; the website (Admin
+    // SDK) moves it on, credits the wallet and completes it. The website
+    // checks it all again; these checks only keep a request the website would
+    // refuse from being made.
+    function fTopupCreateOk(id) {
+      let d = request.resource.data;
+      let c = fRegionSettings(d.get('regionId', ''), 'wallet').get('deposit', {});
+      // No '_' in the id (a Firestore auto id has none): every
+      // payment_receipts id is {method}_{reference}, and the website writes
+      // payment_receipts/{topupId} on completion, so a top-up id can never
+      // name a receipt the customer made (review F14).
+      return id.matches('^[A-Za-z0-9-]{8,64}$')
+        && d.keys().hasOnly(['userId', 'regionId', 'gateway', 'amount', 'currency', 'status', 'createdAt'])
+        && d.keys().hasAll(['userId', 'regionId', 'gateway', 'amount', 'currency', 'status', 'createdAt'])
+        && d.userId == uid() && d.status == 'created' && d.createdAt == request.time
+        && d.gateway in ['mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi']
+        && fPos(d.amount) && fCurOk(d.currency)
+        && fFinanceRegion(d.regionId)
+        && fGet('currencies', fGet('regions', d.regionId).get('currencyId', '-')).get('code', '') == d.currency
+        && c.get('enabled', false) == true && fMinOk(c, d.currency, d.amount) && fMaxOk(c, d.currency, d.amount)
+        // One of the gateway's method families is offered (no list: all are).
+        && (!(c.get('methods', null) is list)
+            || c.methods.hasAny(d.gateway in ['mycoolpay', 'mypvit'] ? ['mobile_money', 'card'] : ['mobile_money']))
+        // Spec section 1, as the app's pay sheet lists them (review of the
+        // phone test): the gateway takes the region's currency (MyCoolPay,
+        // MyPVIT, Sebpay Cameroun XAF; Sebpay Guinee GNF; PI-SPI XOF) and is
+        // switched on in this region.
+        && d.currency == {'mycoolpay': 'XAF', 'mypvit': 'XAF', 'sebpay_cm': 'XAF', 'sebpay_gn': 'GNF', 'pispi': 'XOF'}[d.gateway]
+        && fTopupGatewayOn(d.gateway, d.regionId)
+        && !fRestricted('wallet');
+    }
+
+    // settings/{gateway}_settings switched on (isEnabled or enable, as the
+    // app reads them: true, 'true' or 1), with regionIds empty (every region)
+    // or naming [regionId]. No document: off.
+    function fTopupGatewayOn(gw, regionId) {
+      let p = fPath('settings', gw + '_settings');
+      let s = exists(p) ? get(p).data : {};
+      let ids = s.get('regionIds', []);
+      return (s.get('isEnabled', false) in [true, 'true', 1] || s.get('enable', false) in [true, 'true', 1])
+        && (!(ids is list) || ids.size() == 0 || regionId in ids);
+    }
+
+    match /finance_topups/{topupId} {
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid());
+      allow list: if signedIn() && resource.data.userId == uid();
+      allow create: if signedIn() && fTopupCreateOk(topupId);
+      // No client update or delete: the website does that.
     }
 
     match /wallet_moves/{moveId} {

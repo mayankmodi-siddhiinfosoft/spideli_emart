@@ -6,10 +6,12 @@ import 'package:customer/screen_ui/finance/kyc_screen.dart';
 import 'package:customer/screen_ui/subscriptions/saved_payment_methods_screen.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_payment_service.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
+import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
@@ -442,6 +444,7 @@ abstract final class FinancePaySheet {
     bool payout = false,
     String? doneTitle,
     String? doneMessage,
+    Future<void> Function(String gateway)? website,
   }) async {
     // One payment step at a time: a second tap while it opens does nothing.
     if (_busy) return;
@@ -453,14 +456,17 @@ abstract final class FinancePaySheet {
       final Future<List<SavedPaymentMethod>> savedF =
           payout ? SavedPaymentMethods.load().catchError((_) => <SavedPaymentMethod>[]) : Future.value(const <SavedPaymentMethod>[]);
       final Future<int?> balanceF = !payout && methods.contains('wallet') ? _balance(currency) : Future<int?>.value();
-      final Future<FinanceCheckout?> checkoutF = !payout && FinanceGateways.wantsGateways(methods) ? FinanceCheckout.open() : Future<FinanceCheckout?>.value();
+      final Future<FinanceCheckout?> checkoutF =
+          !payout && FinanceGateways.wantsGateways(methods) ? FinanceCheckout.open(website: website != null) : Future<FinanceCheckout?>.value();
       final saved = await savedF;
       final int? balance = await balanceF;
       checkout = await checkoutF;
       ShowToastDialog.closeLoader();
       if (!context.mounted) return;
-      final options = payout ? _payoutOptions(methods, saved) : _payOptions(methods, amount, currency, balance, checkout);
-      await _show(context, title: title, amount: amount, currency: currency, methods: methods, options: options, checkout: checkout, submit: submit, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage);
+      final options = payout
+          ? _payoutOptions(methods, saved)
+          : _payOptions(methods, amount, currency, balance, checkout?.enabled ?? const {}, website: website != null, regionCurrency: FinanceRegion.currency);
+      await _show(context, title: title, amount: amount, currency: currency, methods: methods, options: options, checkout: checkout, submit: submit, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage, website: website);
     } finally {
       ShowToastDialog.closeLoader();
       checkout?.close();
@@ -480,7 +486,20 @@ abstract final class FinancePaySheet {
     }
   }
 
-  static List<_PayOption> _payOptions(List<String> methods, int amount, String currency, int? balance, FinanceCheckout? checkout) => [
+  /// With [website] (F14, "Add money"), MyCoolPay, MyPVIT, Sebpay and PI-SPI
+  /// are listed only with a method family the module offers and when they
+  /// take the region's currency (spec section 1), and payable only in that
+  /// currency (the website takes no other).
+  /// What the sheet lists (tests): each option's gateway (null: the wallet),
+  /// title and why it cannot be chosen (null: it can).
+  @visibleForTesting
+  static List<({String? gateway, String title, String? unavailable})> listedOptions(List<String> methods, int amount, String currency,
+          {int? balance, Set<String> enabled = const {}, bool website = false, String? regionCurrency}) =>
+      [for (final o in _payOptions(methods, amount, currency, balance, enabled, website: website, regionCurrency: regionCurrency)) (gateway: o.gateway, title: o.title, unavailable: o.unavailable)];
+
+  static List<_PayOption> _payOptions(List<String> methods, int amount, String currency, int? balance, Set<String> enabled,
+          {bool website = false, String? regionCurrency}) =>
+      [
         if (methods.contains('wallet'))
           _PayOption(
             title: "Spideli Finance wallet".tr,
@@ -490,7 +509,8 @@ abstract final class FinancePaySheet {
             unavailable: balance != null && balance < amount ? "Insufficient balance.".tr : null,
             payment: FinancePayment.of(const FinanceFunding.wallet()),
           ),
-        for (final g in FinanceGateways.offered(methods, checkout?.enabled ?? const {}, currency))
+        for (final g in FinanceGateways.offered(methods, enabled, currency))
+          if (!website || !FinanceTopups.isWebsite(g.key) || FinanceTopups.listed(g, methods, regionCurrency))
           _PayOption(
             title: g.label,
             detail: _familyLabel(g),
@@ -498,7 +518,7 @@ abstract final class FinancePaySheet {
                 ? Icons.credit_card_rounded
                 : (g.key == FinanceGateways.paypal ? Icons.account_balance_outlined : Icons.phone_iphone_rounded),
             logo: g.logo,
-            unavailable: !g.currencies.contains(currency)
+            unavailable: !g.currencies.contains(currency) || (website && FinanceTopups.isWebsite(g.key) && !FinanceTopups.currencyOk(currency, regionCurrency))
                 ? "Not available for payments in @currency".trParams({'currency': currency})
                 : FinanceGateways.units(g.key, amount, currency) == null
                     ? "This amount cannot be paid with this method.".tr
@@ -541,6 +561,7 @@ abstract final class FinancePaySheet {
     required bool payout,
     String? doneTitle,
     String? doneMessage,
+    Future<void> Function(String gateway)? website,
   }) async {
     int? selected = options.indexWhere((o) => o.unavailable == null);
     if (selected < 0) selected = null;
@@ -641,6 +662,21 @@ abstract final class FinancePaySheet {
     );
     if (confirmed != true || selected == null || !context.mounted) return;
     final option = options[selected!];
+    // F14: MyCoolPay, MyPVIT, Sebpay and PI-SPI top-ups run on the website,
+    // which credits the wallet itself ([website]); nothing is charged or
+    // posted here.
+    if (website != null && FinanceTopups.isWebsite(option.gateway)) {
+      // Only making the request can fail here (nothing is charged then):
+      // the reason in a sheet, with "Try again".
+      while (true) {
+        try {
+          await website(option.gateway!);
+          return;
+        } catch (e) {
+          if (!await _failed(_message(FinancePaymentService.mapError(e)), payout: false) || !context.mounted) return;
+        }
+      }
+    }
     // The gateway takes the money first; a failed or cancelled checkout
     // charged nothing, so trying again runs it again.
     FinancePayment? payment = option.payment;

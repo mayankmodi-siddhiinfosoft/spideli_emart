@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -168,8 +169,20 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
     );
   }
 
+  /// The theme's brightness, for the status bar once this black screen closes.
+  Brightness _brightness = Brightness.light;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _brightness = Theme.of(context).brightness;
+  }
+
   @override
   void dispose() {
+    // Its light icons would stay over a screen that sets none of its own
+    // (the cab booking and intercity maps): back to the theme's.
+    SystemChrome.setSystemUIOverlayStyle(_brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);
     _timer?.cancel();
     _confirmDeadline?.cancel();
     super.dispose();
@@ -186,6 +199,8 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
         appBar: AppBar(
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
+          // Light status bar icons on the black bar (the theme's are dark: they vanished).
+          systemOverlayStyle: SystemUiOverlayStyle.light,
           leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _confirmLeave),
           title: Text('Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
         ),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -309,9 +310,12 @@ void main() {
       final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      expect(SystemChrome.latestStyle, SystemUiOverlayStyle.light, reason: 'light icons on the black bar');
       await tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen)).leave();
       await tester.pumpAndSettle();
       expect(await result, HostedPaymentState.cancelled);
+      await tester.pump();
+      expect(SystemChrome.latestStyle, SystemUiOverlayStyle.dark, reason: "the theme's status bar again, under a screen with no bar of its own (review)");
     });
 
     testWidgets('the back button asks first, and only "Yes" leaves', (tester) async {
