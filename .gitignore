@@ -1,0 +1,7 @@
+# Local test helpers (emulators, screenshots, test APKs) and the live gateway
+# keys that .claude/seed_gateway_settings.py reads (.qa/gateway_keys.json):
+# never committed. .qa/.gitignore alone does not cover a new clone, as it is
+# not committed itself.
+/.qa/
+# Logs the Firebase emulators write when the payments functions run locally.
+/payments/*-debug.log

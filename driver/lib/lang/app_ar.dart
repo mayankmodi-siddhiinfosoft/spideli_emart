@@ -343,6 +343,9 @@ const Map<String, String> lnAr = {
   "Please enter payment method": "Please enter payment method",
   "Transaction history not found": "Transaction history not found",
   "Withdrawal history not found": "Withdrawal history not found",
+  // The wallet screen's two tabs (18 Nov 2026).
+  "Wallet History": "سجل المحفظة",
+  "Withdrawal History": "سجل السحب",
   "Withdrawal": "Withdrawal",
   "Withdrawal amount": "Withdrawal amount",
   "Enter withdrawal amount": "Enter withdrawal amount",
