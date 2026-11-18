@@ -83,6 +83,35 @@ enum DispatchKind {
     return null;
   }
 
+  /// `data.type` of the offer push the deployed `deliveryDispatch` sends
+  /// (points 90 and 91, 16 Nov 2026): `{type: new_order, orderId, service}`.
+  static const String newOrderPushType = 'new_order';
+
+  /// The kind of a dispatch push: `data.type` `order` / `parcel` / `cab` /
+  /// `rental`, or [newOrderPushType] with `data.service` naming the module
+  /// (`delivery`, `cab`, `parcel`, `rental`, or a stored service type).
+  static DispatchKind? fromPush(Map<String, dynamic>? data) {
+    final String type = (data?['type'] ?? '').toString().trim();
+    final DispatchKind? kind = fromPushType(type);
+    if (kind != null || type != newOrderPushType) return kind;
+    final String service = (data?['service'] ?? '').toString().trim().toLowerCase();
+    switch (service) {
+      case 'delivery':
+      case 'order':
+      case '':
+        // deliveryDispatch sends store orders; no service named is one of them.
+        return DispatchKind.delivery;
+      case 'cab':
+      case 'ride':
+        return DispatchKind.cab;
+      case 'parcel':
+        return DispatchKind.parcel;
+      case 'rental':
+        return DispatchKind.rental;
+    }
+    return fromServiceType(service);
+  }
+
   static DispatchKind? fromServiceType(String? serviceType) {
     final String s = DriverServiceTypes.normalize(serviceType);
     for (final DispatchKind kind in DispatchKind.values) {
@@ -120,14 +149,17 @@ class DispatchPush {
 
   static DispatchPush? parse(Map<String, dynamic>? data, {DateTime? sentTime}) {
     if (data == null || data.isEmpty) return null;
-    final DispatchKind? kind = DispatchKind.fromPushType(data['type']?.toString());
+    final DispatchKind? kind = DispatchKind.fromPush(data);
     if (kind == null) return null;
     String text(dynamic v) => (v ?? '').toString().trim();
     final String orderId = text(data['orderId']).isNotEmpty ? text(data['orderId']) : text(data['id']);
     if (orderId.isEmpty || orderId.contains('/')) return null;
     final bool click = text(data['click_action']) == clickAction;
     final bool pending = text(data['status']) == Constant.driverPending;
-    if (!click && !pending) return null;
+    // A new_order push is an offer by itself (it carries neither); the order
+    // is still read before the offer shows (IncomingOfferService).
+    final bool newOrder = text(data['type']) == DispatchKind.newOrderPushType;
+    if (!click && !pending && !newOrder) return null;
     return DispatchPush(kind, orderId, sentTime: sentTime);
   }
 }

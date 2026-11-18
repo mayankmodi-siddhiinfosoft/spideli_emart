@@ -117,7 +117,17 @@ class DriverSignIn {
     unawaited(DashboardNavigation.open(userModel));
   }
 
-  static Future<void> signOutQuietly() async {
+  /// Signs the account out without a word. The device first stops
+  /// receiving that account's pushes (points 90 and 91): its topics are left
+  /// and its `fcmToken` cleared when it is still this phone's, bounded so a
+  /// slow or offline phone still signs out. [clearStoredToken] false: the
+  /// account has no user document ([AccountOutcome.missing]), nothing to clear.
+  static Future<void> signOutQuietly({bool clearStoredToken = true}) async {
+    try {
+      await NotificationService.onSignOut(clearStoredToken: clearStoredToken).timeout(const Duration(seconds: 8));
+    } catch (e) {
+      log("Clearing this device's pushes on sign-out failed: $e");
+    }
     try {
       await FirebaseAuth.instance.signOut();
     } catch (_) {}

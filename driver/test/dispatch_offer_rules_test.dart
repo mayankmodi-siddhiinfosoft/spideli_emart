@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/dispatch_offer_rules.dart';
+import 'package:driver/services/push_message.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// DRIVER_DISPATCH_DOCUMENTATION.md and decisions D2-D4: the pure rules of the
@@ -49,6 +50,34 @@ void main() {
       expect(DispatchPush.parse({'type': 'orderChat', 'orderId': 'o1', 'click_action': 'FLUTTER_NOTIFICATION_CLICK'}), isNull);
       expect(DispatchPush.parse({'type': 'order', 'click_action': 'FLUTTER_NOTIFICATION_CLICK'}), isNull, reason: 'no id');
       expect(DispatchPush.parse({'type': 'order', 'orderId': 'a/b', 'status': 'Driver Pending'}), isNull, reason: 'not a document id');
+    });
+  });
+
+  group('the new_order push of the deployed deliveryDispatch (points 90 and 91)', () {
+    test('{type: new_order, orderId, service: delivery} is a delivery offer, with no click or status marker', () {
+      final DispatchPush? push = DispatchPush.parse({'type': 'new_order', 'orderId': 'o9', 'service': 'delivery'});
+      expect(push?.kind, DispatchKind.delivery);
+      expect(push?.orderId, 'o9');
+    });
+
+    test('its service names the module; none named is a store order', () {
+      expect(DispatchKind.fromPush({'type': 'new_order', 'service': 'cab'}), DispatchKind.cab);
+      expect(DispatchKind.fromPush({'type': 'new_order', 'service': 'ride'}), DispatchKind.cab);
+      expect(DispatchKind.fromPush({'type': 'new_order', 'service': 'Parcel'}), DispatchKind.parcel);
+      expect(DispatchKind.fromPush({'type': 'new_order', 'service': 'rental-service'}), DispatchKind.rental);
+      expect(DispatchKind.fromPush({'type': 'new_order'}), DispatchKind.delivery);
+      expect(DispatchKind.fromPush({'type': 'new_order', 'service': 'laundry'}), isNull, reason: 'a module this app has none of');
+    });
+
+    test('the older pushes read as before, and other types are still not offers', () {
+      expect(DispatchKind.fromPush({'type': 'cab'}), DispatchKind.cab);
+      expect(DispatchPush.parse({'type': 'order', 'orderId': 'o1'}), isNull, reason: 'the old form still needs its marker');
+      expect(DispatchPush.parse({'type': 'new_order', 'service': 'delivery'}), isNull, reason: 'no order id');
+      expect(DispatchPush.parse({'type': 'orderChat', 'orderId': 'o1'}), isNull);
+    });
+
+    test('it goes on the dispatch channel (loud, accept or reject)', () {
+      expect(PushChannels.driverChannelFor(type: 'new_order', data: {'type': 'new_order', 'orderId': 'o9', 'service': 'delivery'}), PushChannels.dispatch);
     });
   });
 

@@ -47,6 +47,10 @@ class GlobalSettingController extends GetxController {
       final User? user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
       final UserModel? driverUserModel = await FireStoreUtils.getUserProfile(user.uid);
+      // Only an approved driver's account gets this phone's token: a disabled
+      // one, or one that is not a driver, is signed out by the splash
+      // (DriverSignIn.open), which also clears its pushes.
+      if (driverUserModel == null || driverUserModel.role != Constant.userRoleDriver || driverUserModel.active != true) return;
       await NotificationService.syncSignedInDevice(driverUserModel);
     }).catchError((Object e) {
       log("notificationInit failed: $e");

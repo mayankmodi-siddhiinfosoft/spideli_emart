@@ -71,7 +71,7 @@ class LoginController extends GetxController {
       } else {
         final AccountResult result = await DriverSignIn.open(uid);
         if (result.outcome == AccountOutcome.missing) {
-          await DriverSignIn.signOutQuietly();
+          await DriverSignIn.signOutQuietly(clearStoredToken: false);
           message = "This user is not created in driver application.";
         } else {
           message = result.message;

@@ -745,7 +745,7 @@ class NotificationService {
     // parcel / cab / rental): the incoming-order dialog while the order is
     // still Driver Pending for this driver, else that module's job screen.
     // Never Get.offAll, which reset the navigation and showed no dialog.
-    final DispatchKind? kind = DispatchKind.fromPushType(field('type'));
+    final DispatchKind? kind = DispatchKind.fromPush(data);
     if (kind != null && orderId.isNotEmpty && !orderId.contains('/')) {
       final dynamic sentMs = data[_sentTimeKey];
       final DateTime? sentTime = sentMs is int ? DateTime.fromMillisecondsSinceEpoch(sentMs) : null;

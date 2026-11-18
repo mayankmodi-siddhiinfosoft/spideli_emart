@@ -70,7 +70,7 @@ class SplashController extends GetxController {
       }
       return false;
     }
-    if (result.outcome == AccountOutcome.missing) await DriverSignIn.signOutQuietly();
+    if (result.outcome == AccountOutcome.missing) await DriverSignIn.signOutQuietly(clearStoredToken: false);
     Get.offAll(const LoginScreen());
     if (result.outcome == AccountOutcome.inactive && result.message != null) {
       ShowToastDialog.showToast(result.message!.tr);
