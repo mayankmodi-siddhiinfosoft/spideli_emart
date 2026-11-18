@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:vendor/themes/theme_controller.dart';
@@ -6,6 +7,7 @@ import 'package:vendor/app/withdraw_method_setup_screens/bank_details_screen.dar
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/withdraw_method_setup_controller.dart';
 import 'package:vendor/models/withdraw_method_model.dart';
+import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 
@@ -178,6 +180,44 @@ class WithdrawMethodSetupScreen extends StatelessWidget {
                   }
                 : null,
           ),
+          // MyCoolPay (#92): only when the admin offers it for withdrawals
+          // in the store's region; the admin pays it.
+          if (controller.myCoolPayWithdrawOffered.value)
+            _MethodCard(
+              logo: Image.asset("assets/images/mycoolpay.png"),
+              title: "MyCoolPay",
+              configured: model.myCoolPay != null,
+              onSetup: () {
+                showDialog(
+                  context: context,
+                  builder: (BuildContext context) {
+                    return myCoolPayDialog(controller, isDark);
+                  },
+                );
+              },
+              onEdit: model.myCoolPay != null
+                  ? () {
+                      showDialog(
+                        context: context,
+                        builder: (BuildContext context) {
+                          return myCoolPayDialog(controller, isDark);
+                        },
+                      );
+                    }
+                  : null,
+              onDelete: model.myCoolPay != null
+                  ? () async {
+                      controller.withdrawMethodModel.value.myCoolPay = null;
+                      await FireStoreUtils.setWithdrawMethod(controller.withdrawMethodModel.value).then((value) async {
+                        ShowToastDialog.showLoader("Please wait..".tr);
+
+                        await controller.getPaymentMethod();
+                        ShowToastDialog.closeLoader();
+                        ShowToastDialog.showToast("Payment Method remove successfully".tr);
+                      });
+                    }
+                  : null,
+            ),
         ];
 
         final connected = [
@@ -186,6 +226,7 @@ class WithdrawMethodSetupScreen extends StatelessWidget {
           model.paypal != null,
           model.razorpay != null,
           model.stripe != null,
+          if (controller.myCoolPayWithdrawOffered.value) model.myCoolPay != null,
         ].where((e) => e).length;
 
         return DsScaffold(
@@ -366,6 +407,56 @@ class WithdrawMethodSetupScreen extends StatelessWidget {
             stripe = Stripe(accountId: controller.accountIdStripe.value.text, name: "Stripe");
           }
           controller.withdrawMethodModel.value.stripe = stripe;
+          await FireStoreUtils.setWithdrawMethod(controller.withdrawMethodModel.value).then((value) async {
+            ShowToastDialog.showLoader("Please wait..".tr);
+
+            await controller.getPaymentMethod();
+            ShowToastDialog.closeLoader();
+            ShowToastDialog.showToast("Payment Method save successfully".tr);
+            Get.back();
+          });
+        }
+      },
+    );
+  }
+
+  /// MyCoolPay (#92): the operator and the Cameroon number the admin pays.
+  Dialog myCoolPayDialog(WithdrawMethodSetupController controller, isDark) {
+    if (controller.phoneMyCoolPay.value.text.isEmpty) {
+      final user = controller.userModel.value;
+      controller.phoneMyCoolPay.value.text = MyCoolPayWithdrawal.phone('${user.countryCode ?? ''}${user.phoneNumber ?? ''}') ?? '';
+    }
+    return _setupDialog(
+      logo: Image.asset("assets/images/mycoolpay.png"),
+      title: "MyCoolPay",
+      fields: [
+        Obx(
+          () => DsDropdown<String>(
+            label: 'Operator'.tr,
+            value: controller.operatorMyCoolPay.value,
+            prefixIcon: Icons.sim_card_outlined,
+            items: [for (final op in MyCoolPayWithdraw.operators) DropdownMenuItem(value: op, child: Text(MyCoolPayWithdraw.labelOf(op).tr))],
+            onChanged: (value) {
+              if (value != null) controller.operatorMyCoolPay.value = value;
+            },
+          ),
+        ),
+        DsTextField(
+          label: 'Phone number'.tr,
+          controller: controller.phoneMyCoolPay.value,
+          hint: '6XXXXXXXX',
+          prefixIcon: Icons.phone_outlined,
+          keyboardType: TextInputType.phone,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d+ ]'))],
+        ),
+      ],
+      note: "The admin pays your withdrawals to this number.".tr,
+      onSave: () async {
+        final String? phone = MyCoolPayWithdrawal.phone(controller.phoneMyCoolPay.value.text);
+        if (phone == null) {
+          ShowToastDialog.showToast("Enter a valid Cameroon number (9 digits, starting with 6).".tr);
+        } else {
+          controller.withdrawMethodModel.value.myCoolPay = MyCoolPayWithdraw(operator: controller.operatorMyCoolPay.value, phoneNumber: phone);
           await FireStoreUtils.setWithdrawMethod(controller.withdrawMethodModel.value).then((value) async {
             ShowToastDialog.showLoader("Please wait..".tr);
 

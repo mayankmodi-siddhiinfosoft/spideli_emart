@@ -17,6 +17,7 @@ import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/wallet_transaction_model.dart';
 import 'package:vendor/models/withdraw_method_model.dart';
 import 'package:vendor/models/withdrawal_model.dart';
+import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/region_service.dart';
@@ -125,6 +126,24 @@ class WalletController extends GetxController {
   Rx<PayPalModel> paypalDataModel = PayPalModel().obs;
   Rx<StripeModel> stripeSettingData = StripeModel().obs;
   Rx<FlutterWaveModel> flutterWaveSettingData = FlutterWaveModel().obs;
+
+  /// MyCoolPay withdrawals switched on and offered in the store's region (#92).
+  RxBool myCoolPayWithdrawOffered = false.obs;
+
+  /// The options the withdraw sheet shows, in its order: 0 bank, 1
+  /// Flutterwave, 2 PayPal, 3 Razorpay, 4 Stripe, 5 MyCoolPay.
+  List<int> visibleWithdrawOptions() => [
+        if (Constant.userModel?.userBankDetails != null && Constant.userModel!.userBankDetails!.accountNumber.isNotEmpty) 0,
+        if (withdrawMethodModel.value.flutterWave != null && flutterWaveSettingData.value.isWithdrawEnabled != false) 1,
+        if (withdrawMethodModel.value.paypal != null && paypalDataModel.value.isWithdrawEnabled != false) 2,
+        if (withdrawMethodModel.value.razorpay != null && razorPayModel.value.isWithdrawEnabled != false) 3,
+        if (withdrawMethodModel.value.stripe != null && stripeSettingData.value.isWithdrawEnabled != false) 4,
+        if (withdrawMethodModel.value.myCoolPay != null && myCoolPayWithdrawOffered.value) 5,
+      ];
+
+  /// The option the withdraw sheet selects: [current] when it is shown, else
+  /// the first one shown; null when none is (nothing can be requested).
+  static int? withdrawSelection(int current, List<int> visible) => visible.contains(current) ? current : visible.firstOrNull;
 
   @override
   void onInit() {
@@ -474,6 +493,8 @@ class WalletController extends GetxController {
         debugPrint(error.toString());
       }
     });
+
+    myCoolPayWithdrawOffered.value = await MyCoolPayWithdrawal.load();
 
     await FireStoreUtils.getWithdrawMethod().then((value) {
       if (value != null) {

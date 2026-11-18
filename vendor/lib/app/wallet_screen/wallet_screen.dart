@@ -9,7 +9,9 @@ import 'package:vendor/app/wallet_screen/wallet_tabs.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/wallet_controller.dart';
+import 'package:vendor/models/withdraw_method_model.dart';
 import 'package:vendor/models/withdrawal_model.dart';
+import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/schedule_picker.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
@@ -183,6 +185,10 @@ class WalletScreen extends StatelessWidget {
   }
 
   Future withdrawalCardBottomSheet(BuildContext context, WalletController controller) {
+    // Opens on an option it shows: the bank is not always one (only
+    // MyCoolPay set up, say), and a hidden option has no details to send.
+    final int? selected = WalletController.withdrawSelection(controller.selectedValue.value, controller.visibleWithdrawOptions());
+    if (selected != null) controller.selectedValue.value = selected;
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -319,6 +325,17 @@ class WalletScreen extends StatelessWidget {
                                     controller.selectedValue.value = value;
                                   },
                                 ),
+                          controller.withdrawMethodModel.value.myCoolPay == null || !controller.myCoolPayWithdrawOffered.value
+                              ? const SizedBox()
+                              : _WithdrawMethodOption(
+                                  value: 5,
+                                  groupValue: controller.selectedValue.value,
+                                  title: "MyCoolPay · ${MyCoolPayWithdraw.labelOf(controller.withdrawMethodModel.value.myCoolPay!.operator).tr}",
+                                  icon: Image.asset("assets/images/mycoolpay.png"),
+                                  onSelect: (value) {
+                                    controller.selectedValue.value = value;
+                                  },
+                                ),
                         ],
                       ),
                     ),
@@ -341,6 +358,9 @@ class WalletScreen extends StatelessWidget {
                         // Withdrawals come out of this store's own balance,
                         // as in the store panel's Payouts screen.
                         ShowToastDialog.showToast("You are not able to place Withdraw request due to insufficient wallet amount".tr);
+                      } else if (!controller.visibleWithdrawOptions().contains(controller.selectedValue.value)) {
+                        // Only an option the sheet shows carries its details.
+                        ShowToastDialog.showToast("Please select payment method".tr);
                       } else {
                         WithdrawalModel withdrawHistory = WithdrawalModel(
                           amount: controller.amountTextFieldController.value.text,
@@ -357,7 +377,10 @@ class WalletScreen extends StatelessWidget {
                               ? "paypal"
                               : controller.selectedValue.value == 3
                               ? "razorpay"
+                              : controller.selectedValue.value == 5
+                              ? MyCoolPayWithdrawal.method
                               : "stripe",
+                          myCoolPay: controller.selectedValue.value == 5 ? controller.withdrawMethodModel.value.myCoolPay : null,
                         );
                         final double withdrawAmount = double.parse(controller.amountTextFieldController.value.text);
                         final String vendorId = controller.vendorModel.value.id ?? controller.userModel.value.vendorID ?? '';

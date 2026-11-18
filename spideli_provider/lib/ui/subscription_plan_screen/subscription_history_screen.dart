@@ -1,6 +1,7 @@
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/controller/subscription_history_controller.dart';
 import 'package:spideliprovider/model/subscription_history.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/widgets/network_image_widget.dart';
@@ -87,7 +88,7 @@ class _HistoryCard extends StatelessWidget {
             value: amountShow(amount: model.subscriptionPlan?.price ?? '0'),
             emphasise: true,
           ),
-          _Fact(label: 'Payment Type'.tr, value: (model.paymentType ?? '').capitalizeString()),
+          _Fact(label: 'Payment Type'.tr, value: PaymentMethodLabel.of(model.paymentType ?? '')),
           _Fact(label: 'Purchase Date'.tr, value: timestampToDateTime(model.subscriptionPlan!.createdAt!)),
           _Fact(label: 'Expiry Date'.tr, value: model.expiryDate == null ? "Unlimited" : timestampToDateTime(model.expiryDate!), last: true),
         ],

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -6,7 +7,9 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/models/currency_model.dart';
 import 'package:driver/models/region_model.dart';
 import 'package:driver/models/user_model.dart';
+import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/preferences.dart';
 
 /// Regions (management zones) and currency, per the Spideli app contract.
 ///
@@ -207,5 +210,67 @@ class RegionService {
   static void _applyToConstant() {
     final currency = currencyForRegion(driverRegionId) ?? globalCurrency;
     if (currency != null) Constant.currencyModel = currency;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hosted payment gateways (MyCoolPay, MyPVIT, Sebpay)
+  // ---------------------------------------------------------------------------
+
+  /// The `regionIds` of each hosted gateway's settings document, by its
+  /// Preferences key, as FireStoreUtils.getPaymentSettingsData last read them
+  /// (the stored settings keep their public fields only).
+  static final Map<String, List<String>> _gatewayRegionIds = {};
+
+  /// Remembers the `regionIds` of the settings stored under [prefsKey]; none
+  /// (or no document) forgets them.
+  static void rememberGatewayRegions(String prefsKey, dynamic regionIds) {
+    final ids = toIdList(regionIds);
+    if (ids.isEmpty) {
+      _gatewayRegionIds.remove(prefsKey);
+    } else {
+      _gatewayRegionIds[prefsKey] = ids;
+    }
+  }
+
+  /// The settings stored under [prefsKey], switched off when they cannot be
+  /// used in [regionId]. Only the hosted gateways have a region rule in the
+  /// Driver app ([isHostedGatewayOffered]); any other key comes back as
+  /// stored. Never throws: nothing stored reads as `{}` (not offered).
+  static Map<String, dynamic> gatewaySettings(String prefsKey, String? regionId) {
+    Map<String, dynamic> data = <String, dynamic>{};
+    try {
+      final String stored = Preferences.getString(prefsKey);
+      final decoded = stored.trim().isEmpty ? null : jsonDecode(stored);
+      if (decoded is Map) data = Map<String, dynamic>.from(decoded);
+    } catch (e) {
+      log("RegionService gateway settings unreadable ($prefsKey): $e");
+    }
+    final HostedGateway? hosted = HostedGateways.ofPrefsKey(prefsKey);
+    if (hosted == null || isHostedGatewayOffered(hosted, data['countryCode']?.toString(), _gatewayRegionIds[prefsKey], regionId)) return data;
+    for (final key in const ['isEnabled', 'isEnable', 'enable']) {
+      if (data.containsKey(key)) data[key] = false;
+    }
+    return data;
+  }
+
+  /// A hosted gateway (MyCoolPay, MyPVIT, Sebpay) serves one country: it is
+  /// offered only when [regionId] is known and lies in that country (its
+  /// `regions.countryCode`; the settings' [countryCode] overrides the
+  /// gateway's own). When [regionIds] lists regions, it is offered in exactly
+  /// those regions instead, whatever their country.
+  /// Unlike every other rule here, an unknown region hides it: a payment it
+  /// takes must be in its country's currency, for its country.
+  static bool isHostedGatewayOffered(HostedGateway gateway, String? countryCode, dynamic regionIds, String? regionId) {
+    if (regionId == null || regionId.trim().isEmpty) return false;
+    // The admin's list decides when it names regions, whatever their country
+    // (client's choice, 16 Nov 2026); an empty list means the gateway's country.
+    final ids = toIdList(regionIds);
+    if (ids.isNotEmpty) return ids.contains(regionId);
+    // One country, or several (PI-SPI: the UEMOA); the settings' own
+    // countryCode names one.
+    final Set<String> countries = (countryCode ?? '').trim().isEmpty ? gateway.servedCountries : {countryCode!.trim().toUpperCase()};
+    final RegionModel? region = regionById(regionId);
+    if (region == null || !countries.any(region.isInCountry)) return false;
+    return true;
   }
 }

@@ -6,6 +6,7 @@ import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:customer/utils/ride_receipt_pdf.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/screen_ui/rental_service/rental_review_screen.dart';
 import 'package:customer/screen_ui/rental_service/widget/rental_common_widgets.dart';
@@ -441,6 +442,8 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                     controller.xenditPayment(context, controller.totalAmount.value.toString());
                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                     controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
+                  } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                    controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                   } else {
                     ShowToastDialog.showToast("Please select payment method".tr);
                   }
@@ -501,6 +504,8 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                         child: cardDecoration(controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png"),
                       ),
                       Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                      for (final g in HostedGateways.all)
+                        Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(controller, PaymentGateway.values.byName(g.method), g.logo)),
                     ],
                   ),
                 ),

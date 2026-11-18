@@ -3,6 +3,9 @@ import 'package:customer/payment/create_razor_pay_order_model.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/models/currency_model.dart';
+import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/region_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -379,6 +382,9 @@ class RentalOrderDetailsController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
   /// Region the loaded payment methods were filtered for (spec 18.7).
   String? _paymentRegionId;
 
@@ -414,6 +420,8 @@ class RentalOrderDetailsController extends GetxController {
       xenditModel.value = Xendit.fromJson(RegionService.gatewaySettings(Preferences.xenditSettings, regionId));
       walletSettingModel.value = WalletSettingModel.fromJson(RegionService.gatewaySettings(Preferences.walletSettings, regionId));
       cashOnDeliverySettingModel.value = CodSettingModel.fromJson(RegionService.gatewaySettings(Preferences.codSettings, regionId));
+      // MyCoolPay, MyPVIT, Sebpay: offered only in their own country (RegionService.gatewaySettings).
+      hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(RegionService.gatewaySettings(g.prefsKey, regionId))});
 
       if (walletSettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
@@ -439,6 +447,10 @@ class RentalOrderDetailsController extends GetxController {
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
       } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
+      } else {
+        // MyCoolPay, MyPVIT, Sebpay: last, in HostedGateways' order.
+        final HostedGateway? hosted = HostedGateways.all.firstWhereOrNull((g) => hostedSettings[g.method]?.enable == true && GatewayCharge.canChargeIn(g.method, regionId));
+        if (hosted != null) selectedPaymentMethod.value = hosted.method;
       }
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
       Stripe.merchantIdentifier = 'spideli Customer';
@@ -1036,6 +1048,26 @@ class RentalOrderDetailsController extends GetxController {
     accessToken = '';
     payToken = '';
     amount = '';
+  }
+
+  /// MyCoolPay, MyPVIT, Sebpay: opened and confirmed by the server
+  /// (HostedGatewayCheckout), which already told the customer about any
+  /// outcome but paid; paid completes the booking like the other gateways.
+  Future<void> hostedGatewayPayment({required String amount}) async {
+    final String method = selectedPaymentMethod.value;
+    final GatewayCharge? charge = gatewayCharge(method, amount);
+    if (charge == null) return;
+    final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+      method: method,
+      charge: charge,
+      regionId: bookingRegionId,
+      purpose: 'rental',
+      refId: order.value.id,
+      name: Constant.userModel?.fullName(),
+      phone: Constant.userModel?.phoneNumber,
+      email: Constant.userModel?.email,
+    );
+    if (outcome.paid) await completeOrder();
   }
 
   //XenditPayment

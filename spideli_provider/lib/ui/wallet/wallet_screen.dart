@@ -83,7 +83,8 @@ class WalletScreen extends StatelessWidget {
                                 (controller.withdrawMethodModel.value.flutterWave != null ||
                                     controller.withdrawMethodModel.value.paypal != null ||
                                     controller.withdrawMethodModel.value.razorpay != null ||
-                                    controller.withdrawMethodModel.value.stripe != null))) {
+                                    controller.withdrawMethodModel.value.stripe != null ||
+                                    (controller.withdrawMethodModel.value.myCoolPay != null && controller.myCoolPayWithdrawOffered.value)))) {
                           withdrawAmount(context, controller);
                         } else {
                           ShowToastDialog.showToast("Please add payment method");
@@ -260,6 +261,9 @@ class WalletScreen extends StatelessWidget {
   }
 
   withdrawAmount(BuildContext context, WalletController controller) {
+    // The default (bank) may not be shown: the first option shown is chosen instead.
+    final int? shown = WalletController.withdrawSelection(controller.selectedValue.value, controller.withdrawOptionsShown);
+    if (shown != null) controller.selectedValue.value = shown;
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -363,6 +367,22 @@ class WalletScreen extends StatelessWidget {
                                   controller.selectedValue.value = 4;
                                 },
                               ),
+                        // MyCoolPay (APP-SPEC-92 §7): the admin pays it to the saved operator and number.
+                        controller.withdrawMethodModel.value.id == null || controller.withdrawMethodModel.value.myCoolPay == null || !controller.myCoolPayWithdrawOffered.value
+                            ? SizedBox()
+                            : _PayoutOption(
+                                asset: "assets/images/mycoolpay.png",
+                                tintAsset: false,
+                                label: controller.withdrawMethodModel.value.myCoolPay!.phoneNumber,
+                                value: 5,
+                                groupValue: controller.selectedValue.value,
+                                onTap: () {
+                                  controller.selectedValue.value = 5;
+                                },
+                                onChanged: (value) {
+                                  controller.selectedValue.value = 5;
+                                },
+                              ),
                       ],
                     ),
                   ),
@@ -435,6 +455,11 @@ class WalletScreen extends StatelessWidget {
   }
 
   withdrawRequest(WalletController controller) {
+    // Only a method the sheet shows is sent (never "bank" without a bank account).
+    if (!controller.withdrawOptionsShown.contains(controller.selectedValue.value)) {
+      ShowToastDialog.showToast("Please select payment method");
+      return;
+    }
     Get.back();
     ShowToastDialog.showLoader("Please wait");
 
@@ -457,7 +482,11 @@ class WalletScreen extends StatelessWidget {
             ? "paypal"
             : controller.selectedValue.value == 3
             ? "razorpay"
-            : "stripe",
+            : controller.selectedValue.value == 4
+            ? "stripe"
+            : "mycoolpay",
+        // The operator and number the admin pays to (APP-SPEC-92 §7).
+        myCoolPay: controller.selectedValue.value == 5 ? controller.withdrawMethodModel.value.myCoolPay?.toJson() : null,
       );
 
       print(withdrawHistory.vendorID);

@@ -1,6 +1,10 @@
+import 'dart:convert';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:vendor/utils/preferences.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/constant/constant.dart';
@@ -102,6 +106,17 @@ class RegionService {
     final list = _regions.values.toList();
     list.sort((a, b) => (a.name ?? '').toLowerCase().compareTo((b.name ?? '').toLowerCase()));
     return list;
+  }
+
+  /// Tests only: the loaded `regions` / `currencies` without Firestore.
+  @visibleForTesting
+  static void seedForTest({List<RegionModel> regions = const [], Map<String, CurrencyModel> currencies = const {}}) {
+    _regions
+      ..clear()
+      ..addEntries(regions.where((r) => r.id != null).map((r) => MapEntry(r.id!, r)));
+    _currencies
+      ..clear()
+      ..addAll(currencies);
   }
 
   static RegionModel? regionById(String? regionId) => (regionId == null || regionId.isEmpty) ? null : _regions[regionId];
@@ -225,6 +240,54 @@ class RegionService {
 
   /// Whether the gateway stored in settings/[docName] is offered in [regionId].
   static bool isGatewayAvailable(String docName, String? regionId) => isAvailableInRegion(_gatewayRegionIds[docName], regionId);
+
+  /// Keeps the `regionIds` of a hosted gateway's settings document, under its
+  /// prefs key (FireStoreUtils.getPaymentSettingsData reads the document).
+  static void rememberGatewayRegions(String prefsKey, dynamic regionIds) => _gatewayRegionIds[prefsKey] = toIdList(regionIds);
+
+  /// The `regionIds` kept by [rememberGatewayRegions] for [prefsKey].
+  static List<String> rememberedGatewayRegions(String prefsKey) => _gatewayRegionIds[prefsKey] ?? const [];
+
+  /// The stored settings of the hosted gateway kept under [prefsKey]
+  /// (HostedGateways), switched off (`enable: false`) unless it is offered in
+  /// [regionId] ([isHostedGatewayOffered]); empty when it was never set up.
+  /// Any other key is returned as stored: the other gateways keep their own
+  /// [isGatewayAvailable] gate.
+  static Map<String, dynamic> gatewaySettings(String prefsKey, String? regionId) {
+    Map<String, dynamic> data = <String, dynamic>{};
+    try {
+      final String stored = Preferences.getString(prefsKey);
+      if (stored.trim().isNotEmpty) data = Map<String, dynamic>.from(jsonDecode(stored) as Map);
+    } catch (e) {
+      log("RegionService gateway settings unreadable: $e");
+    }
+    final HostedGateway? hosted = HostedGateways.ofPrefsKey(prefsKey);
+    if (hosted == null || isHostedGatewayOffered(hosted, data['countryCode']?.toString(), _gatewayRegionIds[prefsKey], regionId)) return data;
+    for (final key in const ['isEnabled', 'isEnable', 'enable']) {
+      if (data.containsKey(key)) data[key] = false;
+    }
+    return data;
+  }
+
+  /// A hosted gateway (MyCoolPay, MyPVIT, Sebpay) serves one country: it is
+  /// offered only when [regionId] is known and lies in that country (its
+  /// `regions.countryCode`; the settings' [countryCode] overrides the
+  /// gateway's own). When [regionIds] lists regions, it is offered in exactly
+  /// those regions instead, whatever their country.
+  /// Unlike the other gateways ([isAvailableInRegion]), an unknown region
+  /// hides it: a payment it takes must be in its country's currency, for its
+  /// country.
+  static bool isHostedGatewayOffered(HostedGateway gateway, String? countryCode, dynamic regionIds, String? regionId) {
+    if (regionId == null || regionId.isEmpty) return false;
+    // The admin's list decides when it names regions, whatever their country
+    // (client's choice, 16 Nov 2026); an empty list means the gateway's country.
+    final ids = toIdList(regionIds);
+    if (ids.isNotEmpty) return ids.contains(regionId);
+    final Set<String> countries = (countryCode ?? '').trim().isEmpty ? gateway.servedCountries : {countryCode!.trim().toUpperCase()};
+    final RegionModel? region = regionById(regionId);
+    if (region == null || !countries.contains((region.countryCode ?? '').trim().toUpperCase())) return false;
+    return true;
+  }
 
   // ---------------------------------------------------------------------------
   // Delivery charge (settings/DeliveryCharge, optional per-region overrides)

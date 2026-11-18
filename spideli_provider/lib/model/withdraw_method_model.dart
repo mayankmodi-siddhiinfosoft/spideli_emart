@@ -5,8 +5,9 @@ class WithdrawMethodModel {
   Paypal? paypal;
   RazorpayModel? razorpay;
   Stripe? stripe;
+  MyCoolPayWithdraw? myCoolPay;
 
-  WithdrawMethodModel({this.id, this.userId, this.flutterWave, this.stripe, this.razorpay, this.paypal});
+  WithdrawMethodModel({this.id, this.userId, this.flutterWave, this.stripe, this.razorpay, this.paypal, this.myCoolPay});
 
   WithdrawMethodModel.fromJson(Map<String, dynamic> json) {
     id = json['id'] ?? "";
@@ -15,6 +16,7 @@ class WithdrawMethodModel {
     stripe = json['stripe'] != null ? Stripe.fromJson(json['stripe']) : null;
     razorpay = json['razorpay'] != null ? RazorpayModel.fromJson(json['razorpay']) : null;
     paypal = json['paypal'] != null ? Paypal.fromJson(json['paypal']) : null;
+    myCoolPay = json['mycoolpay'] is Map ? MyCoolPayWithdraw.fromJson(Map<String, dynamic>.from(json['mycoolpay'] as Map)) : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -32,6 +34,9 @@ class WithdrawMethodModel {
     }
     if (stripe != null) {
       data['stripe'] = stripe!.toJson();
+    }
+    if (myCoolPay != null) {
+      data['mycoolpay'] = myCoolPay!.toJson();
     }
     return data;
   }
@@ -118,4 +123,23 @@ class Paypal {
     data['email'] = email;
     return data;
   }
+}
+
+/// MyCoolPay payout (APP-SPEC-92 §7): the operator and the Cameroon number
+/// (9 digits, 6...) the admin pays to; the app never calls MyCoolPay for it.
+class MyCoolPayWithdraw {
+  /// MCP (MyCoolPay wallet), CM_MOMO (MTN Mobile Money), CM_OM (Orange Money).
+  static const List<String> operators = ['MCP', 'CM_MOMO', 'CM_OM'];
+
+  String? operator;
+  String? phoneNumber;
+
+  MyCoolPayWithdraw({this.operator, this.phoneNumber});
+
+  MyCoolPayWithdraw.fromJson(Map<String, dynamic> json) {
+    operator = json['operator']?.toString();
+    phoneNumber = json['phoneNumber']?.toString();
+  }
+
+  Map<String, dynamic> toJson() => {'operator': operator, 'phoneNumber': phoneNumber};
 }

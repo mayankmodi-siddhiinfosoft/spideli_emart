@@ -1,3 +1,4 @@
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
@@ -56,6 +57,8 @@ class PaymentListScreen extends StatelessWidget {
                       controller.xenditPayment(context, controller.topUpAmountController.value.text);
                     } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                       controller.razorpayMakePayment(amount: controller.topUpAmountController.value.text);
+                    } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                      controller.hostedGatewayPayment(amount: controller.topUpAmountController.value.text);
                     } else {
                       ShowToastDialog.showToast("Please select payment method".tr);
                     }
@@ -101,6 +104,8 @@ class PaymentListScreen extends StatelessWidget {
                 Visibility(visible: controller.midTransModel.value.enable == true, child: cardDecoration(context, controller, PaymentGateway.midTrans, "assets/images/midtrans.png")),
                 Visibility(visible: controller.orangeMoneyModel.value.enable == true, child: cardDecoration(context, controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png")),
                 Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(context, controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                for (final g in HostedGateways.all)
+                  Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(context, controller, PaymentGateway.values.byName(g.method), g.logo)),
               ]),
             ),
           ),
@@ -116,6 +121,9 @@ class PaymentListScreen extends StatelessWidget {
   Widget cardDecoration(BuildContext context, WalletController controller, PaymentGateway value, String image) =>
       GatewayAvailability(method: value.name, currency: controller.topUpCurrency, child: _gatewayRow(context, controller, value, image));
 
+  /// A row's name: a hosted gateway's brand (HostedGateways), the others as before.
+  String _label(PaymentGateway value) => HostedGateways.of(value.name)?.label ?? value.name.capitalizeString();
+
   Obx _gatewayRow(BuildContext context, WalletController controller, PaymentGateway value, String image) {
     return Obx(() {
       final c = context.dsColors;
@@ -126,7 +134,7 @@ class PaymentListScreen extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
         borderColor: selected ? c.brand : null,
         color: selected ? c.brandSoft : null,
-        semanticLabel: value.name.capitalizeString(),
+        semanticLabel: _label(value),
         onTap: () {
           controller.selectedPaymentMethod.value = value.name;
         },
@@ -139,7 +147,7 @@ class PaymentListScreen extends StatelessWidget {
               child: Padding(padding: EdgeInsets.all(value.name == "payFast" ? 0 : 8.0), child: Image.asset(image)),
             ),
             const DsGap(DsSpace.md),
-            Expanded(child: Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: selected ? t.label.withColor(c.brandStrong) : t.bodyStrong)),
+            Expanded(child: Text(_label(value), textAlign: TextAlign.start, style: selected ? t.label.withColor(c.brandStrong) : t.bodyStrong)),
             Radio(
               value: value.name,
               groupValue: controller.selectedPaymentMethod.value,

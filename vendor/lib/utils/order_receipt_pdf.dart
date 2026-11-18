@@ -12,6 +12,7 @@ import 'package:vendor/controller/order_details_controller.dart';
 import 'package:vendor/models/cart_product_model.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/models/order_model.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/pdf_latin1.dart';
 
@@ -184,6 +185,7 @@ class OrderReceiptPdf {
   static String _paymentLabel(String? method) {
     if (method == null || method.isEmpty) return '-';
     if (method.toLowerCase() == 'cod') return 'Cash on delivery'.tr;
+    if (HostedGateways.isHosted(method)) return PaymentMethodLabel.of(method);
     return method;
   }
 

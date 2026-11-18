@@ -1,4 +1,5 @@
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -67,6 +68,8 @@ class OnDemandPaymentScreen extends StatelessWidget {
                             Visibility(visible: controller.midTransModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.midTrans, "assets/images/midtrans.png")),
                             Visibility(visible: controller.orangeMoneyModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png")),
                             Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                            for (final g in HostedGateways.all)
+                              Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(controller, PaymentGateway.values.byName(g.method), g.logo)),
                           ],
                         ),
                       ]),
@@ -120,6 +123,8 @@ class OnDemandPaymentScreen extends StatelessWidget {
                             controller.xenditPayment(context, "${controller.totalAmount.value}");
                           } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                             controller.razorpayMakePayment(amount: "${controller.totalAmount.value}");
+                          } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                            controller.hostedGatewayPayment(amount: "${controller.totalAmount.value}");
                           } else {
                             controller.isOrderPlaced.value = false;
                             ShowToastDialog.showToast("Please select payment method".tr);
@@ -145,7 +150,8 @@ class OnDemandPaymentScreen extends StatelessWidget {
       final selected = controller.selectedPaymentMethod.value == value.name;
       return _PaymentTile(
         image: image,
-        name: value.name.capitalizeString(),
+        // A hosted gateway shows its brand (HostedGateways); the others as before.
+        name: HostedGateways.of(value.name)?.label ?? value.name.capitalizeString(),
         walletBalance:
             value.name == "wallet"
                 ? Constant.amountShow(amount: Constant.userModel?.walletAmount == null ? '0.0' : Constant.userModel?.walletAmount.toString(), currency: RegionService.customerCurrency)

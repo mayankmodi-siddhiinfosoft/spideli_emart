@@ -11,6 +11,7 @@ import 'package:driver/models/cab_order_model.dart';
 import 'package:driver/models/order_model.dart';
 import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/models/payment_model/flutter_wave_model.dart';
+import 'package:driver/models/payment_model/hosted_gateway_settings.dart';
 import 'package:driver/models/payment_model/mercado_pago_model.dart';
 import 'package:driver/models/payment_model/mid_trans.dart';
 import 'package:driver/models/payment_model/orange_money.dart';
@@ -25,6 +26,10 @@ import 'package:driver/models/user_model.dart';
 import 'package:driver/models/wallet_transaction_model.dart';
 import 'package:driver/models/withdraw_method_model.dart';
 import 'package:driver/models/withdrawal_model.dart';
+import 'package:driver/payment/hosted_gateway/hosted_gateway_charge.dart';
+import 'package:driver/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:driver/payment/hosted_gateway/mycoolpay_withdraw.dart';
 import 'package:driver/payment/mercado_pago_screen.dart';
 import 'package:driver/payment/pay_fast_screen.dart';
 import 'package:driver/payment/midtrans_screen.dart';
@@ -38,6 +43,7 @@ import 'package:driver/payment/xendit_screen.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/preferences.dart';
+import 'package:driver/utils/region_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
 import 'package:flutter_stripe/flutter_stripe.dart' as flutterStipe;
@@ -104,6 +110,33 @@ class WalletController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name:
+  /// enabled only in the driver's region's country.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
+  /// MyCoolPay withdrawals (APP-SPEC-92 §7): `isWithdrawEnabled` and the driver's region.
+  RxBool myCoolPayWithdrawOffered = false.obs;
+
+  /// The withdraw sheet's options shown to the driver, in the sheet's order
+  /// (0 bank, 1 flutterwave, 2 paypal, 3 razorpay, 4 stripe, 5 mycoolpay).
+  /// An old method's null `isWithdrawEnabled` counts as on, as before.
+  List<int> visibleWithdrawOptions() {
+    final m = withdrawMethodModel.value;
+    final bank = Constant.userModel?.userBankDetails;
+    return [
+      if (bank != null && bank.accountNumber.isNotEmpty) 0,
+      if (m.flutterWave != null && flutterWaveModel.value.isWithdrawEnabled != false) 1,
+      if (m.paypal != null && payPalModel.value.isWithdrawEnabled != false) 2,
+      if (m.razorpay != null && razorPayModel.value.isWithdrawEnabled != false) 3,
+      if (m.stripe != null && stripeModel.value.isWithdrawEnabled != false) 4,
+      if (m.myCoolPay != null && myCoolPayWithdrawOffered.value) 5,
+    ];
+  }
+
+  /// The option the withdraw sheet opens on: [current] when it is shown, else
+  /// the first one shown (null when none is).
+  static int? withdrawChoice(int current, List<int> visible) => visible.contains(current) ? current : (visible.isEmpty ? null : visible.first);
+
   Future<void> getPaymentSettings() async {
     await FireStoreUtils.getPaymentSettingsData().then(
       (value) {
@@ -118,6 +151,7 @@ class WalletController extends GetxController {
         midTransModel.value = MidTrans.fromJson(jsonDecode(Preferences.getString(Preferences.midTransSettings)));
         orangeMoneyModel.value = OrangeMoney.fromJson(jsonDecode(Preferences.getString(Preferences.orangeMoneySettings)));
         xenditModel.value = Xendit.fromJson(jsonDecode(Preferences.getString(Preferences.xenditSettings)));
+        hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(RegionService.gatewaySettings(g.prefsKey, RegionService.driverRegionId))});
 
         flutterStipe.Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
         flutterStipe.Stripe.merchantIdentifier = 'spideli Driver';
@@ -378,6 +412,7 @@ class WalletController extends GetxController {
         debugPrint(error.toString());
       }
     });
+    myCoolPayWithdrawOffered.value = await MyCoolPayWithdrawal.load(RegionService.driverRegionId);
 
     await FireStoreUtils.getWithdrawMethod().then(
       (value) {
@@ -935,6 +970,39 @@ class WalletController extends GetxController {
     payToken = '';
     orderId = '';
     amount = '';
+  }
+
+  /// MyCoolPay, MyPVIT, Sebpay: opened and confirmed with the provider
+  /// (HostedGatewayCheckout), in the driver's region's currency. The wallet
+  /// is credited only when the provider says paid; every other outcome has
+  /// already been explained to the driver.
+  Future<void> hostedGatewayPayment({required String amount}) async {
+    final String method = selectedPaymentMethod.value;
+    final HostedGatewayCharge? charge = HostedGatewayCharge.start(method, amount, Constant.currencyModel?.code);
+    if (charge == null) return;
+    final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+      method: method,
+      charge: charge,
+      regionId: RegionService.driverRegionId,
+      purpose: 'driver_wallet_topup',
+      name: userModel.value.fullName(),
+      phone: hostedPayerPhone,
+      email: userModel.value.email,
+    );
+    if (outcome.paid) {
+      ShowToastDialog.showToast("Payment Successful!!".tr);
+      walletTopUp();
+    }
+  }
+
+  /// The driver's number with its dial code ("+237" and "699..."), as Sebpay
+  /// wants it; null when the profile has none.
+  String? get hostedPayerPhone {
+    final String phone = (userModel.value.phoneNumber ?? '').trim();
+    final String dial = (userModel.value.countryCode ?? '').trim();
+    if (phone.isEmpty) return null;
+    if (dial.isEmpty || phone.startsWith('+') || phone.startsWith('00')) return phone;
+    return '$dial$phone';
   }
 
   //XenditPayment

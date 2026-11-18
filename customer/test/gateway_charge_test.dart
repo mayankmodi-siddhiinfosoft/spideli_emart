@@ -470,8 +470,11 @@ void main() {
             .where((m) => m.group(2) != 'wallet' && m.group(2) != 'cod')
             .map((m) => m.group(1)!)
             .toList();
-        expect(picks, hasLength(10), reason: name);
+        // The ten older gateways, and the five hosted ones (PI-SPI the fifth,
+        // #92) either as one branch each or as a loop over HostedGateways.all.
+        expect(picks.length, anyOf(10, 15), reason: name);
         expect(picks.where((condition) => !condition.contains('GatewayCharge.canChargeIn(')), isEmpty, reason: name);
+        expect(picks.length == 15 || source.contains('GatewayCharge.canChargeIn(g.method'), isTrue, reason: '$name: the hosted gateways are picked by default only when they can charge');
       }
     });
 

@@ -2,6 +2,7 @@ import 'package:customer/utils/region_service.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cart_controller.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -95,6 +96,8 @@ class SelectPaymentScreen extends StatelessWidget {
                               child: cardDecoration(controller, PaymentGateway.orangeMoney, false, "assets/images/orange_money.png"),
                             ),
                             Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.xendit, false, "assets/images/xendit.png")),
+                            for (final g in HostedGateways.all)
+                              Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(controller, PaymentGateway.values.byName(g.method), false, g.logo)),
                           ],
                         ),
                       ),
@@ -182,11 +185,11 @@ class _PaymentRow extends StatelessWidget {
               const DsGap(DsSpace.md),
               Expanded(
                 child: walletBalance == null
-                    ? Text(name.capitalizeString(), style: t.bodyStrong)
+                    ? Text(HostedGateways.of(name)?.label ?? name.capitalizeString(), style: t.bodyStrong)
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(name.capitalizeString(), style: t.bodyStrong),
+                          Text(HostedGateways.of(name)?.label ?? name.capitalizeString(), style: t.bodyStrong),
                           Text(walletBalance!, style: t.titleSm.tabular.withColor(c.brandStrong)),
                         ],
                       ),

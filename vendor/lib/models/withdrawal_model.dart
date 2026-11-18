@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:vendor/models/withdraw_method_model.dart';
 
 class WithdrawalModel {
   String? amount;
@@ -10,7 +11,10 @@ class WithdrawalModel {
   String? vendorID;
   String? withdrawMethod;
 
-  WithdrawalModel({this.amount, this.adminNote, this.note, this.id, this.paidDate, this.paymentStatus, this.vendorID, this.withdrawMethod});
+  /// With [withdrawMethod] `mycoolpay` (#92): the operator and number to pay.
+  MyCoolPayWithdraw? myCoolPay;
+
+  WithdrawalModel({this.amount, this.adminNote, this.note, this.id, this.paidDate, this.paymentStatus, this.vendorID, this.withdrawMethod, this.myCoolPay});
 
   WithdrawalModel.fromJson(Map<String, dynamic> json) {
     amount = json['amount'] == null ? "0.0" : json['amount'].toString();
@@ -21,6 +25,7 @@ class WithdrawalModel {
     paymentStatus = json['paymentStatus'];
     vendorID = json['vendorID'];
     withdrawMethod = json['withdrawMethod'];
+    myCoolPay = json['mycoolpay'] is Map ? MyCoolPayWithdraw.fromJson(Map<String, dynamic>.from(json['mycoolpay'] as Map)) : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -33,6 +38,9 @@ class WithdrawalModel {
     data['paymentStatus'] = paymentStatus;
     data['vendorID'] = vendorID;
     data['withdrawMethod'] = withdrawMethod;
+    if (myCoolPay != null) {
+      data['mycoolpay'] = myCoolPay!.toJson();
+    }
     return data;
   }
 }

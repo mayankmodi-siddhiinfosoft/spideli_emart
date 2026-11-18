@@ -2,6 +2,7 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/wallet_controller.dart';
 import 'package:driver/payment/create_razor_pay_order_model.dart';
+import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:driver/payment/rozorpay_conroller.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
@@ -105,6 +106,12 @@ class PaymentListScreen extends StatelessWidget {
                             visible: controller.xenditModel.value.enable == true,
                             child: cardDecoration(controller, PaymentGateway.xendit, "assets/images/xendit.png"),
                           ),
+                          // MyCoolPay, MyPVIT, Sebpay: only in the driver's region's country.
+                          for (final g in HostedGateways.all)
+                            Visibility(
+                              visible: controller.hostedSettings[g.method]?.enable == true,
+                              child: cardDecoration(controller, PaymentGateway.values.byName(g.method), g.logo),
+                            ),
                         ],
                       ),
                     ),
@@ -159,6 +166,8 @@ class PaymentListScreen extends StatelessWidget {
                             controller.openCheckout(amount: controller.topUpAmountController.value.text, orderId: result.id);
                           }
                         });
+                      } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                        controller.hostedGatewayPayment(amount: controller.topUpAmountController.value.text);
                       } else {
                         ShowToastDialog.showToast("Please select payment method".tr);
                       }
@@ -191,7 +200,7 @@ class PaymentListScreen extends StatelessWidget {
               borderColor: selected ? c.brand : null,
               color: selected ? c.brandSoft : null,
               padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
-              semanticLabel: value.name,
+              semanticLabel: PaymentMethodLabel.of(value.name),
               child: Row(
                 children: [
                   Container(
@@ -208,7 +217,7 @@ class PaymentListScreen extends StatelessWidget {
                   const DsGap(DsSpace.md),
                   Expanded(
                     child: Text(
-                      value.name,
+                      PaymentMethodLabel.of(value.name),
                       textAlign: TextAlign.start,
                       style: selected ? t.bodyStrong.withColor(c.brandStrong) : t.bodyStrong,
                     ),
@@ -220,7 +229,7 @@ class PaymentListScreen extends StatelessWidget {
                         selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
                         color: selected ? c.brand : c.textMuted,
                       ),
-                      tooltip: value.name,
+                      tooltip: PaymentMethodLabel.of(value.name),
                       onPressed: () {
                         controller.selectedPaymentMethod.value = value.name;
                       },
@@ -236,4 +245,4 @@ class PaymentListScreen extends StatelessWidget {
   }
 }
 
-enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, paytm, razorpay, cod, wallet, midTrans, orangeMoney, xendit }
+enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, paytm, razorpay, cod, wallet, midTrans, orangeMoney, xendit, myCoolPay, myPvit, sebpayCm, sebpayGn, pispi }

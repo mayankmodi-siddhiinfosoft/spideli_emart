@@ -151,6 +151,11 @@ class WithdrawHistoryScreen extends StatelessWidget {
                 children: [
                   DsListTile(title: "Transaction ID".tr, subtitle: withdrawHistoryModel.id),
                   DsListTile(title: "Date".tr, subtitle: DateFormat('MMM dd, yyyy, KK:mma').format(withdrawHistoryModel.paidDate.toDate()).toUpperCase()),
+                  if (withdrawHistoryModel.withdrawMethod == 'mycoolpay')
+                    DsListTile(
+                      title: "Payment method".tr,
+                      subtitle: [withdrawHistoryModel.withdrawMethodLabel, '${withdrawHistoryModel.myCoolPay?['phoneNumber'] ?? ''}'].where((e) => e.isNotEmpty).join(' · '),
+                    ),
                 ],
               ),
               Visibility(

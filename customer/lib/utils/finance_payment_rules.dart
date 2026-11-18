@@ -52,6 +52,12 @@ abstract final class FinanceGateways {
   static const String midTrans = 'midtrans';
   static const String payFast = 'payfast';
   static const String razorpay = 'razorpay';
+  // The hosted gateways (HostedGateways), one country each.
+  static const String myCoolPay = 'mycoolpay';
+  static const String myPvit = 'mypvit';
+  static const String sebpayCm = 'sebpay_cm';
+  static const String sebpayGn = 'sebpay_gn';
+  static const String pispi = 'pispi';
 
   /// Module methods a gateway can serve.
   static const Set<String> gatewayMethods = {'mobile_money', 'wave', 'card', 'paypal'};
@@ -59,6 +65,11 @@ abstract final class FinanceGateways {
   /// Every gateway, in the order the pay sheet lists them (Mobile Money first).
   static const List<FinanceGateway> all = [
     FinanceGateway(orangeMoney, 'Orange Money', {'mobile_money'}, {'XAF'}, 'assets/images/orange_money.png'),
+    FinanceGateway(myCoolPay, 'MyCoolPay', {'mobile_money', 'card'}, {'XAF'}, 'assets/images/mycoolpay.png'),
+    FinanceGateway(myPvit, 'MyPVIT', {'mobile_money'}, {'XAF'}, 'assets/images/mypvit.png'),
+    FinanceGateway(sebpayCm, 'Sebpay', {'mobile_money'}, {'XAF'}, 'assets/images/sebpay.png'),
+    FinanceGateway(sebpayGn, 'Sebpay', {'mobile_money'}, {'GNF'}, 'assets/images/sebpay.png'),
+    FinanceGateway(pispi, 'PI-SPI', {'mobile_money'}, {'XOF'}, 'assets/images/pispi.png'),
     FinanceGateway(flutterwave, 'Flutterwave', {'mobile_money', 'wave', 'card'},
         {'XAF', 'XOF', 'NGN', 'GHS', 'KES', 'TZS', 'RWF', 'ZAR', 'ZMW', 'MWK', 'EGP', 'USD', 'EUR', 'GBP'}, 'assets/images/flutterwave_logo.png'),
     FinanceGateway(stripe, 'Stripe', {'card'},

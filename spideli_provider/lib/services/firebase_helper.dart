@@ -21,6 +21,7 @@ import 'package:spideliprovider/model/notification_model.dart';
 import 'package:spideliprovider/model/on_boarding_model.dart';
 import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/model/payment_model/flutter_wave_model.dart';
+import 'package:spideliprovider/model/payment_model/hosted_gateway_settings.dart';
 import 'package:spideliprovider/model/payment_model/mercado_pago_model.dart';
 import 'package:spideliprovider/model/payment_model/mid_trans.dart';
 import 'package:spideliprovider/model/payment_model/orange_money.dart';
@@ -41,6 +42,7 @@ import 'package:spideliprovider/model/subscription_plan_model.dart';
 import 'package:spideliprovider/model/topupTranHistory.dart';
 import 'package:spideliprovider/model/withdrawHistoryModel.dart';
 import 'package:spideliprovider/model/withdraw_method_model.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/services/customer_notification.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/push_message.dart';
@@ -1473,6 +1475,8 @@ class FireStoreUtils {
       withdrawMethodModel.id = Uuid().v4();
       withdrawMethodModel.id = MyAppState.currentUser!.id;
     }
+    // getWithdrawMethod finds the document by userId: it was never written.
+    if ((withdrawMethodModel.userId ?? '').isEmpty) withdrawMethodModel.userId = MyAppState.currentUser!.id;
     await firestore.collection('withdraw_method').doc(withdrawMethodModel.id).set(withdrawMethodModel.toJson()).then((value) async {});
     return withdrawMethodModel;
   }
@@ -1695,6 +1699,27 @@ class FireStoreUtils {
       }
     });
     return payStackSettingData;
+  }
+
+  /// The hosted gateways' settings (MyCoolPay, MyPVIT, Sebpay), by
+  /// `PaymentGateway` name, with the keys the app calls the gateway with
+  /// (like every other gateway's settings). A document the admin removed (or
+  /// one that could not be read) gives no entry and forgets its `regionIds`:
+  /// nothing stale is kept.
+  static Future<Map<String, HostedGatewaySettings>> getHostedGatewaySettings() async {
+    final Map<String, HostedGatewaySettings> settings = {};
+    await Future.wait(HostedGateways.all.map((g) async {
+      Map<String, dynamic>? data;
+      try {
+        final doc = await firestore.collection(Setting).doc(g.settingsDoc).get();
+        data = doc.exists ? doc.data() : null;
+      } catch (error) {
+        debugPrint(error.toString());
+      }
+      RegionService.rememberGatewayRegions(g.settingsDoc, data?['regionIds']);
+      if (data != null) settings[g.method] = HostedGatewaySettings.fromJson(data, doc: g.settingsDoc);
+    }));
+    return settings;
   }
 
   static Future<RazorPayModel?> getRazorPayDemo() async {

@@ -4,6 +4,9 @@ import 'package:customer/payment/create_razor_pay_order_model.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as maths;
@@ -193,6 +196,9 @@ class GiftCardController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
   Future<void> getPaymentSettings() async {
     // Not tied to a store: the customer's current region (spec 18.7).
     await RegionService.ensureLoaded();
@@ -210,6 +216,8 @@ class GiftCardController extends GetxController {
       orangeMoneyModel.value = OrangeMoney.fromJson(RegionService.gatewaySettings(Preferences.orangeMoneySettings, RegionService.customerRegionId));
       xenditModel.value = Xendit.fromJson(RegionService.gatewaySettings(Preferences.xenditSettings, RegionService.customerRegionId));
       walletSettingModel.value = WalletSettingModel.fromJson(RegionService.gatewaySettings(Preferences.walletSettings, RegionService.customerRegionId));
+      // MyCoolPay, MyPVIT, Sebpay: offered only in their own country (RegionService.gatewaySettings).
+      hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(RegionService.gatewaySettings(g.prefsKey, RegionService.customerRegionId))});
       if (walletSettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
       } else if (stripeModel.value.isEnabled == true && GatewayCharge.canChargeIn(PaymentGateway.stripe.name, RegionService.customerRegionId)) {
@@ -232,6 +240,10 @@ class GiftCardController extends GetxController {
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
       } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, RegionService.customerRegionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
+      } else {
+        // MyCoolPay, MyPVIT, Sebpay (HostedGateways), last.
+        final HostedGateway? hosted = HostedGateways.all.where((g) => hostedSettings[g.method]?.enable == true && GatewayCharge.canChargeIn(g.method, RegionService.customerRegionId)).firstOrNull;
+        if (hosted != null) selectedPaymentMethod.value = hosted.method;
       }
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
       Stripe.merchantIdentifier = 'GoRide';
@@ -938,5 +950,24 @@ class GiftCardController extends GetxController {
     } catch (e) {
       return XenditModel();
     }
+  }
+
+  /// MyCoolPay, MyPVIT, Sebpay (HostedGateways): the server opens the
+  /// payment and confirms it; the gift card is bought only once it is paid.
+  /// Every other outcome was already explained to the customer.
+  Future<void> hostedGatewayPayment({required String amount}) async {
+    final String method = selectedPaymentMethod.value;
+    final GatewayCharge? charge = gatewayCharge(method, amount);
+    if (charge == null) return;
+    final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+      method: method,
+      charge: charge,
+      regionId: RegionService.customerRegionId,
+      purpose: 'gift_card',
+      name: userModel.value.fullName(),
+      phone: userModel.value.phoneNumber,
+      email: userModel.value.email,
+    );
+    if (outcome.paid) await placeOrder();
   }
 }

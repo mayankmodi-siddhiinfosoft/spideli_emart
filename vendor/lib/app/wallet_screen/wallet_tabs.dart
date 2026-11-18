@@ -438,7 +438,11 @@ class WalletPayoutsTab extends StatelessWidget {
     final c = context.dsColors;
     final t = context.dsText;
     final status = transactionModel.paymentStatus ?? '';
-    final method = (transactionModel.withdrawMethod ?? '').isEmpty ? '' : transactionModel.withdrawMethod!.capitalizeString();
+    final method = (transactionModel.withdrawMethod ?? '').isEmpty
+        ? ''
+        : transactionModel.withdrawMethod == 'mycoolpay'
+        ? 'MyCoolPay'
+        : transactionModel.withdrawMethod!.capitalizeString();
     final adminNote = (transactionModel.adminNote ?? '').trim();
     final tone = status == "Success"
         ? DsTone.success

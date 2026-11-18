@@ -5,7 +5,9 @@ import 'package:driver/models/payment_model/razorpay_model.dart';
 import 'package:driver/models/payment_model/stripe_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/withdraw_method_model.dart';
+import 'package:driver/payment/hosted_gateway/mycoolpay_withdraw.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/region_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -15,6 +17,8 @@ class WithdrawMethodSetupController extends GetxController {
   Rx<TextEditingController> emailPaypal = TextEditingController().obs;
   Rx<TextEditingController> accountIdRazorPay = TextEditingController().obs;
   Rx<TextEditingController> accountIdStripe = TextEditingController().obs;
+  Rx<TextEditingController> phoneMyCoolPay = TextEditingController().obs;
+  RxString operatorMyCoolPay = MyCoolPayWithdraw.operators[1].obs;
 
   Rx<UserBankDetails> userBankDetails = UserBankDetails().obs;
   Rx<WithdrawMethodModel> withdrawMethodModel = WithdrawMethodModel().obs;
@@ -26,6 +30,9 @@ class WithdrawMethodSetupController extends GetxController {
   Rx<PayPalModel> paypalDataModel = PayPalModel().obs;
   Rx<StripeModel> stripeSettingData = StripeModel().obs;
   Rx<FlutterWaveModel> flutterWaveSettingData = FlutterWaveModel().obs;
+
+  /// MyCoolPay withdrawals (APP-SPEC-92 §7): `isWithdrawEnabled` and the driver's region.
+  RxBool myCoolPayWithdrawOffered = false.obs;
 
   Rx<UserModel> userModel = UserModel().obs;
   @override
@@ -43,6 +50,8 @@ class WithdrawMethodSetupController extends GetxController {
     emailPaypal.value.clear();
     accountIdRazorPay.value.clear();
     accountIdStripe.value.clear();
+    phoneMyCoolPay.value.clear();
+    operatorMyCoolPay.value = MyCoolPayWithdraw.operators[1];
 
     await FireStoreUtils.getWithdrawMethod().then(
       (value) {
@@ -63,6 +72,11 @@ class WithdrawMethodSetupController extends GetxController {
           }
           if (withdrawMethodModel.value.stripe != null) {
             accountIdStripe.value.text = withdrawMethodModel.value.stripe!.accountId.toString();
+          }
+          final MyCoolPayWithdraw? myCoolPay = withdrawMethodModel.value.myCoolPay;
+          if (myCoolPay != null) {
+            phoneMyCoolPay.value.text = myCoolPay.phoneNumber ?? '';
+            if (MyCoolPayWithdraw.operators.contains(myCoolPay.operator)) operatorMyCoolPay.value = myCoolPay.operator!;
           }
         }
       },
@@ -115,6 +129,7 @@ class WithdrawMethodSetupController extends GetxController {
         debugPrint(error.toString());
       }
     });
+    myCoolPayWithdrawOffered.value = await MyCoolPayWithdrawal.load(RegionService.driverRegionId);
     isLoading.value = false;
   }
 }

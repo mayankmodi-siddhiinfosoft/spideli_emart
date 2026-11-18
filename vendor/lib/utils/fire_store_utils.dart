@@ -35,6 +35,7 @@ import 'package:vendor/models/on_boarding_model.dart';
 import 'package:vendor/models/order_model.dart';
 import 'package:vendor/models/payment_model/cod_setting_model.dart';
 import 'package:vendor/models/payment_model/flutter_wave_model.dart';
+import 'package:vendor/models/payment_model/hosted_gateway_settings.dart';
 import 'package:vendor/models/payment_model/mercado_pago_model.dart';
 import 'package:vendor/models/payment_model/mid_trans.dart';
 import 'package:vendor/models/payment_model/orange_money.dart';
@@ -61,6 +62,7 @@ import 'package:vendor/models/wallet_transaction_model.dart';
 import 'package:vendor/models/withdraw_method_model.dart';
 import 'package:vendor/models/withdrawal_model.dart';
 import 'package:vendor/models/zone_model.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/service/audio_player_service.dart';
 import 'package:vendor/service/order_ringtone_service.dart';
 import 'package:vendor/themes/app_them_data.dart';
@@ -1670,6 +1672,23 @@ class FireStoreUtils {
         await Preferences.setString(Preferences.xenditSettings, jsonEncode(xendit.toJson()));
       }
     });
+
+    // The hosted gateways (HostedGateways): their settings with their keys,
+    // like the other gateways (JSON-safe fields only; regionIds kept by
+    // RegionService). A document removed by the admin removes the gateway
+    // (nothing stale kept), and one that cannot be read is not offered (the
+    // others still load).
+    for (final HostedGateway g in HostedGateways.all) {
+      Map<String, dynamic>? data;
+      try {
+        final value = await fireStore.collection(CollectionName.settings).doc(g.settingsDoc).get();
+        data = value.exists ? value.data() : null;
+      } catch (e) {
+        log("getPaymentSettingsData ${g.settingsDoc}: $e");
+      }
+      RegionService.rememberGatewayRegions(g.prefsKey, data?['regionIds']);
+      await Preferences.setString(g.prefsKey, data == null ? '' : jsonEncode(HostedGatewaySettings.fromJson(data, doc: g.settingsDoc).toJson()));
+    }
   }
 
   static Future<VendorModel?> getVendorById(String vendorId) async {

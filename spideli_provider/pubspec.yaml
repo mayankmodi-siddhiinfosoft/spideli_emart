@@ -45,6 +45,8 @@ dependencies:
   firebase_storage: ^13.4.3
   firebase_app_check: ^0.4.5
   googleapis_auth: ^2.3.2
+  # The hosted gateways call their APIs directly (lib/payment/hosted_gateway/hosted_gateway_direct.dart); already in the tree.
+  http: ^1.6.0
 
   flutter_easyloading: ^4.0.2
   flutter_local_notifications: ^22.0.1
@@ -70,6 +72,8 @@ dependencies:
   shared_preferences: ^2.5.5
   the_apple_sign_in: ^1.1.1
   url_launcher: ^6.3.2
+  # The hosted gateways' checkout page (lib/payment/hosted_gateway); was already in the tree through flutter_paypal.
+  webview_flutter: ^4.9.0
   video_compress: ^3.1.4
   google_maps_flutter: ^2.17.1
 

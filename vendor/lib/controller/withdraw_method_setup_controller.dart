@@ -7,6 +7,7 @@ import 'package:vendor/models/payment_model/razorpay_model.dart';
 import 'package:vendor/models/payment_model/stripe_model.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/withdraw_method_model.dart';
+import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 
 class WithdrawMethodSetupController extends GetxController {
@@ -15,6 +16,8 @@ class WithdrawMethodSetupController extends GetxController {
   Rx<TextEditingController> emailPaypal = TextEditingController().obs;
   Rx<TextEditingController> accountIdRazorPay = TextEditingController().obs;
   Rx<TextEditingController> accountIdStripe = TextEditingController().obs;
+  Rx<TextEditingController> phoneMyCoolPay = TextEditingController().obs;
+  RxString operatorMyCoolPay = 'CM_MOMO'.obs;
 
   Rx<UserBankDetails> userBankDetails = UserBankDetails().obs;
   Rx<WithdrawMethodModel> withdrawMethodModel = WithdrawMethodModel().obs;
@@ -26,6 +29,9 @@ class WithdrawMethodSetupController extends GetxController {
   Rx<PayPalModel> paypalDataModel = PayPalModel().obs;
   Rx<StripeModel> stripeSettingData = StripeModel().obs;
   Rx<FlutterWaveModel> flutterWaveSettingData = FlutterWaveModel().obs;
+
+  /// MyCoolPay withdrawals switched on and offered in the store's region (#92).
+  RxBool myCoolPayWithdrawOffered = false.obs;
 
   Rx<UserModel> userModel = UserModel().obs;
 
@@ -44,6 +50,8 @@ class WithdrawMethodSetupController extends GetxController {
     emailPaypal.value.clear();
     accountIdRazorPay.value.clear();
     accountIdStripe.value.clear();
+    phoneMyCoolPay.value.clear();
+    operatorMyCoolPay.value = 'CM_MOMO';
 
     await FireStoreUtils.getWithdrawMethod().then((value) {
       if (value != null) {
@@ -63,6 +71,11 @@ class WithdrawMethodSetupController extends GetxController {
         }
         if (withdrawMethodModel.value.stripe != null) {
           accountIdStripe.value.text = withdrawMethodModel.value.stripe!.accountId.toString();
+        }
+        if (withdrawMethodModel.value.myCoolPay != null) {
+          phoneMyCoolPay.value.text = withdrawMethodModel.value.myCoolPay!.phoneNumber ?? '';
+          final String? op = withdrawMethodModel.value.myCoolPay!.operator;
+          operatorMyCoolPay.value = MyCoolPayWithdraw.operators.contains(op) ? op! : 'CM_MOMO';
         }
       }
     });
@@ -111,6 +124,7 @@ class WithdrawMethodSetupController extends GetxController {
         debugPrint(error.toString());
       }
     });
+    myCoolPayWithdrawOffered.value = await MyCoolPayWithdrawal.load();
     isLoading.value = false;
   }
 }

@@ -18,6 +18,9 @@ import 'package:customer/models/payment_model/razorpay_model.dart';
 import 'package:customer/models/payment_model/stripe_model.dart';
 import 'package:customer/models/payment_model/wallet_setting_model.dart';
 import 'package:customer/models/payment_model/xendit.dart';
+import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/payment/create_razor_pay_order_model.dart';
@@ -106,6 +109,9 @@ class GatewayCheckoutController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
   final Razorpay razorPay = Razorpay();
 
   /// Wallet balance is account-level: shown in the customer's currency.
@@ -152,6 +158,8 @@ class GatewayCheckoutController extends GetxController {
       orangeMoneyModel.value = OrangeMoney.fromJson(s(Preferences.orangeMoneySettings));
       xenditModel.value = Xendit.fromJson(s(Preferences.xenditSettings));
       walletSettingModel.value = WalletSettingModel.fromJson(s(Preferences.walletSettings));
+      // Offered only in their own country (RegionService.gatewaySettings).
+      hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(s(g.prefsKey))});
 
       // A gateway that cannot charge [chargeCurrency] is listed greyed out
       // (GatewayAvailability), never chosen by default.
@@ -189,6 +197,8 @@ class GatewayCheckoutController extends GetxController {
     if (midTransModel.value.enable == true) PaymentGateway.midTrans,
     if (orangeMoneyModel.value.enable == true) PaymentGateway.orangeMoney,
     if (xenditModel.value.enable == true) PaymentGateway.xendit,
+    for (final g in HostedGateways.all)
+      if (hostedSettings[g.method]?.enable == true) PaymentGateway.values.byName(g.method),
   ];
 
   static String imageOf(PaymentGateway g) {
@@ -217,6 +227,12 @@ class GatewayCheckoutController extends GetxController {
         return "assets/images/xendit.png";
       case PaymentGateway.cod:
         return "assets/images/cod.png";
+      case PaymentGateway.myCoolPay:
+      case PaymentGateway.myPvit:
+      case PaymentGateway.sebpayCm:
+      case PaymentGateway.sebpayGn:
+      case PaymentGateway.pispi:
+        return HostedGateways.of(g.name)!.logo;
     }
   }
 
@@ -283,6 +299,19 @@ class GatewayCheckoutController extends GetxController {
       await _orangeMoney(context, charge);
     } else if (method == PaymentGateway.xendit.name) {
       await _xendit(charge);
+    } else if (HostedGateways.isHosted(method)) {
+      // MyCoolPay, MyPVIT, Sebpay: opened and confirmed by the server.
+      final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+        method: method,
+        charge: charge,
+        regionId: regionId,
+        purpose: 'subscription',
+        reason: description,
+        name: userModel.value.fullName(),
+        phone: payerPhone,
+        email: userModel.value.email,
+      );
+      if (outcome.paid) await _success();
     }
   }
 

@@ -18,6 +18,7 @@ import 'package:vendor/controller/stripe_failed_model.dart';
 import 'package:vendor/models/section_model.dart';
 import 'package:vendor/models/payment_model/flutter_wave_model.dart';
 import 'package:vendor/models/payment_model/get_paytm_txt_token.dart';
+import 'package:vendor/models/payment_model/hosted_gateway_settings.dart';
 import 'package:vendor/models/payment_model/mercado_pago_model.dart';
 import 'package:vendor/models/payment_model/mid_trans.dart';
 import 'package:vendor/models/payment_model/orange_money.dart';
@@ -36,6 +37,9 @@ import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/models/wallet_transaction_model.dart';
 import 'package:vendor/payment/mercado_pago_screen.dart';
 import 'package:vendor/payment/pay_fast_screen.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateway_charge.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/payment/midtrans_screen.dart';
 import 'package:vendor/payment/orange_pay_screen.dart';
 import 'package:vendor/payment/paystack/pay_stack_screen.dart';
@@ -147,6 +151,9 @@ class SubscriptionController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
   final Razorpay razorPay = Razorpay();
 
   Future<void> getPaymentSettings() async {
@@ -181,6 +188,9 @@ class SubscriptionController extends GetxController {
     if (!offered("orange_money_settings")) orangeMoneyModel.value.enable = false;
     if (!offered("xendit_settings")) xenditModel.value.enable = false;
     if (!offered("walletSettings")) walletSettingModel.value.isEnabled = false;
+    // Offered only when the store's region is known and in their own country
+    // (RegionService.gatewaySettings).
+    hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(RegionService.gatewaySettings(g.prefsKey, regionId))});
 
     if (stripeModel.value.isEnabled == true) {
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
@@ -858,6 +868,28 @@ class SubscriptionController extends GetxController {
     });
   }
 
+  // MyCoolPay, MyPVIT, Sebpay: opened and confirmed by the server
+  // (payments/functions); the plan is granted only when the server says paid.
+  Future<void> hostedGatewayPayment({required String amount}) async {
+    final String method = selectedPaymentMethod.value;
+    final HostedGatewayCharge? charge = HostedGatewayCharge.start(method, amount, RegionService.liveCurrency?.code);
+    if (charge == null) return;
+    final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+      method: method,
+      charge: charge,
+      regionId: RegionService.storeRegionId,
+      purpose: 'store_subscription',
+      reason: selectedSubscriptionPlan.value.name,
+      name: userModel.value.fullName(),
+      phone: userModel.value.phoneNumber,
+      email: userModel.value.email,
+    );
+    if (outcome.paid) {
+      ShowToastDialog.showToast("Payment Successful!!".tr);
+      placeOrder();
+    }
+  }
+
   Future<XenditModel> createXenditInvoice({required amount}) async {
     const url = 'https://api.xendit.co/v2/invoices';
     var headers = {
@@ -889,4 +921,4 @@ class SubscriptionController extends GetxController {
   }
 }
 
-enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, paytm, razorpay, cod, wallet, midTrans, orangeMoney, xendit }
+enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, paytm, razorpay, cod, wallet, midTrans, orangeMoney, xendit, myCoolPay, myPvit, sebpayCm, sebpayGn, pispi }

@@ -10,6 +10,7 @@ import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_subscription_model.dart';
 import 'package:vendor/models/vendor_subscription_payment_model.dart';
 import 'package:vendor/models/vendor_subscription_plan_model.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
 import 'package:vendor/utils/customer_subscription_service.dart';
@@ -456,7 +457,13 @@ class _CustomerSubscriptionScreenState extends State<CustomerSubscriptionScreen>
                         if ((payment.adminCommissionType ?? '').isNotEmpty)
                           _labelValue("Commission type".tr, payment.adminCommissionType!.capitalizeFirst ?? payment.adminCommissionType!, isDark),
                         _labelValue("Store earning".tr, _money(payment.earningValue.toString(), regionId: payment.regionId), isDark, valueColor: c.successStrong),
-                        _labelValue("Payment method".tr, (payment.paymentMethod ?? '').isEmpty ? '-' : payment.paymentMethod!, isDark),
+                        _labelValue(
+                          "Payment method".tr,
+                          (payment.paymentMethod ?? '').isEmpty
+                              ? '-'
+                              : (HostedGateways.isHosted(payment.paymentMethod) ? PaymentMethodLabel.of(payment.paymentMethod!) : payment.paymentMethod!),
+                          isDark,
+                        ),
                         if ((payment.status ?? '').isNotEmpty) _labelValue("Status".tr, payment.status!.capitalizeFirst ?? payment.status!, isDark),
                         _labelValue("Date".tr, payment.createdAt == null ? '-' : Constant.timestampToDateTime(payment.createdAt!), isDark),
                       ],

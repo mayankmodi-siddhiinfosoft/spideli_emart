@@ -27,6 +27,7 @@ import 'package:driver/models/order_model.dart';
 import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/models/payment_model/cod_setting_model.dart';
 import 'package:driver/models/payment_model/flutter_wave_model.dart';
+import 'package:driver/models/payment_model/hosted_gateway_settings.dart';
 import 'package:driver/models/payment_model/mercado_pago_model.dart';
 import 'package:driver/models/payment_model/mid_trans.dart';
 import 'package:driver/models/payment_model/orange_money.dart';
@@ -48,6 +49,7 @@ import 'package:driver/models/wallet_transaction_model.dart';
 import 'package:driver/models/withdraw_method_model.dart';
 import 'package:driver/models/withdrawal_model.dart';
 import 'package:driver/models/zone_model.dart';
+import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:driver/services/assigned_delivery_orders.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/order_ringtone_service.dart';
@@ -56,6 +58,7 @@ import 'package:driver/services/driver_document_status.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/cancel_reason_list.dart';
 import 'package:driver/utils/preferences.dart';
+import 'package:driver/utils/region_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -775,6 +778,22 @@ class FireStoreUtils {
         await Preferences.setString(Preferences.xenditSettings, jsonEncode(xendit.toJson()));
       }
     });
+
+    // The hosted gateways (HostedGateways): their settings, keys included,
+    // like the gateways above (JSON-safe fields only; the regionIds are kept
+    // by RegionService). A document removed by the admin, or one that cannot be read, removes the
+    // gateway (nothing stale kept, and the gateways above load as before).
+    for (final HostedGateway g in HostedGateways.all) {
+      Map<String, dynamic>? data;
+      try {
+        final value = await fireStore.collection(CollectionName.settings).doc(g.settingsDoc).get();
+        data = value.exists ? value.data() : null;
+      } catch (e) {
+        log('getPaymentSettingsData ${g.settingsDoc}: $e');
+      }
+      RegionService.rememberGatewayRegions(g.prefsKey, data?['regionIds']);
+      await Preferences.setString(g.prefsKey, data == null ? '' : jsonEncode(HostedGatewaySettings.fromJson(data, doc: g.settingsDoc).toJson()));
+    }
   }
 
   static Future<VendorModel?> getVendorById(String vendorId) async {

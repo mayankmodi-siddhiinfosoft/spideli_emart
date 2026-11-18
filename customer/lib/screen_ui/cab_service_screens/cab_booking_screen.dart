@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/vehicle_type.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/cab_service_screens/cab_coupon_code_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/chat_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
@@ -418,6 +419,8 @@ class CabBookingScreen extends StatelessWidget {
                                 Visibility(visible: controller.midTransModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.midTrans, "assets/images/midtrans.png")),
                                 Visibility(visible: controller.orangeMoneyModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png")),
                                 Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                                for (final g in HostedGateways.all)
+                                  Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(controller, PaymentGateway.values.byName(g.method), g.logo)),
                               ],
                             ),
                           ),
@@ -644,7 +647,13 @@ class CabBookingScreen extends StatelessWidget {
                                 ),
                                 const DsGap(DsSpace.lg),
                                 Expanded(
-                                  child: Text(controller.selectedPaymentMethod.value.tr, textAlign: TextAlign.start, style: context.dsText.bodyStrong),
+                                  child: Text(
+                                    HostedGateways.isHosted(controller.selectedPaymentMethod.value)
+                                        ? PaymentMethodLabel.of(controller.selectedPaymentMethod.value)
+                                        : controller.selectedPaymentMethod.value.tr,
+                                    textAlign: TextAlign.start,
+                                    style: context.dsText.bodyStrong,
+                                  ),
                                 ),
                               ],
                             ),
@@ -910,7 +919,13 @@ class CabBookingScreen extends StatelessWidget {
                                 CabGatewayLogo(method: controller.selectedPaymentMethod.value, image: cabGatewayAsset(controller.selectedPaymentMethod.value)),
                                 const DsGap(DsSpace.lg),
                                 Expanded(
-                                  child: Text(controller.selectedPaymentMethod.value.tr, textAlign: TextAlign.start, style: t.bodyStrong),
+                                  child: Text(
+                                    HostedGateways.isHosted(controller.selectedPaymentMethod.value)
+                                        ? PaymentMethodLabel.of(controller.selectedPaymentMethod.value)
+                                        : controller.selectedPaymentMethod.value.tr,
+                                    textAlign: TextAlign.start,
+                                    style: t.bodyStrong,
+                                  ),
                                 ),
                                 Text("Change".tr, textAlign: TextAlign.start, style: t.link),
                               ],
@@ -1036,6 +1051,8 @@ class CabBookingScreen extends StatelessWidget {
                                   controller.xenditPayment(context, controller.totalAmount.value.toString());
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                                   controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
+                                } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                                  controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                                 } else {
                                   ShowToastDialog.showToast("Please select payment method".tr);
                                 }
@@ -1106,7 +1123,11 @@ class CabBookingScreen extends StatelessWidget {
                             ),
                           )
                         : Expanded(
-                            child: Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                            child: Text(
+                              HostedGateways.isHosted(value.name) ? PaymentMethodLabel.of(value.name) : value.name.capitalizeString(),
+                              textAlign: TextAlign.start,
+                              style: t.bodyStrong,
+                            ),
                           ),
                     Radio(
                       value: value.name,

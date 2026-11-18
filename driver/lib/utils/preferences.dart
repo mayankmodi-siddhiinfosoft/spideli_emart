@@ -18,6 +18,12 @@ class Preferences {
   static const midTransSettings = "midTransSettings";
   static const orangeMoneySettings = "orangeMoneySettings";
   static const xenditSettings = "xenditSettings";
+  // The hosted gateways (HostedGateways): their settings, keys included, like the other gateways.
+  static const myCoolPaySettings = "myCoolPaySettings";
+  static const myPvitSettings = "myPvitSettings";
+  static const sebpayCmSettings = "sebpayCmSettings";
+  static const sebpayGnSettings = "sebpayGnSettings";
+  static const pispiSettings = "pispiSettings";
   static const codSettings = "CODSettings";
   static const orderRingtone = "audioSound";
   static const isClickOnNotification = "isClickOnNotification";

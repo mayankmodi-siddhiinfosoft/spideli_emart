@@ -2,12 +2,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/FlutterWaveSettingDataModel.dart';
+import 'package:spideliprovider/model/payment_model/hosted_gateway_settings.dart';
 import 'package:spideliprovider/model/paypalSettingData.dart';
 import 'package:spideliprovider/model/stripeSettingData.dart';
 import 'package:spideliprovider/model/topupTranHistory.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/withdrawHistoryModel.dart';
 import 'package:spideliprovider/model/withdraw_method_model.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/model/currency_model.dart';
@@ -48,6 +50,46 @@ class WalletController extends GetxController {
   Rx<StripeSettingData> stripeSettingData = StripeSettingData().obs;
   Rx<FlutterWaveSettingData> flutterWaveSettingData = FlutterWaveSettingData().obs;
 
+  /// MyCoolPay can be chosen for a withdrawal here (APP-SPEC-92 §7).
+  RxBool myCoolPayWithdrawOffered = false.obs;
+
+  /// The withdraw sheet's options, in its order: 0 bank, 1 Flutterwave,
+  /// 2 PayPal, 3 Razorpay, 4 Stripe, 5 MyCoolPay. A method shows when it is
+  /// saved and its settings do not switch withdrawals off.
+  static List<int> withdrawOptions({
+    required bool hasBankAccount,
+    required WithdrawMethodModel method,
+    bool? flutterWaveWithdraw,
+    bool? paypalWithdraw,
+    bool? razorpayWithdraw,
+    bool? stripeWithdraw,
+    required bool myCoolPayOffered,
+  }) {
+    final bool saved = method.id != null;
+    return [
+      if (hasBankAccount) 0,
+      if (saved && method.flutterWave != null && flutterWaveWithdraw != false) 1,
+      if (saved && method.paypal != null && paypalWithdraw != false) 2,
+      if (saved && method.razorpay != null && razorpayWithdraw != false) 3,
+      if (saved && method.stripe != null && stripeWithdraw != false) 4,
+      if (saved && method.myCoolPay != null && myCoolPayOffered) 5,
+    ];
+  }
+
+  /// [selected] when the sheet shows it, else the sheet's first option (null: none).
+  static int? withdrawSelection(int selected, List<int> options) => options.contains(selected) ? selected : options.firstOrNull;
+
+  /// [withdrawOptions] of this provider, as the sheet shows them now.
+  List<int> get withdrawOptionsShown => withdrawOptions(
+        hasBankAccount: MyAppState.currentUser!.userBankDetails.accountNumber.isNotEmpty,
+        method: withdrawMethodModel.value,
+        flutterWaveWithdraw: flutterWaveSettingData.value.isWithdrawEnabled,
+        paypalWithdraw: paypalDataModel.value.isWithdrawEnabled,
+        razorpayWithdraw: razorPayModel.value.isWithdrawEnabled,
+        stripeWithdraw: stripeSettingData.value.isWithdrawEnabled,
+        myCoolPayOffered: myCoolPayWithdrawOffered.value,
+      );
+
   @override
   void onInit() {
     getData();
@@ -59,6 +101,13 @@ class WalletController extends GetxController {
     await getPaymentSettings();
 
     await RegionService.apply(MyAppState.currentUser);
+    try {
+      final HostedGateway g = HostedGateways.of(HostedGateways.myCoolPay)!;
+      final Map<String, HostedGatewaySettings> hosted = await FireStoreUtils.getHostedGatewaySettings();
+      myCoolPayWithdrawOffered.value = RegionService.isHostedWithdrawOffered(g, hosted[g.method], RegionService.providerRegionId);
+    } catch (e) {
+      debugPrint(e.toString());
+    }
     // Before the rows are read, so the balance and its history agree.
     await FireStoreUtils.reverseCancelledCredits(userId.value);
     await FireStoreUtils.getTopUpTransaction(userId.value).then((value) {

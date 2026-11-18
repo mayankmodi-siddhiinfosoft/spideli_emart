@@ -3,6 +3,7 @@ import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/subscription_controller.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/payment/createRazorPayOrderModel.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/payment/rozorpayConroller.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
@@ -67,6 +68,12 @@ class SelectPaymentScreen extends StatelessWidget {
                           child: cardDecoration(context, controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png"),
                         ),
                         Visibility(visible: controller.xenditModel.value?.enable == true, child: cardDecoration(context, controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                        // MyCoolPay, MyPVIT, Sebpay: only in the provider's own country.
+                        for (final g in HostedGateways.all)
+                          Visibility(
+                            visible: controller.hostedSettings[g.method]?.enable == true,
+                            child: cardDecoration(context, controller, PaymentGateway.values.byName(g.method), g.logo),
+                          ),
                       ],
                     ),
                   ),
@@ -120,6 +127,8 @@ class SelectPaymentScreen extends StatelessWidget {
                         controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
                       }
                     });
+                  } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                    await controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                   } else {
                     ShowToastDialog.showToast("Please select payment method".tr);
                   }
@@ -172,7 +181,7 @@ class SelectPaymentScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                          Text(PaymentMethodLabel.of(value.name), textAlign: TextAlign.start, style: t.bodyStrong),
                           const DsGap(DsSpace.xxs),
                           Text(
                             amountShow(amount: MyAppState.currentUser?.walletAmount == null || MyAppState.currentUser?.walletAmount == 0 ? '0.0' : MyAppState.currentUser?.walletAmount.toString()),
@@ -183,7 +192,7 @@ class SelectPaymentScreen extends StatelessWidget {
                       ),
                     )
                   : Expanded(
-                      child: Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                      child: Text(PaymentMethodLabel.of(value.name), textAlign: TextAlign.start, style: t.bodyStrong),
                     ),
               Radio<String>(
                 value: value.name,

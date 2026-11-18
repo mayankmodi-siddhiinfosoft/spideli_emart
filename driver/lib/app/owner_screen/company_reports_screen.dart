@@ -1,3 +1,4 @@
+import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
@@ -484,7 +485,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                       ),
                     ),
                     DsStatusChip(
-                      label: (o.paymentMethod ?? 'online').toUpperCase(),
+                      label: PaymentMethodLabel.of(o.paymentMethod ?? 'online').toUpperCase(),
                       status: isCod ? Constant.orderShipped : Constant.orderCompleted,
                     ),
                   ],

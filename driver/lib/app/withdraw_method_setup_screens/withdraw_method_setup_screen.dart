@@ -2,6 +2,7 @@ import 'package:driver/app/withdraw_method_setup_screens/bank_details_screen.dar
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/withdraw_method_setup_controller.dart';
 import 'package:driver/models/withdraw_method_model.dart';
+import 'package:driver/payment/hosted_gateway/mycoolpay_withdraw.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
@@ -27,6 +28,8 @@ class WithdrawMethodSetupScreen extends StatelessWidget {
           final bool paypalAdded = controller.withdrawMethodModel.value.paypal != null;
           final bool razorpayAdded = controller.withdrawMethodModel.value.razorpay != null;
           final bool stripeAdded = controller.withdrawMethodModel.value.stripe != null;
+          final bool myCoolPayAdded = controller.withdrawMethodModel.value.myCoolPay != null;
+          final bool myCoolPayOffered = controller.myCoolPayWithdrawOffered.value;
 
           Future<void> removeMethod(void Function() clear) async {
             clear();
@@ -185,6 +188,22 @@ class WithdrawMethodSetupScreen extends StatelessWidget {
                               }
                             : null,
                       ),
+                      // APP-SPEC-92 §7: only where the admin pays MyCoolPay withdrawals.
+                      if (myCoolPayOffered) ...[
+                        const DsGap(DsSpace.md),
+                        _MethodCard(
+                          name: "MyCoolPay",
+                          logo: Image.asset("assets/images/mycoolpay.png"),
+                          configured: myCoolPayAdded,
+                          onEdit: () => showDialog(context: context, builder: (BuildContext context) => myCoolPayDialog(controller)),
+                          onSetup: () => showDialog(context: context, builder: (BuildContext context) => myCoolPayDialog(controller)),
+                          onDelete: myCoolPayAdded
+                              ? () async {
+                                  await removeMethod(() => controller.withdrawMethodModel.value.myCoolPay = null);
+                                }
+                              : null,
+                        ),
+                      ],
                     ], offset: const Offset(0, 18)),
                   ),
                 ),
@@ -228,6 +247,55 @@ class WithdrawMethodSetupScreen extends StatelessWidget {
                 name: "FlutterWave");
           }
           controller.withdrawMethodModel.value.flutterWave = flutterWave;
+          await FireStoreUtils.setWithdrawMethod(controller.withdrawMethodModel.value).then(
+            (value) async {
+              ShowToastDialog.showLoader("Please wait.".tr);
+
+              await controller.getPaymentMethod();
+              ShowToastDialog.closeLoader();
+              ShowToastDialog.showToast("Payment Method save successfully".tr);
+              Get.back();
+            },
+          );
+        }
+      },
+    );
+  }
+
+  Widget myCoolPayDialog(WithdrawMethodSetupController controller) {
+    return _SetupDialog(
+      title: "MyCoolPay",
+      icon: Icons.phone_android_rounded,
+      helper: "The admin sends your withdrawals to this MyCoolPay, MTN or Orange Money number.".tr,
+      fields: [
+        Obx(
+          () => DsDropdown<String>(
+            label: 'Operator'.tr,
+            value: controller.operatorMyCoolPay.value,
+            items: [
+              for (final String o in MyCoolPayWithdraw.operators) DropdownMenuItem<String>(value: o, child: Text(MyCoolPayWithdraw.operatorLabels[o]!.tr)),
+            ],
+            onChanged: (String? v) {
+              if (v != null) controller.operatorMyCoolPay.value = v;
+            },
+          ),
+        ),
+        DsTextField(
+          label: 'Phone Number'.tr,
+          controller: controller.phoneMyCoolPay.value,
+          hint: '6XXXXXXXX',
+          keyboardType: TextInputType.phone,
+          bottomSpacing: 0,
+        ),
+      ],
+      onSave: () async {
+        final String? phone = MyCoolPayWithdrawal.phone(controller.phoneMyCoolPay.value.text);
+        if (controller.phoneMyCoolPay.value.text.trim().isEmpty) {
+          ShowToastDialog.showToast("Please enter phone number".tr);
+        } else if (phone == null) {
+          ShowToastDialog.showToast("Please enter a valid Cameroon mobile number".tr);
+        } else {
+          controller.withdrawMethodModel.value.myCoolPay = MyCoolPayWithdraw(operator: controller.operatorMyCoolPay.value, phoneNumber: phone);
           await FireStoreUtils.setWithdrawMethod(controller.withdrawMethodModel.value).then(
             (value) async {
               ShowToastDialog.showLoader("Please wait.".tr);

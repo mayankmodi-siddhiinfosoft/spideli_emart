@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer';
 import 'dart:ui' as ui;
 
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
@@ -559,11 +560,32 @@ class RegionService {
   static Map<String, dynamic> gatewaySettings(String prefsKey, String? regionId) {
     final String stored = Preferences.getString(prefsKey);
     final Map<String, dynamic> data = stored.trim().isEmpty ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(stored) as Map);
-    if (isAvailableInRegion(_gatewayRegionIds[prefsKey], regionId)) return data;
+    final HostedGateway? hosted = HostedGateways.ofPrefsKey(prefsKey);
+    final bool offered = hosted != null ? isHostedGatewayOffered(hosted, data['countryCode']?.toString(), _gatewayRegionIds[prefsKey], regionId) : isAvailableInRegion(_gatewayRegionIds[prefsKey], regionId);
+    if (offered) return data;
     for (final key in const ['isEnabled', 'isEnable', 'enable']) {
       if (data.containsKey(key)) data[key] = false;
     }
     return data;
+  }
+
+  /// A hosted gateway (MyCoolPay, MyPVIT, Sebpay) serves one country: it is
+  /// offered only when [regionId] is known and lies in that country (its
+  /// `regions.countryCode`; the settings' [countryCode] overrides the
+  /// gateway's own). When [regionIds] lists regions, it is offered in exactly
+  /// those regions instead, whatever their country.
+  /// Unlike the other gateways, an unknown region hides it: a payment it
+  /// takes must be in its country's currency, for its country.
+  static bool isHostedGatewayOffered(HostedGateway gateway, String? countryCode, dynamic regionIds, String? regionId) {
+    if (_isEmpty(regionId)) return false;
+    // The admin's list decides when it names regions, whatever their country
+    // (client's choice, 16 Nov 2026); an empty list means the gateway's country.
+    final ids = toIdList(regionIds);
+    if (ids.isNotEmpty) return ids.contains(regionId);
+    final Set<String> countries = (countryCode ?? '').trim().isEmpty ? gateway.servedCountries : {countryCode!.trim().toUpperCase()};
+    final RegionModel? region = regionById(regionId);
+    if (region == null || !countries.contains((region.countryCode ?? '').trim().toUpperCase())) return false;
+    return true;
   }
 
   static const Map<String, String> _gatewayPrefsKey = {
@@ -580,6 +602,11 @@ class RegionService {
     'wallet': Preferences.walletSettings,
     'cod': Preferences.codSettings,
     'paytm': Preferences.paytmSettings,
+    HostedGateways.myCoolPay: Preferences.myCoolPaySettings,
+    HostedGateways.myPvit: Preferences.myPvitSettings,
+    HostedGateways.sebpayCm: Preferences.sebpayCmSettings,
+    HostedGateways.sebpayGn: Preferences.sebpayGnSettings,
+    HostedGateways.pispi: Preferences.pispiSettings,
   };
 
   /// Whether the payment method [name] (a PaymentGateway name) can be used in

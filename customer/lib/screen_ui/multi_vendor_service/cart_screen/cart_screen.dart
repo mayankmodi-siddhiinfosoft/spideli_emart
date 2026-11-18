@@ -4,6 +4,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cart_controller.dart';
 import 'package:customer/models/cart_product_model.dart';
 import 'package:customer/models/product_model.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/cart_screen/select_payment_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -648,6 +649,8 @@ class CartScreen extends StatelessWidget {
                                       ? cardDecoration(controller, PaymentGateway.orangeMoney, isDark, "assets/images/orange_money.png")
                                       : paymentMethod == PaymentGateway.xendit.name
                                       ? cardDecoration(controller, PaymentGateway.xendit, isDark, "assets/images/xendit.png")
+                                      : HostedGateways.isHosted(paymentMethod)
+                                      ? cardDecoration(controller, PaymentGateway.values.byName(paymentMethod), isDark, HostedGateways.of(paymentMethod)!.logo)
                                       : cardDecoration(controller, PaymentGateway.razorpay, isDark, "assets/images/razorpay.png"),
                                   const DsGap(DsSpace.sm),
                                   Flexible(
@@ -668,7 +671,7 @@ class CartScreen extends StatelessWidget {
                                                 padding: const EdgeInsets.only(top: DsSpace.xs),
                                                 child: DsShimmer(child: DsSkeleton.line(width: 60, height: 12)),
                                               )
-                                            : Text(paymentMethod, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                                            : Text(HostedGateways.of(paymentMethod)?.label ?? paymentMethod, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
                                       ],
                                     ),
                                   ),
@@ -732,6 +735,8 @@ class CartScreen extends StatelessWidget {
                                     controller.xenditPayment(context, controller.totalAmount.value.toString());
                                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                                     controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
+                                  } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                                    await controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                                   } else {
                                     controller.isOrderPlaced.value = false;
                                     ShowToastDialog.showToast("Please select payment method".tr);

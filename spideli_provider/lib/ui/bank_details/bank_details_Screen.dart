@@ -2,13 +2,17 @@ import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/FlutterWaveSettingDataModel.dart';
+import 'package:spideliprovider/model/payment_model/hosted_gateway_settings.dart';
 import 'package:spideliprovider/model/paypalSettingData.dart';
 import 'package:spideliprovider/model/razorpayKeyModel.dart';
 import 'package:spideliprovider/model/stripeSettingData.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/withdraw_method_model.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_direct.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/helper.dart';
+import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/bank_details/enter_bank_details_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
@@ -36,6 +40,12 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
   final emailPaypal = TextEditingController();
   final accountIdRazorPay = TextEditingController();
   final accountIdStripe = TextEditingController();
+  final phoneMyCoolPay = TextEditingController();
+  String myCoolPayOperator = 'CM_MOMO';
+
+  /// MyCoolPay withdrawals (APP-SPEC-92 §7): `isWithdrawEnabled` and offered
+  /// in the provider's region.
+  bool showMyCoolPay = false;
 
   UserBankDetails? userBankDetails;
   bool isBankDetailsAdded = false;
@@ -87,6 +97,15 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
         debugPrint(error.toString());
       }
     });
+    try {
+      await RegionService.apply(MyAppState.currentUser);
+      final HostedGateway g = HostedGateways.of(HostedGateways.myCoolPay)!;
+      final Map<String, HostedGatewaySettings> hosted = await FireStoreUtils.getHostedGatewaySettings();
+      showMyCoolPay = RegionService.isHostedWithdrawOffered(g, hosted[g.method], RegionService.providerRegionId);
+    } catch (e) {
+      debugPrint(e.toString());
+    }
+    if (!mounted) return;
     setState(() {
       isLoading = false;
     });
@@ -101,6 +120,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
     emailPaypal.clear();
     accountIdRazorPay.clear();
     accountIdStripe.clear();
+    phoneMyCoolPay.clear();
 
     userBankDetails = MyAppState.currentUser!.userBankDetails;
     isBankDetailsAdded = userBankDetails!.accountNumber.isNotEmpty;
@@ -124,6 +144,10 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
           }
           if (withdrawMethodModel!.stripe != null) {
             accountIdStripe.text = withdrawMethodModel!.stripe!.accountId.toString();
+          }
+          if (withdrawMethodModel!.myCoolPay != null) {
+            phoneMyCoolPay.text = withdrawMethodModel!.myCoolPay!.phoneNumber ?? '';
+            myCoolPayOperator = withdrawMethodModel!.myCoolPay!.operator ?? 'CM_MOMO';
           }
         });
       }
@@ -270,6 +294,31 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
                   });
                 },
               ),
+            if (showMyCoolPay)
+              _MethodCard(
+                asset: "assets/images/mycoolpay.png",
+                tintAsset: false,
+                configured: withdrawMethodModel!.myCoolPay != null,
+                detail: withdrawMethodModel!.myCoolPay == null ? null : '${operatorLabel(withdrawMethodModel!.myCoolPay!.operator)} · ${withdrawMethodModel!.myCoolPay!.phoneNumber ?? ''}',
+                onSetup: () {
+                  showDialog(
+                    context: context,
+                    builder: (BuildContext context) {
+                      return myCoolPayDialog();
+                    },
+                  );
+                },
+                onDelete: () async {
+                  withdrawMethodModel!.myCoolPay = null;
+                  await FireStoreUtils.setWithdrawMethod(withdrawMethodModel!).then((value) async {
+                    ShowToastDialog.showLoader("Please wait..");
+
+                    await getPaymentMethod();
+                    ShowToastDialog.closeLoader();
+                    ShowToastDialog.showToast("Payment Method remove successfully");
+                  });
+                },
+              ),
           ];
 
           final int total = gateways.length + 1;
@@ -278,7 +327,8 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
               (showFlutterWave && withdrawMethodModel!.flutterWave != null ? 1 : 0) +
               (showPaypal && withdrawMethodModel!.paypal != null ? 1 : 0) +
               (showRazorPay && withdrawMethodModel!.razorpay != null ? 1 : 0) +
-              (showStripe && withdrawMethodModel!.stripe != null ? 1 : 0);
+              (showStripe && withdrawMethodModel!.stripe != null ? 1 : 0) +
+              (showMyCoolPay && withdrawMethodModel!.myCoolPay != null ? 1 : 0);
 
           return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.lg, DsSpace.lg, DsSpace.xxxl),
@@ -492,6 +542,65 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
           });
         }
       },
+    );
+  }
+
+  /// The name an operator of [MyCoolPayWithdraw.operators] is shown with.
+  static String operatorLabel(String? operator) => switch (operator) {
+        'MCP' => 'MyCoolPay wallet'.tr,
+        'CM_MOMO' => 'MTN Mobile Money'.tr,
+        'CM_OM' => 'Orange Money'.tr,
+        _ => operator ?? '',
+      };
+
+  /// MyCoolPay payout (APP-SPEC-92 §7): the operator and the Cameroon number
+  /// the admin pays to.
+  Widget myCoolPayDialog() {
+    String operator = MyCoolPayWithdraw.operators.contains(myCoolPayOperator) ? myCoolPayOperator : 'CM_MOMO';
+    return StatefulBuilder(
+      builder: (context, setDialogState) => DsDialog(
+        title: "MyCoolPay".tr,
+        message: "Choose the operator and the mobile number the payout is sent to.".tr,
+        icon: Icons.phone_android_outlined,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DsDropdown<String>(
+              label: "Operator".tr,
+              value: operator,
+              items: [for (final String op in MyCoolPayWithdraw.operators) DropdownMenuItem(value: op, child: Text(operatorLabel(op)))],
+              onChanged: (v) => setDialogState(() => operator = v ?? operator),
+            ),
+            DsTextField(
+              label: 'Phone Number'.tr,
+              hint: "6XXXXXXXX",
+              controller: phoneMyCoolPay,
+              keyboardType: TextInputType.phone,
+              bottomSpacing: 0,
+            ),
+          ],
+        ),
+        primaryLabel: 'Save'.tr,
+        onPrimary: () async {
+          // 9 digits starting with 6 (+237 / 00237 and spaces accepted), as MyCoolPay takes it.
+          final String? phone = DirectHostedPaymentBackend.cameroonPhone(phoneMyCoolPay.text);
+          if (phone == null) {
+            ShowToastDialog.showToast("Enter a Cameroon mobile number (9 digits, starting with 6).");
+            return;
+          }
+          myCoolPayOperator = operator;
+          withdrawMethodModel!.myCoolPay = MyCoolPayWithdraw(operator: operator, phoneNumber: phone);
+          await FireStoreUtils.setWithdrawMethod(withdrawMethodModel!).then((value) async {
+            ShowToastDialog.showLoader("Please wait..");
+
+            await getPaymentMethod();
+            ShowToastDialog.closeLoader();
+            ShowToastDialog.showToast("Payment Method save successfully");
+            if (context.mounted) Navigator.pop(context);
+          });
+        },
+      ),
     );
   }
 }

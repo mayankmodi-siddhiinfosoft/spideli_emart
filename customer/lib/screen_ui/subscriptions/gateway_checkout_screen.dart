@@ -1,3 +1,4 @@
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/controllers/gateway_checkout_controller.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/constant/constant.dart';
@@ -115,7 +116,7 @@ class GatewayCheckoutScreen extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
         borderColor: selected ? c.brand : null,
         color: selected ? c.brandSoft : null,
-        semanticLabel: g.name.capitalizeString(),
+        semanticLabel: PaymentMethodLabel.of(g.name),
         onTap: () => controller.selectedPaymentMethod.value = g.name,
         child: Row(
           children: [
@@ -130,7 +131,7 @@ class GatewayCheckoutScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(g.name.capitalizeString(), style: selected ? DsTypography.label.copyWith(color: c.brandStrong) : DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                  Text(PaymentMethodLabel.of(g.name), style: selected ? DsTypography.label.copyWith(color: c.brandStrong) : DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
                   if (isWallet)
                     Text(
                       Constant.amountShow(amount: (controller.userModel.value.walletAmount ?? 0).toString(), currency: controller.walletCurrency),

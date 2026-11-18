@@ -6,6 +6,7 @@ import 'package:spideliprovider/controller/dashboard_controller.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/payment_model/flutter_wave_model.dart';
 import 'package:spideliprovider/model/payment_model/getPaytmTxtToken.dart';
+import 'package:spideliprovider/model/payment_model/hosted_gateway_settings.dart';
 import 'package:spideliprovider/model/payment_model/mercado_pago_model.dart';
 import 'package:spideliprovider/model/payment_model/mid_trans.dart';
 import 'package:spideliprovider/model/payment_model/orange_money.dart';
@@ -24,6 +25,8 @@ import 'package:spideliprovider/model/topupTranHistory.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/payment/MercadoPagoScreen.dart';
 import 'package:spideliprovider/payment/PayFastScreen.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/payment/midtrans_screen.dart';
 import 'package:spideliprovider/payment/orangePayScreen.dart';
 import 'package:spideliprovider/payment/paystack/pay_stack_screen.dart';
@@ -223,8 +226,12 @@ class SubscriptionController extends GetxController {
     orangeMoneyModel.value = await FireStoreUtils.getOrangeMoneySettingData();
     xenditModel.value = await FireStoreUtils.getXenditSettingData();
     midTransModel.value = await FireStoreUtils.getMidTransSettingData();
+    final Map<String, HostedGatewaySettings> hosted = await FireStoreUtils.getHostedGatewaySettings();
 
     await _applyRegionToGateways();
+    // MyCoolPay, MyPVIT, Sebpay: offered only in their own country, so none
+    // while the provider's region is unknown (RegionService.hostedGatewaySettings).
+    hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: RegionService.hostedGatewaySettings(g, hosted[g.method], RegionService.providerRegionId)});
 
     if (stripeModel.value?.isEnabled == true) {
       Stripe.publishableKey = stripeModel.value?.clientpublishableKey ?? '';
@@ -275,6 +282,9 @@ class SubscriptionController extends GetxController {
   Rx<MidTrans?> midTransModel = MidTrans().obs;
   Rx<OrangeMoney?> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit?> xenditModel = Xendit().obs;
+
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
 
   final Razorpay razorPay = Razorpay();
 
@@ -903,6 +913,39 @@ class SubscriptionController extends GetxController {
       return XenditModel();
     }
   }
+
+  /// A payment of MyCoolPay, MyPVIT or Sebpay is under way (one at a time).
+  bool _hostedPaying = false;
+
+  /// MyCoolPay, MyPVIT, Sebpay: opened and confirmed by the server
+  /// (HostedGatewayCheckout), which has already told the provider about any
+  /// outcome but paid; the plan is given only when the server says paid.
+  Future<void> hostedGatewayPayment({required String amount}) async {
+    if (_hostedPaying) return;
+    final String method = selectedPaymentMethod.value;
+    // The plan's price is a live amount: the provider's region currency.
+    final HostedGatewayCharge? charge = HostedGatewayCharge.start(method, amount, RegionService.liveCurrency?.code);
+    if (charge == null) return;
+    _hostedPaying = true;
+    try {
+      final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+        method: method,
+        charge: charge,
+        regionId: RegionService.providerRegionId,
+        purpose: 'provider_subscription',
+        reason: selectedSubscriptionPlan.value.name,
+        name: userModel.value.fullName(),
+        phone: userModel.value.phoneNumber,
+        email: userModel.value.email,
+      );
+      if (outcome.paid) {
+        ShowToastDialog.showToast("Payment Successful!!");
+        await setOrder();
+      }
+    } finally {
+      _hostedPaying = false;
+    }
+  }
 }
 
-enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, paytm, razorpay, cod, wallet, midTrans, orangeMoney, xendit }
+enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, paytm, razorpay, cod, wallet, midTrans, orangeMoney, xendit, myCoolPay, myPvit, sebpayCm, sebpayGn, pispi }

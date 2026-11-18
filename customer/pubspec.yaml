@@ -98,6 +98,8 @@ dependencies:
   flutter_google_places_hoc081098: ^2.0.0
   cloud_functions: ^6.5.0
   url_launcher: ^6.3.2
+  webview_flutter: ^4.9.0
+  http: ^1.6.0
   crypto: ^3.0.7
   file_picker: ^13.1.0
   flutter_contacts: 2.6.0 # read-only, for the in-app contact list (parcel sender / receiver, cab rider)

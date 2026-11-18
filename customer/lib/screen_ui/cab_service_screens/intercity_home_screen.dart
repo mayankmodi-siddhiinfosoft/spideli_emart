@@ -7,6 +7,7 @@ import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/controllers/intercity_home_controller.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/vehicle_type.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/cab_service_screens/cab_coupon_code_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
@@ -470,6 +471,8 @@ class IntercityHomeScreen extends StatelessWidget {
                                 Visibility(visible: controller.midTransModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.midTrans, "assets/images/midtrans.png")),
                                 Visibility(visible: controller.orangeMoneyModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png")),
                                 Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                                for (final g in HostedGateways.all)
+                                  Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(controller, PaymentGateway.values.byName(g.method), g.logo)),
                               ],
                             ),
                           ),
@@ -679,11 +682,11 @@ class IntercityHomeScreen extends StatelessWidget {
                               children: [
                                 CabGatewayLogo(
                                   method: controller.selectedPaymentMethod.value,
-                                  image: controller.selectedPaymentMethod.value == '' ? '' : cabGatewayAsset(controller.selectedPaymentMethod.value),
+                                  image: controller.selectedPaymentMethod.value == '' ? '' : HostedGateways.of(controller.selectedPaymentMethod.value)?.logo ?? cabGatewayAsset(controller.selectedPaymentMethod.value),
                                 ),
                                 const DsGap(DsSpace.lg),
                                 Expanded(
-                                  child: Text(controller.selectedPaymentMethod.value.tr, textAlign: TextAlign.start, style: t.bodyStrong),
+                                  child: Text(HostedGateways.of(controller.selectedPaymentMethod.value)?.label ?? controller.selectedPaymentMethod.value.tr, textAlign: TextAlign.start, style: t.bodyStrong),
                                 ),
                               ],
                             ),
@@ -918,10 +921,10 @@ class IntercityHomeScreen extends StatelessWidget {
                             },
                             child: Row(
                               children: [
-                                CabGatewayLogo(method: controller.selectedPaymentMethod.value, image: cabGatewayAsset(controller.selectedPaymentMethod.value)),
+                                CabGatewayLogo(method: controller.selectedPaymentMethod.value, image: HostedGateways.of(controller.selectedPaymentMethod.value)?.logo ?? cabGatewayAsset(controller.selectedPaymentMethod.value)),
                                 const DsGap(DsSpace.lg),
                                 Expanded(
-                                  child: Text(controller.selectedPaymentMethod.value.tr, textAlign: TextAlign.start, style: t.bodyStrong),
+                                  child: Text(HostedGateways.of(controller.selectedPaymentMethod.value)?.label ?? controller.selectedPaymentMethod.value.tr, textAlign: TextAlign.start, style: t.bodyStrong),
                                 ),
                               ],
                             ),
@@ -1025,6 +1028,8 @@ class IntercityHomeScreen extends StatelessWidget {
                                   controller.xenditPayment(context, controller.totalAmount.value.toString());
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                                   controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
+                                } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                                  controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                                 } else {
                                   ShowToastDialog.showToast("Please select payment method".tr);
                                 }
@@ -1082,7 +1087,7 @@ class IntercityHomeScreen extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                                Text(HostedGateways.of(value.name)?.label ?? value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
                                 Text(
                                   Constant.amountShow(
                                     amount: controller.userModel.value.walletAmount == null ? '0.0' : controller.userModel.value.walletAmount.toString(),
@@ -1095,7 +1100,7 @@ class IntercityHomeScreen extends StatelessWidget {
                             ),
                           )
                         : Expanded(
-                            child: Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                            child: Text(HostedGateways.of(value.name)?.label ?? value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
                           ),
                     Radio(
                       value: value.name,

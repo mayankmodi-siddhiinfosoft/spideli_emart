@@ -21,6 +21,7 @@ import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/payment_model/cod_setting_model.dart';
 import 'package:customer/models/payment_model/flutter_wave_model.dart';
+import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/models/payment_model/mercado_pago_model.dart';
 import 'package:customer/models/payment_model/mid_trans.dart';
 import 'package:customer/models/payment_model/orange_money.dart';
@@ -40,6 +41,8 @@ import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/payment/mercado_pago_screen.dart';
 import 'package:customer/payment/pay_fast_screen.dart';
 import 'package:customer/payment/get_paytm_txt_token.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/payment/midtrans_screen.dart';
 import 'package:customer/payment/orange_pay_screen.dart';
 import 'package:customer/payment/paystack/pay_stack_screen.dart';
@@ -1316,6 +1319,9 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
   /// Region deciding a ride's currency and payment methods (spec 18.5 /
   /// 18.7, contract Q4): the ride's own `regionId`, else the assigned
   /// driver's, else the region the pickup resolves to, else the customer's
@@ -1383,6 +1389,8 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
       xenditModel.value = Xendit.fromJson(RegionService.gatewaySettings(Preferences.xenditSettings, regionId));
       walletSettingModel.value = WalletSettingModel.fromJson(RegionService.gatewaySettings(Preferences.walletSettings, regionId));
       cashOnDeliverySettingModel.value = CodSettingModel.fromJson(RegionService.gatewaySettings(Preferences.codSettings, regionId));
+      // Offered only in their own country (RegionService.gatewaySettings).
+      hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(RegionService.gatewaySettings(g.prefsKey, regionId))});
 
       if (walletSettingModel.value.isEnabled == true) {
         selectedPaymentMethod.value = PaymentGateway.wallet.name;
@@ -1408,6 +1416,16 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
         selectedPaymentMethod.value = PaymentGateway.orangeMoney.name;
       } else if (xenditModel.value.enable == true && GatewayCharge.canChargeIn(PaymentGateway.xendit.name, regionId)) {
         selectedPaymentMethod.value = PaymentGateway.xendit.name;
+      } else if (hostedSettings[PaymentGateway.myCoolPay.name]?.enable == true && GatewayCharge.canChargeIn(PaymentGateway.myCoolPay.name, regionId)) {
+        selectedPaymentMethod.value = PaymentGateway.myCoolPay.name;
+      } else if (hostedSettings[PaymentGateway.myPvit.name]?.enable == true && GatewayCharge.canChargeIn(PaymentGateway.myPvit.name, regionId)) {
+        selectedPaymentMethod.value = PaymentGateway.myPvit.name;
+      } else if (hostedSettings[PaymentGateway.sebpayCm.name]?.enable == true && GatewayCharge.canChargeIn(PaymentGateway.sebpayCm.name, regionId)) {
+        selectedPaymentMethod.value = PaymentGateway.sebpayCm.name;
+      } else if (hostedSettings[PaymentGateway.sebpayGn.name]?.enable == true && GatewayCharge.canChargeIn(PaymentGateway.sebpayGn.name, regionId)) {
+        selectedPaymentMethod.value = PaymentGateway.sebpayGn.name;
+      } else if (hostedSettings[PaymentGateway.pispi.name]?.enable == true && GatewayCharge.canChargeIn(PaymentGateway.pispi.name, regionId)) {
+        selectedPaymentMethod.value = PaymentGateway.pispi.name;
       }
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
       Stripe.merchantIdentifier = 'spideli Customer';
@@ -2027,6 +2045,26 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
         });
       }
     });
+  }
+
+  /// MyCoolPay, MyPVIT, Sebpay: opened and confirmed by the server
+  /// (HostedGatewayCheckout), which has already told the customer about any
+  /// outcome but paid. Pay Now has kept what it charges ([startPayment]).
+  Future<void> hostedGatewayPayment({required String amount}) async {
+    final String method = selectedPaymentMethod.value;
+    final GatewayCharge? charge = gatewayCharge(method, amount);
+    if (charge == null) return;
+    final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+      method: method,
+      charge: charge,
+      regionId: rideRegionId,
+      purpose: 'ride',
+      refId: _charged?.ride.id ?? currentOrder.value.id,
+      name: userModel.value.fullName(),
+      phone: userModel.value.phoneNumber,
+      email: userModel.value.email,
+    );
+    if (outcome.paid) await completeOrder();
   }
 
   Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {

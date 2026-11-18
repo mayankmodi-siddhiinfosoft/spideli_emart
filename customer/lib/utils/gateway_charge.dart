@@ -62,6 +62,11 @@ class GatewayCharge {
     'midTrans': FinanceGateways.midTrans,
     'orangeMoney': FinanceGateways.orangeMoney,
     'xendit': FinanceGateways.xendit,
+    'myCoolPay': FinanceGateways.myCoolPay,
+    'myPvit': FinanceGateways.myPvit,
+    'sebpayCm': FinanceGateways.sebpayCm,
+    'sebpayGn': FinanceGateways.sebpayGn,
+    'pispi': FinanceGateways.pispi,
   };
 
 

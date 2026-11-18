@@ -3,8 +3,10 @@ import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/model/currency_model.dart';
+import 'package:spideliprovider/model/payment_model/hosted_gateway_settings.dart';
 import 'package:spideliprovider/model/region_model.dart';
 import 'package:spideliprovider/model/user.dart';
+import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 
 /// Management zones (`regions`) and their currencies, matching the admin panel
@@ -248,6 +250,58 @@ class RegionService {
 
   /// Whether the gateway stored in settings/[docName] is offered in [regionId].
   static bool isGatewayAvailable(String docName, String? regionId) => isAvailableInRegion(_gatewayRegionIds[docName], regionId);
+
+  // ---------------------------------------------------------------------------
+  // Hosted gateways (MyCoolPay, MyPVIT, Sebpay): one country each
+  // ---------------------------------------------------------------------------
+
+  /// Keeps the `regionIds` of settings/[docName], as
+  /// `FireStoreUtils.getHostedGatewaySettings` last read it (none when the
+  /// document is missing).
+  static void rememberGatewayRegions(String docName, dynamic regionIds) {
+    _gatewayRegionIds[docName] = toIdList(regionIds);
+  }
+
+  /// A hosted gateway serves one country: it is offered only when [regionId]
+  /// is known and lies in that country (its `regions.countryCode`; the
+  /// settings' [countryCode] overrides the gateway's own). When [regionIds]
+  /// lists regions, it is offered in exactly those regions instead, whatever
+  /// their country. Unlike the other gateways
+  /// ([isAvailableInRegion]), an unknown region hides it: a payment it takes
+  /// must be in its country's currency, for its country.
+  static bool isHostedGatewayOffered(HostedGateway gateway, String? countryCode, dynamic regionIds, String? regionId) {
+    if (regionId == null || regionId.isEmpty) return false;
+    // The admin's list decides when it names regions, whatever their country
+    // (client's choice, 16 Nov 2026); an empty list means the gateway's country.
+    final ids = toIdList(regionIds);
+    if (ids.isNotEmpty) return ids.contains(regionId);
+    // One country, or several (PI-SPI: the UEMOA); the settings' own
+    // countryCode names one.
+    final Set<String> countries = (countryCode ?? '').trim().isEmpty ? gateway.servedCountries : {countryCode!.trim().toUpperCase()};
+    final RegionModel? region = regionById(regionId);
+    if (region == null || !countries.any(region.isInCountry)) return false;
+    return true;
+  }
+
+  /// [settings] of [gateway] as the checkout of [regionId] may use them:
+  /// switched off when it is not offered there ([isHostedGatewayOffered]),
+  /// or when its settings document is missing ([settings] null).
+  static HostedGatewaySettings hostedGatewaySettings(HostedGateway gateway, HostedGatewaySettings? settings, String? regionId) {
+    final HostedGatewaySettings s = HostedGatewaySettings.fromJson(settings?.toJson() ?? const <String, dynamic>{});
+    if (!isHostedGatewayOffered(gateway, s.countryCode, _gatewayRegionIds[gateway.settingsDoc], regionId)) s.enable = false;
+    return s;
+  }
+
+  /// Whether [gateway] may be chosen for a withdrawal in [regionId]
+  /// (APP-SPEC-92 §7): its settings say `isWithdrawEnabled: true` (null or
+  /// absent = not offered) and it is offered there by the checkout's rule
+  /// ([isHostedGatewayOffered]). Needs FireStoreUtils.getHostedGatewaySettings()
+  /// first (it remembers the regionIds). The admin pays the withdrawal.
+  static bool isHostedWithdrawOffered(HostedGateway gateway, HostedGatewaySettings? settings, String? regionId) {
+    final Object? on = settings?.fields['isWithdrawEnabled'];
+    if (!(on == true || (on is String && on.trim().toLowerCase() == 'true'))) return false;
+    return isHostedGatewayOffered(gateway, settings!.countryCode, _gatewayRegionIds[gateway.settingsDoc], regionId);
+  }
 
   // ---------------------------------------------------------------------------
   // Booking regions for booking-based wallet rows

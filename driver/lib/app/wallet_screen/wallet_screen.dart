@@ -8,7 +8,9 @@ import 'package:driver/models/order_model.dart';
 import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/models/rental_order_model.dart';
 import 'package:driver/models/wallet_transaction_model.dart';
+import 'package:driver/models/withdraw_method_model.dart';
 import 'package:driver/models/withdrawal_model.dart';
+import 'package:driver/payment/hosted_gateway/mycoolpay_withdraw.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
@@ -109,7 +111,7 @@ class WalletScreen extends StatelessWidget {
                             child: _TransactionRow(
                               title: w.note.toString(),
                               subtitle: Constant.timestampToDateTime(w.paidDate!),
-                              caption: "(${w.withdrawMethod!.capitalizeString()})",
+                              caption: "(${w.withdrawMethod == MyCoolPayWithdrawal.method ? 'MyCoolPay' : w.withdrawMethod!.capitalizeString()})",
                               amount: "-${Constant.amountShow(amount: w.amount.toString())}",
                               credit: false,
                               statusLabel: w.paymentStatus.toString(),
@@ -244,6 +246,10 @@ class WalletScreen extends StatelessWidget {
   }
 
   Future withdrawalCardBottomSheet(BuildContext context, WalletController controller) {
+    // Opens on an option the driver sees (the default 0 is the bank, even
+    // when the driver has no bank details).
+    final int? choice = WalletController.withdrawChoice(controller.selectedValue.value, controller.visibleWithdrawOptions());
+    if (choice != null) controller.selectedValue.value = choice;
     return showModalBottomSheet(
         context: context,
         isScrollControlled: true,
@@ -260,12 +266,13 @@ class WalletScreen extends StatelessWidget {
                 return Obx(
                   () {
                     final int selected = controller.selectedValue.value;
-                    final bool showBank = !(Constant.userModel!.userBankDetails == null || Constant.userModel!.userBankDetails!.accountNumber.isEmpty);
-                    final bool showFlutterWave =
-                        !(controller.withdrawMethodModel.value.flutterWave == null || (controller.flutterWaveModel.value.isWithdrawEnabled == false));
-                    final bool showPaypal = !(controller.withdrawMethodModel.value.paypal == null || (controller.payPalModel.value.isWithdrawEnabled == false));
-                    final bool showRazorpay = !(controller.withdrawMethodModel.value.razorpay == null || (controller.razorPayModel.value.isWithdrawEnabled == false));
-                    final bool showStripe = !(controller.withdrawMethodModel.value.stripe == null || (controller.stripeModel.value.isWithdrawEnabled == false));
+                    final List<int> visible = controller.visibleWithdrawOptions();
+                    final bool showBank = visible.contains(0);
+                    final bool showFlutterWave = visible.contains(1);
+                    final bool showPaypal = visible.contains(2);
+                    final bool showRazorpay = visible.contains(3);
+                    final bool showStripe = visible.contains(4);
+                    final bool showMyCoolPay = visible.contains(5);
 
                     return Scaffold(
                       backgroundColor: c.surfaceRaised,
@@ -366,6 +373,14 @@ class WalletScreen extends StatelessWidget {
                                   groupValue: selected,
                                   onSelected: (value) => controller.selectedValue.value = value,
                                 ),
+                              if (showMyCoolPay)
+                                _MethodOption(
+                                  label: "MyCoolPay",
+                                  logo: Image.asset("assets/images/mycoolpay.png"),
+                                  value: 5,
+                                  groupValue: selected,
+                                  onSelected: (value) => controller.selectedValue.value = value,
+                                ),
                             ],
                           ),
                         ),
@@ -383,6 +398,11 @@ class WalletScreen extends StatelessWidget {
                                 double.parse(controller.amountTextFieldController.value.text)) {
                               ShowToastDialog.showToast(
                                   "${'Withdraw amount must be greater or equal to'.tr} ${Constant.amountShow(amount: Constant.minimumAmountToWithdrawal)}");
+                            } else if (controller.selectedValue.value == 5 && !showMyCoolPay) {
+                              ShowToastDialog.showToast("This payment method cannot be used right now. Choose another one.".tr);
+                            } else if (!controller.visibleWithdrawOptions().contains(controller.selectedValue.value)) {
+                              // Only an option the driver sees is sent (with its details).
+                              ShowToastDialog.showToast("Please select payment method".tr);
                             } else {
                               WithdrawalModel withdrawHistory = WithdrawalModel(
                                 amount: controller.amountTextFieldController.value.text,
@@ -399,7 +419,11 @@ class WalletScreen extends StatelessWidget {
                                             ? "paypal"
                                             : controller.selectedValue.value == 3
                                                 ? "razorpay"
-                                                : "stripe",
+                                                : controller.selectedValue.value == 4
+                                                    ? "stripe"
+                                                    : MyCoolPayWithdrawal.method,
+                                // APP-SPEC-92 §7: the operator and number the admin pays.
+                                myCoolPay: controller.selectedValue.value == 5 ? MyCoolPayWithdraw.fromJson(controller.withdrawMethodModel.value.myCoolPay?.toJson() ?? {}) : null,
                               );
                               await FireStoreUtils.withdrawWalletAmount(withdrawHistory);
                               await FireStoreUtils.updateUserWallet(

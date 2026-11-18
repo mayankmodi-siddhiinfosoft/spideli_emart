@@ -7,6 +7,7 @@ import 'package:customer/controllers/cab_ride_options.dart';
 import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/models/vehicle_type.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/text_field_widget.dart';
@@ -828,7 +829,7 @@ String cabGatewayAsset(String method) {
     'orangeMoney': "assets/images/orange_money.png",
     'xendit': "assets/images/xendit.png",
   };
-  return assets[method] ?? "assets/images/razorpay.png";
+  return assets[method] ?? HostedGateways.of(method)?.logo ?? "assets/images/razorpay.png";
 }
 
 /// Square logo tile for a payment gateway. An empty [image] renders the

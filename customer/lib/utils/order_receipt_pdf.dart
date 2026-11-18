@@ -1,6 +1,7 @@
 import 'dart:developer';
 import 'dart:io';
 
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/on_demand_order_details_controller.dart';
 import 'package:customer/controllers/order_details_controller.dart';
@@ -277,6 +278,7 @@ class OrderReceiptPdf {
   static String paymentLabel(String? method) {
     if (method == null || method.isEmpty) return '-';
     if (method.toLowerCase() == 'cod') return 'Cash on delivery'.tr;
+    if (HostedGateways.isHosted(method)) return PaymentMethodLabel.of(method);
     return method.capitalizeFirst ?? method;
   }
 

@@ -1,3 +1,5 @@
+import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/ride_paid_price.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
@@ -1564,6 +1566,15 @@ class FireStoreUtils {
         await Preferences.setString(Preferences.xenditSettings, jsonEncode(xendit.toJson()));
       }
     });
+
+    // The hosted gateways (HostedGateways): public settings only, no keys. A
+    // document removed by the admin removes the gateway (nothing stale kept).
+    for (final HostedGateway g in HostedGateways.all) {
+      final value = await fireStore.collection(CollectionName.settings).doc(g.settingsDoc).get();
+      final Map<String, dynamic>? data = value.exists ? value.data() : null;
+      RegionService.rememberGatewayRegions(g.prefsKey, data?['regionIds']);
+      await Preferences.setString(g.prefsKey, data == null ? '' : jsonEncode(HostedGatewaySettings.fromJson(data, doc: g.settingsDoc).toJson()));
+    }
   }
 
   /// Adds [amount] (negative to debit) to a user's `wallet_amount` in a

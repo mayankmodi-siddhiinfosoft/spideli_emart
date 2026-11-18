@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/controllers/wallet_controller.dart';
 import 'package:customer/payment/create_razor_pay_order_model.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_region_service.dart';
@@ -52,6 +53,9 @@ class FinanceCheckout {
       if (ctrl.midTransModel.value.enable == true) FinanceGateways.midTrans,
       if (ctrl.payFastModel.value.isEnable == true) FinanceGateways.payFast,
       if (ctrl.razorPayModel.value.isEnabled == true) FinanceGateways.razorpay,
+      // MyCoolPay, MyPVIT, Sebpay: only in their own country (RegionService.gatewaySettings).
+      for (final g in HostedGateways.all)
+        if (ctrl.hostedSettings[g.method]?.enable == true) g.financeKey,
     };
     return FinanceCheckout._(ctrl, enabled);
   }
@@ -108,6 +112,13 @@ class FinanceCheckout {
               await RazorPayController().createOrderRazorPay(amount: FinanceGateways.majorNum(amount, currency).toDouble(), razorpayModel: c.razorPayModel.value);
           if (order == null) throw const FinanceException('payment_not_completed');
           c.openCheckout(amount: FinanceGateways.majorNum(amount, currency), orderId: order.id);
+        case FinanceGateways.myCoolPay:
+        case FinanceGateways.myPvit:
+        case FinanceGateways.sebpayCm:
+        case FinanceGateways.sebpayGn:
+        case FinanceGateways.pispi:
+          // Opened and confirmed by the server; the reference is its payment id.
+          await c.hostedGatewayPayment(amount: major, method: HostedGateways.ofFinanceKey(gateway)!.method);
         default:
           throw const FinanceException('gateway_unavailable');
       }

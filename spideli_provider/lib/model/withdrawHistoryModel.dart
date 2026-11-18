@@ -14,6 +14,14 @@ class WithdrawHistoryModel {
   String id, adminNote,role;
   String withdrawMethod;
 
+  /// MyCoolPay withdrawals (APP-SPEC-92 §7): `{operator, phoneNumber}` copied
+  /// from the saved method, for the admin who pays it.
+  Map<String, dynamic>? myCoolPay;
+
+  /// How the history names the method: 'MyCoolPay' for a MyCoolPay
+  /// withdrawal, else the stored name as before.
+  String get withdrawMethodLabel => withdrawMethod == 'mycoolpay' ? 'MyCoolPay' : withdrawMethod;
+
   WithdrawHistoryModel({
     required this.amount,
     required this.vendorID,
@@ -24,6 +32,7 @@ class WithdrawHistoryModel {
     required this.withdrawMethod,
     this.adminNote = "",
     this.role = "",
+    this.myCoolPay,
   });
 
   factory WithdrawHistoryModel.fromJson(Map<String, dynamic> parsedJson) {
@@ -37,6 +46,7 @@ class WithdrawHistoryModel {
       adminNote: parsedJson['adminNote'] ?? "",
       role: parsedJson['role'] ?? "",
       withdrawMethod: parsedJson['withdrawMethod'] ?? '',
+      myCoolPay: parsedJson['mycoolpay'] is Map ? Map<String, dynamic>.from(parsedJson['mycoolpay'] as Map) : null,
     )..regionId = (parsedJson['regionId']?.toString().isNotEmpty ?? false) ? parsedJson['regionId'].toString() : null;
   }
 
@@ -55,6 +65,7 @@ class WithdrawHistoryModel {
       'adminNote': this.adminNote,
       'role': this.role,
       'withdrawMethod': this.withdrawMethod,
+      if (myCoolPay != null) 'mycoolpay': myCoolPay,
     };
     return json;
   }

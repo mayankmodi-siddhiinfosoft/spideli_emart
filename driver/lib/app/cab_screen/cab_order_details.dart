@@ -1,3 +1,4 @@
+import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:driver/utils/traffic_bill.dart';
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/app/cab_screen/widget/cab_ride_extras.dart';
@@ -223,7 +224,7 @@ class CabOrderDetails extends StatelessWidget {
           DsTripMetric(
             icon: Icons.payments_outlined,
             value: Constant.amountShow(currency: RegionService.currencyForRecord(order.regionId), amount: order.subTotal),
-            label: "${order.paymentMethod}".tr,
+            label: PaymentMethodLabel.of("${order.paymentMethod}").tr,
           ),
         ],
       ),

@@ -5,6 +5,7 @@ import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/subscription_controller.dart';
 import 'package:vendor/payment/create_razor_pay_order_model.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/payment/rozorpay_conroller.dart';
 import 'package:vendor/themes/ds/ds.dart';
 
@@ -125,6 +126,19 @@ class SelectPaymentScreen extends StatelessWidget {
                           visible: controller.xenditModel.value.enable == true,
                           child: cardDecoration(controller, PaymentGateway.xendit, isDark, "assets/images/xendit.png"),
                         ),
+                        // MyCoolPay, MyPVIT, Sebpay: only in the store's own country.
+                        Obx(
+                          () => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final g in HostedGateways.all)
+                                Visibility(
+                                  visible: controller.hostedSettings[g.method]?.enable == true,
+                                  child: cardDecoration(controller, PaymentGateway.values.byName(g.method), isDark, g.logo),
+                                ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                     Padding(
@@ -180,6 +194,8 @@ class SelectPaymentScreen extends StatelessWidget {
                     controller.orangeMakePayment(context: context, amount: controller.totalAmount.value.toString());
                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
                     controller.xenditPayment(context, controller.totalAmount.value.toString());
+                  } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                    controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                   } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                     RazorPayController()
                         .createOrderRazorPay(
@@ -223,7 +239,7 @@ class SelectPaymentScreen extends StatelessWidget {
             child: Semantics(
               inMutuallyExclusiveGroup: true,
               checked: selected,
-              label: value.name.capitalizeString(),
+              label: PaymentMethodLabel.of(value.name),
               child: AnimatedContainer(
                 duration: DsMotion.of(context, DsMotion.base),
                 curve: DsMotion.standard,
@@ -260,7 +276,7 @@ class SelectPaymentScreen extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                                      Text(PaymentMethodLabel.of(value.name), textAlign: TextAlign.start, style: t.bodyStrong),
                                       Text(
                                         Constant.amountShow(amount: walletBalance.toString()),
                                         textAlign: TextAlign.start,
@@ -270,7 +286,7 @@ class SelectPaymentScreen extends StatelessWidget {
                                   ),
                                 )
                               : Expanded(
-                                  child: Text(value.name.capitalizeString(), textAlign: TextAlign.start, style: t.bodyStrong),
+                                  child: Text(PaymentMethodLabel.of(value.name), textAlign: TextAlign.start, style: t.bodyStrong),
                                 ),
                           SizedBox(
                             width: 48,

@@ -1,4 +1,5 @@
 import 'package:customer/constant/constant.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/controllers/gift_card_controller.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -51,6 +52,8 @@ class SelectGiftPaymentScreen extends StatelessWidget {
                   controller.placeOrder();
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                   controller.razorpayMakePayment(amount: controller.amountController.value.text);
+                } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                  controller.hostedGatewayPayment(amount: controller.amountController.value.text);
                 } else {
                   ShowToastDialog.showToast("Please select payment method".tr);
                 }
@@ -103,6 +106,12 @@ class SelectGiftPaymentScreen extends StatelessWidget {
                         child: cardDecoration(context, controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png"),
                       ),
                       Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(context, controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                      // MyCoolPay, MyPVIT, Sebpay: listed only in their own country.
+                      for (final g in HostedGateways.all)
+                        Visibility(
+                          visible: controller.hostedSettings[g.method]?.enable == true,
+                          child: cardDecoration(context, controller, PaymentGateway.values.byName(g.method), g.logo),
+                        ),
                     ],
                   ),
                 ),
@@ -153,7 +162,7 @@ class SelectGiftPaymentScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(value.name.capitalizeString(), style: t.bodyLg),
+                            Text(HostedGateways.isHosted(value.name) ? PaymentMethodLabel.of(value.name) : value.name.capitalizeString(), style: t.bodyLg),
                             Text(
                               Constant.amountShow(
                                 amount: controller.userModel.value.walletAmount == null ? '0.0' : controller.userModel.value.walletAmount.toString(),
@@ -164,7 +173,7 @@ class SelectGiftPaymentScreen extends StatelessWidget {
                           ],
                         ),
                       )
-                    : Expanded(child: Text(value.name.capitalizeString(), style: t.bodyLg)),
+                    : Expanded(child: Text(HostedGateways.isHosted(value.name) ? PaymentMethodLabel.of(value.name) : value.name.capitalizeString(), style: t.bodyLg)),
                 Radio(
                   value: value.name,
                   groupValue: controller.selectedPaymentMethod.value,

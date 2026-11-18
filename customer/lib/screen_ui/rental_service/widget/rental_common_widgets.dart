@@ -1,4 +1,4 @@
-import 'package:customer/constant/constant.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
@@ -107,7 +107,7 @@ class RentalPaymentRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name.capitalizeString(), textAlign: TextAlign.start, style: t.titleSm),
+                    Text(PaymentMethodLabel.of(name), textAlign: TextAlign.start, style: t.titleSm),
                     if (walletAmount != null) Text(walletAmount!, textAlign: TextAlign.start, style: t.bodyStrong.tabular.withColor(c.brandStrong)),
                   ],
                 ),

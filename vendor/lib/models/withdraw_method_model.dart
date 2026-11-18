@@ -11,7 +11,10 @@ class WithdrawMethodModel {
   RazorpayModel? razorpay;
   Stripe? stripe;
 
-  WithdrawMethodModel({this.id, this.userId, this.vendorID, this.flutterWave, this.stripe, this.razorpay, this.paypal});
+  /// MyCoolPay (#92): the operator and Cameroon number the admin pays.
+  MyCoolPayWithdraw? myCoolPay;
+
+  WithdrawMethodModel({this.id, this.userId, this.vendorID, this.flutterWave, this.stripe, this.razorpay, this.paypal, this.myCoolPay});
 
   WithdrawMethodModel.fromJson(Map<String, dynamic> json) {
     id = json['id'] ?? "";
@@ -21,6 +24,7 @@ class WithdrawMethodModel {
     stripe = json['stripe'] != null ? Stripe.fromJson(json['stripe']) : null;
     razorpay = json['razorpay'] != null ? RazorpayModel.fromJson(json['razorpay']) : null;
     paypal = json['paypal'] != null ? Paypal.fromJson(json['paypal']) : null;
+    myCoolPay = json['mycoolpay'] is Map ? MyCoolPayWithdraw.fromJson(Map<String, dynamic>.from(json['mycoolpay'] as Map)) : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -41,6 +45,9 @@ class WithdrawMethodModel {
     }
     if (stripe != null) {
       data['stripe'] = stripe!.toJson();
+    }
+    if (myCoolPay != null) {
+      data['mycoolpay'] = myCoolPay!.toJson();
     }
     return data;
   }
@@ -123,4 +130,32 @@ class Paypal {
     data['email'] = email;
     return data;
   }
+}
+
+/// A MyCoolPay payout (#92): where the admin sends the money. The app only
+/// stores it; the payout itself is made by a server with the private key.
+class MyCoolPayWithdraw {
+  /// `MCP` (MyCoolPay wallet), `CM_MOMO` (MTN Mobile Money), `CM_OM` (Orange Money).
+  static const List<String> operators = ['MCP', 'CM_MOMO', 'CM_OM'];
+
+  /// The operator's name as shown to the store.
+  static String labelOf(String? operator) => switch (operator) {
+        'CM_MOMO' => 'MTN Mobile Money',
+        'CM_OM' => 'Orange Money',
+        _ => 'MyCoolPay wallet',
+      };
+
+  String? operator;
+
+  /// The 9-digit Cameroon number, without +237.
+  String? phoneNumber;
+
+  MyCoolPayWithdraw({this.operator, this.phoneNumber});
+
+  MyCoolPayWithdraw.fromJson(Map<String, dynamic> json) {
+    operator = json['operator']?.toString();
+    phoneNumber = json['phoneNumber']?.toString();
+  }
+
+  Map<String, dynamic> toJson() => {'operator': operator, 'phoneNumber': phoneNumber};
 }

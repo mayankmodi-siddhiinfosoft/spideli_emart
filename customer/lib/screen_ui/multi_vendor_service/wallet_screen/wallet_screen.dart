@@ -292,4 +292,7 @@ class _WalletSkeleton extends StatelessWidget {
   }
 }
 
-enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, razorpay, cod, wallet, midTrans, orangeMoney, xendit }
+/// The payment methods. The last five are the hosted gateways (HostedGateways):
+/// MyCoolPay and Sebpay in Cameroon, MyPVIT in Gabon, Sebpay in Guinea,
+/// PI-SPI in the UEMOA.
+enum PaymentGateway { payFast, mercadoPago, paypal, stripe, flutterWave, payStack, razorpay, cod, wallet, midTrans, orangeMoney, xendit, myCoolPay, myPvit, sebpayCm, sebpayGn, pispi }

@@ -2,6 +2,8 @@ import 'package:customer/models/currency_model.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/payment/create_razor_pay_order_model.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateway_checkout.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart' show PaymentGateway;
 import 'dart:convert';
@@ -11,6 +13,7 @@ import 'dart:math' as maths;
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/payment_model/flutter_wave_model.dart';
+import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/models/payment_model/mercado_pago_model.dart';
 import 'package:customer/models/payment_model/mid_trans.dart';
 import 'package:customer/models/payment_model/orange_money.dart';
@@ -125,6 +128,13 @@ class WalletController extends GetxController {
   Rx<OrangeMoney> orangeMoneyModel = OrangeMoney().obs;
   Rx<Xendit> xenditModel = Xendit().obs;
 
+  /// The hosted gateways' public settings (HostedGateways), by method name.
+  final RxMap<String, HostedGatewaySettings> hostedSettings = <String, HostedGatewaySettings>{}.obs;
+
+  /// The region whose gateways [getPaymentSettings] loaded: the one a hosted
+  /// payment is opened for (the server checks the gateway serves it).
+  String? paymentRegionId;
+
   /// The gateways of [regionId] (Spideli Finance passes its own region); by
   /// default the customer's current region. One that cannot charge the
   /// top-up's currency ([topUpCurrency]) is listed greyed out
@@ -134,6 +144,7 @@ class WalletController extends GetxController {
     // region when it resolves to one, else all of them (spec 18.7).
     await RegionService.ensureLoaded();
     final String? region = regionId ?? RegionService.customerRegionId;
+    paymentRegionId = region;
     Map<String, dynamic> settings(String key) => RegionService.gatewaySettings(key, region);
     await FireStoreUtils.getPaymentSettingsData().then((value) {
       payFastModel.value = PayFastModel.fromJson(settings(Preferences.payFastSettings));
@@ -147,6 +158,8 @@ class WalletController extends GetxController {
       midTransModel.value = MidTrans.fromJson(settings(Preferences.midTransSettings));
       orangeMoneyModel.value = OrangeMoney.fromJson(settings(Preferences.orangeMoneySettings));
       xenditModel.value = Xendit.fromJson(settings(Preferences.xenditSettings));
+      // Offered only in their own country (RegionService.gatewaySettings).
+      hostedSettings.assignAll({for (final g in HostedGateways.all) g.method: HostedGatewaySettings.fromJson(settings(g.prefsKey))});
 
       Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
       Stripe.merchantIdentifier = 'GoRide';
@@ -787,6 +800,37 @@ class WalletController extends GetxController {
       }
     } catch (e) {
       return XenditModel();
+    }
+  }
+
+  /// MyCoolPay, MyPVIT, Sebpay (HostedGateways): opened and confirmed by the
+  /// server, in [paymentRegionId]. [method] is the selected one unless given
+  /// (a Finance payment names it). HostedGatewayCheckout has already told the
+  /// customer why a payment did not go through.
+  Future<void> hostedGatewayPayment({required String amount, String? method}) async {
+    final String gateway = method ?? selectedPaymentMethod.value;
+    final String financeKey = HostedGateways.of(gateway)?.financeKey ?? gateway;
+    final GatewayCharge? charge = _charge(gateway, amount);
+    if (charge == null) return;
+    final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
+      method: gateway,
+      charge: charge,
+      regionId: paymentRegionId,
+      purpose: _financeCheckout ? 'finance' : 'wallet_topup',
+      name: userModel.value.fullName(),
+      phone: userModel.value.phoneNumber,
+      email: userModel.value.email,
+      // Spideli Finance's pay sheet shows why it did not go through itself
+      // (its "Try again" dialog): one message, not two.
+      showMessages: !_financeCheckout,
+    );
+    if (_financeCheckout) {
+      outcome.paid ? _financeResult(financeKey, true, outcome.paymentId) : _financeFailed(financeKey, outcome.message);
+      return;
+    }
+    if (outcome.paid) {
+      ShowToastDialog.showToast("Payment Successful!!".tr);
+      await walletTopUp();
     }
   }
 }

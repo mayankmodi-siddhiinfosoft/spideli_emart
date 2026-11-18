@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/controller/subscription_history_controller.dart';
+import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 
@@ -108,7 +109,7 @@ class SubscriptionHistoryScreen extends StatelessWidget {
                                           : '${subscriptionHistoryModel.subscriptionPlan?.expiryDay ?? '0'}  Days',
                                     ),
                                     row(Icons.sell_outlined, 'Price'.tr, Constant.amountShow(amount: subscriptionHistoryModel.subscriptionPlan?.price ?? '0')),
-                                    row(Icons.credit_card_rounded, 'Payment Type'.tr, (subscriptionHistoryModel.paymentType ?? '').capitalizeString()),
+                                    row(Icons.credit_card_rounded, 'Payment Type'.tr, PaymentMethodLabel.of(subscriptionHistoryModel.paymentType ?? '')),
                                     row(
                                       Icons.event_available_rounded,
                                       'Purchase Date'.tr,

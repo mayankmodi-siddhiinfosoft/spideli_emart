@@ -1,5 +1,6 @@
 import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
+import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/currency_model.dart';
@@ -355,6 +356,9 @@ class ParcelOrderConfirmationScreen extends StatelessWidget {
                             Visibility(visible: controller.midTransModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.midTrans, "assets/images/midtrans.png")),
                             Visibility(visible: controller.orangeMoneyModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.orangeMoney, "assets/images/orange_money.png")),
                             Visibility(visible: controller.xenditModel.value.enable == true, child: cardDecoration(controller, PaymentGateway.xendit, "assets/images/xendit.png")),
+                            // MyCoolPay, MyPVIT, Sebpay: only in their own country.
+                            for (final g in HostedGateways.all)
+                              Visibility(visible: controller.hostedSettings[g.method]?.enable == true, child: cardDecoration(controller, PaymentGateway.values.byName(g.method), g.logo)),
                           ],
                         ),
                       ),
@@ -403,6 +407,8 @@ class ParcelOrderConfirmationScreen extends StatelessWidget {
                         controller.xenditPayment(context, controller.totalAmount.value.toString());
                       } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
                         controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
+                      } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                        await controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
                       } else {
                         ShowToastDialog.showToast("Please select payment method".tr);
                       }
@@ -645,7 +651,8 @@ class ParcelPaymentRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name.capitalizeString(), textAlign: TextAlign.start, style: t.titleSm),
+                    // A hosted gateway shows its brand ("MyPVIT", "Sebpay"); the others as before.
+                    Text(HostedGateways.isHosted(name) ? PaymentMethodLabel.of(name) : name.capitalizeString(), textAlign: TextAlign.start, style: t.titleSm),
                     if (walletAmount != null) Text(walletAmount!, textAlign: TextAlign.start, style: t.bodyStrong.tabular.withColor(c.brandStrong)),
                   ],
                 ),
