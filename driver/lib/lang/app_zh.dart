@@ -322,7 +322,7 @@ const Map<String, String> zhCH = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "已认证",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -791,4 +791,10 @@ const Map<String, String> zhCH = {
   "Payment canceled": "付款已取消",
   "Payment Unsuccessful!!": "付款失败！",
   "Payment Successful!!": "付款成功！",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "租赁类型",
+  "By the day": "按天",
+  "Number of days": "天数",
+  "Return date": "归还日期",
+  "Customer note": "客户备注",
 };

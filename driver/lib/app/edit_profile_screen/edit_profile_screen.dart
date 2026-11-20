@@ -8,7 +8,9 @@ import 'package:driver/models/user_model.dart';
 import 'package:driver/models/zone_model.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/company_profile.dart';
+import 'package:driver/utils/driver_verified_badge.dart';
 import 'package:driver/utils/network_image_widget.dart';
+import 'package:driver/widget/verified_badge.dart';
 import 'package:driver/widget/zone_multi_select.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -75,11 +77,18 @@ class EditProfileScreen extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    fullName.isEmpty ? "Edit Profile".tr : fullName,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: DsTypography.title.copyWith(color: Colors.white),
+                                  // Client point 111: green on the brand gradient sits on a white disc,
+                                  // after the name's own box so the ellipsis never cuts it off.
+                                  VerifiedName(
+                                    verified: fullName.isNotEmpty && DriverVerifiedBadge.of(profile),
+                                    size: 18,
+                                    onDark: true,
+                                    child: Text(
+                                      fullName.isEmpty ? "Edit Profile".tr : fullName,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: DsTypography.title.copyWith(color: Colors.white),
+                                    ),
                                   ),
                                   const DsGap(DsSpace.xxs),
                                   Text(

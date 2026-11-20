@@ -160,7 +160,11 @@ class DsTimelineStep {
   /// Extra content under the subtitle.
   final Widget? content;
 
-  const DsTimelineStep({required this.title, this.subtitle, this.meta, this.state = DsStepState.upcoming, this.icon, this.content});
+  /// Shown right after the title (client point 111: a verified badge after
+  /// a store's name). Null keeps the title exactly as before.
+  final Widget? titleTrailing;
+
+  const DsTimelineStep({required this.title, this.subtitle, this.meta, this.state = DsStepState.upcoming, this.icon, this.content, this.titleTrailing});
 }
 
 /// Vertical timeline (order tracking, payout history, audit log). The
@@ -217,12 +221,15 @@ class DsTimeline extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              child: Text(
-                                steps[i].title,
-                                style: DsTypography.bodyStrong.copyWith(
-                                  color: steps[i].state == DsStepState.upcoming ? c.textMuted : c.textPrimary,
-                                  fontWeight: steps[i].state == DsStepState.current ? FontWeight.w600 : FontWeight.w500,
+                              child: _titleWithTrailing(
+                                Text(
+                                  steps[i].title,
+                                  style: DsTypography.bodyStrong.copyWith(
+                                    color: steps[i].state == DsStepState.upcoming ? c.textMuted : c.textPrimary,
+                                    fontWeight: steps[i].state == DsStepState.current ? FontWeight.w600 : FontWeight.w500,
+                                  ),
                                 ),
+                                steps[i].titleTrailing,
                               ),
                             ),
                             if (steps[i].meta != null) Text(steps[i].meta!, style: DsTypography.caption.copyWith(color: c.textMuted)),
@@ -351,4 +358,17 @@ class DsStepper extends StatelessWidget {
     }
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: children);
   }
+}
+
+/// [title] followed by [trailing] on the same line (the title shrinks, the
+/// trailing widget stays visible); [title] alone when [trailing] is null.
+Widget _titleWithTrailing(Widget title, Widget? trailing) {
+  if (trailing == null) return title;
+  return Row(
+    children: [
+      Flexible(child: title),
+      const DsGap(DsSpace.xxs),
+      trailing,
+    ],
+  );
 }

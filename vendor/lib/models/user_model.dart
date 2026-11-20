@@ -128,7 +128,7 @@ class UserModel {
 
     active = json['active'];
     isActive = json['isActive'];
-    isDocumentVerify = json['isDocumentVerify'] ?? false;
+    isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : false;
     role = json['role'] ?? 'user';
 
     /// ✅ Safe Map parsing

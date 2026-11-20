@@ -11,6 +11,7 @@ import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
+import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_security_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/region_service.dart';
@@ -272,5 +273,39 @@ abstract final class FinancePaymentService {
     }
     if (!w.exists || w.balance < total) throw const FinanceException('insufficient_funds');
     return w;
+  }
+
+  /// The account a payment of [total] in [currency] comes out of, checked
+  /// to hold it: the user's wallet, or (F17) the pocket [funding] names
+  /// (their own, active, in [currency]). [fundingSource] is what the request
+  /// records about a pocket (null for the wallet). The rules refuse any
+  /// other account anyway; this says why first.
+  static Future<({String id, bool exists, int balance, Map<String, dynamic>? fundingSource})> requireSource(
+      FinanceFunding funding, String currency, int total) async {
+    if (!funding.isPocket) {
+      final w = await requireBalance(currency, total);
+      return (id: w.id, exists: w.exists, balance: w.balance, fundingSource: null);
+    }
+    final String pocketId = funding.pocketId ?? '';
+    final Map<String, dynamic>? account, name;
+    try {
+      final results = await Future.wait([
+        _db.doc('financial_accounts/${FinanceLedger.pocketAccountId(pocketId)}').get(),
+        _db.doc('${PocketRules.collection}/$pocketId').get(),
+      ]);
+      account = results[0].data();
+      name = results[1].data();
+    } catch (e) {
+      throw mapError(e);
+    }
+    final String? refused = PocketRules.payRefusal(uid: FinanceService.uid, currency: currency, total: total, account: account, name: name);
+    if (refused != null) throw FinanceException(refused);
+    final int balance = (account!['balance'] as num?)?.toInt() ?? 0;
+    return (
+      id: FinanceLedger.pocketAccountId(pocketId),
+      exists: true,
+      balance: balance,
+      fundingSource: PocketRules.fundingSource(pocketId, (name!['name'] ?? '').toString()),
+    );
   }
 }

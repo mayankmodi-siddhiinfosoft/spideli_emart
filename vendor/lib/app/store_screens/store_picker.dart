@@ -7,6 +7,7 @@ import 'package:vendor/controller/my_stores_controller.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/address_format.dart';
+import 'package:vendor/widget/store_verified_name.dart';
 
 /// The store picker in the home header (app-spec-multiple-stores: "Switch
 /// store - a picker in the header. It writes the chosen id to users.vendorID
@@ -20,7 +21,11 @@ class CurrentStoreCard extends StatelessWidget {
   final String? storePhoto;
   final bool isDark;
 
-  const CurrentStoreCard({super.key, required this.storeName, required this.storePhoto, required this.isDark});
+  /// The store being worked on, for the green "Verified" badge after its name
+  /// (client point 111); none without it.
+  final VendorModel? store;
+
+  const CurrentStoreCard({super.key, required this.storeName, required this.storePhoto, required this.isDark, this.store});
 
   /// Owners can switch; anyone who isn't an employee, once there is a store.
   static bool get canSwitch =>
@@ -50,7 +55,10 @@ class CurrentStoreCard extends StatelessWidget {
               children: [
                 Text("CURRENT STORE".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.overline),
                 const DsGap(DsSpace.xxs),
-                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                StoreVerifiedName(
+                  store: store,
+                  child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                ),
               ],
             ),
           ),
@@ -144,11 +152,15 @@ class _StorePickerSheet extends StatelessWidget {
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Text(
-                                                (store.title ?? '').isNotEmpty ? store.title! : "Unnamed store".tr,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: t.bodyStrong,
+                                              StoreVerifiedName(
+                                                store: store,
+                                                size: 14,
+                                                child: Text(
+                                                  (store.title ?? '').isNotEmpty ? store.title! : "Unnamed store".tr,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: t.bodyStrong,
+                                                ),
                                               ),
                                               if (storeLocation.isNotEmpty) Text(storeLocation, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
                                             ],

@@ -8,6 +8,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_direct.dart' show FinancePay;
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/push_message.dart';
@@ -441,7 +442,7 @@ abstract final class FinanceLendingService {
     } on FinanceException catch (e) {
       // A gateway payment already taken is never lost: when the loan
       // can no longer take it, it goes to the user's wallet.
-      if (!funding.isWallet && _final.contains(e.reason)) return _keepInWallet(uid, funding, loan0.currency, amount, 'loan_fundings', loanId, _regionOf(loan0));
+      if (funding.isGateway && _final.contains(e.reason)) return _keepInWallet(uid, funding, loan0.currency, amount, 'loan_fundings', loanId, _regionOf(loan0));
       rethrow;
     }
   });
@@ -453,6 +454,9 @@ abstract final class FinanceLendingService {
     if (cfg == null) throw const FinanceException('state_changed');
     final wallet = await FinanceLedger.wallet(uid, loan0.currency, db: _db);
     if (funding.isWallet && !wallet.exists) throw const FinanceException('insufficient_funds');
+    // F17: the pocket the lender chose pays instead of the wallet.
+    final pocket = funding.isPocket ? await FinancePaymentService.requireSource(funding, loan0.currency, amount) : null;
+    final String payer = pocket?.id ?? wallet.id;
     // The lender's next funding of this loan: `{loanId}_{uid}_{n}`.
     final int n = (await _myFundingsOnce(loanId)).length + 1;
     final DateTime now = DateTime.now();
@@ -461,7 +465,7 @@ abstract final class FinanceLendingService {
       r = await _transaction((tx) async {
           final loan = _parse(await tx.get(_loanRef(loanId)));
           if (loan == null) throw const FinanceException('state_changed');
-          final int? balance = funding.isWallet ? _int((await tx.get(_db.doc('financial_accounts/${wallet.id}'))).data()?['balance']) : null;
+          final int? balance = funding.isWalletMoney ? _int((await tx.get(_db.doc('financial_accounts/$payer'))).data()?['balance']) : null;
           final String? problem = LoanChecks.fund(loan, uid, amount, restricted: false, walletBalance: balance);
           if (problem != null) throw FinanceException(problem);
           final bool last = loan.fundedAmount + amount >= loan.amount;
@@ -472,7 +476,8 @@ abstract final class FinanceLendingService {
             n: n,
             requestKey: requestKey,
             funding: funding,
-            walletId: wallet.id,
+            walletId: payer,
+            fundingSource: pocket?.fundingSource,
             // Only fundings credit the loan account: none yet = no account yet.
             loanAccountExists: loan.fundedAmount > 0,
             agreement: last ? LoanPlans.agreement(loan, cfg, now) : null,
@@ -584,7 +589,7 @@ abstract final class FinanceLendingService {
     } on FinanceException catch (e) {
       // A gateway payment already taken is never lost: when the loan
       // can no longer take it, it goes to the user's wallet.
-      if (!funding.isWallet && _final.contains(e.reason)) return _keepInWallet(uid, funding, loan0.currency, amount, 'loan_repayments', loanId, _regionOf(loan0));
+      if (funding.isGateway && _final.contains(e.reason)) return _keepInWallet(uid, funding, loan0.currency, amount, 'loan_repayments', loanId, _regionOf(loan0));
       rethrow;
     }
   });
@@ -593,16 +598,20 @@ abstract final class FinanceLendingService {
     final String loanId = loan0.id;
     final wallet = await FinanceLedger.wallet(uid, loan0.currency, db: _db);
     if (funding.isWallet && !wallet.exists) throw const FinanceException('insufficient_funds');
+    // F17: the pocket the borrower chose pays instead of the wallet.
+    final pocket = funding.isPocket ? await FinancePaymentService.requireSource(funding, loan0.currency, amount) : null;
+    final String payer = pocket?.id ?? wallet.id;
     final ({Loan loan, FinancePosting posting}) r;
     try {
       r = await _transaction((tx) async {
         final loan = _parse(await tx.get(_loanRef(loanId)));
         if (loan == null) throw const FinanceException('state_changed');
-        final int? balance = funding.isWallet ? _int((await tx.get(_db.doc('financial_accounts/${wallet.id}'))).data()?['balance']) : null;
+        final int? balance = funding.isWalletMoney ? _int((await tx.get(_db.doc('financial_accounts/$payer'))).data()?['balance']) : null;
         final installments = _installments((await tx.get(_db.collection('loan_schedules').doc(loanId))).data());
         final String? problem = LoanChecks.repay(loan, uid, amount, walletBalance: balance);
         if (problem != null) throw FinanceException(problem);
-        final posting = LoanPlans.repay(loan: loan, uid: uid, amount: amount, requestKey: requestKey, funding: funding, walletId: wallet.id, installments: installments);
+        final posting = LoanPlans.repay(
+            loan: loan, uid: uid, amount: amount, requestKey: requestKey, funding: funding, walletId: payer, fundingSource: pocket?.fundingSource, installments: installments);
         _write(tx, FinanceRegion.stamp(posting.writes, _regionOf(loan)));
         return (loan: loan, posting: posting);
       });

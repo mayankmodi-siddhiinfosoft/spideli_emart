@@ -3,6 +3,9 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/widgets/service_open_chip.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/service/verified_lookup.dart';
+import 'package:customer/utils/verified_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
@@ -263,7 +266,10 @@ class OnDemandDetailsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(user.fullName(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      VerifiedName(
+                        verified: VerifiedRules.documents(user.isDocumentVerify),
+                        child: Text(user.fullName(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      ),
                       const DsGap(DsSpace.xxs),
                       Text(user.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
                       const DsGap(DsSpace.sm),
@@ -328,7 +334,13 @@ class OnDemandDetailsScreen extends StatelessWidget {
                   children: [
                     DsAvatar(name: review.uname ?? '', size: 36),
                     const DsGap(DsSpace.sm),
-                    Expanded(child: Text(review.uname ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong)),
+                    Expanded(
+                      child: FutureVerifiedName(
+                        future: VerifiedLookup.customerOf(review.customerId),
+                        size: 14,
+                        child: Text(review.uname ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                      ),
+                    ),
                     Text(review.createdAt != null ? DateFormat('dd MMM').format(review.createdAt!.toDate()) : '', style: t.caption),
                   ],
                 ),

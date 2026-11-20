@@ -12,6 +12,7 @@ import '../screen_ui/auth_screens/login_screen.dart';
 import '../screen_ui/auth_screens/sign_up_screen.dart';
 import '../screen_ui/service_home_screen/service_list_screen.dart';
 import '../service/fire_store_utils.dart';
+import '../service/verified_self.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/login_validation.dart';
 import '../utils/mfa_challenge.dart';
@@ -79,6 +80,7 @@ class LoginController extends GetxController {
           await FireStoreUtils.updateUser(userModel);
           // This device's token, field-level (never '' over a good one).
           unawaited(PushTokenSync.syncForCurrentUser());
+          VerifiedSelf.start(userModel.id ?? credential.user!.uid);
 
           if (userModel.shippingAddress != null && userModel.shippingAddress!.isNotEmpty) {
             final defaultAddress = userModel.shippingAddress!.firstWhere((e) => e.isDefault == true, orElse: () => userModel.shippingAddress!.first);
@@ -90,11 +92,13 @@ class LoginController extends GetxController {
             Get.offAll(() => const LocationPermissionScreen());
           }
         } else {
+          VerifiedSelf.stop();
           await FirebaseAuth.instance.signOut();
           message = "This user is disabled. Please contact admin.";
           Get.offAll(() => const LoginScreen());
         }
       } else {
+        VerifiedSelf.stop();
         await FirebaseAuth.instance.signOut();
         message = "This user does not exist in the customer app.";
         Get.offAll(() => const LoginScreen());
@@ -126,6 +130,7 @@ class LoginController extends GetxController {
   /// not left signed in behind an error on the login screen.
   Future<void> _signOutQuietly() async {
     try {
+      VerifiedSelf.stop();
       await FirebaseAuth.instance.signOut();
     } catch (e) {
       debugPrint("Sign out after failed login: ${e.runtimeType}");
@@ -157,6 +162,7 @@ class LoginController extends GetxController {
                   await FireStoreUtils.updateUser(userModel);
                   // This device's token, field-level (never '' over a good one).
                   unawaited(PushTokenSync.syncForCurrentUser());
+                  VerifiedSelf.start(userModel.id ?? '');
 
                   if (userModel.shippingAddress != null && userModel.shippingAddress!.isNotEmpty) {
                     final defaultAddress = userModel.shippingAddress!.firstWhere((e) => e.isDefault == true, orElse: () => userModel.shippingAddress!.first);
@@ -168,11 +174,13 @@ class LoginController extends GetxController {
                     Get.offAll(() => const LocationPermissionScreen());
                   }
                 } else {
+                  VerifiedSelf.stop();
                   await FirebaseAuth.instance.signOut();
                   ShowToastDialog.showToast("This user is disabled. Please contact admin.".tr);
                   Get.offAll(() => const LoginScreen());
                 }
               } else {
+                VerifiedSelf.stop();
                 await FirebaseAuth.instance.signOut();
                 ShowToastDialog.showToast("This user does not exist in the customer app.".tr);
                 Get.offAll(() => const LoginScreen());
@@ -224,6 +232,7 @@ class LoginController extends GetxController {
                   await FireStoreUtils.updateUser(userModel);
                   // This device's token, field-level (never '' over a good one).
                   unawaited(PushTokenSync.syncForCurrentUser());
+                  VerifiedSelf.start(userModel.id ?? '');
 
                   if (userModel.shippingAddress != null && userModel.shippingAddress!.isNotEmpty) {
                     final defaultAddress = userModel.shippingAddress!.firstWhere((e) => e.isDefault == true, orElse: () => userModel.shippingAddress!.first);
@@ -234,11 +243,13 @@ class LoginController extends GetxController {
                     Get.offAll(() => const LocationPermissionScreen());
                   }
                 } else {
+                  VerifiedSelf.stop();
                   await FirebaseAuth.instance.signOut();
                   ShowToastDialog.showToast("This user is disabled. Please contact admin.".tr);
                   Get.offAll(() => const LoginScreen());
                 }
               } else {
+                VerifiedSelf.stop();
                 await FirebaseAuth.instance.signOut();
                 ShowToastDialog.showToast("This user does not exist in the customer app.".tr);
                 Get.offAll(() => const LoginScreen());

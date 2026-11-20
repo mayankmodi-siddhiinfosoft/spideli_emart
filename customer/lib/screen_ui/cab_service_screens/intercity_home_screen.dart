@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:customer/controllers/cab_ride_options.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/cab_ride_options_widgets.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
 import 'package:geocoding/geocoding.dart' as get_cord_address;
 import 'package:get/get.dart';
@@ -882,6 +883,7 @@ class IntercityHomeScreen extends StatelessWidget {
                               photoUrl: order.driver?.profilePictureURL,
                               vehicle: order.driver?.vehicleDetails?[order.sectionId ?? ''],
                               rating: controller.driverModel.value.averageRating.toStringAsFixed(1),
+                              verified: ServiceVerified.driver(fresh: controller.driverModel.value, snapshot: order.driver, driverId: order.driverId),
                             ),
                           ),
                           const DsGap(DsSpace.xl),

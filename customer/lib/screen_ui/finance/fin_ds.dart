@@ -14,6 +14,7 @@ import 'dart:math' as math;
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -160,7 +161,28 @@ class FinScaffold extends StatelessWidget {
   /// False on a tab of the Finance dashboard: no back arrow.
   final bool showBack;
 
-  const FinScaffold({super.key, required this.title, this.subtitle, this.actions, this.body, this.bottomBar, this.showBack = true});
+  /// Right after the title, e.g. the green "Verified" badge after a
+  /// person's name (client point 111); the title shrinks, this stays.
+  final Widget? titleTrailing;
+
+  const FinScaffold({super.key, required this.title, this.subtitle, this.actions, this.body, this.bottomBar, this.showBack = true, this.titleTrailing});
+
+  /// The standard app bar's title, followed by [titleTrailing].
+  Widget _title(BuildContext context) {
+    final c = DsColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.title.copyWith(color: c.textPrimary))),
+          const DsGap(DsSpace.xs),
+          titleTrailing!,
+        ]),
+        if (subtitle != null) Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.caption.copyWith(color: c.textMuted)),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -172,6 +194,9 @@ class FinScaffold extends StatelessWidget {
           builder: (context) => DsScaffold(
             title: title,
             subtitle: subtitle,
+            appBar: titleTrailing == null
+                ? null
+                : DsAppBar(titleWidget: _title(context), subtitle: subtitle, actions: actions, showBack: showBack),
             actions: actions,
             maxContentWidth: DsLayout.contentMax,
             showBack: showBack,
@@ -484,7 +509,22 @@ class FinHeader extends StatelessWidget {
   /// The title's color (e.g. money received in green); default text color.
   final Color? titleColor;
 
-  const FinHeader({super.key, this.overline, required this.title, this.subtitle, this.status, this.statusLabel, this.icon, this.below, this.titleColor});
+  /// The subtitle ends with the name of a verified person ("To Awa"): the
+  /// green "Verified" badge follows it (client point 111).
+  final bool subtitleVerified;
+
+  const FinHeader({
+    super.key,
+    this.overline,
+    required this.title,
+    this.subtitle,
+    this.status,
+    this.statusLabel,
+    this.icon,
+    this.below,
+    this.titleColor,
+    this.subtitleVerified = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -507,7 +547,13 @@ class FinHeader extends StatelessWidget {
                   Text(title, style: FinText.amount.copyWith(color: titleColor ?? c.textPrimary)),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[
                     const DsGap(DsSpace.xxs),
-                    Text(subtitle!, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
+                    if (subtitleVerified)
+                      Text.rich(
+                        TextSpan(children: [TextSpan(text: subtitle!), VerifiedBadge.span(size: 14)]),
+                        style: DsTypography.bodySm.copyWith(color: c.textSecondary),
+                      )
+                    else
+                      Text(subtitle!, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
                   ],
                 ]),
               ),
@@ -709,10 +755,15 @@ class FinListTile extends StatelessWidget {
   /// the balance card (rows of the Home and Wallet tabs).
   final bool private;
 
+  /// The title is the name of a verified person: the green "Verified" badge
+  /// follows it (client point 111); the name shrinks, the badge stays.
+  final bool titleVerified;
+
   const FinListTile({
     super.key,
     this.leading,
     this.private = false,
+    this.titleVerified = false,
     required this.icon,
     this.iconTone = DsTone.neutral,
     required this.title,
@@ -777,11 +828,15 @@ class FinListTile extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          title,
-                          style: DsTypography.bodyStrong.copyWith(color: c.textPrimary),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                        VerifiedName(
+                          verified: titleVerified,
+                          size: 14,
+                          child: Text(
+                            title,
+                            style: DsTypography.bodyStrong.copyWith(color: c.textPrimary),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         if (subtitle != null && subtitle!.isNotEmpty) ...[
                           const DsGap(DsSpace.xxs),
@@ -1263,7 +1318,9 @@ class FinMissing extends StatelessWidget {
 }
 
 /// A confirmation sheet: what will happen, the figures, then one action.
-/// Returns true when confirmed.
+/// Returns true when confirmed. A line whose label is in [verifiedLabels]
+/// names a verified person: the green "Verified" badge follows it (client
+/// point 111).
 Future<bool> finConfirm({
   required String title,
   String? message,
@@ -1272,6 +1329,7 @@ Future<bool> finConfirm({
   required String confirmLabel,
   String? cancelLabel,
   bool destructive = false,
+  Set<String> verifiedLabels = const {},
 }) async {
   final ok = await finSheet<bool>(
     title: title,
@@ -1282,7 +1340,7 @@ Future<bool> finConfirm({
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (message != null) Padding(padding: const EdgeInsets.only(bottom: DsSpace.md), child: Text(message, style: DsTypography.body.copyWith(color: c.textSecondary))),
-          for (final (l, v) in lines) FinRow(l, v),
+          for (final (l, v) in lines) FinRow(l, v, trailing: verifiedLabels.contains(l) ? const VerifiedBadge(size: 14) : null),
           if (total != null) ...[
             Divider(height: DsSpace.lg, color: c.divider),
             FinRow(total.$1, total.$2, strong: true),

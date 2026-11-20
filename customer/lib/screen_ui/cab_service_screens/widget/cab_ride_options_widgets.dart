@@ -8,6 +8,7 @@ import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/models/vehicle_type.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/text_field_widget.dart';
@@ -256,7 +257,11 @@ class CabDriverIdentity extends StatelessWidget {
   final Map<String, dynamic>? vehicle;
   final String rating;
 
-  const CabDriverIdentity({super.key, required this.name, required this.photoUrl, required this.vehicle, required this.rating});
+  /// The driver's documents are approved (`users/{driverId}.isDocumentVerify`,
+  /// client point 111): the green badge after the name.
+  final bool verified;
+
+  const CabDriverIdentity({super.key, required this.name, required this.photoUrl, required this.vehicle, required this.rating, this.verified = false});
 
   @override
   Widget build(BuildContext context) {
@@ -276,7 +281,7 @@ class CabDriverIdentity extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(name ?? '', style: t.titleSm),
+              ServiceVerified.nameText(name ?? '', verified: verified, style: t.titleSm),
               if (v != null) ...[
                 if (vType.isNotEmpty || car.isNotEmpty) ...[
                   const DsGap(DsSpace.xxs),

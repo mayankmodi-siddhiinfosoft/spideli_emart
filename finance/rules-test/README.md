@@ -20,10 +20,16 @@ be downloaded. Each test file loads `../../firestore.rules.draft` into the
 emulator through its rules API (`firebase.json` cannot point at a file outside
 this folder) and re-seeds the data before every test.
 
-Last run (18 Nov 2026): **153 tests, 153 pass**. `test/main_wallet.test.js` covers F6
-(the main wallet <-> the Finance wallet) and `test/topups.test.js` F14 (website top-ups). `test/task_jobs.test.js` covers the
+Last run (20 Nov 2026): **225 tests, 225 pass**. `test/main_wallet.test.js` covers F6
+(the main wallet <-> the Finance wallet), `test/topups.test.js` F14 (website top-ups) and
+`test/pockets.test.js` F17 (wallet pockets, with pocket payments in the loans, products, groups
+and cards files). `test/task_jobs.test.js` covers the
 On Demand task jobs' block and `test/driver_bonus.test.js` the driver bonuses' one,
-beside the Finance one.
+beside the Finance one. `test/verified_badge_documents.test.js` and
+`test/verified_badge_accounts.test.js` cover client point 111 (the verified badge):
+documents_verify, the worker flag, vendors.isDocumentVerify and the users flags.
+`test/provider_subscriptions.test.js` covers client point 114 (provider subscriptions) and
+`test/rental_days.test.js` client point 112 (rental by the day, the booking note) on rental_orders.
 
 The Firebase CLI puts its own Node first on the PATH; when `node --test` is
 refused there, give the system Node's full path (`$(which node) --test ...`).
@@ -43,11 +49,20 @@ seed a Finance region (`REGION`), one without Finance and one that is nobody's;
 | `test/ledger.test.js` | ledger core, deposits, transfers, withdrawals, bills, conversions, replay, reads |
 | `test/groups.test.js` | savings goals and tontines |
 | `test/salaries.test.js` | professional tontine salaries, tontine blacklist |
+| `test/pockets.test.js` | F17 wallet pockets: create, moves, limits and switch, closing, paying from a pocket, reads |
 | `test/loans.test.js` | member loans |
+| `test/verified_badge_documents.test.js` | #111: documents_verify (a holder never approves itself, reviewers, reads, admin-only lists), the worker flag |
+| `test/verified_badge_accounts.test.js` | #111: vendors.isDocumentVerify, users.isDocumentVerify at sign-up / by staff managers / by fleet owners, other accounts' KYC fields |
 | `test/kyc_cards.test.js` | KYC, users' finance fields, virtual cards |
 | `test/products.test.js` | chat, catalogs, investments, insurance, financing, intelligence, restriction scopes |
 | `test/region.test.js` | Finance per region: the caller's region offering Finance, its currencies, its settings (never `platform_settings`), a record's own region |
 | `test/flows.test.js` | the app's other write shapes (must be accepted) and their misuse |
+| `test/task_jobs.test.js` | #88: tasks and comments of an On Demand job over several days |
+| `test/driver_bonus.test.js` | #104: driver bonus progress and results (read own, never written by a driver) |
+| `test/main_wallet.test.js` | F6: moves between the main wallet and the Finance wallet |
+| `test/topups.test.js` | F14: website top-ups |
+| `test/provider_subscriptions.test.js` | #114: provider plans (create, mergeFields edit, enable / disable, delete, guests' list of enabled plans), subscriptions and payments (read only), the Customer app's checkout request |
+| `test/rental_days.test.js` | #112: rental_orders by the day and the booking note (creates: the caller's own new booking, status `Order Placed`, no driver; delete by the admin only; what the customer may change afterwards, the counter-offer acceptance, the Driver app's writes) |
 
 ## What the tests prove
 
@@ -165,6 +180,32 @@ folder, submit with the declaration, never an approval; a document removed
 only while the application is editable. Intelligence: own profile,
 watchlist and opportunity interest only.
 
+**Verified badge (client point 111).** `documents_verify`: a holder never
+writes an approved entry its old record did not hold (new records, flipped
+statuses, re-serialised entries with another decision field: refused; the
+Worker, Provider, Driver and Store apps' upload shapes: allowed, the Store
+app's transaction keeping the other entries raw). Reviewers: the worker's
+provider only on a `worker` record, the fleet owner only on a `driver` or
+untyped record (or none yet), so a forged `providers_workers` / `users` link
+on a driver, store owner, provider or worker reads and reviews nothing. Lists
+are the admin's. Expression cost, measured (18 Nov 2026, a probe with the
+unroll raised to 24 entries): the worst case, every entry approved and
+re-serialised by the Driver app (legacy `expiry_date`, no `backImage`), fits
+17 entries and is refused at 18 for the 1000-expression limit (about 55 per
+entry); approved entries moved to another index (the `hasAny` path) fit 20.
+The cap of 12 entries leaves about 5 entries of margin; the test "at most 12
+entries" checks that 12 worst-case entries pass.
+
+**Rental by the day and provider subscriptions (#112, #114).** Expression cost,
+measured 20 Nov 2026 with a padding probe (a `pad()` of `1 == 1` terms put in front of
+the rule; the largest padding that still passes, against a bare `allow write: if pad()`
+that passes 192 terms, about 5.2 expressions per term, +-26): the driver accepting its
+offer while re-sending the whole order (dispatch guards + the package re-sent) about 450
+of 1000, the trip save about 400, the customer's cancel while offered about 370, the
+counter-offer acceptance about 290, a daily create about 140 (measured before the create's
+author / status / driver check, which adds a few terms; not re-measured); a plan create about 400, a
+plan mergeFields edit about 190, a checkout create about 245.
+
 ## Emulator facts the rules rely on (measured, `scratchpad` probes)
 
 - 10 distinct documents read per write, 20 per batch; reads of the same
@@ -196,8 +237,9 @@ watchlist and opportunity interest only.
   request).
 - Daily / monthly transfer limits, "one open request" per user (KYC, loans),
   `maxCardsPerUser`, tontine `active + invited <= membersLimit` (the join is
-  refused when full), uniqueness of payout positions: counts across
-  documents.
+  refused when full), uniqueness of payout positions, F17's `maxPockets`
+  (the app counts a customer's active pockets before creating one): counts
+  across documents.
 - List contents: loan schedules and installment statuses (written by the
   borrower; the binding figures are `outstandingAmount` / `repaidAmount`),
   bill packages (amount equal to a package), claim / loan document paths.

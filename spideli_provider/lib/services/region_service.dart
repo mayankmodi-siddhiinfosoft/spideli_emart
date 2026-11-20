@@ -115,6 +115,11 @@ class RegionService {
 
   static RegionModel? regionById(String? regionId) => (regionId == null || regionId.isEmpty) ? null : _regions[regionId];
 
+  /// Whether [regionId] is one of the regions pickers offer ([regions]): an id
+  /// missing from `regions`, or an unpublished region, is not (APP-SPEC-114
+  /// §8: such a provider is asked to choose one).
+  static bool isPublished(String? regionId) => regionById(regionId)?.publish == true;
+
   /// Region a zone resolves to: its `regionIds` when it holds exactly one entry
   /// (legacy `regionId` when `regionIds` is absent), else null. Cached.
   static Future<String?> regionIdForZone(String? zoneId) async {

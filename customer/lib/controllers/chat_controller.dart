@@ -3,6 +3,7 @@ import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/models/order_model.dart';
 import 'package:customer/models/user_model.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/chat_scroll.dart';
 import 'package:customer/utils/store_chat_push.dart';
@@ -40,6 +41,12 @@ class ChatController extends GetxController {
   RxString token = "".obs;
   RxString chatType = "".obs;
   UserModel? receiverUser;
+
+  /// The other side's green "Verified" badge in the header (client point
+  /// 111), by [chatType] ([ChatVerified]). A `receivedVerified` bool passed
+  /// by the screen that opened the chat (from its own fresh profile read)
+  /// is used as is; otherwise it is looked up once the receiver is known.
+  final RxBool receivedVerified = false.obs;
 
   /// The store's `vendors` id when the screen that opened the chat passed
   /// one (`vendorId`); otherwise it is looked up when the first message is
@@ -84,11 +91,27 @@ class ChatController extends GetxController {
       token.value = argumentData['token'] ?? '';
       chatType.value = argumentData['chatType'] ?? "";
       vendorIdArgument = (argumentData['vendorId'] ?? argumentData['vendorID'] ?? '').toString();
+      final Object? passedVerified = argumentData['receivedVerified'];
+      if (passedVerified is bool) receivedVerified.value = passedVerified;
       receiverUser = await FireStoreUtils.getUserForChat(receivedId.value);
+      if (passedVerified is! bool) unawaited(_loadReceivedVerified());
     }
     log("senderId :: ${senderId.value} :: receivedId :: ${receivedId.value}");
 
     setSeen();
+  }
+
+  /// [receivedVerified] by the chat's type: a store chat uses the store
+  /// this chat is about ([_storeVendorId], found once and reused by the
+  /// first message's push).
+  Future<void> _loadReceivedVerified() async {
+    try {
+      final String? storeId = ChatVerified.peerOf(chatType.value) == ChatPeer.store ? await _storeVendorId() : null;
+      final bool verified = await ChatVerified.lookup(chatType: chatType.value, receivedId: receivedId.value, storeId: storeId, receiver: receiverUser);
+      if (!isClosed) receivedVerified.value = verified;
+    } catch (e) {
+      log("chat receivedVerified failed (${e.runtimeType})");
+    }
   }
 
   Future<void> setSeen() async {

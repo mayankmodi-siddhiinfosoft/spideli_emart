@@ -1243,4 +1243,10 @@ const Map<String, String> enUS = {
   "Orange Money": "Orange Money",
   "Please enter a valid Cameroon mobile number": "Please enter a valid Cameroon mobile number",
   "The admin sends your withdrawals to this MyCoolPay, MTN or Orange Money number.": "The admin sends your withdrawals to this MyCoolPay, MTN or Orange Money number.",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "Rental type",
+  "By the day": "By the day",
+  "Number of days": "Number of days",
+  "Return date": "Return date",
+  "Customer note": "Customer note",
 };

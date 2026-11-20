@@ -1,12 +1,14 @@
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/app/rental_service/rental_order_details_screen.dart';
+import 'package:driver/app/rental_service/widget/rental_by_day_info.dart';
 import 'package:driver/app/rental_service/widget/rental_proposal_card.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/rental_booking_search_controller.dart';
 import 'package:driver/models/rental_order_model.dart';
 import 'package:driver/themes/ds/ds.dart';
+import 'package:driver/utils/rental_by_day.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -47,6 +49,7 @@ class RentalBookingSearchScreen extends StatelessWidget {
   }
 
   Widget _requestCard(BuildContext context, RentalBookingSearchController controller, RentalOrderModel rentalBookingData) {
+    final RentalByDay byDay = rentalBookingData.byDay;
     return DsPressable(
       onTap: () {
         Get.to(() => RentalOrderDetailsScreen(), arguments: {"rentalOrder": rentalBookingData.id});
@@ -70,7 +73,15 @@ class RentalBookingSearchScreen extends StatelessWidget {
           ),
           DsTripMetric(icon: Icons.schedule_rounded, value: "${rentalBookingData.rentalPackageModel!.includedHours} Hr".tr, label: "Including Duration:".tr),
         ],
-        extra: RentalProposalCard(order: rentalBookingData, isDark: context.dsIsDark, onChanged: () => controller.getRentalSearchBooking()),
+        extra: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            RentalByDayInfo(info: byDay),
+            if (!byDay.isEmpty && rentalBookingData.priceProposal != null) const DsGap(DsSpace.md),
+            RentalProposalCard(order: rentalBookingData, isDark: context.dsIsDark, onChanged: () => controller.getRentalSearchBooking()),
+          ],
+        ),
         rejectLabel: "Reject".tr,
         onReject: () async {
           await controller.rejectBooking(rentalBookingData);

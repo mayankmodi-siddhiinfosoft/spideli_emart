@@ -1086,6 +1086,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
       amount: amount,
       currency: f.currency,
       methods: widget.config.paymentMethods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       submit: (FinanceFunding funding) async {
         // One order per intended investment, whatever pays it, kept across
         // retries (a lost answer after it was written must not invest twice).

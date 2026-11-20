@@ -1,4 +1,5 @@
 import 'package:customer/controllers/parcel_review_controller.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
@@ -39,7 +40,13 @@ class ParcelReviewScreen extends StatelessWidget {
                         ),
                       ),
                       const DsGap(DsSpace.lg),
-                      Text(controller.order.value!.driver?.fullName() ?? "", style: t.headline, textAlign: TextAlign.center),
+                      ServiceVerified.nameText(
+                        controller.order.value!.driver?.fullName() ?? "",
+                        verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId),
+                        style: t.headline,
+                        textAlign: TextAlign.center,
+                        size: 20,
+                      ),
                       const DsGap(DsSpace.xxl),
                       DsCard(
                         padding: const EdgeInsets.all(DsSpace.xl),
@@ -55,7 +62,12 @@ class ParcelReviewScreen extends StatelessWidget {
                             const DsGap(DsSpace.xl),
                             Text('Rate for'.tr, style: t.caption),
                             const DsGap(DsSpace.xxs),
-                            Text(controller.order.value!.driver?.fullName() ?? "", style: t.titleSm, textAlign: TextAlign.center),
+                            ServiceVerified.nameText(
+                              controller.order.value!.driver?.fullName() ?? "",
+                              verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId),
+                              style: t.titleSm,
+                              textAlign: TextAlign.center,
+                            ),
                             const DsGap(DsSpace.lg),
                             RatingBar.builder(
                               initialRating: controller.ratings.value,

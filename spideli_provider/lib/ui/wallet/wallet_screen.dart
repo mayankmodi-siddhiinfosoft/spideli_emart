@@ -112,6 +112,11 @@ class WalletScreen extends StatelessWidget {
     );
   }
 
+  /// A line's title in the ledger: the provider's credit for a client's
+  /// subscription (client point 114) by its translated name, any other line
+  /// by its note as stored.
+  static String rowTitle(TopupTranHistoryModel row) => row.isSubscriptionPayment ? 'Subscription payment'.tr : row.note.toString();
+
   /// Ledger rows grouped by day, each group introduced by a light date header.
   List<Widget> _historySlivers(BuildContext context, WalletController controller, List<TopupTranHistoryModel> rows, Map<String, CurrencyModel?> currencies) {
     if (rows.isEmpty) {
@@ -210,7 +215,9 @@ class WalletScreen extends StatelessWidget {
                         Text(amount, textAlign: TextAlign.center, style: t.metric.tabular.withColor(c.tone(tone).strong)),
                         const DsGap(DsSpace.xs),
                         Text(
-                          const {ProductServiceCommission.deductedNote, ProductServiceCommission.refundNote, TaskJob.creditedNote, 'Booking Amount Refund', 'Admin commission refund'}.contains(topupTranHistory.note)
+                          topupTranHistory.isSubscriptionPayment
+                              ? 'Subscription payment'.tr
+                              : const {ProductServiceCommission.deductedNote, ProductServiceCommission.refundNote, TaskJob.creditedNote, 'Booking Amount Refund', 'Admin commission refund'}.contains(topupTranHistory.note)
                               ? topupTranHistory.note.toString().tr
                               : topupTranHistory.isTopup
                               ? "Order Amount".tr
@@ -238,19 +245,23 @@ class WalletScreen extends StatelessWidget {
                       DsListTile(title: "Date in UTC Format".tr, subtitle: DateFormat('KK:mm:ss a, dd MMM yyyy').format(topupTranHistory.date.toDate()).toUpperCase()),
                     ],
                   ),
-                  const DsGap(DsSpace.lg),
-                  DsButton.tonal(
-                    label: "View Booking".tr.toUpperCase(),
-                    icon: Icons.event_note_outlined,
-                    expand: true,
-                    onPressed: () async {
-                      // await FireStoreUtils.firestore.collection(PROVIDER_ORDER).doc(topupTranHistory.orderId).get().then((value) {
-                      //   OnProviderOrderModel onProviderOrder = OnProviderOrderModel.fromJson(value.data()!);
-                      //
-                      // });
-                      Get.to(const BookingDetailsScreen(), arguments: {"orderId": topupTranHistory.orderId});
-                    },
-                  ),
+                  // A client's subscription (client point 114) is not a
+                  // booking: its `order_id` has no booking to open.
+                  if (!topupTranHistory.isSubscriptionPayment) ...[
+                    const DsGap(DsSpace.lg),
+                    DsButton.tonal(
+                      label: "View Booking".tr.toUpperCase(),
+                      icon: Icons.event_note_outlined,
+                      expand: true,
+                      onPressed: () async {
+                        // await FireStoreUtils.firestore.collection(PROVIDER_ORDER).doc(topupTranHistory.orderId).get().then((value) {
+                        //   OnProviderOrderModel onProviderOrder = OnProviderOrderModel.fromJson(value.data()!);
+                        //
+                        // });
+                        Get.to(const BookingDetailsScreen(), arguments: {"orderId": topupTranHistory.orderId});
+                      },
+                    ),
+                  ],
                 ],
               ),
             );
@@ -642,7 +653,7 @@ class _TransactionRow extends StatelessWidget {
       onTap: onTap,
       child: DsListTile(
         leading: DsIconWell(icon: credit ? Icons.south_west_rounded : Icons.north_east_rounded, tone: tone, size: 44, circle: true),
-        title: topUpTranHistory.note.toString(),
+        title: WalletScreen.rowTitle(topUpTranHistory),
         subtitle: DateFormat('KK:mm:ss a, dd MMM yyyy').format(topUpTranHistory.date.toDate()).toUpperCase(),
         trailing: Text(
           credit ? "${"+"} ${amountShow(currency: currency, amount: topUpTranHistory.amount.toString())}" : "(${"-"} ${amountShow(currency: currency, amount: topUpTranHistory.amount.toString())})",

@@ -1,4 +1,5 @@
 import 'package:customer/controllers/cab_review_controller.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
@@ -66,6 +67,7 @@ class _DriverHero extends StatelessWidget {
     return DsObserve(
       builder: (_) {
         final driverName = controller.order.value!.driver?.fullName() ?? "";
+        final verified = ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId);
         final sid = controller.order.value?.sectionId ?? '';
         final vehicle = controller.driverUser.value?.vehicleDetails?[sid];
         final vType = vehicle?['vehicleType']?.toString() ?? '';
@@ -81,7 +83,7 @@ class _DriverHero extends StatelessWidget {
               child: DsAvatar(imageUrl: controller.order.value?.driver?.profilePictureURL ?? '', name: driverName, size: 96),
             ),
             const DsGap(DsSpace.md),
-            Text(driverName, textAlign: TextAlign.center, style: t.headline.withColor(Colors.white)),
+            ServiceVerified.nameText(driverName, verified: verified, textAlign: TextAlign.center, style: t.headline.withColor(Colors.white), size: 20, onDark: true),
             if (vType.isNotEmpty || car.isNotEmpty) ...[
               const DsGap(DsSpace.xxs),
               Text([if (vType.isNotEmpty) vType, if (car.isNotEmpty) car].join(' · '), textAlign: TextAlign.center, style: t.bodySm.withColor(Colors.white.withValues(alpha: 0.86))),
@@ -126,7 +128,12 @@ class _RatingCard extends StatelessWidget {
           Text('Rate for'.tr, textAlign: TextAlign.center, style: t.labelSm),
           const DsGap(DsSpace.xs),
           DsObserve(
-            builder: (_) => Text(controller.order.value!.driver?.fullName() ?? "", textAlign: TextAlign.center, style: t.titleSm),
+            builder: (_) => ServiceVerified.nameText(
+              controller.order.value!.driver?.fullName() ?? "",
+              verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId),
+              textAlign: TextAlign.center,
+              style: t.titleSm,
+            ),
           ),
           const DsGap(DsSpace.lg),
           DsObserve(

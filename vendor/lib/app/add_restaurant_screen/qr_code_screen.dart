@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/qr_code_controller.dart';
 import 'package:vendor/themes/app_them_data.dart';
+import 'package:vendor/widget/store_verified_name.dart';
 
 class QrCodeScreen extends StatelessWidget {
   const QrCodeScreen({super.key});
@@ -60,11 +61,17 @@ class QrCodeScreen extends StatelessWidget {
                                 const Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
                                 const DsGap(DsSpace.sm),
                                 Expanded(
-                                  child: Text(
-                                    controller.vendorModel.value.title?.toString() ?? '',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.titleSm.withColor(Colors.white),
+                                  // Outside the RepaintBoundary: the saved QR
+                                  // image never carries the badge.
+                                  child: StoreVerifiedName(
+                                    store: controller.vendorModel.value,
+                                    onDark: true,
+                                    child: Text(
+                                      controller.vendorModel.value.title?.toString() ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.titleSm.withColor(Colors.white),
+                                    ),
                                   ),
                                 ),
                               ],

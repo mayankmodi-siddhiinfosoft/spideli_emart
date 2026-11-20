@@ -1,3 +1,4 @@
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
@@ -31,6 +32,7 @@ class RentalReviewScreen extends StatelessWidget {
             final carModel = vehicle?['carModel']?.toString() ?? '';
             final plate = vehicle?['carPlateNumber']?.toString() ?? '';
             final driverName = controller.order.value!.driver?.fullName() ?? "";
+            final verified = ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId);
             return ListView(
               padding: EdgeInsets.fromLTRB(l.gutter, DsSpace.xl, l.gutter, DsSpace.xxxl),
               children: DsFadeSlideIn.stagger([
@@ -43,7 +45,7 @@ class RentalReviewScreen extends StatelessWidget {
                   ),
                 ),
                 const DsGap(DsSpace.lg),
-                Text(driverName, style: t.headline, textAlign: TextAlign.center),
+                ServiceVerified.nameText(driverName, verified: verified, style: t.headline, textAlign: TextAlign.center, size: 20),
                 if (vType.isNotEmpty) ...[
                   const DsGap(DsSpace.xxs),
                   Text(vType, style: t.bodySecondary, textAlign: TextAlign.center),
@@ -75,7 +77,7 @@ class RentalReviewScreen extends StatelessWidget {
                       const DsGap(DsSpace.xl),
                       Text('Rate for'.tr, style: t.caption),
                       const DsGap(DsSpace.xxs),
-                      Text(driverName, style: t.titleSm, textAlign: TextAlign.center),
+                      ServiceVerified.nameText(driverName, verified: verified, style: t.titleSm, textAlign: TextAlign.center),
                       const DsGap(DsSpace.lg),
                       RatingBar.builder(
                         initialRating: controller.ratings.value,

@@ -9,7 +9,9 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/ui/worker/worker_document_review_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:spideliprovider/widgets/geoflutterfire/src/geoflutterfire.dart';
 import 'package:spideliprovider/widgets/geoflutterfire/src/models/point.dart';
 import 'package:flutter/material.dart';
@@ -63,6 +65,17 @@ class AddOrUpdateWorkerScreen extends StatelessWidget {
                               ring: true,
                             ),
                             const DsGap(DsSpace.md),
+                            // Client point 111: the worker's name with the
+                            // green badge when verified.
+                            Text.rich(
+                              TextSpan(children: [
+                                TextSpan(text: controller.user.value.fullName()),
+                                if (controller.verified.value) VerifiedBadge.span(size: 18),
+                              ]),
+                              textAlign: TextAlign.center,
+                              style: t.title,
+                            ),
+                            const DsGap(DsSpace.md),
                           ],
                           Row(
                             children: [
@@ -98,6 +111,25 @@ class AddOrUpdateWorkerScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    // ── Documents (existing worker) ──────────────────────
+                    // The provider opens the worker, then reviews their
+                    // documents (approve / reject).
+                    if (isEdit)
+                      DsCard.outlined(
+                        padding: EdgeInsets.zero,
+                        margin: const EdgeInsets.only(bottom: DsSpace.lg),
+                        // A review there may change the badge: re-read it on return.
+                        onTap: () async {
+                          await Get.to(() => WorkerDocumentReviewScreen(workerId: controller.user.value.id));
+                          await controller.refreshVerified();
+                        },
+                        child: DsListTile(
+                          title: 'Documents'.tr,
+                          leadingIcon: Icons.folder_open_outlined,
+                          leadingTone: DsTone.brand,
+                          showChevron: true,
+                        ),
+                      ),
                     // ── Personal details ─────────────────────────────────
                     DsFormSection(
                       title: 'Personal details'.tr,

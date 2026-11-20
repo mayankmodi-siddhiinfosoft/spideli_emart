@@ -5,9 +5,12 @@ import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/user.dart';
+import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
+import 'package:spideliprovider/services/worker_verification_service.dart';
 import 'package:spideliprovider/utils/args.dart';
 import 'package:spideliprovider/utils/utils.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/widgets/osm_map/map_picker_page.dart';
 import 'package:spideliprovider/widgets/osm_map/place_model.dart';
 import 'package:spideliprovider/widgets/permission_dialog.dart';
@@ -34,6 +37,11 @@ class AddOrUpdateWorkerController extends GetxController {
   Rx<User> user = User().obs;
   RxBool isActive = true.obs;
 
+  /// Client point 111: the green badge after an existing worker's name. The
+  /// workers list passes its decision (`verified`: the live flag and the
+  /// documents status it shows); without it, the passed record's flag.
+  RxBool verified = false.obs;
+
   @override
   void onInit() {
     super.onInit();
@@ -48,10 +56,40 @@ class AddOrUpdateWorkerController extends GetxController {
       final User? passed = argOf<User>(argumentData, 'User');
       if (passed != null) {
         user.value = passed;
+        verified.value = argOf<bool>(argumentData, 'verified') ?? VerifiedRules.worker(flag: passed.isDocumentVerify);
         await getAttribute();
       }
     }
     update();
+  }
+
+  /// Re-reads [verified] when the provider comes back from the worker's
+  /// Documents (a review there may have raised or lowered the flag): the
+  /// live `providers_workers` record AND the status computed from its
+  /// required documents, as the workers list decides it. Nothing known (a
+  /// failed read, no types): no badge.
+  Future<void> refreshVerified() async {
+    final String id = user.value.id;
+    if (id.trim().isEmpty || id.contains('/')) return;
+    try {
+      final Map<String, dynamic>? data = (await WorkerVerificationService.workerRef(id).get()).data();
+      final bool? required = await WorkerVerificationService.verificationRequired();
+      final WorkerDocumentTypes types = await WorkerVerificationService.requiredTypes();
+      final Map<String, dynamic>? record = (await WorkerVerificationService.verifyRef(id).get()).data();
+      if (data == null || types.failed) {
+        verified.value = false;
+        return;
+      }
+      final User live = User.fromJson(data);
+      verified.value = VerifiedRules.worker(
+        flag: live.isDocumentVerify,
+        overall: WorkerVerificationRules.overall(types.types, WorkerVerificationRules.uploadsFromRecord(record),
+            isDocumentVerify: live.isDocumentVerify, verificationRequired: required),
+      );
+    } catch (e) {
+      log('Worker badge not re-read: $e');
+      verified.value = false;
+    }
   }
 
   getAttribute() async {

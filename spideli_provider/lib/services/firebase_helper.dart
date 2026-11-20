@@ -245,9 +245,16 @@ class FireStoreUtils {
   /// The signed-in provider's region, for records created by this app
   /// (spec 18.12): the stored `users.regionId`, else the resolved one.
   static String? currentProviderRegionId() {
+    return ownProviderRegionId() ?? RegionService.providerRegionId;
+  }
+
+  /// The region an EDITED service or worker takes (APP-SPEC-114 §8): the
+  /// signed-in provider's own `users.regionId`, null when it is empty. Not
+  /// the region resolved from their zone ([currentProviderRegionId]): that
+  /// would overwrite a region the admin set on the record.
+  static String? ownProviderRegionId() {
     final String? own = MyAppState.currentUser?.regionId;
-    if (own != null && own.isNotEmpty) return own;
-    return RegionService.providerRegionId;
+    return own != null && own.isNotEmpty ? own : null;
   }
 
   /// Appends one entry to `provider_orders/{orderId}.assignmentLog` (spec 10).
@@ -429,8 +436,11 @@ class FireStoreUtils {
 
   static Future<ProviderServiceModel> firebaseAddOrUpdateProvider(ProviderServiceModel productModel) async {
     if ((productModel.id!).isNotEmpty) {
-      // Update: known fields only, so the panel's regionId etc. are kept.
-      await firestore.collection(PROVIDERS_SERVICES).doc(productModel.id).setKnownFields(productModel.toJson());
+      // Update: known fields only, so the panel's other fields are kept. An
+      // edited service takes the provider's own users.regionId (APP-SPEC-114
+      // §8); none stored: the service keeps its own, maybe set by the admin.
+      final String? regionId = ownProviderRegionId();
+      await firestore.collection(PROVIDERS_SERVICES).doc(productModel.id).setKnownFields({...productModel.toJson(), if (regionId != null) 'regionId': regionId});
     } else {
       DocumentReference docRef = firestore.collection(PROVIDERS_SERVICES).doc();
       productModel.id = docRef.id;
@@ -1108,7 +1118,7 @@ class FireStoreUtils {
     QuerySnapshot<Map<String, dynamic>> categoryQuery = await firestore.collection(WALLET).where('user_id', isEqualTo: userId).orderBy('date', descending: true).get();
     await Future.forEach(categoryQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
       try {
-        history.add(TopupTranHistoryModel.fromJson(document.data()));
+        history.add(TopupTranHistoryModel.fromJson(document.data(), docId: document.id));
       } catch (e, stacksTrace) {
         log('FireStoreUtils.getTopUpTransaction Parse error ${document.id} $e '
             '$stacksTrace');
@@ -1189,7 +1199,12 @@ class FireStoreUtils {
     // `fcmToken` is the worker app's to write: the copy here was loaded when
     // the list opened, and writing it back replaced a newer token (or wrote '')
     // so the worker stopped receiving assignments.
-    await firestore.collection(WORKERS).doc(User.id).setKnownFields(User.toJson()..remove('fcmToken'));
+    final Map<String, dynamic> data = User.toJson()..remove('fcmToken');
+    // An edited worker takes the provider's own users.regionId (APP-SPEC-114
+    // §8); none stored: the worker keeps theirs, maybe set by the admin.
+    final String? regionId = ownProviderRegionId();
+    if (regionId != null) data['regionId'] = regionId;
+    await firestore.collection(WORKERS).doc(User.id).setKnownFields(data);
 
     return User;
   }

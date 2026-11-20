@@ -4,6 +4,7 @@ import 'package:customer/models/vendor_model.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/story_view/controller/story_controller.dart';
 import 'package:customer/widget/story_view/utils.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -162,7 +163,11 @@ class _StoryHeader extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.start,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white).w700),
+                      StoreVerifiedName(
+                        vendor: vendorModel,
+                        onDark: true,
+                        child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white).w700),
+                      ),
                       const DsGap(DsSpace.xxs),
                       Row(
                         children: [

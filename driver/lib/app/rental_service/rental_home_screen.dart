@@ -4,6 +4,7 @@ import 'package:driver/utils/region_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/rental_service/rental_booking_search_screen.dart';
 import 'package:driver/app/rental_service/rental_order_details_screen.dart';
+import 'package:driver/app/rental_service/widget/rental_by_day_info.dart';
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/send_notification.dart';
@@ -302,6 +303,7 @@ class RentalHomeScreen extends StatelessWidget {
                   value: "${rentalBookingData.rentalPackageModel?.includedHours ?? '-'} Hr".tr,
                   valueTone: DsTone.brand,
                 ),
+                RentalByDayInfo(info: rentalBookingData.byDay, valueTone: DsTone.brand),
               ],
             ),
           ),

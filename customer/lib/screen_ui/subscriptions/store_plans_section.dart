@@ -3,6 +3,7 @@ import 'package:customer/models/user_model.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/models/vendor_subscription_model.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/screen_ui/subscriptions/gateway_checkout_screen.dart';
 import 'package:customer/screen_ui/subscriptions/my_store_subscriptions_screen.dart';
 import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
@@ -392,7 +393,7 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
                   StorePlanPoints(points: plan.planPoints),
                 ],
                 const DsGap(DsSpace.md),
-                SubUi.row(context, "Store".tr, widget.vendor.title ?? '-'),
+                SubUi.row(context, "Store".tr, widget.vendor.title ?? '-', valueTrailing: StoreVerifiedBadge(vendor: widget.vendor)),
                 SubUi.row(context, "Validity".tr, StoreSubscriptionService.periodLabel(plan.expiryDay).tr),
                 if (plan.items.isNotEmpty) SubUi.row(context, "Each delivery".tr, storePlanItemsText(plan)),
                 if (plan.frequency != null) SubUi.row(context, "Frequency".tr, plan.frequency == VendorSubscriptionPlanModel.frequencyDaily ? "Daily".tr : "Weekly".tr),

@@ -135,6 +135,23 @@ describe('virtual cards', () => {
     allowed(await as(ALICE).commit(batchOf([terminate])));
   });
 
+  it('F17: a top-up paid from a pocket names it', async () => {
+    await seed(card('c1', 'active'));
+    const pkt = (uid) => `pkt_${uid}_abcdefgh1`;
+    const pocket = (uid, balance = 20000) => ({
+      [`wallet_pockets/${pkt(uid)}`]: { id: pkt(uid), userId: uid, regionId: REGION, name: 'Spend', purpose: null, status: 'active', createdAt: new Date(), updatedAt: new Date() },
+      [`financial_accounts/pocket_${pkt(uid)}`]: { id: `pocket_${pkt(uid)}`, kind: 'pocket', userId: uid, currency: 'XAF', balance, normalSide: 'credit', status: 'active', lastTxId: '' },
+    });
+    const src = (uid) => ({ type: 'pocket', pocketId: pkt(uid), pocketName: 'Spend', accountId: `pocket_${pkt(uid)}` });
+    await seed(pocket(ALICE));
+    const key = newKey();
+    const p = plan({ type: 'card_funding', from: `pocket_${pkt(ALICE)}`, to: platformId(), amount: 10150, userIds: [ALICE], sourceKind: 'card_funding_requests', sourceId: key, createdBy: ALICE });
+    const fund = (extra) => [create(`card_funding_requests/${key}`, { id: key, userId: ALICE, cardId: 'c1', type: 'fund', amount: 10000, fee: 150, total: 10150, currency: 'XAF', status: 'pending', txId: p.txId, reference: p.reference, payment: { method: 'wallet' }, ...extra, createdAt: SERVER_TIME, updatedAt: SERVER_TIME }), ...p.writes];
+    denied(await as(ALICE).commit(batchOf(fund({}))), 'from a pocket without its fundingSource');
+    allowed(await as(ALICE).commit(batchOf(fund({ fundingSource: src(ALICE) }))));
+    assert.equal((await read(`financial_accounts/pocket_${pkt(ALICE)}`)).balance, 20000 - 10150);
+  });
+
   it('a top-up posts amount + fee to the platform; a card withdrawal is a re-authenticated request within the balance', async () => {
     await seed(card('c1', 'active'));
     const key = newKey();

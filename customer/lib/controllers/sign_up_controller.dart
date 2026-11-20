@@ -12,6 +12,7 @@ import '../constant/constant.dart';
 import '../models/referral_model.dart';
 import '../screen_ui/service_home_screen/service_list_screen.dart';
 import '../service/fire_store_utils.dart';
+import '../service/verified_self.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/push_token.dart';
 import '../utils/push_token_sync.dart';
@@ -137,6 +138,7 @@ class SignUpController extends GetxController {
           return;
         }
         unawaited(PushTokenSync.syncForCurrentUser());
+        VerifiedSelf.start(userModel.value.id ?? '');
         if (userModel.value.shippingAddress != null && userModel.value.shippingAddress!.isNotEmpty) {
           if (userModel.value.shippingAddress!.where((element) => element.isDefault == true).isNotEmpty) {
             Constant.selectedLocation = userModel.value.shippingAddress!.where((element) => element.isDefault == true).single;
@@ -187,6 +189,7 @@ class SignUpController extends GetxController {
               return;
             }
             unawaited(PushTokenSync.syncForCurrentUser());
+            VerifiedSelf.start(userModel.value.id ?? '');
             if (userModel.value.shippingAddress != null && userModel.value.shippingAddress!.isNotEmpty) {
               if (userModel.value.shippingAddress!.where((element) => element.isDefault == true).isNotEmpty) {
                 Constant.selectedLocation = userModel.value.shippingAddress!.where((element) => element.isDefault == true).single;

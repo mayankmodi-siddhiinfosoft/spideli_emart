@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:spideliprovider/constant/constants.dart';
+import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
 import 'package:uuid/uuid.dart';
@@ -125,8 +126,14 @@ abstract final class TaskJobService {
   }
 
   /// A worker's name for a task's card, read once per worker.
-  static Future<String> workerName(String workerId) => _workerNames[workerId] ??= FireStoreUtils.getWorker(workerId)!.then((worker) => worker?.fullName() ?? '').catchError((Object _) => '');
-  static final Map<String, Future<String>> _workerNames = {};
+  static Future<String> workerName(String workerId) => worker(workerId).then((worker) => worker?.fullName() ?? '');
+
+  /// A worker's record for a task's card (name, and `isDocumentVerify` for the
+  /// client point 111 badge), read once per worker; null when it could not be
+  /// read.
+  static Future<User?> worker(String workerId) =>
+      _workers[workerId] ??= FireStoreUtils.getWorker(workerId)!.then<User?>((worker) => worker).catchError((Object _) => null);
+  static final Map<String, Future<User?>> _workers = {};
 
   static Future<void> addComment({required String bookingId, required String taskId, required String userId, required String text}) {
     final DocumentReference<Map<String, dynamic>> ref = _tasks(bookingId).doc(taskId).collection(TaskJob.comments).doc();

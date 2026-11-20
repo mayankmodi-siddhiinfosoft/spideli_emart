@@ -5,10 +5,12 @@ import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
+import 'package:customer/screen_ui/finance/pocket_screens.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
 import 'package:customer/screen_ui/finance/wallet_screens.dart';
 import 'package:customer/service/finance_group_service.dart';
+import 'package:customer/service/finance_pocket_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
@@ -44,7 +46,21 @@ class TransactionsScreen extends StatefulWidget {
 }
 
 class _TransactionsScreenState extends State<TransactionsScreen> {
-  static const List<String?> _types = [null, 'deposit', 'withdrawal', 'transfer', 'transfer_out', 'bill_payment', 'conversion', 'main_wallet_in', 'main_wallet_out', 'manual_adjustment', 'reversal'];
+  static const List<String?> _types = [
+    null,
+    'deposit',
+    'withdrawal',
+    'transfer',
+    'transfer_out',
+    'bill_payment',
+    'conversion',
+    'main_wallet_in',
+    'main_wallet_out',
+    'pocket_in',
+    'pocket_out',
+    'manual_adjustment',
+    'reversal',
+  ];
   final _search = TextEditingController();
 
   /// What the admin offers for the wallet (null: none of its own actions yet).
@@ -108,9 +124,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   final first = FinanceRegionRules.walletShown(wallets, regionCurrency: regionCur, fallbackCurrency: summary.data?.currency);
                   final others = wallets.where((w) => w != first).toList();
                   final String? shown = first?['currency']?.toString();
+                  // F17: what the active pockets hold, apart from the wallet's balance.
+                  final Map<String, int> inPockets = {};
+                  for (final a in snap.data ?? const <Map<String, dynamic>>[]) {
+                    if (a['kind'] == 'pocket' && a['status'] == 'active') {
+                      final String cur = a['currency']?.toString() ?? '';
+                      inPockets[cur] = (inPockets[cur] ?? 0) + ((a['balance'] as num?)?.toInt() ?? 0);
+                    }
+                  }
                   final hero = FinHero(
                     privacy: true,
                     label: "Available balance".tr,
+                    stats: [
+                      if (!failed && inPockets.isNotEmpty)
+                        FinHeroStat("In pockets".tr, inPockets.entries.map((e) => FinanceMoney.format(e.value, e.key).replaceAll(' ', ' ')).join(' · ')),
+                    ],
                     amount: failed
                         ? '—'
                         : first == null
@@ -142,6 +170,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           ),
           // F6: to and from the main wallet, when offered.
           const MainWalletMoveButtons(financeSide: true, padding: EdgeInsets.only(top: DsSpace.lg)),
+          // F17: the wallet's pockets (and making one, when offered).
+          const WalletPocketsSection(padding: EdgeInsets.only(top: DsSpace.lg)),
           const WalletInProgress(),
           // F14: top-ups run on the website, still at the gateway or waiting for the team.
           const FinanceTopupsInProgress(),
@@ -237,7 +267,12 @@ class TransactionList extends StatefulWidget {
   final bool grouped;
   final String query;
 
-  const TransactionList({super.key, this.type, this.from, this.to, this.limit = 20, this.paged = true, this.grouped = false, this.query = ''});
+  /// F17: only this account's postings (a pocket's own history), each signed
+  /// for that account alone. Null: every account of the user.
+  final String? accountId;
+
+  const TransactionList(
+      {super.key, this.type, this.from, this.to, this.limit = 20, this.paged = true, this.grouped = false, this.query = '', this.accountId});
 
   @override
   State<TransactionList> createState() => _TransactionListState();
@@ -246,6 +281,9 @@ class TransactionList extends StatefulWidget {
 class _TransactionListState extends State<TransactionList> {
   final List<DocumentSnapshot<Map<String, dynamic>>> _docs = [];
   Map<String, String> _sides = {};
+
+  /// The user's pockets' names by account id (F17), for "From {pocket}".
+  Map<String, String> _pockets = {};
   bool _loading = true;
   bool _error = false;
   bool _more = true;
@@ -309,14 +347,19 @@ class _TransactionListState extends State<TransactionList> {
     try {
       // The accounts come with the first page: without their sides every
       // amount would read 0.
+      final bool first = _sides.isEmpty;
       final res = await Future.wait<Object?>([
-        _sides.isEmpty ? FinanceService.myAccounts().first : Future<Object?>.value(),
+        first ? FinanceService.myAccounts().first : Future<Object?>.value(),
         FinanceService.transactionsPage(after: _docs.isEmpty ? null : _docs.last, type: widget.type, from: widget.from, to: widget.to, limit: widget.limit),
+        first ? FinancePocketService.names() : Future<Object?>.value(),
       ]);
       if (generation != _generation) return;
       if (res[0] is List) {
-        _sides = {for (final a in res[0] as List<Map<String, dynamic>>) a['id'].toString(): a['normalSide'].toString()};
+        _sides = widget.accountId != null
+            ? {widget.accountId!: 'credit'}
+            : {for (final a in res[0] as List<Map<String, dynamic>>) a['id'].toString(): a['normalSide'].toString()};
       }
+      if (res[2] is Map) _pockets = Map<String, String>.from(res[2] as Map);
       final page = res[1] as QuerySnapshot<Map<String, dynamic>>;
       _docs.addAll(page.docs);
       _more = page.docs.length == widget.limit;
@@ -331,7 +374,8 @@ class _TransactionListState extends State<TransactionList> {
 
   /// A search with few matches in what is loaded looks a little further back.
   void _searchFurther() {
-    if (widget.query.trim().isEmpty || !_more || _loading || _error || _searched >= _searchPages) return;
+    // One account's history (F17) is a filter too: it looks further back by itself.
+    if ((widget.query.trim().isEmpty && widget.accountId == null) || !_more || _loading || _error || _searched >= _searchPages) return;
     final int found = _docs.where((d) => _matches(d.data() ?? const {})).length;
     if (found >= widget.limit) return;
     _searched++;
@@ -339,6 +383,7 @@ class _TransactionListState extends State<TransactionList> {
   }
 
   bool _matches(Map<String, dynamic> t) {
+    if (widget.accountId != null && !((t['accountIds'] as List?)?.contains(widget.accountId) ?? false)) return false;
     final q = widget.query.trim().toLowerCase();
     if (q.isEmpty) return true;
     return [t['reference'], LedgerView.descriptionFor(t), LedgerView.typeLabel(t['type']?.toString()).tr].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
@@ -376,6 +421,14 @@ class _TransactionListState extends State<TransactionList> {
     final items = _docs.map((d) => d.data() ?? const <String, dynamic>{}).where(_matches).toList();
     if (items.isEmpty) {
       if (_docs.isEmpty) return FinState.empty(Icons.receipt_long_outlined, "No transactions yet".tr);
+      // One account's history (F17) without a search: nothing of it in what
+      // is loaded is "none yet", with older pages on request.
+      if (widget.accountId != null && widget.query.trim().isEmpty) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _loading ? FinState.loading(rows: 2) : FinState.empty(Icons.receipt_long_outlined, "No transactions yet".tr),
+          if (widget.paged && (_more || _error)) _moreButton(),
+        ]);
+      }
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (_loading)
           FinState.loading(rows: 2)
@@ -430,16 +483,23 @@ class _TransactionListState extends State<TransactionList> {
 
   Widget _row(BuildContext context, Map<String, dynamic> t) {
     final lines = ((t['lines'] as List?) ?? const []).map((l) => Map<String, dynamic>.from(l as Map)).toList();
-    final int signed = LedgerView.signedAmount(lines, _sides, uid: FinanceService.uid);
+    // One account's history (F17, a pocket) signs for that account alone:
+    // the user's standard wallet must not count next to it.
+    final int signed = LedgerView.signedAmount(lines, _sides, uid: widget.accountId == null ? FinanceService.uid : null);
     final String currency = t['currency']?.toString() ?? '';
     final bool reversed = t['status'] == 'reversed';
     final String description = LedgerView.descriptionFor(t);
     // The insurer's share of a premium (F8) or a loan fee (F18): for
     // information, not the user's money (already out of the pay-out or share).
     final int? info = LedgerView.infoAmount(t);
+    // F17: a move between the wallet and a pocket keeps the money the
+    // user's (no sign), except in one account's own history.
+    final int? move = widget.accountId == null ? LedgerView.internalAmount(t) : null;
+    final String? paidFrom = _paidFrom(t);
+    final String? paidInto = _paidInto(t);
     final d = FinanceGroupService.toDate(t['createdAt']);
     final c = DsColors.of(context);
-    final bool income = signed > 0;
+    final bool income = signed > 0 && move == null;
     return FinListTile(
       private: true,
       // A round avatar: an arrow in for money received, out for money spent.
@@ -447,7 +507,14 @@ class _TransactionListState extends State<TransactionList> {
         width: 40,
         height: 40,
         decoration: BoxDecoration(shape: BoxShape.circle, color: income ? c.tone(DsTone.success).soft : FinColors.soft(context)),
-        child: Icon(info != null ? Icons.info_outline_rounded : (income ? Icons.south_west_rounded : Icons.north_east_rounded), size: 20, color: info != null ? c.textMuted : (income ? c.successStrong : FinColors.brand(context))),
+        child: Icon(
+            info != null
+                ? Icons.info_outline_rounded
+                : move != null
+                    ? Icons.swap_horiz_rounded
+                    : (income ? Icons.south_west_rounded : Icons.north_east_rounded),
+            size: 20,
+            color: info != null ? c.textMuted : (move != null ? c.textSecondary : (income ? c.successStrong : FinColors.brand(context)))),
       ),
       icon: signed >= 0 ? Icons.south_west_rounded : Icons.north_east_rounded,
       iconTone: signed >= 0 ? DsTone.success : DsTone.neutral,
@@ -456,20 +523,61 @@ class _TransactionListState extends State<TransactionList> {
         if (description.isNotEmpty) LedgerView.typeLabel(t['type']?.toString()).tr,
         if (LedgerView.commissionSplit(t) case final split? when split.commission > 0)
           "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, currency)}),
+        if (paidFrom != null) "From @pocket".trParams({'pocket': paidFrom}),
+        if (paidInto != null) "To @pocket".trParams({'pocket': paidInto}),
         if (d != null) ltr(DateFormat(widget.grouped ? 'HH:mm' : 'dd MMM, HH:mm').format(d)),
         ltrRef(t['reference']),
       ].join(' · '),
-      amount: info != null ? FinanceMoney.format(info, currency) : FinanceMoney.signed(signed, currency),
-      amountColor: reversed || info != null ? DsColors.of(context).textMuted : finAmountColor(context, signed),
+      amount: info != null
+          ? FinanceMoney.format(info, currency)
+          : move != null
+              ? FinanceMoney.format(move, currency)
+              : FinanceMoney.signed(signed, currency),
+      amountColor: reversed || info != null
+          ? DsColors.of(context).textMuted
+          : move != null
+              ? DsColors.of(context).textSecondary
+              : finAmountColor(context, signed),
       status: reversed ? 'reversed' : null,
       statusLabel: reversed ? "Reversed".tr : null,
       onTap: () => _details(context, t, signed),
     );
   }
 
+  /// The pocket a payment came out of (F17): its name, for a posting that
+  /// debits one of the user's pockets (not a move); null otherwise.
+  String? _paidFrom(Map<String, dynamic> t) {
+    if (widget.accountId != null || LedgerView.internalTypes.contains(t['type'])) return null;
+    final lines = (t['lines'] as List?) ?? const [];
+    final first = lines.isEmpty ? null : lines.first;
+    final String id = first is Map ? '${first['accountId'] ?? ''}' : '';
+    // Only the viewer's own pockets (the recipient of a transfer paid from
+    // the sender's pocket is not told about it).
+    if (!id.startsWith('pocket_') || !_sides.containsKey(id)) return null;
+    final String name = _pockets[id] ?? '';
+    return name.isEmpty ? "Pocket".tr : name;
+  }
+
+  /// The user's pocket a posting credits (F17: a refund the admin sends back
+  /// to the pocket that paid): its name; null otherwise.
+  String? _paidInto(Map<String, dynamic> t) {
+    if (widget.accountId != null || LedgerView.internalTypes.contains(t['type'])) return null;
+    for (final l in (t['lines'] as List?) ?? const []) {
+      final String id = l is Map && l['direction'] == 'credit' ? '${l['accountId'] ?? ''}' : '';
+      if (id.startsWith('pocket_') && _sides.containsKey(id)) {
+        final String name = _pockets[id] ?? '';
+        return name.isEmpty ? "Pocket".tr : name;
+      }
+    }
+    return null;
+  }
+
   void _details(BuildContext context, Map<String, dynamic> t, int signed) {
     final String currency = t['currency']?.toString() ?? '';
     final bool reversed = t['status'] == 'reversed';
+    final int? move = widget.accountId == null ? LedgerView.internalAmount(t) : null;
+    final String? paidFrom = _paidFrom(t);
+    final String? paidInto = _paidInto(t);
     finSheet(
       title: LedgerView.typeLabel(t['type']?.toString()).tr,
       child: Builder(
@@ -480,7 +588,9 @@ class _TransactionListState extends State<TransactionList> {
               Expanded(
                   child: LedgerView.infoAmount(t) != null
                       ? Text(FinanceMoney.format(LedgerView.infoAmount(t)!, currency), style: FinText.amount.copyWith(color: DsColors.of(context).textMuted))
-                      : Text(FinanceMoney.signed(signed, currency), style: FinText.amount.copyWith(color: finAmountColor(context, signed)))),
+                      : move != null
+                          ? Text(FinanceMoney.format(move, currency), style: FinText.amount.copyWith(color: DsColors.of(context).textPrimary))
+                          : Text(FinanceMoney.signed(signed, currency), style: FinText.amount.copyWith(color: finAmountColor(context, signed)))),
               FinStatusChip(status: reversed ? 'reversed' : 'posted', label: (reversed ? "Reversed" : "Completed").tr, icon: true),
             ]),
             if (LedgerView.infoNote(t['type']?.toString()) case final note?) ...[
@@ -488,8 +598,11 @@ class _TransactionListState extends State<TransactionList> {
               Text(note.tr, style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary)),
             ],
             const DsGap(DsSpace.md),
-            if (LedgerView.descriptionFor(t).isNotEmpty) FinRow("Description".tr, LedgerView.descriptionFor(t)),
+            if (LedgerView.descriptionFor(t).isNotEmpty)
+              FinRow((LedgerView.internalTypes.contains(t['type']) ? "Pocket" : "Description").tr, LedgerView.descriptionFor(t)),
             FinRow("Type".tr, LedgerView.typeLabel(t['type']?.toString()).tr),
+            if (paidFrom != null) FinRow("Paid from".tr, paidFrom),
+            if (paidInto != null) FinRow("To".tr, paidInto),
             // A tontine payout or a savings withdrawal: what left the pool,
             // Spideli's commission and what the member received (F21, F8).
             if (LedgerView.commissionSplit(t) case final split? when split.commission > 0) ...[

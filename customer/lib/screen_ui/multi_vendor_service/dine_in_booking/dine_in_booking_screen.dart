@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import '../../widgets/order_ui.dart';
+import '../verified_names.dart';
 import 'dine_in_booking_details.dart';
 
 /// Archetype F — reservation history. Upcoming / History pills over
@@ -104,7 +105,13 @@ class _BookingCard extends StatelessWidget {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: Text(bookingModel.vendor!.title.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                          Expanded(
+                            child: VerifiedBuilder(
+                              future: verifiedStoreOf(vendorId: bookingModel.vendorID, snapshot: bookingModel.vendor),
+                              builder: (context, verified) =>
+                                  VerifiedRichName(name: bookingModel.vendor!.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                            ),
+                          ),
                           const DsGap(DsSpace.sm),
                           DsStatusChip(label: status, status: status),
                         ],

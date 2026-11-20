@@ -110,6 +110,11 @@ Future<void> _result(TopupStatus? status, {required int amount, required String 
 /// request's last data once its status is final, or with what it last read
 /// when the customer leaves first (the payment may still complete: the
 /// website credits it).
+///
+/// Client point 114 opens it on another website request with the same
+/// statuses (a provider subscription's checkout): [page], [status],
+/// [readNow] and [leaveMessage] name that request; left out, it is the
+/// top-up's, as before.
 class FinanceTopupScreen extends StatefulWidget {
   final String topupId;
   final String title;
@@ -124,7 +129,14 @@ class FinanceTopupScreen extends StatefulWidget {
   /// (tests give their own).
   final Future<Map<String, dynamic>?> Function()? readNow;
 
-  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow});
+  /// The website's page to open, and whose error answers offer Retry
+  /// (FinanceTopups.pageError); the top-up's page when null.
+  final Uri? page;
+
+  /// What "Leave the payment?" says; the top-up's words when null.
+  final String? leaveMessage;
+
+  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow, this.page, this.leaveMessage});
 
   @override
   State<FinanceTopupScreen> createState() => FinanceTopupScreenState();
@@ -165,6 +177,9 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   /// The theme's brightness, for the status bar once this screen closes.
   Brightness _brightness = Brightness.light;
 
+  /// The website's page this browser opens.
+  Uri get _page => widget.page ?? FinanceTopups.page(widget.topupId);
+
   @override
   void initState() {
     super.initState();
@@ -186,7 +201,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
       unawaited(web.setOnJavaScriptAlertDialog((r) => _alert(r.message)));
       unawaited(web.setOnJavaScriptConfirmDialog((r) => _confirm(r.message)));
       unawaited(web.setOnJavaScriptTextInputDialog((r) => _prompt(r.message, r.defaultText)));
-      unawaited(web.loadRequest(FinanceTopups.page(widget.topupId)));
+      unawaited(web.loadRequest(_page));
       _web = web;
     } else {
       _loading = false;
@@ -261,7 +276,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   void httpError(int status, Uri? uri) {
     // Retry's reload is this screen's own load of the website's page: its
     // answer counts as the first one did, even after the page was shown.
-    if (!mounted || !FinanceTopups.pageError(status: status, uri: uri, started: _started, shown: _shown && !_retrying, id: widget.topupId)) return;
+    if (!mounted || !FinanceTopups.pageError(status: status, uri: uri, started: _started, shown: _shown && !_retrying, id: widget.topupId, pageUri: widget.page)) return;
     _loadFailed = true;
     setState(() {
       _loading = false;
@@ -274,7 +289,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   void _retry() {
     _loadFailed = false;
     setState(() => _retrying = true);
-    unawaited(_web?.loadRequest(FinanceTopups.page(widget.topupId)));
+    unawaited(_web?.loadRequest(_page));
   }
 
   /// A link to another app (a mobile money app, a phone call) opens outside
@@ -367,7 +382,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
     if (_done || _leaving) return;
     final leave = await finConfirm(
       title: "Leave the payment?".tr,
-      message: "If you already paid, the money reaches your wallet once the payment is confirmed, even if you leave.".tr,
+      message: widget.leaveMessage ?? "If you already paid, the money reaches your wallet once the payment is confirmed, even if you leave.".tr,
       confirmLabel: "Leave".tr,
       cancelLabel: "Stay".tr,
     );

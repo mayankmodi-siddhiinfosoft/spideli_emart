@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:customer/screen_ui/finance/guarantor_screens.dart';
 import 'package:customer/screen_ui/finance/finance_banners.dart';
+import 'package:customer/screen_ui/finance/finance_chat_screens.dart' show FinancePersonName;
 import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart' show FinanceRestrictionNotice;
@@ -23,6 +24,7 @@ import 'package:customer/utils/finance_lending_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 // Prefixed: finance_group_rules.dart has a FinanceRestriction of its own.
 import 'package:customer/utils/finance_security_rules.dart' as security;
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:get/get.dart';
@@ -115,7 +117,7 @@ Future<bool> _run(Future<void> Function() action, {String? success}) async {
 }
 
 /// The payment step of a loan (lend, repay): paid from the Spideli Finance
-/// wallet or by a payment gateway, as [FinanceFunding].
+/// wallet, one of its pockets (F17) or by a payment gateway, as [FinanceFunding].
 Future<void> _pay(
   BuildContext context, {
   required String title,
@@ -124,7 +126,8 @@ Future<void> _pay(
   required List<String> methods,
   required Future<Map<String, dynamic>> Function(FinanceFunding funding) submit,
 }) =>
-    FinancePaySheet.show(context, title: title, amount: amount, currency: currency, methods: methods, submit: (payment) => submit(payment.funding));
+    // F17: a pocket of the wallet can pay too.
+    FinancePaySheet.show(context, title: title, amount: amount, currency: currency, methods: methods, pockets: true, submit: (payment) => submit(payment.funding));
 
 /// The reason shown for a loan that ended: the group's vote, or the admin's words.
 String _reason(String reason) => financeReasonText(reason).tr;
@@ -654,13 +657,16 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
                           ],
                         ),
                         if (_guarantorPerson != null)
+                          // "Account found": a Spideli account uses this email.
+                          // The green badge after the name is its KYC (client point 111).
                           FinListTile(
-                            icon: Icons.verified_user_outlined,
+                            icon: Icons.person_outline_rounded,
                             iconTone: DsTone.success,
                             title: _guarantorPerson!.name,
+                            titleVerified: _guarantorPerson!.verified,
                             subtitle: _guarantorPerson!.email,
                             status: 'completed',
-                            statusLabel: "Verified".tr,
+                            statusLabel: "Account found".tr,
                           ),
                         if (_guarantorError != null)
                           DsInlineAlert(tone: DsTone.danger, message: _guarantorError!.tr),
@@ -1116,9 +1122,12 @@ Widget? _guarantorRows(BuildContext context, Loan l) {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Divider(height: DsSpace.xl, thickness: 1, color: c.divider),
-      FutureBuilder<String>(
-        future: FinanceLendingService.nameOf(l.guarantorUserId!),
-        builder: (context, snap) => FinRow("Guarantor".tr, (snap.data ?? '').isEmpty ? '-' : snap.data!),
+      // Read once per session (FinancePeople), with the green "Verified"
+      // badge of the guarantor's KYC (client point 111).
+      FinancePersonName(
+        uid: l.guarantorUserId!,
+        builder: (context, name, verified) =>
+            FinRow("Guarantor".tr, (name ?? '').isEmpty ? '-' : name!, trailing: verified ? const VerifiedBadge(size: 14) : null),
       ),
       FinRow("Answer".tr, v.at == null ? v.statusLabel.tr : '${v.statusLabel.tr} · ${_date(v.at)}'),
       if (v.declineReason != null) FinRow("Their reason".tr, v.declineReason!),
@@ -1319,7 +1328,8 @@ class _Funding extends StatelessWidget {
         'loan.fund',
         l.id,
         amount,
-        {'method': funding.method, 'number': funding.reference ?? ''},
+        // The wallet and its pockets are one source (F17).
+        funding.intentMap,
         (key) => FinanceLendingService.fund(l.id, amount, funding, key),
       ),
     );
@@ -1686,7 +1696,8 @@ class _RepayButton extends StatelessWidget {
                     'loan.repay',
                     l.id,
                     amount,
-                    {'method': funding.method, 'number': funding.reference ?? ''},
+                    // The wallet and its pockets are one source (F17).
+                    funding.intentMap,
                     (key) => FinanceLendingService.repay(l.id, amount, funding, key),
                   ),
                 );

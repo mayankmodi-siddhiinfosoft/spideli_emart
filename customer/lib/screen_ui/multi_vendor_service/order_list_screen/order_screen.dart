@@ -16,6 +16,7 @@ import '../../../controllers/theme_controller.dart';
 import '../../../themes/show_toast_dialog.dart';
 import '../../widgets/order_ui.dart';
 import '../../auth_screens/login_screen.dart';
+import '../verified_names.dart';
 import 'live_tracking_screen.dart';
 import 'order_details_screen.dart';
 import 'order_period_picker.dart';
@@ -246,7 +247,13 @@ class _OrderCard extends StatelessWidget {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: Text(orderModel.vendor!.title.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                          Expanded(
+                            child: VerifiedBuilder(
+                              future: verifiedStoreOf(vendorId: orderModel.vendorID, snapshot: orderModel.vendor),
+                              builder: (context, verified) =>
+                                  VerifiedRichName(name: orderModel.vendor!.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                            ),
+                          ),
                           const DsGap(DsSpace.sm),
                           DsStatusChip(label: BookingStatusTabs.label(status), status: status, pulse: status == Constant.orderShipped || status == Constant.orderInTransit),
                         ],

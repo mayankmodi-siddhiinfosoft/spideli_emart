@@ -8,6 +8,8 @@ import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/export_bookings_sheet.dart';
 import 'package:spideliprovider/ui/chat_screen/unread_chat_badge.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -247,11 +249,17 @@ class _DrawerHeader extends StatelessWidget {
             ring: true,
           ),
           const DsGap(DsSpace.md),
-          Text(
-            user.fullName(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: DsTypography.title.copyWith(color: Colors.white),
+          // Client point 111: the green badge after the provider's own name.
+          VerifiedName(
+            verified: VerifiedRules.documents(user.isDocumentVerify),
+            size: 18,
+            onDark: true,
+            child: Text(
+              user.fullName(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: DsTypography.title.copyWith(color: Colors.white),
+            ),
           ),
           const DsGap(DsSpace.xxs),
           Text(

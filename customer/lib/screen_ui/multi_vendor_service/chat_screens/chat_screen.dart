@@ -7,6 +7,7 @@ import 'package:customer/screen_ui/multi_vendor_service/chat_screens/widgets/cha
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/network_image_widget.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -51,7 +52,10 @@ class ChatScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      VerifiedName(
+                        verified: controller.receivedVerified.value,
+                        child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      ),
                       Text(orderLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption.tabular),
                     ],
                   ),

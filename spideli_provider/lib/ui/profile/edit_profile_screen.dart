@@ -26,6 +26,7 @@ class EditProfileScreen extends StatelessWidget {
       init: ProfileController(),
       builder: (controller) {
         final bool loading = controller.isLoading.value;
+        final String selectedRegionId = controller.selectedRegionId.value;
         return DsScaffold(
           backgroundColor: c.background,
           appBar: DsAppBar(title: "Edit Profile".tr),
@@ -123,6 +124,28 @@ class EditProfileScreen extends StatelessWidget {
                               ),
                             ],
                           ),
+                          // Management zone (APP-SPEC-114 §8): a change is
+                          // carried to the provider's services and workers.
+                          if (controller.regions.isNotEmpty)
+                            DsFormSection(
+                              title: 'Management zone'.tr,
+                              icon: Icons.map_outlined,
+                              children: [
+                                if (controller.regionNoLongerOffered) ...[
+                                  DsInlineAlert(tone: DsTone.warning, message: 'Your management zone is no longer offered. Choose the zone you operate in.'.tr),
+                                  const DsGap(DsSpace.md),
+                                ],
+                                DsDropdown<String>(
+                                  hint: 'Select the zone you operate in'.tr,
+                                  prefixIcon: Icons.map_outlined,
+                                  value: selectedRegionId.isEmpty ? null : selectedRegionId,
+                                  items: controller.regions.map((r) => DropdownMenuItem<String>(value: r.id, child: Text(r.displayName))).toList(),
+                                  validator: (value) => (value == null || value.isEmpty) ? 'Please select your management zone'.tr : null,
+                                  onChanged: (value) => controller.selectedRegionId.value = value ?? '',
+                                  bottomSpacing: DsSpace.none,
+                                ),
+                              ],
+                            ),
                           const DsGap(DsSpace.xxl),
                         ]),
                       ),
@@ -219,13 +242,15 @@ class EditProfileScreen extends StatelessWidget {
     }
   }
 
-  _updateUser(controller) async {
+  _updateUser(ProfileController controller) async {
+    // The zone first: it is carried to the services and workers (APP-SPEC-114 §8).
+    final bool regionSaved = await controller.saveRegion();
     MyAppState.currentUser!.firstName = controller.firstName.value.text.toString();
     MyAppState.currentUser!.lastName = controller.lastName.value.text.toString();
     MyAppState.currentUser!.email = controller.email.value.text.toString();
     MyAppState.currentUser!.phoneNumber = controller.mobile.value.text.toString();
     await FireStoreUtils.updateCurrentUser(MyAppState.currentUser!).then((value) {
-      if (value != null) {
+      if (value != null && regionSaved) {
         MyAppState.currentUser = value;
         controller.update();
 

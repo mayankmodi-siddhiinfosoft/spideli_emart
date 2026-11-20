@@ -17,6 +17,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/business_account.dart';
 import 'package:customer/utils/finance_group_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:get/get.dart';
@@ -201,8 +202,9 @@ class _TontineInvitations extends StatelessWidget {
   const _TontineInvitations({required this.restricted});
 
   /// Joining commits the user to a contribution every cycle: what is known
-  /// of the commitment first.
-  Future<void> _join(Map<String, dynamic> i) async {
+  /// of the commitment first. [inviterVerified]: the green "Verified" badge
+  /// after the inviter's name (client point 111).
+  Future<void> _join(Map<String, dynamic> i, {bool inviterVerified = false}) async {
     final String inviter = i['invitedByName']?.toString() ?? '-';
     final terms = _inviteTerms(i);
     final String rules = (i['rules'] ?? '').toString().trim();
@@ -215,6 +217,7 @@ class _TontineInvitations extends StatelessWidget {
         if (rules.isNotEmpty) '${"Rules".tr}: $rules',
       ].join('\n\n'),
       lines: [...terms, ("Invited by".tr, inviter)],
+      verifiedLabels: {if (inviterVerified && inviter != '-') "Invited by".tr},
       confirmLabel: "Join".tr,
       cancelLabel: "Not now".tr,
     );
@@ -233,14 +236,18 @@ class _TontineInvitations extends StatelessWidget {
           divided: true,
           children: [
             for (final i in invites)
-              _Invitation(
-                title: i['tontineName']?.toString() ?? "Tontine".tr,
-                subtitle: [
-                  '${"Invited by".tr} ${i['invitedByName'] ?? '-'}',
-                  for (final (_, value) in _inviteTerms(i).take(2)) value,
-                ].join(' · '),
-                onDecline: () => FinanceUi.run(() => FinanceGroupService.respondToInvite(i['tontineId'].toString(), false)),
-                onJoin: restricted ? null : () => _join(i),
+              // The inviter's account, read once (cached): their badge in the join sheet.
+              FinancePersonName(
+                uid: i['invitedBy']?.toString() ?? '',
+                builder: (context, _, verified) => _Invitation(
+                  title: i['tontineName']?.toString() ?? "Tontine".tr,
+                  subtitle: [
+                    '${"Invited by".tr} ${i['invitedByName'] ?? '-'}',
+                    for (final (_, value) in _inviteTerms(i).take(2)) value,
+                  ].join(' · '),
+                  onDecline: () => FinanceUi.run(() => FinanceGroupService.respondToInvite(i['tontineId'].toString(), false)),
+                  onJoin: restricted ? null : () => _join(i, inviterVerified: verified),
+                ),
               ),
           ],
         );
@@ -672,13 +679,26 @@ String _nameOf(List<Map<String, dynamic>> members, String? uid, [List<String> id
   return i < 0 ? "Member".tr : '${"Member".tr} ${i + 1}';
 }
 
+/// [build] given the green "Verified" badge (client point 111) of member
+/// [uid]: their account's Finance KYC, read once per session
+/// ([FinancePeople]). Never for the user themself (shown as "You") nor
+/// without an id.
+Widget _withMemberBadge(String? uid, Widget Function(bool verified) build) {
+  final String id = (uid ?? '').trim();
+  if (id.isEmpty || id == FinanceService.uid) return build(false);
+  return FinancePersonName(uid: id, builder: (context, _, verified) => build(verified));
+}
+
 /// A name with a status chip (who has paid, member statuses).
 class _StatusLine extends StatelessWidget {
   final String label;
   final String status;
   final String statusLabel;
 
-  const _StatusLine({required this.label, required this.status, required this.statusLabel});
+  /// [label] names a verified person: the green "Verified" badge follows it.
+  final bool labelVerified;
+
+  const _StatusLine({required this.label, required this.status, required this.statusLabel, this.labelVerified = false});
 
   @override
   Widget build(BuildContext context) {
@@ -687,7 +707,13 @@ class _StatusLine extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
         child: Row(
           children: [
-            Expanded(child: Text(label, style: DsTypography.body.copyWith(color: DsColors.of(context).textPrimary))),
+            Expanded(
+              child: VerifiedName(
+                verified: labelVerified,
+                size: 14,
+                child: Text(label, style: DsTypography.body.copyWith(color: DsColors.of(context).textPrimary)),
+              ),
+            ),
             const DsGap(DsSpace.sm),
             FinStatusChip(status: status, label: statusLabel),
           ],
@@ -825,7 +851,12 @@ class _Overview extends StatelessWidget {
               endedLabel: Tontine.statusLabel(t.status).tr,
             ),
           ),
-        for (final (i, d) in schedule.indexed) FinRow('${"Cycle".tr} ${i + 1} · ${_date(d)}', beneficiary(i), sub: cycleStatus(i), strong: t.isActive && i == current),
+        for (final (i, d) in schedule.indexed)
+          _withMemberBadge(
+            _beneficiaryAt(i + 1),
+            (verified) => FinRow('${"Cycle".tr} ${i + 1} · ${_date(d)}', beneficiary(i),
+                sub: cycleStatus(i), strong: t.isActive && i == current, trailing: verified ? const VerifiedBadge(size: 14) : null),
+          ),
       ],
     );
   }
@@ -915,6 +946,8 @@ class _CurrentCycle extends StatelessWidget {
       amount: amount,
       currency: t.currency,
       methods: config?.paymentMethods ?? const ['wallet'],
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       // One contribution per cycle and member (`{cycleId}_{uid}`): a retry finds it instead of paying twice.
       submit: (FinanceFunding funding) => FinanceGroupService.contributeToTontine(t.id, cycleId, funding),
     );
@@ -969,7 +1002,13 @@ class _CurrentCycle extends StatelessWidget {
                                 children: [
                                   Text("Receives the pot".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
                                   const DsGap(DsSpace.xxs),
-                                  Text(_nameOf(members, cycle['beneficiaryUserId']?.toString(), t.memberIds), style: DsTypography.titleSm.copyWith(color: c.textPrimary)),
+                                  _withMemberBadge(
+                                    cycle['beneficiaryUserId']?.toString(),
+                                    (verified) => VerifiedName(
+                                      verified: verified,
+                                      child: Text(_nameOf(members, cycle['beneficiaryUserId']?.toString(), t.memberIds), style: DsTypography.titleSm.copyWith(color: c.textPrimary)),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -1012,10 +1051,14 @@ class _CurrentCycle extends StatelessWidget {
                 divided: true,
                 children: [
                   for (final uid in t.memberIds)
-                    _StatusLine(
-                      label: _nameOf(members, uid, t.memberIds),
-                      status: _st(summary.statusByMember[uid]),
-                      statusLabel: GroupLabels.contribution(summary.statusByMember[uid]).tr,
+                    _withMemberBadge(
+                      uid,
+                      (verified) => _StatusLine(
+                        label: _nameOf(members, uid, t.memberIds),
+                        labelVerified: verified,
+                        status: _st(summary.statusByMember[uid]),
+                        statusLabel: GroupLabels.contribution(summary.statusByMember[uid]).tr,
+                      ),
                     ),
                 ],
               ),
@@ -1068,15 +1111,19 @@ class _PendingPayouts extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        FinListTile(
-          icon: Icons.north_east_rounded,
-          iconTone: DsTone.warning,
-          title: name,
-          subtitle: [
-            '${"Cycle".tr} $cycle',
-            if (split.commission > 0) "@amount commission".trParams({'amount': commission}),
-          ].join(' · '),
-          amount: split.commission > 0 ? received : amount,
+        _withMemberBadge(
+          p['beneficiaryUserId']?.toString(),
+          (verified) => FinListTile(
+            icon: Icons.north_east_rounded,
+            iconTone: DsTone.warning,
+            title: name,
+            titleVerified: verified,
+            subtitle: [
+              '${"Cycle".tr} $cycle',
+              if (split.commission > 0) "@amount commission".trParams({'amount': commission}),
+            ].join(' · '),
+            amount: split.commission > 0 ? received : amount,
+          ),
         ),
         if (own)
           Padding(
@@ -1204,7 +1251,16 @@ class _Members extends StatelessWidget {
                               children: [
                                 _Position(i + 1),
                                 const DsGap(DsSpace.md),
-                                Expanded(child: Text(_nameOf(members, id, t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary))),
+                                Expanded(
+                                  child: _withMemberBadge(
+                                    id,
+                                    (verified) => VerifiedName(
+                                      verified: verified,
+                                      size: 14,
+                                      child: Text(_nameOf(members, id, t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                                    ),
+                                  ),
+                                ),
                                 ReorderableDragStartListener(
                                   index: i,
                                   child: SizedBox(
@@ -1233,7 +1289,14 @@ class _Members extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(_nameOf(members, m['userId']?.toString(), t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                                _withMemberBadge(
+                                  m['userId']?.toString(),
+                                  (verified) => VerifiedName(
+                                    verified: verified,
+                                    size: 14,
+                                    child: Text(_nameOf(members, m['userId']?.toString(), t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                                  ),
+                                ),
                                 if (m['role'] == 'admin') Text("Administrator".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
                               ],
                             ),
@@ -1285,10 +1348,14 @@ class _Members extends StatelessWidget {
             divided: true,
             children: [
               for (final m in staff)
-                FinListTile(
-                  icon: Icons.admin_panel_settings_outlined,
-                  title: _nameOf(members, m['userId']?.toString(), t.memberIds),
-                  subtitle: "Manages the tontine; does not contribute or receive the pot.".tr,
+                _withMemberBadge(
+                  m['userId']?.toString(),
+                  (verified) => FinListTile(
+                    icon: Icons.admin_panel_settings_outlined,
+                    title: _nameOf(members, m['userId']?.toString(), t.memberIds),
+                    titleVerified: verified,
+                    subtitle: "Manages the tontine; does not contribute or receive the pot.".tr,
+                  ),
                 ),
             ],
           ),
@@ -1298,11 +1365,15 @@ class _Members extends StatelessWidget {
             divided: true,
             children: [
               for (final m in others)
-                FinListTile(
-                  icon: Icons.person_outline_rounded,
-                  title: m['displayName']?.toString() ?? m['email']?.toString() ?? "Member".tr,
-                  status: _st(m['status']?.toString()),
-                  statusLabel: GroupLabels.member(m['status']?.toString()).tr,
+                _withMemberBadge(
+                  m['userId']?.toString(),
+                  (verified) => FinListTile(
+                    icon: Icons.person_outline_rounded,
+                    title: m['displayName']?.toString() ?? m['email']?.toString() ?? "Member".tr,
+                    titleVerified: verified,
+                    status: _st(m['status']?.toString()),
+                    statusLabel: GroupLabels.member(m['status']?.toString()).tr,
+                  ),
                 ),
             ],
           ),
@@ -1366,17 +1437,21 @@ class _History extends StatelessWidget {
                     // What the member receives and Spideli's commission, the
                     // same for a payout awaiting approval as once paid (F21).
                     if (TontineCommission.ofPayout(p, tontine.commissionPercent) case final split)
-                      FinListTile(
-                        icon: Icons.north_east_rounded,
-                        title: _nameOf(members, p['beneficiaryUserId']?.toString(), tontine.memberIds),
-                        subtitle: [
-                          '${"Cycle".tr} ${p['cycleNumber'] ?? '-'}',
-                          if (split.commission > 0) "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, tontine.currency)}),
-                          if ((p['reference'] ?? '').toString().isNotEmpty) ltrRef(p['reference']),
-                        ].join(' · '),
-                        amount: FinanceMoney.format(split.paid, tontine.currency),
-                        status: _st(p['status']?.toString()),
-                        statusLabel: GroupLabels.payout(p['status']?.toString()).tr,
+                      _withMemberBadge(
+                        p['beneficiaryUserId']?.toString(),
+                        (verified) => FinListTile(
+                          icon: Icons.north_east_rounded,
+                          title: _nameOf(members, p['beneficiaryUserId']?.toString(), tontine.memberIds),
+                          titleVerified: verified,
+                          subtitle: [
+                            '${"Cycle".tr} ${p['cycleNumber'] ?? '-'}',
+                            if (split.commission > 0) "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, tontine.currency)}),
+                            if ((p['reference'] ?? '').toString().isNotEmpty) ltrRef(p['reference']),
+                          ].join(' · '),
+                          amount: FinanceMoney.format(split.paid, tontine.currency),
+                          status: _st(p['status']?.toString()),
+                          statusLabel: GroupLabels.payout(p['status']?.toString()).tr,
+                        ),
                       ),
                 ],
               );
@@ -1731,13 +1806,17 @@ class _TontineBlacklistCard extends StatelessWidget {
           divided: true,
           children: [
             for (final b in list)
-              FinListTile(
-                icon: Icons.block_rounded,
-                iconTone: DsTone.danger,
-                title: b.displayName.isNotEmpty ? b.displayName : "Member".tr,
-                subtitle: "Defaulted loan · restricted since @date".trParams({'date': _date(b.since)}),
-                status: 'restricted',
-                statusLabel: "Blacklisted".tr,
+              _withMemberBadge(
+                b.userId,
+                (verified) => FinListTile(
+                  icon: Icons.block_rounded,
+                  iconTone: DsTone.danger,
+                  title: b.displayName.isNotEmpty ? b.displayName : "Member".tr,
+                  titleVerified: verified,
+                  subtitle: "Defaulted loan · restricted since @date".trParams({'date': _date(b.since)}),
+                  status: 'restricted',
+                  statusLabel: "Blacklisted".tr,
+                ),
               ),
           ],
         );

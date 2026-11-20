@@ -94,7 +94,7 @@ abstract final class FinanceCardService {
           termsVersion: termsVersion,
           fee: fee,
           feePosting: posting,
-          paidWith: posting == null ? null : funding.toMap(),
+          paidWith: posting == null ? null : funding.recordMap,
           reference: FinanceLedger.newReference(),
         );
     if (fee <= 0) {
@@ -146,7 +146,7 @@ abstract final class FinanceCardService {
         amount: q.amount,
         fee: q.fee,
         posting: posting,
-        paidWith: funding.toMap(),
+        paidWith: funding.recordMap,
       ),
     );
   }
@@ -285,7 +285,7 @@ abstract final class FinanceCardService {
       description: 'Card renewal fee',
       regionId: await _regionOf(card),
       existing: requested,
-      writes: (posting) => CardWrites.renew(cardId: cardId, fee: fee, feePosting: posting, paidWith: funding.toMap()),
+      writes: (posting) => CardWrites.renew(cardId: cardId, fee: fee, feePosting: posting, paidWith: funding.recordMap),
     );
   }
 

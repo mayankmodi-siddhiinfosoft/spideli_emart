@@ -6,6 +6,7 @@ import 'package:customer/models/vendor_model.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/wholesale_pricing.dart';
 import 'package:customer/widget/shop_widgets.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -165,7 +166,7 @@ class _StoreResultRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                StoreVerifiedName(vendor: vendorModel, child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
                 Text(vendorModel.locationText, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
                 const DsGap(DsSpace.sm),
                 Wrap(

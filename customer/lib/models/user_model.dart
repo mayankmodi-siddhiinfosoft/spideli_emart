@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/utils/address_format.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'subscription_plan_model.dart';
 import 'admin_commission_model.dart';
 
@@ -87,6 +88,13 @@ class UserModel {
   /// through field updates by `SavedPaymentMethods`. Read-only in [toJson].
   List<Map<String, dynamic>>? savedPaymentMethods;
 
+  /// Customer Finance KYC (`kycStatus` "approved", `kycLevel` "basic" /
+  /// "full" / "business"), written only by the server and the admin panel.
+  /// Read-only: never written back by [toJson] (the rules refuse a changed
+  /// value, and order snapshots embed [toJson]). Client point 111.
+  String? kycStatus;
+  String? kycLevel;
+
   UserModel({
     this.id,
     this.firstName,
@@ -141,6 +149,10 @@ class UserModel {
     return "${firstName ?? ''} ${lastName ?? ''}";
   }
 
+  /// The customer's green "Verified" badge (client point 111): Finance KYC
+  /// approved ([VerifiedRules.customer]).
+  bool get kycVerified => VerifiedRules.customer(kycStatus: kycStatus, kycLevel: kycLevel);
+
   double get averageRating {
     final double sum = double.tryParse(reviewsSum ?? '0') ?? 0.0;
     final double count = double.tryParse(reviewsCount ?? '0') ?? 0.0;
@@ -164,7 +176,7 @@ class UserModel {
     termsAcceptedAt = json['termsAcceptedAt'] is Timestamp ? json['termsAcceptedAt'] : null;
     active = json['active'];
     isActive = json['isActive'];
-    isDocumentVerify = json['isDocumentVerify'] ?? false;
+    isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : false;
     role = json['role'] ?? 'user';
     location = json['location'] != null ? UserLocation.fromJson(json['location']) : null;
     userBankDetails = json['userBankDetails'] != null ? UserBankDetails.fromJson(json['userBankDetails']) : null;
@@ -216,6 +228,8 @@ class UserModel {
     accountType = json['accountType']?.toString();
     businessProfile = json['businessProfile'] is Map ? Map<String, dynamic>.from(json['businessProfile']) : null;
     savedPaymentMethods = json['savedPaymentMethods'] is List ? (json['savedPaymentMethods'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : null;
+    kycStatus = json['kycStatus']?.toString();
+    kycLevel = json['kycLevel']?.toString();
   }
 
   Map<String, dynamic> toJson() {

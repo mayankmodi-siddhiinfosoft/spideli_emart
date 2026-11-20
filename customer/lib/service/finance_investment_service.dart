@@ -134,7 +134,7 @@ abstract final class FinanceInvestmentService {
         fee: estimate.fee,
         signatureName: signatureName,
         posting: posting,
-        paidWith: funding.toMap(),
+        paidWith: funding.recordMap,
         commissionPercent: cfg.subscriptionCommissionPercent,
         commission: estimate.commission,
       ),
@@ -160,7 +160,14 @@ abstract final class FinanceInvestmentService {
     // A refused, cancelled or failed order is never charged (checked again in the transaction).
     if (InvestmentOrders.ended(record['status']?.toString())) return false;
     final String currency = record['currency'].toString();
-    final String wallet = await FinanceDirect.walletWith(_uid, currency, FinanceSummary.intOf(record['commission']));
+    final int commission = FinanceSummary.intOf(record['commission']);
+    // The commission comes out of the account the subscription was paid
+    // from (the rules check it): the pocket it names (F17), else the wallet.
+    final Object? source = record['fundingSource'];
+    final String pocketId = source is Map && source['type'] == 'pocket' ? (source['pocketId'] ?? '').toString() : '';
+    final String wallet = pocketId.isEmpty
+        ? await FinanceDirect.walletWith(_uid, currency, commission)
+        : (await FinanceDirect.sourceWith(_uid, FinanceFunding.pocket(pocketId), currency, commission)).id;
     return FinanceDirect.settleOnce(
       path,
       'commissionTxId',

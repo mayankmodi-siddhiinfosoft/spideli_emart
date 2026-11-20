@@ -9,6 +9,7 @@ import 'package:spideliworker/model/document_model.dart';
 import 'package:spideliworker/services/document_service.dart';
 import 'package:spideliworker/services/firebase_helper.dart';
 import 'package:spideliworker/utils/region_service.dart';
+import 'package:spideliworker/utils/verified_rules.dart';
 
 /// Live verification state of the signed-in worker (spec 3.6 / 11) and the
 /// worker's region (zone-bound jobs). Registered by the dashboard ([ensure]);
@@ -52,6 +53,25 @@ class VerificationController extends GetxController {
   /// verifies while verification is on.
   WorkerOverallStatus get overallStatus =>
       DocumentService.overallStatus(documentTypes, uploaded.value, isDocumentVerify: isDocumentVerify.value, verificationRequired: verificationRequired.value);
+
+  /// The green "Verified" badge after the worker's own name (client point
+  /// 111, Profile identity card): [ownVerifiedBadge] of the live state. Reads
+  /// every observable it depends on, so a GetX / Obx builder calling it
+  /// follows an approval or a rejection at once.
+  bool get showsVerifiedBadge {
+    final bool loaded = !isLoading.value;
+    final WorkerOverallStatus overall = overallStatus;
+    return ownVerifiedBadge(loaded: loaded, liveFlag: isDocumentVerify.value, overall: overall, userFlag: MyAppState.currentUser?.isDocumentVerify);
+  }
+
+  /// The worker's own badge: once the listeners have answered ([loaded]),
+  /// the live `providers_workers.isDocumentVerify` ([liveFlag]) AND the
+  /// computed [overall] status must both say verified, so the badge never
+  /// contradicts the Documents tab ([VerifiedRules.worker]). Before that, the
+  /// signed-in worker's last read flag ([userFlag], `MyAppState.currentUser`)
+  /// decides alone, as nothing is computed yet.
+  static bool ownVerifiedBadge({required bool loaded, bool? liveFlag, required WorkerOverallStatus overall, bool? userFlag}) =>
+      loaded ? VerifiedRules.worker(flag: liveFlag, overall: overall) : VerifiedRules.worker(flag: userFlag);
 
   /// Unverified workers do not see, start or get assigned jobs and cannot go
   /// online ([DocumentService.canReceiveJobs]). False while loading.

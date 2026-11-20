@@ -3,11 +3,14 @@ import 'package:customer/controllers/my_profile_controller.dart';
 import 'package:customer/screen_ui/change_password_screen/change_password_screen.dart';
 import 'package:customer/screen_ui/help_support_screen/help_support_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/profile_screen/profile_actions.dart';
+import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_inbox_screen.dart';
 import 'package:customer/screen_ui/notification_center/notification_center_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/worker_inbox_screen.dart';
 import 'package:customer/service/inbox_unread_service.dart';
+import 'package:customer/service/verified_self.dart';
 import 'package:customer/widget/live_unread_badge.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:customer/themes/ds/ds.dart';
 
 import '../../../controllers/theme_controller.dart';
@@ -90,11 +93,28 @@ class ProfileScreen extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        user == null ? "My Profile".tr : user.fullName(),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: DsTypography.headline.copyWith(color: Colors.white),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              user == null ? "My Profile".tr : user.fullName(),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: DsTypography.headline.copyWith(color: Colors.white),
+                                            ),
+                                          ),
+                                          // The green "Verified" badge (client point 111), live.
+                                          if (user != null)
+                                            Obx(
+                                              () => VerifiedSelf.customer.value
+                                                  ? const Padding(
+                                                      padding: EdgeInsetsDirectional.only(start: DsSpace.xs),
+                                                      child: VerifiedBadge(size: 20, onDark: true),
+                                                    )
+                                                  : const SizedBox.shrink(),
+                                            ),
+                                        ],
                                       ),
                                       const DsGap(DsSpace.xxs),
                                       Text(
@@ -153,6 +173,11 @@ class ProfileScreen extends StatelessWidget {
                               if (Constant.userModel != null)
                                 _tile(context, null, icon: Icons.autorenew_rounded, "Store subscriptions".tr, subtitle: "Regular deliveries from your stores".tr, () {
                                   Get.to(() => const MyStoreSubscriptionsScreen());
+                                }),
+                              // Client point 114: the plans bought from service providers.
+                              if (Constant.userModel != null)
+                                _tile(context, null, icon: Icons.home_repair_service_outlined, "My provider subscriptions".tr, subtitle: "Plans from your service providers".tr, () {
+                                  Get.to(() => const MyProviderSubscriptionsScreen());
                                 }),
                               _tile(context, null, icon: Icons.card_giftcard_rounded, "Gift Card".tr, () {
                                 Get.to(const GiftCardScreen());

@@ -2009,52 +2009,30 @@ class FireStoreUtils {
     });
   }
 
-  static Future<bool> uploadDriverDocument(Documents documents) async {
-    bool isAdded = false;
-    DriverDocumentModel driverDocumentModel = DriverDocumentModel();
-    List<Documents> documentsList = [];
-    await fireStore.collection(CollectionName.documentsVerify).doc(getCurrentUid()).get().then((value) async {
-      if (value.exists) {
-        DriverDocumentModel newDriverDocumentModel = DriverDocumentModel.fromJson(value.data()!);
-        documentsList = newDriverDocumentModel.documents!;
-        var contain = newDriverDocumentModel.documents!.where((element) => element.documentId == documents.documentId);
-        if (contain.isEmpty) {
-          documentsList.add(documents);
-
-          driverDocumentModel.id = getCurrentUid();
-          driverDocumentModel.type = "vendor";
-          driverDocumentModel.documents = documentsList;
-        } else {
-          var index = newDriverDocumentModel.documents!.indexWhere((element) => element.documentId == documents.documentId);
-
-          driverDocumentModel.id = getCurrentUid();
-          driverDocumentModel.type = "vendor";
-          documentsList.removeAt(index);
-          documentsList.insert(index, documents);
-          driverDocumentModel.documents = documentsList;
-          isAdded = false;
-        }
-      } else {
-        documentsList.add(documents);
-        driverDocumentModel.id = getCurrentUid();
-        driverDocumentModel.type = "vendor";
-        driverDocumentModel.documents = documentsList;
-      }
-    });
-
-    await fireStore
-        .collection(CollectionName.documentsVerify)
-        .doc(getCurrentUid())
-        .set(driverDocumentModel.toJson())
-        .then((value) {
-          isAdded = true;
-        })
-        .catchError((error) {
-          isAdded = false;
-          log(error.toString());
-        });
-
-    return isAdded;
+  /// Saves the store owner's upload of one document in its
+  /// `documents_verify/{uid}` record. In a transaction that re-reads the
+  /// record, so an admin review made meanwhile is not undone: only the entry
+  /// for [documents]'s documentId is put in place (or added); every other
+  /// entry is written back exactly as stored, with the admin's review keys
+  /// (rejectReason, reviewedAt, number, expireAt, ...), so an approved entry
+  /// stays identical, as the documents_verify rule requires (client point
+  /// 111). Merged, so other top-level keys of the record stay too.
+  /// [uid]: tests only; the signed-in user otherwise.
+  static Future<bool> uploadDriverDocument(Documents documents, {@visibleForTesting String? uid}) async {
+    final String holder = uid ?? getCurrentUid();
+    if (holder.isEmpty || (documents.documentId ?? '').trim().isEmpty) return false;
+    final DocumentReference<Map<String, dynamic>> docRef = fireStore.collection(CollectionName.documentsVerify).doc(holder);
+    try {
+      await fireStore.runTransaction<void>((transaction) async {
+        final DocumentSnapshot<Map<String, dynamic>> snap = await transaction.get(docRef);
+        final List<dynamic> list = DriverDocumentModel.withEntry(snap.data()?['documents'], documents);
+        transaction.set(docRef, <String, dynamic>{'id': holder, 'type': "vendor", 'documents': list}, SetOptions(merge: true));
+      });
+      return true;
+    } catch (error) {
+      log("uploadDriverDocument: $error");
+      return false;
+    }
   }
 
   static Future<DeliveryCharge?> getDelivery() async {

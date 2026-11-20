@@ -14,6 +14,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/utils/verified_rules.dart';
 
 int _int(dynamic v) => v is num ? v.round() : int.tryParse('${v ?? ''}') ?? 0;
 
@@ -380,7 +381,12 @@ class TransferRecipient {
   final String name;
   final String fcmToken;
 
-  const TransferRecipient(this.uid, this.name, this.fcmToken);
+  /// The recipient's Finance KYC is approved ([VerifiedRules.customerOf] of
+  /// the `users` document found): the green badge after their name (client
+  /// point 111). Shown only, never written into a transfer or a beneficiary.
+  final bool verified;
+
+  const TransferRecipient(this.uid, this.name, this.fcmToken, {this.verified = false});
 }
 
 /// Finding the recipient of an internal transfer in `users` (by email or
@@ -432,7 +438,10 @@ abstract final class RecipientMatch {
     final u = usable.first;
     if (u.$1 == senderUid) return (recipient: null, reason: 'self_transfer');
     final String name = '${u.$2['firstName'] ?? ''} ${u.$2['lastName'] ?? ''}'.trim();
-    return (recipient: TransferRecipient(u.$1, name.isEmpty ? '-' : name, u.$2['fcmToken']?.toString() ?? ''), reason: null);
+    return (
+      recipient: TransferRecipient(u.$1, name.isEmpty ? '-' : name, u.$2['fcmToken']?.toString() ?? '', verified: VerifiedRules.customerOf(u.$2)),
+      reason: null,
+    );
   }
 }
 
@@ -454,6 +463,12 @@ class TransferDraft {
   final String note;
   final bool saveBeneficiary;
 
+  /// Internal transfers: the recipient's Finance KYC is approved
+  /// ([TransferRecipient.verified]), for the green badge on the confirmation.
+  /// Shown only: never written into `money_transfers` or a beneficiary (its
+  /// stored `recipientVerified` means an internal Spideli account, not KYC).
+  final bool recipientKycVerified;
+
   const TransferDraft({
     required this.channel,
     required this.currency,
@@ -465,6 +480,7 @@ class TransferDraft {
     this.recipientToken = '',
     this.note = '',
     this.saveBeneficiary = false,
+    this.recipientKycVerified = false,
   });
 
   int get total => amount + fee;
@@ -489,7 +505,9 @@ class TransferDraft {
 
 abstract final class TransferPlans {
   /// The transfer document of [d], before its status fields.
-  static Map<String, dynamic> _transfer(String id, TransferDraft d, {required String senderId, required String senderName, required FinanceFunding funding}) => {
+  static Map<String, dynamic> _transfer(String id, TransferDraft d,
+          {required String senderId, required String senderName, required FinanceFunding funding, Map<String, dynamic>? fundingSource}) =>
+      {
         'id': id,
         'senderId': senderId,
         'senderName': senderName,
@@ -505,7 +523,9 @@ abstract final class TransferPlans {
         'total': d.total,
         'receiveAmount': d.amount,
         if (d.note.isNotEmpty) 'note': d.note,
-        'funding': funding.toMap(),
+        'funding': funding.recordMap,
+        // F17: paid from a pocket (the posting debits it).
+        'fundingSource': ?fundingSource,
         'createdAt': FieldValue.serverTimestamp(),
       };
 
@@ -521,6 +541,7 @@ abstract final class TransferPlans {
     required String senderName,
     required FinanceFunding funding,
     required String senderWalletId,
+    Map<String, dynamic>? fundingSource,
     required ({String id, bool exists}) recipientWallet,
     required String txId,
     String? reference,
@@ -544,7 +565,7 @@ abstract final class TransferPlans {
     );
     return [
       FinanceWrite('money_transfers/$id', 'create', {
-        ..._transfer(id, d, senderId: senderId, senderName: senderName, funding: funding),
+        ..._transfer(id, d, senderId: senderId, senderName: senderName, funding: funding, fundingSource: fundingSource),
         'status': 'completed',
         'reference': posting.reference,
         'txId': posting.txId,
@@ -564,6 +585,7 @@ abstract final class TransferPlans {
     required String senderName,
     required FinanceFunding funding,
     required String senderWalletId,
+    Map<String, dynamic>? fundingSource,
     required String txId,
     String? reference,
   }) {
@@ -584,7 +606,7 @@ abstract final class TransferPlans {
     );
     return [
       FinanceWrite('money_transfers/$id', 'create', {
-        ..._transfer(id, d, senderId: senderId, senderName: senderName, funding: funding),
+        ..._transfer(id, d, senderId: senderId, senderName: senderName, funding: funding, fundingSource: fundingSource),
         'status': 'processing',
         'reference': posting.reference,
         'txId': posting.txId,
@@ -656,6 +678,7 @@ abstract final class BillPlans {
     required BillDraft d,
     required FinanceFunding funding,
     required String walletId,
+    Map<String, dynamic>? fundingSource,
     required String txId,
     String? reference,
   }) {
@@ -691,7 +714,9 @@ abstract final class BillPlans {
         'status': 'processing',
         'reference': posting.reference,
         'txId': posting.txId,
-        'funding': funding.toMap(),
+        'funding': funding.recordMap,
+        // F17: paid from a pocket (the posting debits it).
+        'fundingSource': ?fundingSource,
         'createdAt': FieldValue.serverTimestamp(),
       }),
       ...posting.writes,

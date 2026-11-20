@@ -1,5 +1,7 @@
 import 'package:driver/utils/address_format.dart';
+import 'package:driver/app/rental_service/widget/rental_by_day_info.dart';
 import 'package:driver/app/rental_service/widget/rental_proposal_card.dart';
+import 'package:driver/utils/rental_by_day.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/app/chat_screens/chat_screen.dart';
 import 'package:driver/constant/constant.dart';
@@ -86,6 +88,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
 
   Widget _bookingCard(BuildContext context, RentalOrderDetailsController controller) {
     final String status = controller.order.value.status ?? '';
+    final RentalByDay byDay = controller.order.value.byDay;
     return DsCard(
       child: Column(
         children: [
@@ -106,6 +109,10 @@ class RentalOrderDetailsScreen extends StatelessWidget {
               ),
             ],
           ),
+          if (!byDay.isEmpty) ...[
+            const DsGap(DsSpace.sm),
+            RentalByDayInfo(info: byDay),
+          ],
         ],
       ),
     );

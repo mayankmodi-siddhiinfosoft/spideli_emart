@@ -18,6 +18,7 @@ import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_category_model.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/models/zone_model.dart';
+import 'package:vendor/utils/store_author.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/notification_service.dart';
@@ -343,10 +344,16 @@ class AddRestaurantController extends GetxController {
           }
         }
 
+        // The owner stays the owner: an employee saving the store's details
+        // never becomes its author (StoreAuthor).
+        final bool creatingStore = isNewStore || (Constant.userModel?.vendorID ?? '').isEmpty;
+        final String? storeAuthor = vendorModel.value.author;
         vendorModel.value.id = isNewStore ? null : Constant.userModel?.vendorID;
-        vendorModel.value.author = Constant.userModel!.id;
-        vendorModel.value.authorName = Constant.userModel!.firstName;
-        vendorModel.value.authorProfilePic = Constant.userModel!.profilePictureURL;
+        if (StoreAuthor.writesAuthor(creating: creatingStore, currentAuthor: storeAuthor, signedIn: Constant.userModel)) {
+          vendorModel.value.author = Constant.userModel!.id;
+          vendorModel.value.authorName = Constant.userModel!.firstName;
+          vendorModel.value.authorProfilePic = Constant.userModel!.profilePictureURL;
+        }
 
         vendorModel.value.categoryID = selectedCategories.map((e) => e.id ?? '').toList();
         vendorModel.value.categoryTitle = selectedCategories.map((e) => e.title ?? '').toList();

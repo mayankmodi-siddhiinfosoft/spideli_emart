@@ -9,7 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { Batch, Client, SERVER_TIME, inc, seed as seedRaw, clear, loadRules, admin } from './firestore-rest.js';
 
 export { Batch, Client, SERVER_TIME, inc, clear, admin, seedRaw };
-export { union, DELETE, ts, dbl } from './firestore-rest.js';
+export { union, DELETE, ts, dbl, ref } from './firestore-rest.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const RULES_FILE = resolve(here, '../../../firestore.rules.draft');

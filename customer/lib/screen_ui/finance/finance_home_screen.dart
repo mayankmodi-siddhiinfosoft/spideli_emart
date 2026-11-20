@@ -21,6 +21,7 @@ import 'package:customer/screen_ui/finance/wallet_screens.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
+import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
@@ -56,7 +57,9 @@ class FinanceHomeScreen extends StatelessWidget {
         builder: (context, sumSnap) {
           final s = sumSnap.data;
           return FinBody(children: [
-            FinGreeting(firstName: Constant.userModel?.firstName),
+            // The green "Verified" badge (client point 111): the customer's
+            // own users/{uid} KYC, live, as on the app's Profile header.
+            Obx(() => FinGreeting(firstName: Constant.userModel?.firstName, verified: VerifiedSelf.customer.value)),
             const FinanceRestrictionNotice(),
             const _VerificationNotice(),
             // The admin's banners (F7): top, middle and bottom.

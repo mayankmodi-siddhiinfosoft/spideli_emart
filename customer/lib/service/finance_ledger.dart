@@ -24,20 +24,50 @@ class FinanceFunding {
       : method = 'main_wallet',
         reference = null;
 
+  /// F17: one of the customer's wallet pockets pays
+  /// (`financial_accounts/pocket_{pocketId}`), posted like the wallet
+  /// (`funding: wallet`); the request records which pocket (`fundingSource`).
+  const FinanceFunding.pocket(String pocketId)
+      : method = 'pocket',
+        reference = pocketId;
+
   bool get isWallet => method == 'wallet';
 
   bool get isMainWallet => method == 'main_wallet';
 
-  /// A payment a gateway has just taken (it has a receipt).
-  bool get isGateway => !isWallet && !isMainWallet;
+  bool get isPocket => method == 'pocket';
 
-  /// The posting's `funding` field: `wallet`, `main_wallet` or `gateway`.
-  String get kind => isWallet ? 'wallet' : (isMainWallet ? 'main_wallet' : 'gateway');
+  /// The customer's own Finance money pays: the wallet or one of its
+  /// pockets (no gateway, no deposit first).
+  bool get isWalletMoney => isWallet || isPocket;
+
+  /// The pocket that pays (F17), or null.
+  String? get pocketId => isPocket ? reference : null;
+
+  /// A payment a gateway has just taken (it has a receipt).
+  bool get isGateway => !isWallet && !isMainWallet && !isPocket;
+
+  /// The posting's `funding` field: `wallet` (a pocket too), `main_wallet` or `gateway`.
+  String get kind => isWalletMoney ? 'wallet' : (isMainWallet ? 'main_wallet' : 'gateway');
 
   /// The `payment_receipts` id of a gateway payment: one posting per payment.
   String? get receiptId => !isGateway || (reference ?? '').isEmpty ? null : '${method}_$reference'.replaceAll('/', '_');
 
+  /// The funding as the pay sheet tells them apart (a pocket by its id).
   Map<String, dynamic> toMap() => {'method': method, if (reference != null) 'reference': reference};
+
+  /// What a request key tells apart (FinanceRequestKeys): each gateway
+  /// payment is its own request, but the customer's own money is one source
+  /// (F17): a retry after a lost answer from another pocket, or from the
+  /// wallet, finds the request the first try made instead of paying again.
+  String get intentKey => isWalletMoney ? 'wallet:' : '$method:${reference ?? ''}';
+
+  /// [intentKey] as the `{method, number}` map FinanceRequestKeys.send takes.
+  Map<String, dynamic> get intentMap => isWalletMoney ? const {'method': 'wallet', 'number': ''} : {'method': method, 'number': reference ?? ''};
+
+  /// The funding as a request records it: a pocket pays as the wallet (its
+  /// `fundingSource` names the pocket; the rules accept no other method).
+  Map<String, dynamic> get recordMap => isPocket ? const {'method': 'wallet'} : toMap();
 
   @override
   String toString() => isWallet ? 'wallet' : '$method:$reference';
@@ -79,6 +109,9 @@ abstract final class FinanceLedger {
   static String goalAccountId(String goalId) => 'goal_$goalId';
   static String tontineAccountId(String tontineId) => 'tontine_$tontineId';
   static String loanAccountId(String loanId) => 'loan_$loanId';
+
+  /// F17: a wallet pocket's own account (`wallet_pockets/{pocketId}` holds its name).
+  static String pocketAccountId(String pocketId) => 'pocket_$pocketId';
 
   static final Random _random = Random.secure();
   static const String _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

@@ -3,6 +3,7 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:get/get.dart';
 
 class AssignWorkerController extends GetxController {
@@ -41,6 +42,12 @@ class AssignWorkerController extends GetxController {
   /// Whether [worker] may be selected: only when every required document is
   /// uploaded and approved (or verification is off).
   bool canAssign(User worker) => refusals.containsKey(worker.id) && refusals[worker.id] == null;
+
+  /// Client point 111: the green badge after [worker]'s name. Besides the
+  /// flag, the status this list computes must say verified (no refusal, read
+  /// and known), so a "Pending review" / "Documents missing" row never shows
+  /// it.
+  bool verifiedBadgeOf(User worker) => canAssign(worker) && VerifiedRules.worker(flag: worker.isDocumentVerify);
 
   WorkerAssignmentRefusal? refusalOf(User worker) => refusals.containsKey(worker.id) ? refusals[worker.id] : WorkerAssignmentRefusal.unknown;
 

@@ -322,7 +322,7 @@ const Map<String, String> ptPO = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "Verificado",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -791,4 +791,10 @@ const Map<String, String> ptPO = {
   "Payment canceled": "Pagamento cancelado",
   "Payment Unsuccessful!!": "Pagamento sem sucesso!",
   "Payment Successful!!": "Pagamento bem-sucedido!",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "Tipo de aluguel",
+  "By the day": "Por dia",
+  "Number of days": "Número de dias",
+  "Return date": "Data de devolução",
+  "Customer note": "Observação do cliente",
 };

@@ -2,6 +2,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/inbox_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/widgets/chat_widgets.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/firebase_pagination/src/firestore_pagination.dart';
 import 'package:customer/widget/firebase_pagination/src/models/view_type.dart';
@@ -48,6 +49,8 @@ class RestaurantInboxScreen extends StatelessWidget {
                     threadId: inboxModel.orderId,
                     peerId: peerId,
                     name: "${restaurant?.fullName()}",
+                    // The store rule: the owner's selected store, else the owner.
+                    verifiedFuture: ChatVerified.lookup(chatType: Constant.userRoleVendor, receivedId: peerId, storeId: restaurant?.vendorID),
                     imageUrl: restaurant?.profilePictureURL,
                     time: Constant.timestampToDate(inboxModel.createdAt!),
                     subtitle: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",

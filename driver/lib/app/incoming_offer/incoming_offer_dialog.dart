@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/app/rental_service/widget/rental_by_day_info.dart';
 import 'package:driver/app/rental_service/widget/rental_proposal_card.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/rental_order_model.dart';
@@ -9,6 +10,7 @@ import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/incoming_offer_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/rental_by_day.dart';
 import 'package:driver/utils/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -165,6 +167,24 @@ class OfferRequestCard extends StatelessWidget {
     return RentalProposalCard(order: booking, isDark: context.dsIsDark);
   }
 
+  /// A rental's booking by the day and customer's note (client point 112),
+  /// then its price proposal. Null for any other order, and the proposal
+  /// alone (as before) for an hourly booking without a note.
+  Widget? _rentalExtra(BuildContext context) {
+    if (offer.kind != DispatchKind.rental) return null;
+    final Widget? proposal = _proposal(context);
+    final RentalByDay byDay = RentalByDay.fromJson(offer.order);
+    if (byDay.isEmpty) return proposal;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RentalByDayInfo(info: byDay),
+        if (proposal != null) ...[const DsGap(DsSpace.md), proposal],
+      ],
+    );
+  }
+
   /// The amount in the record's currency; the bare number while no currency
   /// is loaded yet (the app opened straight from a push).
   String _amount(String value, String? regionId) {
@@ -244,7 +264,7 @@ class OfferRequestCard extends StatelessWidget {
       fareCaption: fareCaption,
       stops: stops,
       metrics: metrics.take(4).toList(),
-      extra: _proposal(context),
+      extra: _rentalExtra(context),
       countdown: offer.timed ? OfferTiming.fractionLeft(offer.start, IncomingOfferService.windowSeconds, now) : null,
       countdownLabel: offer.timed ? OfferTiming.label(left) : null,
       accepting: accepting,

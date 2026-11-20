@@ -23,6 +23,7 @@ import 'package:customer/utils/network_image_widget.dart';
 import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
 import 'package:customer/widget/place_picker/selected_location_model.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' as flutterMap;
 import 'package:flutter_svg/flutter_svg.dart';
@@ -46,6 +47,7 @@ import '../cart_screen/cart_screen.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
 import '../scan_qrcode_screen/scan_qr_code_screen.dart';
 import '../search_screen/search_screen.dart';
+import '../verified_names.dart';
 import 'category_restaurant_screen.dart';
 import 'discount_restaurant_list_screen.dart';
 import 'widgets/store_widgets.dart';
@@ -355,7 +357,7 @@ class _HomeHeaderBar extends StatelessWidget {
                       },
                       child: Text("Login".tr, textAlign: TextAlign.center, style: t.caption.withColor(c.brandStrong).w600),
                     )
-                  : Text(Constant.userModel!.fullName(), textAlign: TextAlign.center, style: t.caption.withColor(c.textSecondary)),
+                  : SelfVerifiedName(name: Constant.userModel!.fullName(), textAlign: TextAlign.center, style: t.caption.withColor(c.textSecondary), size: 14),
               InkWell(
                 onTap: () async {
                   if (Constant.userModel != null) {
@@ -659,7 +661,11 @@ class NewArrival extends StatelessWidget {
                         ),
                       ),
                       const DsGap(DsSpace.sm),
-                      Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white).w600),
+                      StoreVerifiedName(
+                        vendor: vendorModel,
+                        onDark: true,
+                        child: Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white).w600),
+                      ),
                       Text(
                         vendorModel.locationText,
                         textAlign: TextAlign.start,
@@ -866,7 +872,11 @@ class OfferView extends StatelessWidget {
                         ),
                       ),
                       const DsGap(DsSpace.sm),
-                      Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                      StoreVerifiedName(
+                        vendor: vendorModel,
+                        size: 14,
+                        child: Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                      ),
                       const DsGap(DsSpace.xxs),
                       Row(
                         children: [
@@ -1248,7 +1258,12 @@ class _StoryVendorTag extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.labelSm.withColor(Colors.white).w700),
+                      StoreVerifiedName(
+                        vendor: vendorModel,
+                        size: 14,
+                        onDark: true,
+                        child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.labelSm.withColor(Colors.white).w700),
+                      ),
                       Row(
                         children: [
                           SvgPicture.asset("assets/icons/ic_star.svg", width: 11, height: 11),

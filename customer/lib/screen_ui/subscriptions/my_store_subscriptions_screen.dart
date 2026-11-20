@@ -1,6 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/models/vendor_subscription_model.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/screen_ui/subscriptions/store_plans_section.dart';
 import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
 import 'package:customer/service/fire_store_utils.dart';
@@ -9,6 +10,7 @@ import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/store_subscription_service.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -267,7 +269,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
                   children: [
                     SubUi.title(context, plan?.title ?? '-'),
                     const DsGap(DsSpace.xxs),
-                    Text(_storeName(s.vendorID), style: t.bodySm),
+                    StoreVerifiedName(vendor: _vendors[s.vendorID ?? ''], size: 14, child: Text(_storeName(s.vendorID), style: t.bodySm)),
                   ],
                 ),
               ),
@@ -377,7 +379,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
             ],
           ),
           const DsGap(DsSpace.md),
-          SubUi.row(context, "Store".tr, _storeName(p.vendorID)),
+          SubUi.row(context, "Store".tr, _storeName(p.vendorID), valueTrailing: StoreVerifiedBadge(vendor: _vendors[p.vendorID ?? ''])),
           SubUi.row(context, "Date".tr, p.createdAt == null ? '-' : Constant.timestampToDateTime(p.createdAt!)),
           SubUi.row(context, "Paid with".tr, (p.paymentMethod ?? '-').capitalizeFirst ?? '-'),
           SubUi.row(context, "Status".tr, (p.status ?? '-').capitalizeFirst ?? '-'),

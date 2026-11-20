@@ -153,6 +153,26 @@ describe('investments, insurance, financing, intelligence', () => {
     denied(await as(MALLORY).get('insurance_policies/q1'));
   });
 
+  it('F17: the first premium of an accepted quote paid from a pocket names it', async () => {
+    const pkt = (uid) => `pkt_${uid}_abcdefgh1`;
+    const pocket = (uid, balance = 20000) => ({
+      [`wallet_pockets/${pkt(uid)}`]: { id: pkt(uid), userId: uid, regionId: REGION, name: 'Spend', purpose: null, status: 'active', createdAt: new Date(), updatedAt: new Date() },
+      [`financial_accounts/pocket_${pkt(uid)}`]: { id: `pocket_${pkt(uid)}`, kind: 'pocket', userId: uid, currency: 'XAF', balance, normalSide: 'credit', status: 'active', lastTxId: '' },
+    });
+    const src = (uid) => ({ type: 'pocket', pocketId: pkt(uid), pocketName: 'Spend', accountId: `pocket_${pkt(uid)}` });
+    await seed(pocket(ALICE, 100000));
+    const p = plan({ type: 'insurance_premium', from: `pocket_${pkt(ALICE)}`, to: platformId(), amount: 60000, userIds: [ALICE], sourceKind: 'insurance_premiums', sourceId: 'q1_1', createdBy: ALICE });
+    const acceptBatch = (extra) => [
+      update('insurance_quotes/q1', { status: 'accepted', acceptedAt: SERVER_TIME, signatureName: 'Alice A', policyId: 'q1', updatedAt: SERVER_TIME }),
+      create('insurance_policies/q1', { id: 'q1', userId: ALICE, quoteId: 'q1', productId: 'p1', currency: 'XAF', premium: 60000, frequency: 'annual', installmentAmount: 60000, termsVersion: 1, signatureName: 'Alice A', acceptedAt: SERVER_TIME, autoRenew: false, status: 'pending_activation', createdAt: SERVER_TIME, updatedAt: SERVER_TIME }),
+      create('insurance_premiums/q1_1', { id: 'q1_1', userId: ALICE, policyId: 'q1', amount: 60000, currency: 'XAF', dueDate: SERVER_TIME, status: 'paid', paidAt: SERVER_TIME, txId: p.txId, reference: p.reference, payment: { method: 'wallet' }, ...extra, createdAt: SERVER_TIME, updatedAt: SERVER_TIME }),
+      ...p.writes,
+    ];
+    denied(await as(ALICE).commit(batchOf(acceptBatch({}))), 'from a pocket without its fundingSource');
+    allowed(await as(ALICE).commit(batchOf(acceptBatch({ fundingSource: src(ALICE) }))));
+    assert.equal((await read(`financial_accounts/pocket_${pkt(ALICE)}`)).balance, 40000);
+  });
+
   it('financing: a project, a draft application, its documents under the owner\'s folder; submit with the declaration', async () => {
     allowed(await as(ALICE).commit(batchOf([create('financing_projects/pr1', { id: 'pr1', ownerId: ALICE, name: 'Shop', sector: 'commerce', country: 'CM', city: 'Douala', description: 'A shop', createdAt: SERVER_TIME, updatedAt: SERVER_TIME })])));
     allowed(await as(ALICE).commit(batchOf([create('financing_applications/a1', { id: 'a1', ownerId: ALICE, projectId: 'pr1', projectName: 'Shop', financingType: 'loan', amount: 1000000, currency: 'XAF', durationMonths: 12, useOfFunds: 'Stock', status: 'draft', reviewerIds: [], createdAt: SERVER_TIME, updatedAt: SERVER_TIME })])));
@@ -243,6 +263,40 @@ describe('F8: Spideli commissions on investments and insurance', () => {
     assert.equal((await read(`financial_accounts/${platformId()}`)).balance, 10000);
     const posted = await read(`investment_subscriptions/${key}`);
     allowed(await as(BOB).get(`ledger_transactions/${posted.commissionTxId}`), 'the commission shows in the customer\'s history');
+  });
+
+  it('F17: a subscription paid from a pocket takes its commission from that pocket; a premium paid from a pocket names it', async () => {
+    const pkt = (uid) => `pkt_${uid}_abcdefgh1`;
+    const pa = (uid) => `pocket_${pkt(uid)}`;
+    const pocket = (uid) => ({
+      [`wallet_pockets/${pkt(uid)}`]: { id: pkt(uid), userId: uid, regionId: REGION, name: 'Invest', purpose: null, status: 'active', createdAt: new Date(), updatedAt: new Date() },
+      [`financial_accounts/${pa(uid)}`]: { id: pa(uid), kind: 'pocket', userId: uid, currency: 'XAF', balance: 20000, normalSide: 'credit', status: 'active', lastTxId: '' },
+    });
+    const src = (uid) => ({ type: 'pocket', pocketId: pkt(uid), pocketName: 'Invest', accountId: pa(uid) });
+    await seed({ ...pocket(BOB), ...pocket(ALICE) });
+    const opts = { fundId: 'f2', feePct: 1, wallet: pa(BOB) };
+    refused(await as(BOB).commit(batchOf(subscription(BOB, 10000, opts))), 'paid from a pocket without its fundingSource');
+    const key = newKey();
+    allowed(await as(BOB).commit(batchOf(subscription(BOB, 10000, { ...opts, key, extra: { fundingSource: src(BOB) } }))));
+    assert.equal((await read(`financial_accounts/${pa(BOB)}`)).balance, 20000 - 9802);
+    refused(await as(BOB).commit(batchOf(await commissionPosting(BOB, key))), 'the commission from the wallet, not the pocket that paid');
+    await seed({ [`financial_accounts/${pa(BOB)}x`]: { id: `${pa(BOB)}x`, kind: 'pocket', userId: BOB, currency: 'XAF', balance: 20000, normalSide: 'credit', status: 'active', lastTxId: '' } });
+    refused(await as(BOB).commit(batchOf(await commissionPosting(BOB, key, { wallet: `${pa(BOB)}x` }))), 'the commission from another pocket');
+    allowed(await as(BOB).commit(batchOf(await commissionPosting(BOB, key, { wallet: pa(BOB) }))));
+    assert.equal((await read(`financial_accounts/${pa(BOB)}`)).balance, 10000);
+    assert.equal((await read(`financial_accounts/${walletId(BOB)}`)).balance, 50000, 'the wallet pays nothing');
+    const p = plan({ type: 'insurance_premium', from: pa(ALICE), to: platformId(), amount: 10000, userIds: [ALICE], sourceKind: 'insurance_premiums', sourceId: 'pol_2', createdBy: ALICE });
+    const paid = (extra) => [update('insurance_premiums/pol_2', { status: 'paid', paidAt: SERVER_TIME, txId: p.txId, reference: p.reference, payment: { method: 'wallet' }, ...extra, updatedAt: SERVER_TIME }), ...p.writes];
+    refused(await as(ALICE).commit(batchOf(paid({}))), 'a premium from a pocket without its fundingSource');
+    allowed(await as(ALICE).commit(batchOf(paid({ fundingSource: src(ALICE) }))));
+    assert.equal((await read(`financial_accounts/${pa(ALICE)}`)).balance, 10000);
+    // Set failed by the admin, then paid again from the wallet: the app
+    // removes the pocket the first try named.
+    await seed({ 'insurance_premiums/pol_2': { ...(await read('insurance_premiums/pol_2')), status: 'failed' } });
+    const w = plan({ type: 'insurance_premium', from: walletId(ALICE), to: platformId(), amount: 10000, userIds: [ALICE], sourceKind: 'insurance_premiums', sourceId: 'pol_2', createdBy: ALICE });
+    const again = (extra) => [update('insurance_premiums/pol_2', { status: 'paid', paidAt: SERVER_TIME, txId: w.txId, reference: w.reference, payment: { method: 'wallet' }, ...extra, updatedAt: SERVER_TIME }), ...w.writes];
+    refused(await as(ALICE).commit(batchOf(again({}))), 'paid from the wallet while still naming the pocket');
+    allowed(await as(ALICE).commit(batchOf(again({ fundingSource: DELETE }))), 'paid from the wallet, the pocket removed');
   });
 
   it('the commission is never charged on an order that ended, and comes from the wallet the subscription debited', async () => {

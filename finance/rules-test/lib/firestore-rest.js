@@ -21,6 +21,8 @@ export const inc = (n) => ({ __inc: n });
 export const union = (...values) => ({ __union: values });
 export const dbl = (x) => ({ __double: x });
 export const ts = (date) => ({ __ts: date instanceof Date ? date : new Date(date) });
+/** A document reference ('coll/id'), e.g. a `__name__ in [...]` query value (FieldPath.documentId). */
+export const ref = (path) => ({ __ref: path });
 
 function b64url(obj) {
   return Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -47,6 +49,7 @@ export function encode(v) {
   if (v === null || v === undefined) return { nullValue: null };
   if (v && v.__double !== undefined) return { doubleValue: v.__double };
   if (v && v.__ts !== undefined) return { timestampValue: v.__ts.toISOString() };
+  if (v && v.__ref !== undefined) return { referenceValue: `${ROOT}/${v.__ref}` };
   if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (typeof v === 'string') return { stringValue: v };
   if (typeof v === 'boolean') return { booleanValue: v };
@@ -61,7 +64,7 @@ function isSentinel(v) {
 }
 
 function isPlainMap(v) {
-  return v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && v.__ts === undefined && v.__double === undefined && !isSentinel(v);
+  return v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && v.__ts === undefined && v.__double === undefined && v.__ref === undefined && !isSentinel(v);
 }
 
 // set(merge: true) as the SDKs send it: every leaf field path in the mask

@@ -7,6 +7,7 @@ import 'package:customer/screen_ui/rental_service/widget/rental_common_widgets.d
 import 'package:customer/screen_ui/rental_service/widget/rental_proposal_widgets.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/rental_days.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:get/get.dart';
@@ -81,6 +82,19 @@ class RentalConformationScreen extends StatelessWidget {
                                 Text(controller.rentalOrderModel.value.rentalPackageModel!.name.toString(), style: t.title),
                                 const DsGap(DsSpace.xs),
                                 Text(controller.rentalOrderModel.value.rentalPackageModel!.description.toString(), style: t.bodySecondary),
+                                // By the day (client point 112): the price per day, the days and the return date.
+                                if (controller.rentalOrderModel.value.isDaily) ...[
+                                  if (RentalDays.readable(controller.rentalOrderModel.value.rentalPackageModel!.dayFare) != null) ...[
+                                    const DsGap(DsSpace.xxs),
+                                    Text(
+                                      "@value / day".trParams({
+                                        'value': Constant.amountShow(amount: RentalDays.readable(controller.rentalOrderModel.value.rentalPackageModel!.dayFare), currency: currency),
+                                      }),
+                                      style: t.caption,
+                                    ),
+                                  ],
+                                  RentalDaysInfo(order: controller.rentalOrderModel.value),
+                                ],
                               ],
                             ),
                           ),
@@ -116,6 +130,38 @@ class RentalConformationScreen extends StatelessWidget {
                                 Text("${controller.rentalOrderModel.value.rentalVehicleType!.shortDescription}", style: t.bodySecondary),
                               ],
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const DsGap(DsSpace.xl),
+                    // The customer's optional note for the car owner, any booking (client point 112).
+                    RentalInfoCard(
+                      title: "Notes (Optional)".tr,
+                      icon: Icons.sticky_note_2_outlined,
+                      // Limited and counted in UTF-16 code units, as the note is
+                      // saved (RentalDays.cleanNote) and the Firestore rule
+                      // checks it: an emoji counts 2. TextField.maxLength would
+                      // count characters, an emoji 1, and let a note through
+                      // that the save then cut.
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          DsTextField(
+                            hint: "Add a note for the car owner".tr,
+                            controller: controller.noteController,
+                            maxLines: 4,
+                            minLines: 2,
+                            inputFormatters: const [NoteLengthFormatter()],
+                            keyboardType: TextInputType.multiline,
+                            textCapitalization: TextCapitalization.sentences,
+                            bottomSpacing: 0,
+                          ),
+                          const DsGap(DsSpace.xs),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: controller.noteController,
+                            builder: (context, value, _) => Text('${value.text.length}/${RentalDays.noteMaxLength}', style: t.caption),
                           ),
                         ],
                       ),

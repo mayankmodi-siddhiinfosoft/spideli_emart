@@ -322,7 +322,7 @@ const Map<String, String> hiIN = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "सत्यापित",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -791,4 +791,10 @@ const Map<String, String> hiIN = {
   "Payment canceled": "भुगतान रद्द किया गया",
   "Payment Unsuccessful!!": "भुगतान असफल!",
   "Payment Successful!!": "भुगतान सफल!",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "किराये का प्रकार",
+  "By the day": "दिन के हिसाब से",
+  "Number of days": "दिनों की संख्या",
+  "Return date": "वापसी की तारीख",
+  "Customer note": "ग्राहक का नोट",
 };

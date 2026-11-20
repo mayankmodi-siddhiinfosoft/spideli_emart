@@ -5,6 +5,7 @@ import 'package:customer/models/inbox_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/widgets/chat_widgets.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -49,6 +50,7 @@ class DriverInboxScreen extends StatelessWidget {
                     threadId: inboxModel.orderId,
                     peerId: peerId,
                     name: "${driver?.fullName()}",
+                    verified: VerifiedRules.documents(driver?.isDocumentVerify),
                     imageUrl: driver?.profilePictureURL,
                     time: Constant.timestampToDate(inboxModel.createdAt!),
                     subtitle: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",
@@ -70,6 +72,7 @@ class DriverInboxScreen extends StatelessWidget {
                           "orderId": inboxModel.orderId,
                           "token": driver.fcmToken,
                           "chatType": Constant.userRoleDriver,
+                          "receivedVerified": VerifiedRules.documents(driver.isDocumentVerify),
                         },
                       );
                     },

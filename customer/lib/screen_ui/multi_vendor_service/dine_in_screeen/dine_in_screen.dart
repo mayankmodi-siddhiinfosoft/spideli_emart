@@ -7,6 +7,7 @@ import 'package:customer/models/vendor_model.dart';
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/dine_in_screeen/view_all_category_dine_in_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -338,7 +339,11 @@ class _NewArrivalRail extends StatelessWidget {
                           ),
                         ),
                         const DsGap(DsSpace.sm),
-                        Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white)),
+                        StoreVerifiedName(
+                          vendor: vendorModel,
+                          onDark: true,
+                          child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white)),
+                        ),
                         const DsGap(DsSpace.xs),
                         Wrap(
                           spacing: DsSpace.sm,

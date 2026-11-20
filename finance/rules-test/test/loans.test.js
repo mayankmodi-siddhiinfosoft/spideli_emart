@@ -8,7 +8,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import {
   setUp, as, ALICE, BOB, CAROL, EVE, MALLORY, plan, batchOf, create, update, patch, without, read, newKey,
-  walletId, platformId, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl, admin,
+  walletId, platformId, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl, admin, REGION,
 } from '../lib/fixtures.js';
 import { allowed, denied, assert } from '../lib/expect.js';
 
@@ -72,18 +72,18 @@ const vote = (uid, approve, { by = 1 } = {}) => [
   update(`loan_applications/${L}`, { [approve ? 'votes.yes' : 'votes.no']: inc(by), updatedAt: SERVER_TIME }),
 ];
 
-async function fund(uid, amount, n = 1, { funding = WALLET } = {}) {
+async function fund(uid, amount, n = 1, { funding = WALLET, from, fundingSource } = {}) {
   const loan = await read(`loan_applications/${L}`);
   const id = `${L}_${uid}_${n}`;
   const last = loan.fundedAmount + amount >= loan.amount;
   const p = plan({
-    type: 'loan_funding', from: funding.method === 'wallet' ? walletId(uid) : platformId(), to: `loan_${L}`, amount,
+    type: 'loan_funding', from: from ?? (funding.method === 'wallet' ? walletId(uid) : platformId()), to: `loan_${L}`, amount,
     newAccounts: loan.fundedAmount > 0 ? {} : { [`loan_${L}`]: poolFields('loan', L, 'XAF') },
     userIds: [uid], sourceKind: 'loan_fundings', sourceId: id, createdBy: uid, funding,
   });
   return [
     ...p.writes,
-    create(`loan_fundings/${id}`, { id, loanId: L, lenderId: uid, borrowerId: loan.borrowerId, amount, currency: 'XAF', status: 'succeeded', funding: funding.method === 'wallet' ? 'wallet' : 'gateway', reference: p.reference, txId: p.txId, requestKey: newKey(), collected: 0, createdAt: SERVER_TIME }),
+    create(`loan_fundings/${id}`, { id, loanId: L, lenderId: uid, borrowerId: loan.borrowerId, amount, currency: 'XAF', status: 'succeeded', funding: funding.method === 'wallet' ? 'wallet' : 'gateway', ...(fundingSource ? { fundingSource } : {}), reference: p.reference, txId: p.txId, requestKey: newKey(), collected: 0, createdAt: SERVER_TIME }),
     update(`loan_applications/${L}`, { fundedAmount: loan.fundedAmount + amount, lenderIds: union(uid), ...(last ? { status: 'agreement_pending', fundedAt: SERVER_TIME } : {}), updatedAt: SERVER_TIME }),
     ...(last ? [create(`loan_agreements/${L}`, {
       loanId: L, borrowerId: loan.borrowerId, version: 1, principal: 20000, currency: 'XAF', interestMethod: 'flat', annualInterestPercent: dbl(12), fee: 400,
@@ -117,15 +117,15 @@ async function accept({ to = ALICE } = {}) {
   ];
 }
 
-async function repay(uid, amount) {
+async function repay(uid, amount, { from = walletId(uid), fundingSource } = {}) {
   const loan = await read(`loan_applications/${L}`);
   const key = newKey();
   const id = `${L}_${key}`;
   const out = loan.outstandingAmount - amount;
-  const p = plan({ type: 'loan_repayment', from: walletId(uid), to: `loan_${L}`, amount, userIds: [uid], sourceKind: 'loan_repayments', sourceId: id, createdBy: uid });
+  const p = plan({ type: 'loan_repayment', from, to: `loan_${L}`, amount, userIds: [uid], sourceKind: 'loan_repayments', sourceId: id, createdBy: uid });
   return [
     ...p.writes,
-    create(`loan_repayments/${id}`, { id, loanId: L, borrowerId: uid, amount, currency: 'XAF', status: 'succeeded', funding: 'wallet', reference: p.reference, txId: p.txId, requestKey: key, createdAt: SERVER_TIME }),
+    create(`loan_repayments/${id}`, { id, loanId: L, borrowerId: uid, amount, currency: 'XAF', status: 'succeeded', funding: 'wallet', ...(fundingSource ? { fundingSource } : {}), reference: p.reference, txId: p.txId, requestKey: key, createdAt: SERVER_TIME }),
     update(`loan_applications/${L}`, { outstandingAmount: out, repaidAmount: loan.repaidAmount + amount, ...(out === 0 ? { status: 'repaid', repaidAt: SERVER_TIME } : {}), updatedAt: SERVER_TIME }),
   ];
 }
@@ -390,6 +390,26 @@ describe('member loans', () => {
     assert.equal((await read(`loan_applications/${L}`)).outstandingAmount, 20600);
     denied(await as(ALICE).commit(batchOf(await accept())), 'paid out twice');
     denied(await as(ALICE).commit(batchOf(await payoutFee('origination', { amount: 400 }))), 'no pay-out fees on an older loan');
+  });
+
+  it('F17: a lender funds and the borrower repays from a pocket, each request naming it', async () => {
+    const pkt = (uid) => `pkt_${uid}_abcdefgh1`;
+    const pocket = (uid, balance) => ({
+      [`wallet_pockets/${pkt(uid)}`]: { id: pkt(uid), userId: uid, regionId: REGION, name: 'Loans', purpose: null, status: 'active', createdAt: new Date(), updatedAt: new Date() },
+      [`financial_accounts/pocket_${pkt(uid)}`]: { id: `pocket_${pkt(uid)}`, kind: 'pocket', userId: uid, currency: 'XAF', balance, normalSide: 'credit', status: 'active', lastTxId: '' },
+    });
+    const src = (uid) => ({ type: 'pocket', pocketId: pkt(uid), pocketName: 'Loans', accountId: `pocket_${pkt(uid)}` });
+    await seedLoan('funding', { fees: null });
+    await seed({ ...pocket(BOB, 20000), ...pocket(ALICE, 20000) });
+    denied(await as(BOB).commit(batchOf(await fund(BOB, 15000, 1, { from: `pocket_${pkt(BOB)}` }))), 'funded from a pocket without its fundingSource');
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 15000, 1, { from: `pocket_${pkt(BOB)}`, fundingSource: src(BOB) }))));
+    assert.equal((await read(`financial_accounts/pocket_${pkt(BOB)}`)).balance, 5000);
+    allowed(await as(CAROL).commit(batchOf(await fund(CAROL, 5000))));
+    allowed(await as(ALICE).commit(batchOf(await accept())));
+    denied(await as(ALICE).commit(batchOf(await repay(ALICE, 8000, { from: `pocket_${pkt(BOB)}`, fundingSource: src(BOB) }))), 'repaid from someone else\'s pocket');
+    allowed(await as(ALICE).commit(batchOf(await repay(ALICE, 8000, { from: `pocket_${pkt(ALICE)}`, fundingSource: src(ALICE) }))));
+    assert.equal((await read(`financial_accounts/pocket_${pkt(ALICE)}`)).balance, 12000);
+    assert.equal((await read(`loan_applications/${L}`)).outstandingAmount, 12600);
   });
 
   it('repayments lower outstandingAmount by exactly the posting; lenders of an older loan (no fees) collect at most their share', async () => {

@@ -20,6 +20,8 @@ import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/widget/osm_map/map_picker_page.dart';
+import 'package:vendor/widget/store_verified_name.dart';
+import 'package:vendor/widget/verified_badge.dart';
 
 class AddRestaurantScreen extends StatelessWidget {
   const AddRestaurantScreen({super.key});
@@ -797,11 +799,21 @@ class _StoreProgressCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            name.isEmpty ? (controller.isNewStore ? "Add Store".tr : "Store Details".tr) : name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.title,
+                          // The green badge after the store's name (client
+                          // point 111): never on a store being added or a
+                          // placeholder title.
+                          StoreVerifiedBuilder(
+                            store: controller.isNewStore || name.isEmpty ? null : controller.vendorModel.value,
+                            builder: (context, verified) => VerifiedName(
+                              verified: verified,
+                              size: 18,
+                              child: Text(
+                                name.isEmpty ? (controller.isNewStore ? "Add Store".tr : "Store Details".tr) : name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.title,
+                              ),
+                            ),
                           ),
                           const DsGap(DsSpace.xs),
                           Wrap(

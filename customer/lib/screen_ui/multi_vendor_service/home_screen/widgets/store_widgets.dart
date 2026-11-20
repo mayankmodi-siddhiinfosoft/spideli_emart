@@ -2,6 +2,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/restaurant_image_view.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -191,7 +192,11 @@ class StoreTitleBlock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: (compact ? t.titleSm : t.title).w600),
+        StoreVerifiedName(
+          vendor: vendorModel,
+          size: compact ? 16 : 18,
+          child: Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: (compact ? t.titleSm : t.title).w600),
+        ),
         const DsGap(DsSpace.xxs),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,

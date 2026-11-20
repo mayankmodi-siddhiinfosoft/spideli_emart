@@ -3,6 +3,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/banner_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/view_all_popular_service_screen.dart';
@@ -142,7 +143,13 @@ class OnDemandHomeScreen extends StatelessWidget {
                               onTap: () => Get.offAll(const LoginScreen()),
                               child: Text("Login".tr, style: DsTypography.title.copyWith(color: Colors.white)),
                             )
-                            : Text(Constant.userModel!.fullName(), maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.title.copyWith(color: Colors.white)),
+                            : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(child: Text(Constant.userModel!.fullName(), maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.title.copyWith(color: Colors.white))),
+                                const SelfVerifiedBadge(size: 18, onDark: true),
+                              ],
+                            ),
                       ],
                     ),
                   ),

@@ -9,6 +9,7 @@ import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_transfer_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
 import 'package:flutter/material.dart';
@@ -578,6 +579,8 @@ class BillConfirmScreen extends StatelessWidget {
       amount: d.total,
       currency: cur,
       methods: config.paymentMethods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       submit: (payment) async {
         final reply = await FinanceTransferService.payBill(config, d, payment.funding);
         requestId = reply['requestId']?.toString();
@@ -677,6 +680,8 @@ class _BillPaymentScreenState extends State<BillPaymentScreen> {
       if ((p['packageName'] ?? '').toString().isNotEmpty) ("Package".tr, p['packageName'].toString()),
       ("Amount".tr, m(p['amount'])),
       ("Fee".tr, FinanceSummary.intOf(p['fee']) == 0 ? "Free".tr : m(p['fee'])),
+      // F17: paid from a pocket (on the screen and the receipt).
+      if (PocketRules.paidFrom(p) case final pocket?) ("Paid from".tr, pocket.isEmpty ? "Pocket".tr : pocket),
     ];
     final String? category = p['category']?.toString();
     final String biller = (p['billerName'] ?? '').toString();
@@ -701,7 +706,9 @@ class _BillPaymentScreenState extends State<BillPaymentScreen> {
           _TokenCard(label: tokenLabel.isEmpty ? "Your code".tr : tokenLabel, token: token, units: (p['units'] ?? '').toString()),
         if (track != null) FinSection(title: "Status".tr, padding: const EdgeInsets.all(DsSpace.lg), children: [track]),
         if (status == 'processing') FinNotice("Your payment was received. Spideli Finance is paying the biller; this page updates when it is done.".tr),
-        if (status == 'reversed') FinNotice("This bill was not paid: the money is back in your wallet.".tr),
+        // Paid from a pocket, the refund goes back to it while it is open (else the wallet).
+        if (status == 'reversed')
+          FinNotice((PocketRules.paidFrom(p) == null ? "This bill was not paid: the money is back in your wallet." : "This bill was not paid: the money was refunded.").tr),
         FinSection(
           title: "Details".tr,
           divided: true,

@@ -9,6 +9,7 @@ import 'package:customer/screen_ui/auth_screens/widgets/auth_shell.dart';
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/mfa_challenge.dart';
@@ -98,6 +99,7 @@ abstract final class SocialSignIn {
         await FireStoreUtils.updateUser(userModel);
         // This device's token, field-level (never '' over a good one).
         unawaited(PushTokenSync.syncForCurrentUser());
+        VerifiedSelf.start(userModel.id ?? uid);
 
         if (userModel.shippingAddress != null && userModel.shippingAddress!.isNotEmpty) {
           final defaultAddress = userModel.shippingAddress!.firstWhere((e) => e.isDefault == true, orElse: () => userModel.shippingAddress!.first);
@@ -107,11 +109,13 @@ abstract final class SocialSignIn {
           Get.offAll(() => const LocationPermissionScreen());
         }
       } else {
+        VerifiedSelf.stop();
         await FirebaseAuth.instance.signOut();
         ShowToastDialog.showToast("This user is disabled. Please contact admin.".tr);
         Get.offAll(() => const LoginScreen());
       }
     } else {
+      VerifiedSelf.stop();
       await FirebaseAuth.instance.signOut();
       ShowToastDialog.showToast("This user does not exist in the customer app.".tr);
       Get.offAll(() => const LoginScreen());

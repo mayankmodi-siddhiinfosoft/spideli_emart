@@ -173,26 +173,57 @@ refuses a `documents_verify` record of another type.
    the flag of the affected workers (or accept that the flag lags until the next
    review: the apps do not depend on it while verification is on).
 
-## 5. Firestore rules needed
+## 5. Firestore rules (written in `firestore.rules.draft`, client point 111)
 
-- `providers_workers/{uid}.isDocumentVerify`
-  - the worker (self) may only lower it (`notRaised`): already in
-    `firestore.rules.draft` (`workerSelfOk`);
-  - the worker's provider (`worksForMe`) must be allowed to set it `true` as well as
-    `false`. `workerProviderEditOk` in `firestore.rules.draft` currently says
-    `notRaised('isDocumentVerify')`, which would refuse the provider's approval
-    transaction; relax it for the worker's own provider, ideally only when the
-    worker's required documents are approved (or move the flag write server-side).
-- `documents_verify/{uid}` (still `signedIn()` read/write in the draft, TODO):
-  - the worker (`uid == id`) may write `id`, `type` (must be `"worker"`) and
-    `documents`; must not set an entry's `status` to `approved` (rules cannot inspect
-    list items: the real fix is a status map keyed by document id, or approval in a
-    Cloud Function);
-  - the worker's provider may write `id`, `type: "worker"` and `documents` of its own
-    workers' records only (`get(providers_workers/{id}).data.providerId == uid()`);
-  - nobody but the holder may write a record whose stored `type` differs.
+Tested on the emulator by `finance/rules-test/test/verified_badge_documents.test.js`
+(see its README, "Verified badge (client point 111)", for the measured cost).
+
+- `providers_workers/{uid}.isDocumentVerify` (the worker's green badge)
+  - the worker (self) may only lower it (`workerSelfOk`, `notRaised`): the Worker
+    app's submit writes `false` in the same transaction;
+  - the worker's own provider (`worksForMe`: role `provider`, `providerId == uid`)
+    sets it `true` or `false` (`workerProviderEditOk`): the Provider app's review
+    transaction;
+  - anyone else never changes it (`workerOtherEditOk`, `sameFlag`); the admin may.
+  The rules do not recompute the flag from the documents: the apps ignore a `true`
+  flag while a required document is not approved (section 2.2).
+- `documents_verify/{id}` (every holder type: worker, driver, company owner, store
+  owner, provider)
+  - **get**: the holder (`id == uid`), the worker's provider (`providers_workers/{id}`
+    exists and `worksForMe`) on a record of stored `type: "worker"`, the driver's
+    fleet owner (caller `isFleetOwner()` and `users/{id}.ownerId == uid`) on a
+    `type: "driver"` or untyped (legacy Driver app) record, the admin. A record not
+    written yet reads as missing (404) for them. The type check is there because the
+    link can be forged: a provider may create `providers_workers/{X}` for a driver,
+    store owner or provider (no worker doc yet), a fleet owner `users/{X}` for a
+    worker (no users doc); such a link then reads and reviews nothing (it can still
+    create an empty record of its type for an account with no record yet).
+  - **list** (queries): **admin only**. A list rule cannot read each result's
+    `providers_workers` / `users` document, so a `where(FieldPath.documentId,
+    whereIn: ...)` query by a provider is refused: **the Provider app must read its
+    workers' records per document** (`get` / `snapshots` of
+    `documents_verify/{workerId}`), never with `whereIn` queries.
+  - **create / update by the holder** (`dvHolderWriteOk`): `id` is its own uid, at
+    most **12** entries, and no self-approval: every entry whose status is not
+    exactly `uploaded` or `rejected` (case-sensitive; `""`, `pending`, `approved`,
+    `verified` and a missing status all count) must be the old record's entry at the
+    same index with the same decision fields (`status`, `documentId`, `frontImage`,
+    `number`, `expiryDate`, `expiry_date` unchanged; `backImage` / `expireAt` only
+    added), or identical to an old entry anywhere. So a new record holds no approved
+    entry, an uploaded / rejected entry turned `approved` (or `verified`, any case)
+    is refused, and so is an approved entry whose images, `documentId`, `number` or
+    expiry changed. Known residual: an approved entry without `backImage` /
+    `expireAt` may gain one (the admin closes it by saving `expireAt` on such
+    entries). Keeping the other entries as stored (the Worker app's `mergeUpload`,
+    the Store app's `withEntry`) always passes.
+  - **create / update by a reviewer** (`dvReviewOk`): the worker's provider for a
+    `type: "worker"` record, the fleet owner for a `type: "driver"` record; the
+    stored `type` must be the same (the fleet owner: also untyped), or no record
+    yet, and only `id`, `type`, `documents` are written (the review transactions'
+    `mergeFields`).
+  - the admin writes any record; **delete**: the holder or the admin.
 - Storage `workerDocument/{uid}/**`: write by `uid` only; read by the worker, the
-  worker's provider and admins.
+  worker's provider and admins (storage rules, not in this draft).
 
 ## 6. Pushes (unchanged)
 

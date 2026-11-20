@@ -6,11 +6,13 @@ import 'package:customer/screen_ui/finance/kyc_screen.dart';
 import 'package:customer/screen_ui/subscriptions/saved_payment_methods_screen.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_payment_service.dart';
+import 'package:customer/service/finance_pocket_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
+import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
@@ -445,6 +447,7 @@ abstract final class FinancePaySheet {
     String? doneTitle,
     String? doneMessage,
     Future<void> Function(String gateway)? website,
+    bool pockets = false,
   }) async {
     // One payment step at a time: a second tap while it opens does nothing.
     if (_busy) return;
@@ -456,16 +459,22 @@ abstract final class FinancePaySheet {
       final Future<List<SavedPaymentMethod>> savedF =
           payout ? SavedPaymentMethods.load().catchError((_) => <SavedPaymentMethod>[]) : Future.value(const <SavedPaymentMethod>[]);
       final Future<int?> balanceF = !payout && methods.contains('wallet') ? _balance(currency) : Future<int?>.value();
+      // F17: the customer's pockets in this currency, for a module that can be paid from one.
+      final Future<List<WalletPocket>> pocketsF = pockets && !payout && methods.contains('wallet')
+          ? FinancePocketService.payable(currency).catchError((_) => const <WalletPocket>[])
+          : Future.value(const <WalletPocket>[]);
       final Future<FinanceCheckout?> checkoutF =
           !payout && FinanceGateways.wantsGateways(methods) ? FinanceCheckout.open(website: website != null) : Future<FinanceCheckout?>.value();
       final saved = await savedF;
       final int? balance = await balanceF;
+      final List<WalletPocket> payers = await pocketsF;
       checkout = await checkoutF;
       ShowToastDialog.closeLoader();
       if (!context.mounted) return;
       final options = payout
           ? _payoutOptions(methods, saved)
-          : _payOptions(methods, amount, currency, balance, checkout?.enabled ?? const {}, website: website != null, regionCurrency: FinanceRegion.currency);
+          : _payOptions(methods, amount, currency, balance, checkout?.enabled ?? const {},
+              website: website != null, regionCurrency: FinanceRegion.currency, pockets: payers);
       await _show(context, title: title, amount: amount, currency: currency, methods: methods, options: options, checkout: checkout, submit: submit, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage, website: website);
     } finally {
       ShowToastDialog.closeLoader();
@@ -490,15 +499,31 @@ abstract final class FinancePaySheet {
   /// are listed only with a method family the module offers and when they
   /// take the region's currency (spec section 1), and payable only in that
   /// currency (the website takes no other).
-  /// What the sheet lists (tests): each option's gateway (null: the wallet),
-  /// title and why it cannot be chosen (null: it can).
+  /// What the sheet lists (tests): each option's gateway (null: the wallet
+  /// or a pocket), pocket (F17), title and why it cannot be chosen (null: it can).
   @visibleForTesting
-  static List<({String? gateway, String title, String? unavailable})> listedOptions(List<String> methods, int amount, String currency,
-          {int? balance, Set<String> enabled = const {}, bool website = false, String? regionCurrency}) =>
-      [for (final o in _payOptions(methods, amount, currency, balance, enabled, website: website, regionCurrency: regionCurrency)) (gateway: o.gateway, title: o.title, unavailable: o.unavailable)];
+  static List<({String? gateway, String? pocketId, String title, String? unavailable})> listedOptions(List<String> methods, int amount, String currency,
+          {int? balance, Set<String> enabled = const {}, bool website = false, String? regionCurrency, List<WalletPocket> pockets = const []}) =>
+      [
+        for (final o in _payOptions(methods, amount, currency, balance, enabled, website: website, regionCurrency: regionCurrency, pockets: pockets))
+          (gateway: o.gateway, pocketId: o.payment?.pocketId, title: o.title, unavailable: o.unavailable),
+      ];
+
+  /// The choice made for the customer: the first option that can pay, never
+  /// a pocket (F17: money set aside is spent only when the customer picks
+  /// it); null when only pockets can pay.
+  static int? _defaultChoice(List<_PayOption> options) {
+    final int i = options.indexWhere((o) => o.unavailable == null && o.payment?.pocketId == null);
+    return i < 0 ? null : i;
+  }
+
+  /// [_defaultChoice] for [listedOptions]' options (tests).
+  @visibleForTesting
+  static int? defaultListed(List<String> methods, int amount, String currency, {int? balance, Set<String> enabled = const {}, List<WalletPocket> pockets = const []}) =>
+      _defaultChoice(_payOptions(methods, amount, currency, balance, enabled, pockets: pockets));
 
   static List<_PayOption> _payOptions(List<String> methods, int amount, String currency, int? balance, Set<String> enabled,
-          {bool website = false, String? regionCurrency}) =>
+          {bool website = false, String? regionCurrency, List<WalletPocket> pockets = const []}) =>
       [
         if (methods.contains('wallet'))
           _PayOption(
@@ -509,6 +534,16 @@ abstract final class FinancePaySheet {
             unavailable: balance != null && balance < amount ? "Insufficient balance.".tr : null,
             payment: FinancePayment.of(const FinanceFunding.wallet()),
           ),
+        // F17: a pocket of the wallet pays like the wallet, from its own balance.
+        if (methods.contains('wallet'))
+          for (final p in WalletPocket.activeIn(pockets, currency))
+            _PayOption(
+              title: p.name.isEmpty ? "Pocket".tr : p.name,
+              detail: '${"Pocket".tr} · ${"Balance".tr}: ${FinanceMoney.format(p.balance, currency)}',
+              icon: Icons.inventory_2_outlined,
+              unavailable: p.balance < amount ? "Insufficient balance.".tr : null,
+              payment: FinancePayment.of(FinanceFunding.pocket(p.id)),
+            ),
         for (final g in FinanceGateways.offered(methods, enabled, currency))
           if (!website || !FinanceTopups.isWebsite(g.key) || FinanceTopups.listed(g, methods, regionCurrency))
           _PayOption(
@@ -563,8 +598,7 @@ abstract final class FinancePaySheet {
     String? doneMessage,
     Future<void> Function(String gateway)? website,
   }) async {
-    int? selected = options.indexWhere((o) => o.unavailable == null);
-    if (selected < 0) selected = null;
+    int? selected = _defaultChoice(options);
     final bool manage = payout && methods.any((m) => m != 'wallet');
     final confirmed = await finSheet<bool>(
       title: title,
@@ -702,7 +736,8 @@ abstract final class FinancePaySheet {
         // connection is "not confirmed" (Try again settles it), never a
         // general "Something went wrong" (client point 98).
         final FinanceException e = FinancePaymentService.mapError(raw);
-        final bool charged = !payout && !payment.isWallet;
+        // Only a gateway takes money before the step (never the wallet or a pocket).
+        final bool charged = !payout && payment.isGateway;
         // The code only (no amounts or ids): what a support log needs.
         debugPrint('finance: ${payment.method} step failed: ${raw is FirebaseException ? raw.code : (raw is FinanceException ? raw.reason : raw.runtimeType)}');
         if (charged) log('finance: ${payment.method} payment ${payment.reference} not recorded yet: ${e.reason}');

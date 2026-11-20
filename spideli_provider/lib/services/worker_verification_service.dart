@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/document_model.dart';
@@ -76,11 +77,57 @@ class WorkerVerificationService {
   /// The worker records of [workerIds] (`documents_verify/{id}`, at most 30
   /// ids), live: worker records only (another holder's record reads as no
   /// upload).
-  static Stream<Map<String, Map<String, UploadedDocument>>> uploadsStream(List<String> workerIds) => _db
-      .collection('documents_verify')
-      .where(FieldPath.documentId, whereIn: workerIds)
-      .snapshots()
-      .map((snap) => {for (final doc in snap.docs) doc.id: WorkerVerificationRules.uploadsFromRecord(doc.data())});
+  ///
+  /// One listener PER DOCUMENT (the rules allow `documents_verify` list
+  /// queries to the admin only), combined into one map: the first map comes
+  /// once every record has answered, then one per change; a record that does
+  /// not exist is absent, as in a query. The first error ends the stream
+  /// (every listener cancelled), as a failed query's snapshots do.
+  static Stream<Map<String, Map<String, UploadedDocument>>> uploadsStream(List<String> workerIds) {
+    // An id that cannot name a document (empty, or a path) has no record.
+    final List<String> ids = workerIds.where((id) => id.trim().isNotEmpty && !id.contains('/')).toSet().toList();
+    final List<StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>> subs = [];
+    final Map<String, Map<String, UploadedDocument>?> latest = {};
+    late final StreamController<Map<String, Map<String, UploadedDocument>>> out;
+
+    Future<void> cancelAll() async {
+      final copy = List.of(subs);
+      subs.clear();
+      for (final s in copy) {
+        await s.cancel();
+      }
+    }
+
+    void emit() {
+      if (out.isClosed || latest.length < ids.length) return;
+      out.add({
+        for (final e in latest.entries)
+          if (e.value != null) e.key: e.value!,
+      });
+    }
+
+    out = StreamController<Map<String, Map<String, UploadedDocument>>>(
+      onListen: () {
+        if (ids.isEmpty) {
+          out.add(const {});
+          return;
+        }
+        for (final id in ids) {
+          subs.add(verifyRef(id).snapshots().listen((snap) {
+            latest[id] = snap.exists ? WorkerVerificationRules.uploadsFromRecord(snap.data()) : null;
+            emit();
+          }, onError: (Object e, StackTrace s) {
+            if (out.isClosed) return;
+            out.addError(e, s);
+            cancelAll();
+            out.close();
+          }));
+        }
+      },
+      onCancel: cancelAll,
+    );
+    return out.stream;
+  }
 
   static String get providerId => MyAppState.currentUser?.id ?? '';
 
@@ -169,19 +216,27 @@ class WorkerVerificationService {
     return refusals.entries.where((e) => e.value == null).map((e) => e.key).toSet();
   }
 
-  /// The whole documents_verify records of [workerIds], 30 ids per query.
+  /// The whole documents_verify records of [workerIds], read from the
+  /// server one DOCUMENT at a time (the rules allow `documents_verify` list
+  /// queries to the admin only), 30 reads at once. A record that does not
+  /// exist is absent; any failed read throws.
   static Future<Map<String, Map<String, dynamic>>> _recordsOf(List<String> workerIds) async {
     final Map<String, Map<String, dynamic>> out = {};
     final ids = workerIds.where((id) => id.trim().isNotEmpty && !id.contains('/')).toSet().toList();
     for (int i = 0; i < ids.length; i += 30) {
       final chunk = ids.sublist(i, i + 30 > ids.length ? ids.length : i + 30);
-      final snap = await _db.collection('documents_verify').where(FieldPath.documentId, whereIn: chunk).get(const GetOptions(source: Source.server));
-      for (final doc in snap.docs) {
-        out[doc.id] = doc.data();
+      final snaps = await Future.wait(chunk.map((id) => verifyRef(id).get(const GetOptions(source: Source.server))));
+      for (final doc in snaps) {
+        final data = doc.data();
+        if (doc.exists && data != null) out[doc.id] = data;
       }
     }
     return out;
   }
+
+  /// [_recordsOf], for the tests.
+  @visibleForTesting
+  static Future<Map<String, Map<String, dynamic>>> recordsOf(List<String> workerIds) => _recordsOf(workerIds);
 
   /// Assigns [order] to [workerId] ONLY when the worker may be given an order
   /// at this moment: one transaction re-reads the worker record (own worker),
@@ -218,14 +273,21 @@ class WorkerVerificationService {
 
   /// Runs one review action ([plan] on the stored `documents`) for
   /// [workerId], then pushes the decision to the worker.
+  ///
+  /// The required types are read from the SERVER first (as [assignWorker]
+  /// does), never taken from a possibly cached list on the screen, and
+  /// [plan] computes the documents and `isDocumentVerify` with them. When
+  /// they cannot be read, nothing is written ([WorkerReviewRefusal.typesUnknown]).
   static Future<WorkerReviewResult> review({
     required String workerId,
     required WorkerReviewAction action,
-    required List<DocumentType> types,
-    required WorkerReviewOutcome Function(dynamic storedDocuments, bool? currentFlag, String reviewerId, Timestamp at) plan,
+    required WorkerReviewOutcome Function(List<DocumentType> types, dynamic storedDocuments, bool? currentFlag, String reviewerId, Timestamp at) plan,
     String reason = '',
   }) async {
     final String reviewer = providerId;
+    final WorkerDocumentTypes read = await requiredTypesFromServer();
+    if (read.failed) return const WorkerReviewResult(WorkerReviewOutcome(refusal: WorkerReviewRefusal.typesUnknown));
+    final List<DocumentType> types = read.types;
     bool? wasVerified;
     WorkerReviewOutcome outcome;
     try {
@@ -240,7 +302,7 @@ class WorkerVerificationService {
         if (verifySnap.exists && !WorkerVerificationRules.isWorkerRecord(verifySnap.data())) {
           return const WorkerReviewOutcome(refusal: WorkerReviewRefusal.notWorkerRecord);
         }
-        final WorkerReviewOutcome planned = plan(verifySnap.data()?['documents'], wasVerified, reviewer, Timestamp.now());
+        final WorkerReviewOutcome planned = plan(types, verifySnap.data()?['documents'], wasVerified, reviewer, Timestamp.now());
         if (planned.refused) return planned;
         if (planned.changedIds.isNotEmpty) {
           final Map<String, dynamic> data = {'id': workerId, 'type': WorkerVerificationRules.workerType, 'documents': planned.documents};

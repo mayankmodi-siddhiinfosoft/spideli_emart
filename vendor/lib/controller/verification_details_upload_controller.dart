@@ -44,8 +44,9 @@ class DetailsUploadController extends GetxController {
         var contain = value.documents!.where((element) => element.documentId == documentModel.value.id);
         if (contain.isNotEmpty) {
           documents.value = value.documents!.firstWhere((itemToCheck) => itemToCheck.documentId == documentModel.value.id);
-          frontImage.value = documents.value.frontImage!;
-          backImage.value = documents.value.backImage!;
+          // An entry written by the panel may hold no back image.
+          frontImage.value = documents.value.frontImage ?? '';
+          backImage.value = documents.value.backImage ?? '';
         }
       }
     });
@@ -84,6 +85,9 @@ class DetailsUploadController extends GetxController {
     documents.value.backImage = backImage.value;
     documents.value.documentId = documentModel.value.id;
     documents.value.status = "uploaded";
+    // A new review: the previous rejection reason and reviewer go; the
+    // entry's other keys stay.
+    documents.value.clearReview();
 
     await FireStoreUtils.uploadDriverDocument(documents.value).then((value) {
       if (value) {
@@ -91,6 +95,10 @@ class DetailsUploadController extends GetxController {
         ShowToastDialog.showToast("Document upload successfully".tr);
 
         Get.back(result: true);
+      } else {
+        // Refused or offline: the loader used to stay up for good.
+        ShowToastDialog.closeLoader();
+        ShowToastDialog.showToast("Something went to wrong".tr);
       }
     });
   }

@@ -18,6 +18,7 @@ import '../screen_ui/auth_screens/login_screen.dart';
 import '../screen_ui/location_enable_screens/location_permission_screen.dart';
 import '../screen_ui/on_boarding_screen/on_boarding_screen.dart';
 import '../service/fire_store_utils.dart';
+import '../service/verified_self.dart';
 
 class SplashController extends GetxController {
   static const Duration _retryDelay = Duration(seconds: 5);
@@ -60,6 +61,7 @@ class SplashController extends GetxController {
   }
 
   Future<void> _toLogin() async {
+    VerifiedSelf.stop();
     await FirebaseAuth.instance.signOut();
     Get.offAll(const LoginScreen());
   }
@@ -99,6 +101,7 @@ class SplashController extends GetxController {
                   await FireStoreUtils.updateUser(userModel).timeout(const Duration(seconds: 8), onTimeout: () => false);
                   // This device's token, field-level (never '' over a good one).
                   unawaited(PushTokenSync.syncForCurrentUser());
+                  VerifiedSelf.start(uid);
                   // Whether wholesale applies at all (WEB spec §19): looked up
                   // ONCE and awaited here, so no listing renders on a guess.
                   // Every failure path answers "retail".

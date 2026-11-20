@@ -7,6 +7,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_chat_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -32,18 +33,23 @@ String _dayLabel(DateTime d, DateTime now) {
 }
 
 /// The name of the Spideli account [uid], looked up once ([FinancePeople],
-/// cached for the session); null while unknown.
+/// cached for the session); null while unknown. [verified]: the account's
+/// Finance KYC is approved (the green badge after the name, client point
+/// 111); false while unknown.
 class FinancePersonName extends StatelessWidget {
   final String uid;
-  final Widget Function(BuildContext context, String? name) builder;
+  final Widget Function(BuildContext context, String? name, bool verified) builder;
 
   const FinancePersonName({super.key, required this.uid, required this.builder});
 
   @override
   Widget build(BuildContext context) {
-    final String? known = FinancePeople.cachedName(uid);
-    if (known != null) return builder(context, known);
-    return FutureBuilder<FinancePerson?>(future: FinancePeople.byId(uid), builder: (context, snap) => builder(context, snap.data?.name));
+    final FinancePerson? known = FinancePeople.cachedPerson(uid);
+    if (known != null) return builder(context, known.name, known.verified);
+    return FutureBuilder<FinancePerson?>(
+      future: FinancePeople.byId(uid),
+      builder: (context, snap) => builder(context, snap.data?.name, snap.data?.verified ?? false),
+    );
   }
 }
 
@@ -107,16 +113,17 @@ class _ChatRow extends StatelessWidget {
     final String other = chat?.otherOf(me) ?? '';
     return FinancePersonName(
       uid: other,
-      builder: (context, name) => _row(
+      builder: (context, name, verified) => _row(
         context,
         title: name ?? "Member".tr,
+        titleVerified: verified,
         group: false,
         open: () => Get.to(() => FinanceChatScreen(target: FinanceChatTarget.direct(me, other, name ?? "Member".tr))),
       ),
     );
   }
 
-  Widget _row(BuildContext context, {required String title, required bool group, required VoidCallback open}) {
+  Widget _row(BuildContext context, {required String title, bool titleVerified = false, required bool group, required VoidCallback open}) {
     final c = DsColors.of(context);
     final chat = entry.chat;
     final String me = FinanceService.uid;
@@ -126,6 +133,7 @@ class _ChatRow extends StatelessWidget {
           icon: group ? Icons.groups_2_outlined : Icons.person_outline_rounded,
           iconTone: unread ? DsTone.brand : DsTone.neutral,
           title: title,
+          titleVerified: titleVerified,
           subtitle: subtitle,
           onTap: open,
           trailing: Column(
@@ -146,7 +154,7 @@ class _ChatRow extends StatelessWidget {
     if (chat == null || !chat.hasMessages) return tile("No messages yet".tr);
     if (chat.lastSenderId == me) return tile('${"You".tr}: ${chat.lastText}');
     if (!group) return tile(chat.lastText);
-    return FinancePersonName(uid: chat.lastSenderId, builder: (context, name) => tile(name == null || name.isEmpty ? chat.lastText : '$name: ${chat.lastText}'));
+    return FinancePersonName(uid: chat.lastSenderId, builder: (context, name, _) => tile(name == null || name.isEmpty ? chat.lastText : '$name: ${chat.lastText}'));
   }
 }
 
@@ -165,6 +173,11 @@ class FinanceChatScreen extends StatefulWidget {
 class _FinanceChatScreenState extends State<FinanceChatScreen> {
   late Stream<FinanceChat?> _chat = FinanceChatService.chat(widget.target.chatId);
   Stream<List<Map<String, dynamic>>>? _messages;
+
+  /// A direct conversation: the other member's Finance KYC is approved (the
+  /// green badge after their name in the title), read once.
+  late final Future<bool>? _otherVerified =
+      widget.target.isGroup ? null : FinancePeople.verifiedOf(widget.target.memberIds.where((id) => id != FinanceService.uid).firstOrNull);
   final TextEditingController _text = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
@@ -219,6 +232,7 @@ class _FinanceChatScreenState extends State<FinanceChatScreen> {
     final target = widget.target;
     return FinScaffold(
       title: target.title,
+      titleTrailing: _otherVerified == null ? null : FutureVerifiedBadge(future: _otherVerified, size: 18),
       subtitle: target.isGroup ? "Tontine group".tr : null,
       body: StreamBuilder<FinanceChat?>(
         stream: _chat,

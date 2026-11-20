@@ -14,6 +14,7 @@ import 'package:spideliprovider/ui/chat_screen/full_screen_video_viewer.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/widgets/firebase_pagination/firebase_pagination.dart';
 import 'package:spideliprovider/widgets/network_image_widget.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
@@ -60,7 +61,10 @@ class ChatScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      VerifiedName(
+                        verified: controller.receivedId.value != 'admin' && ChatController.verifiedWorker(receiver),
+                        child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      ),
                       Text(reference, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
                     ],
                   ),

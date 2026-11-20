@@ -2,6 +2,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/my_profile_controller.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/account_deletion.dart';
@@ -57,6 +58,7 @@ abstract final class ProfileActions {
     // customer had signed in on since.
     await PushTokenSync.clearOnSignOut();
     Constant.userModel = null;
+    VerifiedSelf.stop();
     await FirebaseAuth.instance.signOut();
     Get.offAll(const LoginScreen());
   }
@@ -114,6 +116,7 @@ abstract final class ProfileActions {
             }
             // Nothing of the account stays signed in on this phone.
             Constant.userModel = null;
+            VerifiedSelf.stop();
             await FirebaseAuth.instance.signOut();
             Get.offAll(const LoginScreen());
           },

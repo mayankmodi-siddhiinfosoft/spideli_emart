@@ -27,8 +27,10 @@ import 'package:spideliprovider/utils/booking_receipt_pdf.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/widgets/common_ui.dart';
 import 'package:spideliprovider/widgets/order_ui.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:get/get.dart';
@@ -350,10 +352,15 @@ class BookingDetailsScreen extends StatelessWidget {
                                 Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
+                                    // Client point 111: the green badge after
+                                    // a verified worker's name (fresh read).
                                     Expanded(
-                                      child: Text(
-                                        controller.worker.value.fullName().toString(),
-                                        style: t.titleSm,
+                                      child: VerifiedName(
+                                        verified: VerifiedRules.worker(flag: controller.worker.value.isDocumentVerify),
+                                        child: Text(
+                                          controller.worker.value.fullName().toString(),
+                                          style: t.titleSm,
+                                        ),
                                       ),
                                     ),
                                     DsBadge(

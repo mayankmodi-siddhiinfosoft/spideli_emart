@@ -849,6 +849,8 @@ class _GoalBody extends StatelessWidget {
       amount: amount,
       currency: g.currency,
       methods: methods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       // The contribution and its posting, written at once; a retry of the same payment never pays twice.
       submit: (FinanceFunding funding) => FinanceGroupService.contributeToGoal(g.id, amount, funding),
     );
@@ -981,7 +983,7 @@ class _GoalBody extends StatelessWidget {
     }
 
     if (!goal.isGroup || userId.isEmpty || userId == FinanceService.uid) return tile(null);
-    return FinancePersonName(uid: userId, builder: (context, name) => tile(name));
+    return FinancePersonName(uid: userId, builder: (context, name, _) => tile(name));
   }
 
   Widget _withdrawal(BuildContext context, Map<String, dynamic> w) {
@@ -1102,10 +1104,11 @@ class _GoalMembers extends StatelessWidget {
           if (goal.memberIds.contains(uid))
             FinancePersonName(
               uid: uid,
-              builder: (context, name) => FinListTile(
+              builder: (context, name, verified) => FinListTile(
                 icon: uid == goal.ownerId ? Icons.star_outline_rounded : Icons.person_outline_rounded,
                 iconTone: uid == me ? DsTone.brand : DsTone.neutral,
                 title: uid == me ? "You".tr : (name == null || name.isEmpty ? "Member".tr : name),
+                titleVerified: uid != me && verified && (name ?? '').isNotEmpty,
                 subtitle: uid == goal.ownerId ? "Goal owner".tr : null,
                 trailing: uid == me
                     ? null

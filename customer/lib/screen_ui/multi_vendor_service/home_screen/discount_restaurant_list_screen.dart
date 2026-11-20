@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
+import '../verified_names.dart';
 
 /// Archetype B — catalogue list, "voucher" variant. Each row is a coupon: a
 /// photo stub with the discount flag, the store beside it and a torn-edge
@@ -107,7 +108,17 @@ class _OfferVoucherCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm.w600),
+                      StoreVerifiedBuilder(
+                        vendor: vendorModel,
+                        builder: (context, verified) => VerifiedRichName(
+                          name: vendorModel.title.toString(),
+                          verified: verified,
+                          textAlign: TextAlign.start,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.titleSm.w600,
+                        ),
+                      ),
                       const DsGap(DsSpace.xs),
                       Row(
                         children: [

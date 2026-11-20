@@ -1,4 +1,6 @@
+import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/utils/booking_status_tabs.dart';
+import 'package:customer/utils/rental_days.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
@@ -8,6 +10,7 @@ import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/screen_ui/rental_service/rental_review_screen.dart';
 import 'package:customer/screen_ui/rental_service/widget/rental_common_widgets.dart';
 import 'package:customer/screen_ui/rental_service/widget/rental_proposal_widgets.dart';
@@ -45,6 +48,10 @@ class RentalOrderDetailsScreen extends StatelessWidget {
         final plate = vehicle?['carPlateNumber']?.toString() ?? '';
         final bool showPay = controller.order.value.status == Constant.orderInTransit && controller.order.value.paymentStatus == false;
         final bool showCancel = RentalBookingCancellation.isCancellable(controller.order.value.status);
+        // A booking by the day (client point 112): its price per day (when its
+        // copy of the package has one) and when the car is due back.
+        final String? dayFare = controller.order.value.isDaily ? RentalDays.readable(controller.order.value.rentalPackageModel?.dayFare) : null;
+        final DateTime? returnDate = RentalDays.returnDateOf(controller.order.value);
         return DsScaffold(
           appBar: DsAppBar(
             title: "Order Details".tr,
@@ -126,7 +133,27 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                           price: Constant.amountShow(amount: controller.order.value.rentalPackageModel!.baseFare.toString(), currency: controller.bookingCurrency),
                           footer: Padding(
                             padding: const EdgeInsets.only(top: DsSpace.xs),
-                            child: Text(controller.order.value.rentalPackageModel!.description ?? "", maxLines: 3, overflow: TextOverflow.ellipsis, style: t.bodySecondary),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(controller.order.value.rentalPackageModel!.description ?? "", maxLines: 3, overflow: TextOverflow.ellipsis, style: t.bodySecondary),
+                                // By the day (client point 112): the badge and the price per day.
+                                if (controller.order.value.isDaily)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: DsSpace.sm),
+                                    child: Wrap(
+                                      spacing: DsSpace.sm,
+                                      runSpacing: DsSpace.xs,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        const RentalByDayBadge(),
+                                        if (dayFare != null)
+                                          Text("@value / day".trParams({'value': Constant.amountShow(amount: dayFare, currency: controller.bookingCurrency)}), style: t.caption),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -155,7 +182,12 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(controller.order.value.driver?.fullName() ?? '', style: t.title),
+                                      ServiceVerified.nameText(
+                                        controller.order.value.driver?.fullName() ?? '',
+                                        verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value.driver, driverId: controller.order.value.driverId),
+                                        style: t.title,
+                                        size: 18,
+                                      ),
                                       if (vType.isNotEmpty) Text(vType, style: t.bodySecondary),
                                       if (brand.isNotEmpty || carModel.isNotEmpty) Text("$brand $carModel".trim(), style: t.bodySecondary),
                                       if (plate.isNotEmpty)
@@ -233,6 +265,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                                                   "receivedProfileUrl": driverUser?.profilePictureURL,
                                                   "token": driverUser?.fcmToken,
                                                   "chatType": Constant.userRoleDriver,
+                                                  "receivedVerified": driverUser?.isDocumentVerify == true,
                                                 },
                                               );
                                             },
@@ -281,10 +314,23 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           RentalDetailRow(label: 'Rental Package'.tr, value: controller.order.value.rentalPackageModel!.name.toString().tr),
+                          // By the day (client point 112): the days and when the car is due back.
+                          if (controller.order.value.isDaily && controller.order.value.rentalDays != null) ...[
+                            const DsDivider(spacing: DsSpace.xs),
+                            RentalDetailRow(label: 'Number of days'.tr, value: '${controller.order.value.rentalDays}'),
+                          ],
+                          if (returnDate != null) ...[
+                            const DsDivider(spacing: DsSpace.xs),
+                            RentalDetailRow(label: 'Return date'.tr, value: Constant.timestampToDateTime(Timestamp.fromDate(returnDate))),
+                          ],
                           const DsDivider(spacing: DsSpace.xs),
                           RentalDetailRow(
                             label: 'Rental Package Price'.tr,
-                            value: Constant.amountShow(amount: controller.order.value.rentalPackageModel!.baseFare.toString(), currency: controller.bookingCurrency).tr,
+                            // By the day: the whole booking, then the price per day x the days.
+                            value: dayFare != null && controller.order.value.rentalDays != null
+                                ? "${Constant.amountShow(amount: controller.order.value.rentalPackageModel!.baseFare.toString(), currency: controller.bookingCurrency)}"
+                                    " (${Constant.amountShow(amount: dayFare, currency: controller.bookingCurrency)} × ${controller.order.value.rentalDays})"
+                                : Constant.amountShow(amount: controller.order.value.rentalPackageModel!.baseFare.toString(), currency: controller.bookingCurrency).tr,
                           ),
                           const DsDivider(spacing: DsSpace.xs),
                           RentalDetailRow(
@@ -313,6 +359,15 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    // The customer's note (client point 112), plain text only.
+                    if (controller.order.value.note != null) ...[
+                      const DsGap(DsSpace.lg),
+                      RentalInfoCard(
+                        title: "Note".tr,
+                        icon: Icons.sticky_note_2_outlined,
+                        child: Text(controller.order.value.note!, style: t.body),
+                      ),
+                    ],
                     const DsGap(DsSpace.lg),
                     RentalInfoCard(
                       title: "Order Summary".tr,

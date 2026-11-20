@@ -157,7 +157,7 @@ abstract final class FinanceInsuranceService {
         if (now?['status'] != 'accepted') return null;
         return await FinanceDirect.existing('insurance_premiums/$premiumId') ?? const {};
       },
-      writes: (posting) => InsuranceWrites.acceptQuote(quoteId: quoteId, quote: q, uid: _uid, signatureName: signatureName, posting: posting, paidWith: funding.toMap()),
+      writes: (posting) => InsuranceWrites.acceptQuote(quoteId: quoteId, quote: q, uid: _uid, signatureName: signatureName, posting: posting, paidWith: funding.recordMap),
     );
   }
 
@@ -181,7 +181,7 @@ abstract final class FinanceInsuranceService {
         final now = await FinanceDirect.get(path);
         return now?['status'] == 'paid' ? now : null;
       },
-      writes: (posting) => InsuranceWrites.payPremium(premiumId: premiumId, posting: posting, paidWith: funding.toMap()),
+      writes: (posting) => InsuranceWrites.payPremium(premiumId: premiumId, posting: posting, paidWith: funding.recordMap),
     );
     // The insurer's share, set aside right after (F8); a retry or the policy
     // screen posts it if this one did not go through.
@@ -248,7 +248,7 @@ abstract final class FinanceInsuranceService {
         final now = await FinanceDirect.get(path);
         return now?['renewalRequestedAt'] == null ? null : {'reference': now!['renewalReference'] ?? ''};
       },
-      writes: (posting) => InsuranceWrites.renew(policyId: policyId, amount: amount, posting: posting, paidWith: funding.toMap()),
+      writes: (posting) => InsuranceWrites.renew(policyId: policyId, amount: amount, posting: posting, paidWith: funding.recordMap),
     );
   }
 

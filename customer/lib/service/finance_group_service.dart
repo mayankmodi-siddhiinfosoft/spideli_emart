@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/utils/business_account.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/push_message.dart';
@@ -13,7 +14,9 @@ import 'package:customer/utils/finance_group_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_security_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'package:customer/utils/website_account_deletion.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:intl/intl.dart' show DateFormat;
 
 /// Savings goals and tontines for the customer app
@@ -41,11 +44,16 @@ abstract final class FinanceGroupService {
   }
 
   /// The intent of a funded request for [FinanceRequestKeys]: each gateway
-  /// payment is its own request (one posting per payment).
-  static Map<String, dynamic> _intentOf(FinanceFunding f) => {'method': f.method, 'number': f.reference ?? ''};
+  /// payment is its own request (one posting per payment); the wallet and its
+  /// pockets are one source (F17, [FinanceFunding.intentMap]).
+  static Map<String, dynamic> _intentOf(FinanceFunding f) => f.intentMap;
 
   /// The funding alone (the pay sheet hands a richer object).
-  static FinanceFunding _funding(FinanceFunding f) => f.isWallet ? const FinanceFunding.wallet() : FinanceFunding.gateway(f.method, f.reference);
+  static FinanceFunding _funding(FinanceFunding f) => f.isWallet
+      ? const FinanceFunding.wallet()
+      : f.isPocket
+          ? FinanceFunding.pocket(f.reference ?? '')
+          : FinanceFunding.gateway(f.method, f.reference);
 
   static String _signedIn() => _uid.isEmpty ? throw const FinanceException('sign_in_required') : _uid;
 
@@ -281,12 +289,19 @@ abstract final class FinanceGroupService {
           final String? blocker = SavingsWrites.contributeBlocker(g, uid, amount);
           if (blocker != null) throw FinanceException(blocker);
           String walletId = FinanceLedger.walletId(uid, g.currency);
+          Map<String, dynamic>? fundingSource;
           if (funding.isWallet) {
             final w = await FinanceLedger.wallet(uid, g.currency, db: _db);
             if (!w.exists || w.balance < amount) throw const FinanceException('insufficient_funds');
             walletId = w.id;
+          } else if (funding.isPocket) {
+            // F17: the pocket the member chose pays instead of the wallet.
+            final s = await FinancePaymentService.requireSource(funding, g.currency, amount);
+            walletId = s.id;
+            fundingSource = s.fundingSource;
           }
-          final p = SavingsWrites.contribute(goal: g, contributionId: key, uid: uid, amount: amount, walletId: walletId, funding: funding);
+          final p = SavingsWrites.contribute(
+              goal: g, contributionId: key, uid: uid, amount: amount, walletId: walletId, funding: funding, fundingSource: fundingSource);
           await _commit(FinanceRegion.stamp(p.writes, _regionOf(g.regionId)));
           return {'status': 'succeeded', 'reference': p.reference};
         }),
@@ -614,10 +629,16 @@ abstract final class FinanceGroupService {
         if (done != null && done['status'] == 'paid') return {'status': 'succeeded', 'reference': done['reference']};
         final t0 = await _tontineNow(tontineId);
         String walletId = FinanceLedger.walletId(uid, t0.currency);
+        Map<String, dynamic>? fundingSource;
         if (funding.isWallet) {
           final w = await FinanceLedger.wallet(uid, t0.currency, db: _db);
           if (!w.exists || w.balance < t0.contributionAmount) throw const FinanceException('insufficient_funds');
           walletId = w.id;
+        } else if (funding.isPocket) {
+          // F17: the pocket the member chose pays instead of the wallet.
+          final s = await FinancePaymentService.requireSource(funding, t0.currency, t0.contributionAmount);
+          walletId = s.id;
+          fundingSource = s.fundingSource;
         }
         try {
           final r = await _db.runTransaction((tx) async {
@@ -628,7 +649,7 @@ abstract final class FinanceGroupService {
             final cycle = {...cs.data()!, 'id': cs.id};
             final String? blocker = TontineWrites.contributeBlocker(t, cycle, uid);
             if (blocker != null) throw FinanceException(blocker);
-            final p = TontineWrites.contribute(t: t, cycle: cycle, uid: uid, walletId: walletId, funding: funding);
+            final p = TontineWrites.contribute(t: t, cycle: cycle, uid: uid, walletId: walletId, funding: funding, fundingSource: fundingSource);
             _applyTx(tx, FinanceRegion.stamp(p.writes, _regionOf(t.regionId)));
             final bool completes = p.writes.any((w) => w.path.startsWith('tontine_payouts/'));
             return (reference: p.reference, completes: completes, t: t, cycle: cycle);
@@ -755,19 +776,44 @@ class FinancePerson {
   final String email;
   final String token;
 
-  const FinancePerson({required this.uid, required this.name, required this.email, required this.token});
+  /// The account's Finance KYC is approved ([VerifiedRules.customerOf]: the
+  /// `kycStatus` / `kycLevel` of `users/{uid}`, read only): the green badge
+  /// after their name (client point 111). Never written anywhere.
+  final bool verified;
+
+  const FinancePerson({required this.uid, required this.name, required this.email, required this.token, this.verified = false});
 
   static FinancePerson of(String uid, Map<String, dynamic> m) {
     final String name = '${m['firstName'] ?? ''} ${m['lastName'] ?? ''}'.trim();
     final String email = (m['email'] ?? '').toString().trim();
-    return FinancePerson(uid: uid, name: name.isNotEmpty ? name : email, email: email, token: (m['fcmToken'] ?? '').toString());
+    return FinancePerson(
+      uid: uid,
+      name: name.isNotEmpty ? name : email,
+      email: email,
+      token: (m['fcmToken'] ?? '').toString(),
+      verified: VerifiedRules.customerOf(m),
+    );
   }
 }
 
 /// People lookups and pushes for savings goals, tontines and their chats.
 abstract final class FinancePeople {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database to read instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
+
+  /// Tests: forgets every account read.
+  @visibleForTesting
+  static void reset() {
+    _cache.clear();
+    _reading.clear();
+  }
   static final Map<String, FinancePerson> _cache = {};
+
+  /// The reads in flight: rows asking for the same account at once share one.
+  static final Map<String, Future<FinancePerson?>> _reading = {};
 
   /// The Spideli account of [email] (a customer account first), or null.
   static Future<FinancePerson?> byEmail(String email) async {
@@ -786,6 +832,16 @@ abstract final class FinancePeople {
     if (uid.isEmpty) return null;
     final cached = _cache[uid];
     if (cached != null) return cached;
+    final pending = _reading[uid];
+    if (pending != null) return pending;
+    final Future<FinancePerson?> read = _read(uid);
+    _reading[uid] = read;
+    unawaited(read.whenComplete(() => _reading.remove(uid)));
+    return read;
+  }
+
+  /// One read of `users/{uid}`; null when it does not exist or fails (not cached).
+  static Future<FinancePerson?> _read(String uid) async {
     try {
       final s = await _db.collection('users').doc(uid).get();
       return s.data() == null ? null : _cache[uid] = FinancePerson.of(uid, s.data()!);
@@ -796,6 +852,14 @@ abstract final class FinancePeople {
 
   /// The name of [uid] when already known (no read).
   static String? cachedName(String uid) => _cache[uid]?.name;
+
+  /// The account [uid] when already known (no read).
+  static FinancePerson? cachedPerson(String uid) => _cache[uid];
+
+  /// [uid]'s Finance KYC is approved ([FinancePerson.verified]), from the
+  /// session cache or one read; false for an empty id, an unknown account or
+  /// a failed read.
+  static Future<bool> verifiedOf(String? uid) async => (await byId(uid ?? ''))?.verified ?? false;
 
   /// Sends the `dynamic_notification` template [type] to each of [uids]
   /// (never the user themselves). Best effort: a missing token or a failed

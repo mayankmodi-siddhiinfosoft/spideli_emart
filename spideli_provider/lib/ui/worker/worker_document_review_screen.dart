@@ -10,6 +10,7 @@ import 'package:spideliprovider/services/worker_verification_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/worker/worker_verification_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 
 /// The provider reviews one of ITS workers' documents: each required document
 /// (admin `documents` types `worker`, enabled) with its images (full screen
@@ -52,9 +53,16 @@ class WorkerDocumentReviewScreen extends StatelessWidget {
         }
         final bool showApproveAll =
             !controller.isLoading.value && !controller.notYourWorker.value && !controller.notWorkerRecord.value && !controller.typesLoadFailed.value && controller.hasPending;
+        final String title = controller.worker.value?.fullName() ?? 'Worker documents'.tr;
+        final String? subtitle = controller.isLoading.value || controller.notYourWorker.value ? null : controller.state.label;
         return DsScaffold(
-          title: controller.worker.value?.fullName() ?? 'Worker documents'.tr,
-          subtitle: controller.isLoading.value || controller.notYourWorker.value ? null : controller.state.label,
+          // DsScaffold.title is text only: the app bar's own title widget
+          // carries the name, then the client point 111 green badge (the live
+          // flag and the status shown on this screen both say verified).
+          appBar: DsAppBar(
+            subtitle: subtitle,
+            titleWidget: _ReviewTitle(title: title, subtitle: subtitle, verified: controller.verifiedBadge),
+          ),
           maxContentWidth: DsLayout.contentMax,
           body: body,
           bottomBar: showApproveAll
@@ -172,6 +180,33 @@ class WorkerDocumentReviewScreen extends StatelessWidget {
         onSecondary: () => Get.back(),
       ),
     ));
+  }
+}
+
+/// The review screen's app bar title: the worker's name with the green badge
+/// when verified, and the status under it (as [DsAppBar] draws a text title).
+class _ReviewTitle extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final bool verified;
+
+  const _ReviewTitle({required this.title, required this.subtitle, required this.verified});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DsColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        VerifiedName(
+          verified: verified,
+          size: 18,
+          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.title.copyWith(color: c.textPrimary)),
+        ),
+        if (subtitle != null) Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.caption.copyWith(color: c.textMuted)),
+      ],
+    );
   }
 }
 

@@ -23,8 +23,10 @@ import 'package:spideliprovider/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/widgets/common_ui.dart';
 import 'package:spideliprovider/widgets/order_ui.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -412,6 +414,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                                   icon: Icons.engineering_outlined,
                                   label: "Worker".tr,
                                   value: model.fullName().toString(),
+                                  verified: VerifiedRules.worker(flag: model.isDocumentVerify),
                                 ),
                               ],
                             );
@@ -469,11 +472,30 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
 
   /// Label left, value right — the same row the booking detail uses, so both
   /// surfaces align identically.
-  Widget _detailRow(BuildContext context, {required IconData icon, required String label, required String value}) {
+  /// [verified]: the value is a verified person's name, followed by the
+  /// client point 111 green badge (the same text otherwise).
+  Widget _detailRow(BuildContext context, {required IconData icon, required String label, required String value, bool verified = false}) {
+    final c = context.dsColors;
+    final t = context.dsText;
     return OrderMoneyRow(
       icon: icon,
       label: label,
       value: value,
+      valueWidget: verified
+          ? Flexible(
+              child: VerifiedName(
+                verified: true,
+                size: 14,
+                child: Text(
+                  value,
+                  textAlign: TextAlign.end,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.bodyStrong.tabular.copyWith(color: c.textPrimary),
+                ),
+              ),
+            )
+          : null,
       padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
     );
   }

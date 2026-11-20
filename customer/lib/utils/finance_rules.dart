@@ -6,6 +6,8 @@
 /// is missing before calling it.
 library;
 
+import 'package:customer/utils/verified_rules.dart';
+
 /// [s] as a left-to-right isolate (U+2066 ... U+2069): dates, amounts and
 /// references keep their order inside right-to-left (Arabic) text.
 String ltr(String s) => '\u2066$s\u2069';
@@ -125,9 +127,11 @@ abstract final class KycStatus {
 abstract final class KycLevels {
   static const Map<String, int> _ranks = {'basic': 1, 'full': 2, 'business': 2};
 
-  /// The customer is verified: a level on the profile, or their latest
-  /// application approved.
-  static bool verified(Map<String, dynamic>? profile) => (profile?['kycLevel']?.toString() ?? '').trim().isNotEmpty || profile?['kycStatus']?.toString() == KycStatus.approved;
+  /// The customer is verified: a level on the profile other than "none", or
+  /// their latest application approved (compared trimmed, lower-case). The
+  /// same rule as the green "Verified" badge (client point 111,
+  /// [VerifiedRules.customer]); never `isDocumentVerify`.
+  static bool verified(Map<String, dynamic>? profile) => VerifiedRules.customer(kycStatus: profile?['kycStatus'], kycLevel: profile?['kycLevel']);
 
   /// The highest of [kycLevel] and the levels of the [approved] applications.
   static String highest(String? kycLevel, Iterable<String> approved) {
@@ -369,8 +373,11 @@ abstract final class LedgerView {
   /// A tontine payout reads "{name} #{cycle}" (F21).
   /// A loan fee (F18) reads as its translated type.
   /// The insurer's share of a premium (F8) reads as its translated type.
+  /// A move to or from a pocket (F17) reads as the pocket's name (the stored
+  /// description is the admin's English).
   static String descriptionFor(Map<String, dynamic> tx) {
     if (tx['type'] == 'manual_adjustment' || loanChargeTypes.contains(tx['type']) || infoTypes.contains(tx['type'])) return '';
+    if (internalTypes.contains(tx['type'])) return pocketNameOf(tx);
     final String d = (tx['description'] ?? '').toString();
     final int? cycle = tx['type'] == 'tontine_payout' ? tontinePayout(tx)?.cycle : null;
     return cycle == null || d.isEmpty ? d : '$d #$cycle';
@@ -390,6 +397,28 @@ abstract final class LedgerView {
         'loan_interest_commission' || 'loan_late_fee_share' => 'Withheld from your share of the repayments: not from your wallet.',
         _ => null,
       };
+
+  /// Moves between the customer's wallet and one of its pockets (F17):
+  /// their money stays theirs, so a list of all their accounts shows the
+  /// amount without a sign (the move adds 0 to what they hold).
+  static const Set<String> internalTypes = {'pocket_in', 'pocket_out'};
+
+  /// The amount a move row shows ([internalTypes]), else null.
+  static int? internalAmount(Map<String, dynamic> tx) {
+    if (!internalTypes.contains(tx['type'])) return null;
+    final lines = (tx['lines'] as List?) ?? const [];
+    final first = lines.isEmpty ? null : lines.first;
+    return first is Map ? (first['amount'] as num?)?.toInt() ?? 0 : 0;
+  }
+
+  /// The pocket's name a move's description carries ("Transfer to pocket:
+  /// Rent" -> "Rent"), or ''.
+  static String pocketNameOf(Map<String, dynamic> tx) {
+    if (!internalTypes.contains(tx['type'])) return '';
+    final String d = (tx['description'] ?? '').toString();
+    final int i = d.indexOf(': ');
+    return i < 0 ? '' : d.substring(i + 2).trim();
+  }
 
   /// The amount an information row shows ([infoTypes]), else null.
   static int? infoAmount(Map<String, dynamic> tx) {
@@ -463,6 +492,9 @@ abstract final class LedgerView {
         // F6: between the customer's main wallet and their Finance wallet.
         'main_wallet_in' => 'From main wallet',
         'main_wallet_out' => 'To main wallet',
+        // F17: between the wallet and one of its pockets.
+        'pocket_in' => 'To a pocket',
+        'pocket_out' => 'From a pocket',
         'fee' => 'Fee',
         _ => 'Transaction',
       };
@@ -626,7 +658,8 @@ abstract final class FinanceStatement {
         status: t['status']?.toString() ?? '',
         signedAmount: LedgerView.signedAmount(lines, accountSides),
         currency: t['currency']?.toString() ?? '',
-        infoAmount: LedgerView.infoAmount(t),
+        // F17: a move between the wallet and a pocket prints its amount without a sign.
+        infoAmount: LedgerView.infoAmount(t) ?? LedgerView.internalAmount(t),
       );
     }).toList();
     out.sort((a, b) => (a.at ?? DateTime(0)).compareTo(b.at ?? DateTime(0)));

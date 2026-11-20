@@ -18,6 +18,8 @@ import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/themes/custom_dialog_box.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/utils/driver_verified_badge.dart';
+import 'package:driver/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:in_app_review/in_app_review.dart';
@@ -50,7 +52,10 @@ class CabDashboardScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Welcome Back 👋'.tr, style: t.caption),
-                  Text(Constant.userModel!.fullName().tr, style: t.titleSm),
+                  VerifiedName(
+                    verified: DriverVerifiedBadge.of(controller.userModel.value),
+                    child: Text(Constant.userModel!.fullName().tr, style: t.titleSm),
+                  ),
                 ],
               ),
               actions: [
@@ -161,7 +166,13 @@ class DrawerView extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(Constant.userModel!.fullName().tr, style: t.title),
+                                Text.rich(
+                                  TextSpan(children: [
+                                    TextSpan(text: Constant.userModel!.fullName().tr),
+                                    if (DriverVerifiedBadge.of(controller.userModel.value)) VerifiedBadge.span(size: 18),
+                                  ]),
+                                  style: t.title,
+                                ),
                                 Text('${Constant.userModel!.email}'.tr, style: t.bodySm),
                               ],
                             ),

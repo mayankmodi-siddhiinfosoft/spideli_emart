@@ -38,6 +38,8 @@ import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/account_deletion.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/notification_service.dart';
+import 'package:vendor/utils/verified_store.dart';
+import 'package:vendor/widget/verified_badge.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 import 'package:vendor/utils/store_chat_session.dart';
 
@@ -735,7 +737,15 @@ class _ProfileHero extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(user.fullName(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline.withColor(Colors.white)),
+                    // The owner's own name with the green badge (client point
+                    // 111): it replaces the "Verified" chip, which also
+                    // counted isAutoVerify and an employee's own record.
+                    VerifiedName(
+                      verified: VerifiedStore.ownName(user),
+                      size: 20,
+                      onDark: true,
+                      child: Text(user.fullName(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline.withColor(Colors.white)),
+                    ),
                     if ((user.email ?? '').isNotEmpty) ...[
                       const DsGap(DsSpace.xxs),
                       Text(user.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.withColor(Colors.white.withValues(alpha: 0.85))),
@@ -746,7 +756,6 @@ class _ProfileHero extends StatelessWidget {
                       runSpacing: DsSpace.xs,
                       children: [
                         _HeroChip(icon: isEmployee ? Icons.badge_outlined : Icons.workspace_premium_outlined, label: isEmployee ? 'Employee'.tr : 'Owner'.tr),
-                        if (user.isDocumentVerify == true || user.isAutoVerify == true) _HeroChip(icon: Icons.verified_rounded, label: 'Verified'.tr),
                       ],
                     ),
                   ],

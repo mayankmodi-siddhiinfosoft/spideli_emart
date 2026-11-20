@@ -322,7 +322,7 @@ const Map<String, String> lnAr = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "تم التحقق",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -794,4 +794,10 @@ const Map<String, String> lnAr = {
   "Payment canceled": "تم إلغاء الدفع",
   "Payment Unsuccessful!!": "فشل الدفع!",
   "Payment Successful!!": "تم الدفع بنجاح!",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "نوع الإيجار",
+  "By the day": "باليوم",
+  "Number of days": "عدد الأيام",
+  "Return date": "تاريخ الإرجاع",
+  "Customer note": "ملاحظة العميل",
 };

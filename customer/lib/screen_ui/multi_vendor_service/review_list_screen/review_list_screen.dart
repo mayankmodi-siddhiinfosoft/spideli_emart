@@ -4,7 +4,9 @@ import 'package:customer/controllers/review_list_controller.dart';
 import 'package:customer/models/product_model.dart';
 import 'package:customer/models/rating_model.dart';
 import 'package:customer/models/review_attribute_model.dart';
+import 'package:customer/service/verified_lookup.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -198,7 +200,10 @@ class _ReviewCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(ratingModel.uname.toString(), style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    FutureVerifiedName(
+                      future: VerifiedLookup.customerOf(ratingModel.customerId),
+                      child: Text(ratingModel.uname.toString(), style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
                     if (ratingModel.createdAt != null) Text(Constant.timestampToDateTime(ratingModel.createdAt!), style: t.caption),
                   ],
                 ),

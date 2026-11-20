@@ -3,6 +3,7 @@ import 'package:customer/models/inbox_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/chat_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'package:customer/widget/firebase_pagination/src/fireStore_pagination.dart';
 import 'package:customer/widget/firebase_pagination/src/models/view_type.dart';
 import 'package:flutter/material.dart';
@@ -44,6 +45,7 @@ class ProviderInboxScreen extends StatelessWidget {
                     threadId: inboxModel.orderId,
                     peerId: peerId,
                     name: "${restaurant?.fullName()}",
+                    verified: VerifiedRules.documents(restaurant?.isDocumentVerify),
                     imageUrl: restaurant?.profilePictureURL ?? '',
                     time: Constant.timestampToDate(inboxModel.createdAt!),
                     orderLabel: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",
@@ -65,6 +67,7 @@ class ProviderInboxScreen extends StatelessWidget {
                           "orderId": inboxModel.orderId,
                           "token": restaurant.fcmToken,
                           "chatType": Constant.userRoleProvider,
+                          "receivedVerified": restaurant.isDocumentVerify == true,
                         },
                       );
                     },

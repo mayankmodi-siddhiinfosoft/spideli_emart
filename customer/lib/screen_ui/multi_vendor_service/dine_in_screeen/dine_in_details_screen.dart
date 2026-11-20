@@ -13,6 +13,7 @@ import '../../../themes/show_toast_dialog.dart';
 import '../chat_screens/full_screen_image_viewer.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
 import '../review_list_screen/review_list_screen.dart';
+import '../verified_names.dart';
 import 'book_table_screen.dart';
 import 'widgets/dine_in_widgets.dart';
 
@@ -144,7 +145,11 @@ class DineInDetailsScreen extends StatelessWidget {
                                   mainAxisAlignment: MainAxisAlignment.start,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(vendor.title.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline),
+                                    StoreVerifiedBuilder(
+                                      vendor: vendor,
+                                      builder: (context, verified) =>
+                                          VerifiedRichName(name: vendor.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline, size: 20),
+                                    ),
                                     const DsGap(DsSpace.xxs),
                                     Text(vendor.locationText, style: t.bodySm),
                                   ],

@@ -12,6 +12,7 @@ import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -106,9 +107,14 @@ class AssignWorkerList extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Text(
-                                      worker.fullName().toString(),
-                                      style: t.titleSm,
+                                    // Client point 111: the green badge after
+                                    // a verified worker's name.
+                                    VerifiedName(
+                                      verified: controller.verifiedBadgeOf(worker),
+                                      child: Text(
+                                        worker.fullName().toString(),
+                                        style: t.titleSm,
+                                      ),
                                     ),
                                     const DsGap(DsSpace.xs),
                                     Wrap(

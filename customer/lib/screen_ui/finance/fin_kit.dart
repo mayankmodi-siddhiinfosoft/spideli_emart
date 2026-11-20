@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -17,7 +18,11 @@ class FinGreeting extends StatelessWidget {
   final String? firstName;
   final DateTime? now;
 
-  const FinGreeting({super.key, this.firstName, this.now});
+  /// The customer's Finance KYC is approved: the green "Verified" badge
+  /// follows the name (client point 111). Never without a name.
+  final bool verified;
+
+  const FinGreeting({super.key, this.firstName, this.now, this.verified = false});
 
   static String partOfDay(DateTime t) => t.hour < 12 ? "Good morning" : (t.hour < 18 ? "Good afternoon" : "Good evening");
 
@@ -33,7 +38,13 @@ class FinGreeting extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(ltr(DateFormat('EEEE d MMMM').format(t)).toUpperCase(), style: FinText.sectionTitle(context)),
           const DsGap(DsSpace.xxs),
-          Text(name.isEmpty ? partOfDay(t).tr : '${partOfDay(t).tr}, $name', style: DsTypography.headline.copyWith(color: c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
+          // The badge after the greeting's own box, so the two-line ellipsis
+          // never cuts it off with a long name.
+          VerifiedName(
+            verified: verified && name.isNotEmpty,
+            size: 20,
+            child: Text(name.isEmpty ? partOfDay(t).tr : '${partOfDay(t).tr}, $name', style: DsTypography.headline.copyWith(color: c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
+          ),
         ]),
       ),
     );

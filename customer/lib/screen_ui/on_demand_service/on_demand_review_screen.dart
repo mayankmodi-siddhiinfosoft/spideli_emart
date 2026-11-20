@@ -1,4 +1,6 @@
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:get/get.dart';
@@ -42,10 +44,14 @@ class OnDemandReviewScreen extends StatelessWidget {
                                 const DsGap(DsSpace.lg),
                                 Text('Rate for'.tr, textAlign: TextAlign.center, style: t.caption),
                                 const DsGap(DsSpace.xxs),
-                                Text(
+                                ServiceVerified.nameText(
                                   controller.reviewFor.value == "Provider" ? controller.order.value!.provider.authorName ?? "" : controller.workerModel.value!.fullName(),
+                                  verified: VerifiedRules.documents(
+                                    controller.reviewFor.value == "Provider" ? controller.provider.value?.isDocumentVerify : controller.workerModel.value?.isDocumentVerify,
+                                  ),
                                   textAlign: TextAlign.center,
                                   style: t.title,
+                                  size: 18,
                                 ),
                                 const DsGap(DsSpace.lg),
                                 RatingBar.builder(

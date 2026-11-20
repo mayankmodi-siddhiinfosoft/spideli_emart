@@ -139,6 +139,8 @@ void main() {
       expect(KycLevels.verified({'isDocumentVerify': true}), isFalse);
       expect(KycLevels.verified({'kycLevel': '', 'kycStatus': 'rejected'}), isFalse);
       expect(KycLevels.verified(null), isFalse);
+      expect(KycLevels.verified({'kycLevel': 'none'}), isFalse, reason: 'client point 111: "none" is no level');
+      expect(KycLevels.verified({'kycLevel': 'NONE'}), isFalse);
       expect(KycLevels.isUpgrade('full', 'premium'), isFalse, reason: 'above a level the order does not know: nothing');
     });
 

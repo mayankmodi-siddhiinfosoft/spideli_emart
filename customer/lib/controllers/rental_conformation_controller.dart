@@ -8,6 +8,7 @@ import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/rental_days.dart';
 import 'package:customer/utils/rental_proposal_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -21,11 +22,21 @@ class RentalConformationController extends GetxController {
   Rx<RentalOrderModel> rentalOrderModel = RentalOrderModel().obs;
   Rx<TextEditingController> couponController = TextEditingController().obs;
 
+  /// The customer's optional note for the car owner (client point 112), any
+  /// booking; saved as `bookingNote` by [placeOrder] (RentalDays.cleanNote).
+  final TextEditingController noteController = TextEditingController();
+
   @override
   void onInit() {
     getArguments();
     fetchCoupons();
     super.onInit();
+  }
+
+  @override
+  void onClose() {
+    noteController.dispose();
+    super.onClose();
   }
 
   void getArguments() {
@@ -110,7 +121,12 @@ class RentalConformationController extends GetxController {
     rentalOrderModel.value.discount = discount.value.toString();
     rentalOrderModel.value.couponCode = selectedCouponModel.value.code;
     rentalOrderModel.value.couponId = selectedCouponModel.value.id;
-    rentalOrderModel.value.subTotal = subTotal.value.toString();
+    // A booking by the day keeps the `subTotal` its package was scaled to
+    // ("45000", APP-SPEC-112 §3.2; the same amount [subTotal] holds); one by
+    // the hour is written as it always was.
+    if (!rentalOrderModel.value.isDaily) rentalOrderModel.value.subTotal = subTotal.value.toString();
+    // Any booking: trimmed, 500 UTF-16 code units at most, left out when empty.
+    rentalOrderModel.value.bookingNote = RentalDays.cleanNote(noteController.text);
     rentalOrderModel.value.otpCode = (maths.Random().nextInt(9000) + 1000).toString();
     // Recorded as charged: "0.0" / [] while the admin has the fee disabled.
     final PlatformFeeCharge platformCharge = PlatformFeeCharge.current();

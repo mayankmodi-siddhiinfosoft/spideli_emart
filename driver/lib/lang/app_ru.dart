@@ -322,7 +322,7 @@ const Map<String, String> ruRU = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "Подтверждён",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -791,4 +791,10 @@ const Map<String, String> ruRU = {
   "Payment canceled": "Платёж отменён",
   "Payment Unsuccessful!!": "Платёж не выполнен!",
   "Payment Successful!!": "Платёж выполнен успешно!",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "Тип аренды",
+  "By the day": "Посуточно",
+  "Number of days": "Количество дней",
+  "Return date": "Дата возврата",
+  "Customer note": "Комментарий клиента",
 };

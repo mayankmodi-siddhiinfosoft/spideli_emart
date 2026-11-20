@@ -802,13 +802,15 @@ abstract final class SavingsWrites {
     required int amount,
     required String walletId,
     required FinanceFunding funding,
+    Map<String, dynamic>? fundingSource,
     String? txId,
     String? reference,
   }) {
     final p = FinanceLedger.plan(
       type: 'savings_contribution',
       currency: goal.currency,
-      from: funding.isWallet ? walletId : FinanceLedger.platformId(goal.currency),
+      // The wallet, or the pocket [walletId] names (F17); a gateway pays into the goal directly.
+      from: funding.isWalletMoney ? walletId : FinanceLedger.platformId(goal.currency),
       to: goal.accountId,
       amount: amount,
       userIds: [uid],
@@ -830,8 +832,9 @@ abstract final class SavingsWrites {
         'status': 'succeeded',
         'reference': p.reference,
         'txId': p.txId,
-        'funding': funding.isWallet ? 'wallet' : 'gateway',
-        if (!funding.isWallet) 'gateway': funding.toMap(),
+        'funding': funding.kind,
+        if (funding.isGateway) 'gateway': funding.toMap(),
+        'fundingSource': ?fundingSource,
         'createdAt': FieldValue.serverTimestamp(),
       }),
       ...p.writes,
@@ -1223,6 +1226,7 @@ abstract final class TontineWrites {
     required String uid,
     required String walletId,
     required FinanceFunding funding,
+    Map<String, dynamic>? fundingSource,
     String? txId,
     String? reference,
   }) {
@@ -1235,7 +1239,8 @@ abstract final class TontineWrites {
     final p = FinanceLedger.plan(
       type: 'tontine_contribution',
       currency: t.currency,
-      from: funding.isWallet ? walletId : FinanceLedger.platformId(t.currency),
+      // The wallet, or the pocket [walletId] names (F17); a gateway pays into the pot directly.
+      from: funding.isWalletMoney ? walletId : FinanceLedger.platformId(t.currency),
       to: t.potAccountId,
       amount: amount,
       userIds: [uid],
@@ -1259,8 +1264,9 @@ abstract final class TontineWrites {
         'status': 'paid',
         'reference': p.reference,
         'txId': p.txId,
-        'funding': funding.isWallet ? 'wallet' : 'gateway',
-        if (!funding.isWallet) 'gateway': funding.toMap(),
+        'funding': funding.kind,
+        if (funding.isGateway) 'gateway': funding.toMap(),
+        'fundingSource': ?fundingSource,
         'paidAt': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
       }),

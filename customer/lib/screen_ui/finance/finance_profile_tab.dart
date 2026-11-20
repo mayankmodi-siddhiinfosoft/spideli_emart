@@ -31,9 +31,11 @@ import 'package:customer/screen_ui/subscriptions/my_store_subscriptions_screen.d
 import 'package:customer/screen_ui/subscriptions/saved_payment_methods_screen.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/inbox_unread_service.dart';
+import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/widget/live_unread_badge.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -330,7 +332,18 @@ class _ProfileHeaderState extends State<_ProfileHeader> {
                     const DsGap(DsSpace.md),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(name.isEmpty ? "Spideli Finance".tr : name, style: DsTypography.headline.copyWith(color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        // The green "Verified" badge (client point 111): the
+                        // customer's own users/{uid} KYC, live, as on the app's
+                        // Profile header (the status chip below keeps the
+                        // application's status).
+                        Obx(
+                          () => VerifiedName(
+                            verified: VerifiedSelf.customer.value && name.isNotEmpty,
+                            size: 20,
+                            onDark: true,
+                            child: Text(name.isEmpty ? "Spideli Finance".tr : name, style: DsTypography.headline.copyWith(color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
                         if (contact.isNotEmpty) ...[
                           const DsGap(DsSpace.xxs),
                           Text(contact, style: DsTypography.caption.copyWith(color: muted), maxLines: 2, overflow: TextOverflow.ellipsis),

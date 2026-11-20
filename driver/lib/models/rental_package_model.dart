@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/rental_by_day.dart';
 
 class RentalPackageModel {
   String? id;
@@ -13,6 +14,21 @@ class RentalPackageModel {
   Timestamp? createdAt;
   String? name;
   String? includedDistance;
+
+  // ── A package by the day (client point 112); absent = by the hour ────────
+  // In a booking's copy (`rentalPackageModel`), baseFare, includedHours and
+  // includedDistance are already the totals for all the days booked. Read
+  // only here and never written back: a save merges
+  // (FireStoreUtils.rentalOrderPlace), so they stay as booked.
+
+  /// "hourly" or "daily" (trimmed, lower case); null = hourly.
+  String? packageType;
+
+  /// By the day: the price of one day, kept for display.
+  String? dayFare;
+
+  /// By the day: the km included per day, kept for display.
+  String? kmPerDay;
 
   RentalPackageModel(
       {this.id,
@@ -41,6 +57,9 @@ class RentalPackageModel {
     createdAt = json['createdAt'];
     name = json['name'];
     includedDistance = json['includedDistance'];
+    packageType = RentalByDay.readType(json['packageType']);
+    dayFare = RentalByDay.readNumberText(json['dayFare']);
+    kmPerDay = RentalByDay.readNumberText(json['kmPerDay']);
   }
 
   Map<String, dynamic> toJson() {

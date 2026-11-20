@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/lending_screens.dart' show runLoanStep;
+import 'package:customer/service/finance_group_service.dart' show FinancePeople;
 import 'package:customer/service/finance_lending_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -11,6 +12,7 @@ import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_group_rules.dart';
 import 'package:customer/utils/finance_lending_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart' show Bidi;
@@ -32,6 +34,12 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
   late final Stream<Loan?> _loan = FinanceLendingService.loan(widget.loanId);
   Future<({String borrowerName, String myName, String noteText})>? _note;
   String? _noteFor;
+
+  /// The borrower's Finance KYC is approved: the green "Verified" badge after
+  /// their name (client point 111). The guarantor is shown the borrower's
+  /// name by design (the note names them), so the badge reveals nothing more;
+  /// one cached read of the same `users` document.
+  Future<bool>? _borrowerVerified;
 
   final _name = TextEditingController();
   final _noteScroll = ScrollController();
@@ -121,6 +129,7 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
         if (_noteFor != loan.id) {
           _noteFor = loan.id;
           _note = FinanceLendingService.guarantorNote(loan);
+          _borrowerVerified = FinancePeople.verifiedOf(loan.borrowerId);
         }
         return FutureBuilder<({String borrowerName, String myName, String noteText})>(
           future: _note,
@@ -163,7 +172,14 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
                     top: 0,
                     divided: true,
                     children: [
-                      FinRow("Borrower".tr, note.borrowerName.isEmpty ? '-' : note.borrowerName),
+                      FutureBuilder<bool>(
+                        future: _borrowerVerified,
+                        builder: (context, kyc) => FinRow(
+                          "Borrower".tr,
+                          note.borrowerName.isEmpty ? '-' : note.borrowerName,
+                          trailing: kyc.data == true && note.borrowerName.isNotEmpty ? const VerifiedBadge(size: 14) : null,
+                        ),
+                      ),
                       FinRow("Amount".tr, FinanceMoney.format(loan.amount, loan.currency), strong: true),
                       FinRow("Currency".tr, loan.currency),
                       FinRow("Duration".tr, FinanceUi.count(loan.durationMonths, "month", "months")),

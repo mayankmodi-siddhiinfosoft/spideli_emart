@@ -3,6 +3,7 @@ import 'package:driver/app/widgets/cancellation_block.dart';
 import 'package:driver/app/widgets/order_ui.dart';
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/rental_by_day.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../constant/constant.dart';
@@ -19,6 +20,7 @@ import '../cab_screen/cab_order_details.dart';
 import '../order_list_screen/order_details_screen.dart';
 import '../parcel_screen/parcel_order_details.dart';
 import '../rental_service/rental_order_details_screen.dart';
+import '../rental_service/widget/rental_by_day_info.dart';
 
 /// Archetype J – fleet order history: a filter card on top, then the matching
 /// service's tabbed list with route/status cards.
@@ -437,6 +439,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                     RentalOrderModel order = orders[index];
                     final c = context.dsColors;
                     final t = context.dsText;
+                    final RentalByDay byDay = order.byDay;
                     return DsFadeSlideIn(
                       index: index,
                       child: DsCard.outlined(
@@ -563,6 +566,10 @@ class OwnerOrderListScreen extends StatelessWidget {
                                 ],
                               ),
                             ),
+                            if (!byDay.isEmpty) ...[
+                              const DsGap(DsSpace.sm),
+                              RentalByDayInfo(info: byDay, noteMaxLines: 2),
+                            ],
                           ],
                         ),
                       ),

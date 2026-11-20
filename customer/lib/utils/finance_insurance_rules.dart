@@ -492,6 +492,9 @@ abstract final class InsuranceWrites {
           'txId': posting.txId,
           'reference': posting.reference,
           'payment': paidWith,
+          // F17: an earlier try paid from a pocket named it; the payment that
+          // counts names its own (FinanceDirect.withFundingSource), or none.
+          'fundingSource': FieldValue.delete(),
           'updatedAt': _now,
         }),
         ...posting.writes,

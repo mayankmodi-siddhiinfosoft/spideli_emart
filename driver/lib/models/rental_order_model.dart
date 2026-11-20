@@ -5,6 +5,7 @@ import 'package:driver/models/rental_vehicle_type.dart';
 import 'package:driver/models/tax_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/vendor_model.dart';
+import 'package:driver/utils/rental_by_day.dart';
 
 class RentalOrderModel {
   String? status;
@@ -57,6 +58,23 @@ class RentalOrderModel {
   /// Cancel-reason contract fields (`cancelReason`, `cancelledBy`, ...) and
   /// the drivers' `driverRejections`; written back only when known.
   CancellationInfo cancellation = CancellationInfo();
+
+  // ── Rental by the day (client point 112) ────────────────────────────────
+  // Written at booking by the website or the Customer app. Read only here and
+  // never written back: a save merges (FireStoreUtils.rentalOrderPlace), so
+  // they stay as booked. A booking made before 19 Nov 2026 has none: hourly.
+
+  /// "hourly" or "daily" (trimmed, lower case); null when not written.
+  String? rentalType;
+
+  /// By the day: the days booked (an integer; a text "3" is read too).
+  int? rentalDays;
+
+  /// By the day: `bookingDateTime` + `rentalDays` × 24 h.
+  Timestamp? returnDateTime;
+
+  /// The customer's note, on any booking: plain text, trimmed.
+  String? bookingNote;
 
   RentalOrderModel({
     this.status,
@@ -144,7 +162,22 @@ class RentalOrderModel {
     priceProposal = json['priceProposal'] is Map ? Map<String, dynamic>.from(json['priceProposal']) : null;
     listedPrice = json['listedPrice']?.toString();
     cancellation = CancellationInfo.fromJson(json);
+    rentalType = RentalByDay.readType(json['rentalType']);
+    rentalDays = RentalByDay.readDays(json['rentalDays']);
+    returnDateTime = RentalByDay.readTime(json['returnDateTime']);
+    bookingNote = RentalByDay.readNote(json['bookingNote']);
   }
+
+  /// What the rental cards show of a booking by the day, and the customer's
+  /// note (client point 112).
+  RentalByDay get byDay => RentalByDay.read(
+        rentalType: rentalType,
+        packageType: rentalPackageModel?.packageType,
+        rentalDays: rentalDays,
+        returnDateTime: returnDateTime,
+        bookingDateTime: bookingDateTime,
+        bookingNote: bookingNote,
+      );
 
   String? get proposalStatus => priceProposal?['status']?.toString();
 
@@ -218,6 +251,8 @@ class RentalOrderModel {
     // Additive fields: only written when known, so a save never clears them.
     if (regionId != null && regionId!.isNotEmpty) data['regionId'] = regionId;
     if (priceProposal != null) data['priceProposal'] = priceProposal;
+    // rentalType, rentalDays, returnDateTime, bookingNote: never written here
+    // (client point 112); the merge keeps them as booked.
     data.addAll(cancellation.toJson());
     return data;
   }

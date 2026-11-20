@@ -24,6 +24,7 @@ import '../../subscriptions/store_plans_section.dart';
 import '../cart_screen/cart_screen.dart';
 import '../dine_in_screeen/dine_in_details_screen.dart';
 import '../review_list_screen/review_list_screen.dart';
+import '../verified_names.dart';
 
 /// Archetype B — store detail. Full-bleed photo hero with floating controls,
 /// an overlapping identity card (name, rating, open/closed, timings), then the
@@ -459,7 +460,11 @@ class _StoreIdentityCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.start,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(vendor.title.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline),
+                    StoreVerifiedBuilder(
+                      vendor: vendor,
+                      builder: (context, verified) =>
+                          VerifiedRichName(name: vendor.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline, size: 20),
+                    ),
                     const DsGap(DsSpace.xxs),
                     Text(vendor.locationText, style: t.bodySm),
                   ],
@@ -1178,7 +1183,10 @@ class ProductListView extends StatelessWidget {
             ],
           ),
           heading("Store".tr),
-          Text(controller.vendorModel.value.title ?? '', style: valueStyle),
+          StoreVerifiedBuilder(
+            vendor: controller.vendorModel.value,
+            builder: (context, verified) => VerifiedRichName(name: controller.vendorModel.value.title ?? '', verified: verified, style: valueStyle, size: 14),
+          ),
           if (controller.vendorModel.value.locationText.isNotEmpty) Text(controller.vendorModel.value.locationText, style: labelStyle),
           if ((productModel.description ?? '').isNotEmpty) ...[heading("Description".tr), Text(productModel.description!, style: labelStyle)],
           // Wholesale terms typed in the store panel (HTML): rendered under the

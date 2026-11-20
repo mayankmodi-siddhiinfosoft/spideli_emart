@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:driver/utils/rental_by_day.dart';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -187,17 +188,13 @@ class RentalHomeController extends GetxController {
 
     // Null-safe: a booking set straight to "In Transit" by hand has no
     // `startTime`, and one without a package has no included hours / km.
-    final int? includedHours = int.tryParse('${orderModel.rentalPackageModel?.includedHours ?? ''}');
-    if (orderModel.endTime != null && orderModel.startTime != null && includedHours != null) {
-      DateTime start = orderModel.startTime!.toDate();
-      DateTime end = orderModel.endTime!.toDate();
-      int hours = end.difference(start).inHours;
-      if (hours >= includedHours) {
-        hours = hours - includedHours;
-        double hourlyRate = double.tryParse(orderModel.rentalPackageModel?.extraMinuteFare?.toString() ?? "0") ?? 0.0;
-        extraMinutesCharge.value = (hours * 60) * hourlyRate;
-      }
-    }
+    // Late return in minutes, as the order details and the customer see it
+    // (it was whole hours here, so the driver was credited less).
+    extraMinutesCharge.value = RentalByDay.lateCharge(
+        start: orderModel.startTime?.toDate(),
+        end: orderModel.endTime?.toDate(),
+        includedHours: orderModel.rentalPackageModel?.includedHours,
+        extraMinuteFare: orderModel.rentalPackageModel?.extraMinuteFare);
 
     if (orderModel.startKitoMetersReading != null && orderModel.endKitoMetersReading != null) {
       double startKm = double.tryParse(orderModel.startKitoMetersReading?.toString() ?? "0") ?? 0.0;

@@ -164,4 +164,5 @@ const Map<String, String> jaJP = {
   "MyCoolPay wallet": "MyCoolPay wallet",
   "The admin pays your withdrawals to this number.": "The admin pays your withdrawals to this number.",
   "Enter a valid Cameroon number (9 digits, starting with 6).": "Enter a valid Cameroon number (9 digits, starting with 6).",
+  "Verified": "認証済み",
 };

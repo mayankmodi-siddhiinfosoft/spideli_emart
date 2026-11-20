@@ -3,19 +3,23 @@ import 'dart:async';
 
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_chat_screens.dart' show FinancePersonName;
 import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
+import 'package:customer/service/finance_group_service.dart' show FinancePeople;
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_transfer_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -82,9 +86,14 @@ class PaymentConfirmCard extends StatefulWidget {
   final Future<void> Function() onCancel;
   final VoidCallback? onRestart;
 
+  /// The lines whose label is here name a verified person: the green
+  /// "Verified" badge follows the value (client point 111).
+  final Set<String> verifiedLabels;
+
   const PaymentConfirmCard({
     super.key,
     required this.lines,
+    this.verifiedLabels = const {},
     required this.total,
     required this.currency,
     required this.expiresAt,
@@ -141,7 +150,7 @@ class _PaymentConfirmCardState extends State<PaymentConfirmCard> {
         FinSection(
           title: "Check before you confirm".tr,
           children: [
-            for (final (l, v) in w.lines) FinRow(l, v),
+            for (final (l, v) in w.lines) FinRow(l, v, trailing: w.verifiedLabels.contains(l) ? const VerifiedBadge(size: 14) : null),
             Divider(height: DsSpace.lg, color: c.divider),
             FinRow("Total to pay".tr, FinanceMoney.format(w.total, w.currency), strong: true),
             if (w.expiresAt != null && !expired)
@@ -424,17 +433,30 @@ class _HistoryState extends State<_History> {
 
   Widget _row(BuildContext context, Map<String, dynamic> t, String uid) {
     final bool out = t['senderId'] == uid;
-    final String cur = t['currency']?.toString() ?? '';
     // What left the sender's wallet (fee included), as on the transfer page;
     // what reached the recipient for an incoming transfer.
     final int amount = FinanceSummary.intOf(out ? (t['total'] ?? t['amount']) : (t['receiveAmount'] ?? t['amount']));
     final int signed = out ? -amount : amount;
     final String status = t['status']?.toString() ?? '';
     final String channel = t['channel']?.toString() ?? '';
+    // The other Spideli account (an external recipient has none): its green
+    // "Verified" badge (client point 111), read once per person.
+    final String other = ((out ? t['recipientId'] : t['senderId']) ?? '').toString();
+    if (other.isEmpty) return _tile(context, t, out: out, signed: signed, status: status, channel: channel, verified: false);
+    return FinancePersonName(
+      uid: other,
+      builder: (context, _, verified) => _tile(context, t, out: out, signed: signed, status: status, channel: channel, verified: verified),
+    );
+  }
+
+  Widget _tile(BuildContext context, Map<String, dynamic> t,
+      {required bool out, required int signed, required String status, required String channel, required bool verified}) {
+    final String cur = t['currency']?.toString() ?? '';
     return FinListTile(
       icon: out ? Icons.north_east_rounded : Icons.south_west_rounded,
       iconTone: out ? DsTone.neutral : DsTone.success,
       title: out ? (t['recipientName']?.toString() ?? '-') : (t['senderName']?.toString() ?? '-'),
+      titleVerified: verified,
       subtitle: [if (channel.isNotEmpty) TransferChannel.label(channel).tr, FinanceUi.date(t['createdAt'])].join(' · '),
       amount: FinanceMoney.signed(signed, cur),
       amountColor: paymentAmountColor(context, status, signed),
@@ -593,6 +615,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
       recipientToken: found?.fcmToken ?? '',
       note: _note.text.trim(),
       saveBeneficiary: _save,
+      recipientKycVerified: found?.verified ?? false,
     );
     if (mounted) Get.to(() => TransferConfirmScreen(config: widget.config, draft: draft));
   }
@@ -805,6 +828,8 @@ class _TransferConfirmScreenState extends State<TransferConfirmScreen> {
       amount: d.total,
       currency: d.currency,
       methods: widget.config.sourceMethods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       // The sender sent money: say so, not "Payment received".
       doneTitle: d.channel == 'internal' ? "Money sent".tr : null,
       doneMessage: d.channel == 'internal' ? "@name received the money.".trParams({'name': d.recipientName}) : null,
@@ -832,16 +857,18 @@ class _TransferConfirmScreenState extends State<TransferConfirmScreen> {
           overline: TransferChannel.label(d.channel).tr,
           title: FinanceMoney.format(d.total, d.currency),
           subtitle: '${"To".tr} ${d.recipientName}',
+          subtitleVerified: d.internal && d.recipientKycVerified,
           icon: Icons.north_east_rounded,
           below: d.internal
               ? Align(
                   alignment: AlignmentDirectional.centerStart,
-                  child: DsBadge(label: "Spideli account found".tr, tone: DsTone.success, icon: Icons.verified_rounded, small: true),
+                  child: DsBadge(label: "Spideli account found".tr, tone: DsTone.success, icon: Icons.account_circle_outlined, small: true),
                 )
               : null,
         ),
         PaymentConfirmCard(
           lines: _lines,
+          verifiedLabels: {if (d.internal && d.recipientKycVerified) "To".tr},
           total: d.total,
           currency: d.currency,
           expiresAt: null,
@@ -885,6 +912,20 @@ class _TransferScreenState extends State<TransferScreen> {
 
   String get transferId => widget.transferId;
 
+  /// The other party's Finance KYC is approved (the green badge after their
+  /// name, client point 111), read once per account; false for an external
+  /// recipient (no account).
+  Future<bool>? _otherVerified;
+  String? _otherId;
+
+  Future<bool> _verifiedOf(String id) {
+    if (_otherVerified == null || _otherId != id) {
+      _otherId = id;
+      _otherVerified = FinancePeople.verifiedOf(id);
+    }
+    return _otherVerified!;
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<Map<String, dynamic>?>(
@@ -919,38 +960,49 @@ class _TransferScreenState extends State<TransferScreen> {
       if (out) ("Fee".tr, FinanceSummary.intOf(t['fee']) == 0 ? "Free".tr : m(t['fee'])),
       if (out && t['receiveAmount'] != null && FinanceSummary.intOf(t['receiveAmount']) != amount) ("The recipient receives".tr, m(t['receiveAmount'])),
       if ((t['note'] ?? '').toString().isNotEmpty) ("Note".tr, t['note'].toString()),
+      // F17: paid from the sender's pocket (the recipient is not told).
+      if (out)
+        if (PocketRules.paidFrom(t) case final pocket?) ("Paid from".tr, pocket.isEmpty ? "Pocket".tr : pocket),
     ];
     final String channel = TransferChannel.label(t['channel']?.toString() ?? '').tr;
     final String reason = (t['reason'] ?? '').toString();
     final String reference = (t['reference'] ?? '').toString();
+    // Stored as "the recipient is a Spideli account" (an internal transfer), not KYC.
     final bool verified = out && t['recipientVerified'] == true;
     final track = paymentTrack(status);
     final bool cancelAsked = t['cancelRequested'] == true && status == 'processing';
+    final Future<bool> otherVerified = _verifiedOf(((out ? t['recipientId'] : t['senderId']) ?? '').toString());
     return FinBody(
       children: [
-        FinHeader(
-          overline: channel.isEmpty ? null : channel,
-          title: FinanceMoney.signed(out ? -total : FinanceSummary.intOf(t['receiveAmount'] ?? amount), cur),
-          subtitle: '${(out ? "To" : "From").tr} $counterpart',
-          status: status.isEmpty ? null : status,
-          statusLabel: PaymentFlow.label(status).tr,
-          icon: out ? Icons.north_east_rounded : Icons.south_west_rounded,
-          titleColor: out ? null : finAmountColor(context, 1),
-          below: !verified && reason.isEmpty
-              ? null
-              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (verified)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: DsBadge(label: "Recipient verified".tr, tone: DsTone.success, icon: Icons.verified_rounded, small: true),
-                    ),
-                  if (verified && reason.isNotEmpty) const DsGap(DsSpace.sm),
-                  if (reason.isNotEmpty) DsInlineAlert(tone: FinStatus.tone(status), title: "Reason".tr, message: financeReasonText(reason).tr),
-                ]),
+        FutureBuilder<bool>(
+          future: otherVerified,
+          builder: (context, kyc) => FinHeader(
+            overline: channel.isEmpty ? null : channel,
+            title: FinanceMoney.signed(out ? -total : FinanceSummary.intOf(t['receiveAmount'] ?? amount), cur),
+            subtitle: '${(out ? "To" : "From").tr} $counterpart',
+            subtitleVerified: kyc.data == true,
+            status: status.isEmpty ? null : status,
+            statusLabel: PaymentFlow.label(status).tr,
+            icon: out ? Icons.north_east_rounded : Icons.south_west_rounded,
+            titleColor: out ? null : finAmountColor(context, 1),
+            below: !verified && reason.isEmpty
+                ? null
+                : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (verified)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: DsBadge(label: "Spideli account".tr, tone: DsTone.success, icon: Icons.account_circle_outlined, small: true),
+                      ),
+                    if (verified && reason.isNotEmpty) const DsGap(DsSpace.sm),
+                    if (reason.isNotEmpty) DsInlineAlert(tone: FinStatus.tone(status), title: "Reason".tr, message: financeReasonText(reason).tr),
+                  ]),
+          ),
         ),
         if (track != null) FinSection(title: "Status".tr, padding: const EdgeInsets.all(DsSpace.lg), children: [track]),
         if (out && (status == 'reversed' || status == 'cancelled'))
-          FinNotice("This transfer was not sent: the money is back in your wallet.".tr, tone: DsTone.info),
+          FinNotice(
+              (PocketRules.paidFrom(t) == null ? "This transfer was not sent: the money is back in your wallet." : "This transfer was not sent: the money was refunded.").tr,
+              tone: DsTone.info),
         if (out && status == 'processing')
           FinNotice(
             (cancelAsked
@@ -963,7 +1015,15 @@ class _TransferScreenState extends State<TransferScreen> {
           title: "Details".tr,
           divided: true,
           children: [
-            for (final (l, v) in details) FinRow(l, v),
+            for (final (i, (l, v)) in details.indexed)
+              if (i == 0)
+                // The other party's name: its green "Verified" badge.
+                FutureBuilder<bool>(
+                  future: otherVerified,
+                  builder: (context, kyc) => FinRow(l, v, trailing: kyc.data == true ? const VerifiedBadge(size: 14) : null),
+                )
+              else
+                FinRow(l, v),
             if (out) FinRow(paymentTotalLabel(status), m(total), strong: true),
             FinRow("Date".tr, FinanceUi.date(t['createdAt'])),
             if (t['completedAt'] != null) FinRow("Completed on".tr, FinanceUi.date(t['completedAt'])),

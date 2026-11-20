@@ -514,6 +514,8 @@ class _CardBody extends StatelessWidget {
       amount: q.total,
       currency: c.currency,
       methods: config.fundingMethods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       submit: (FinanceFunding funding) => FinanceRequestKeys.send('card.fund', c.id, amount, const {}, (key) => FinanceCardService.fund(c.id, amount, funding, key)),
     );
   }

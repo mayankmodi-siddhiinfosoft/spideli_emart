@@ -1,5 +1,8 @@
 import 'package:customer/screen_ui/on_demand_service/on_demand_home_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/provider_plans_section.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -26,7 +29,14 @@ class ProviderScreen extends StatelessWidget {
             children: [
               DsAvatar(imageUrl: user?.profilePictureURL ?? '', name: user?.fullName(), size: 96, ring: true),
               const DsGap(DsSpace.md),
-              Text(user?.fullName() ?? '', textAlign: TextAlign.center, style: DsTypography.headline.copyWith(color: Colors.white)),
+              ServiceVerified.nameText(
+                user?.fullName() ?? '',
+                verified: VerifiedRules.documents(user?.isDocumentVerify),
+                textAlign: TextAlign.center,
+                style: DsTypography.headline.copyWith(color: Colors.white),
+                size: 20,
+                onDark: true,
+              ),
               const DsGap(DsSpace.sm),
               _ContactLine(asset: "assets/icons/ic_mail.svg", value: user?.email ?? ''),
               _ContactLine(asset: "assets/icons/ic_mobile.svg", value: user?.phoneNumber ?? ''),
@@ -47,6 +57,11 @@ class ProviderScreen extends StatelessWidget {
             if (isLoading)
               const DsSliverResponsive(top: DsSpace.xl, sliver: SliverToBoxAdapter(child: DsSkeletonList(itemCount: 4)))
             else ...[
+              // Client point 114: the subscriptions this provider sells, above
+              // the services (nothing when it sells none).
+              DsSliverResponsive(
+                sliver: SliverToBoxAdapter(child: ProviderPlansSection(providerId: controller.providerId, providerName: user?.fullName().trim())),
+              ),
               DsSliverResponsive(
                 top: DsSpace.sm,
                 sliver: SliverToBoxAdapter(child: DsSectionHeader(title: "Services".tr, icon: Icons.home_repair_service_outlined)),

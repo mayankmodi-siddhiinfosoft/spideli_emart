@@ -10,6 +10,7 @@ import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/document_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
+import 'package:spideliprovider/services/provider_region.dart';
 import 'package:spideliprovider/services/region_service.dart';
 
 /// Company information + document verification of the provider (spec 3.6, 10).
@@ -112,14 +113,16 @@ class ProviderDocumentsController extends GetxController {
   }
 
   /// Region can be chosen here only when the account has none yet (older
-  /// accounts); afterwards the admin panel owns it.
+  /// accounts); afterwards it is changed on the profile (Edit Profile).
   bool get canPickRegion => RegionService.hasRegions && (user.value?.regionId ?? '').isEmpty;
 
   Future<bool> saveCompanyInfo() async {
     final Map<String, dynamic> data = {'companyName': companyName.value.text.trim()};
     if (canPickRegion && selectedRegionId.value.isNotEmpty) data['regionId'] = selectedRegionId.value;
     try {
-      await FireStoreUtils.writeUserFields(uid, data);
+      await FireStoreUtils.writeUserFields(uid, {'companyName': data['companyName']});
+      // The zone goes to the provider's services and workers too (APP-SPEC-114 §8).
+      if (data['regionId'] != null) await ProviderRegion.change(uid, data['regionId']);
       user.value?.companyName = data['companyName'];
       if (data['regionId'] != null) {
         user.value?.regionId = data['regionId'];

@@ -73,4 +73,12 @@ class CollectionName {
   static const String vendorSubscriptionPlans = "vendor_subscription_plans";
   static const String vendorSubscriptions = "vendor_subscriptions";
   static const String vendorSubscriptionPayments = "vendor_subscription_payments";
+
+  // Client point 114 (APP-SPEC-114-PROVIDER-SUBSCRIPTIONS section 3): the
+  // subscriptions a service provider sells to its clients. The customer reads
+  // the plans and their own subscriptions, and creates checkout requests
+  // only: the website's server writes the subscriptions and the payments.
+  static const String providerSubscriptionPlans = "provider_subscription_plans";
+  static const String providerSubscriptions = "provider_subscriptions";
+  static const String providerSubscriptionCheckouts = "provider_subscription_checkouts";
 }

@@ -1,4 +1,7 @@
 import 'package:customer/widget/cancellation_info_view.dart';
+import 'package:customer/service/verified_lookup.dart';
+import 'package:customer/utils/verified_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/order_history_export.dart';
@@ -29,6 +32,10 @@ class MyBookingOnDemandScreen extends StatelessWidget {
       builder: (controller) {
         final bool isLoading = controller.isLoading.value;
         final List<String> tabs = controller.tabTitles.toList();
+        // Read here, not only in the lazy item builder below, so this builder
+        // rebuilds when a booking's worker arrives (it is fetched after the
+        // bookings): before, the Worker row never appeared.
+        controller.workers.length;
 
         return DefaultTabController(
           length: controller.tabTitles.length,
@@ -184,7 +191,8 @@ class _BookingCard extends StatelessWidget {
         children: [
           detailRow(context, "Date & Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.scheduleDateTime!.toDate())),
           const DsDivider(spacing: DsSpace.sm),
-          detailRow(context, "Provider", order.provider.authorName.toString()),
+          detailRow(context, "Provider", order.provider.authorName.toString(),
+              valueWidget: BookingPersonValue(name: order.provider.authorName.toString(), verifiedFuture: VerifiedLookup.documentsOf(order.provider.author))),
 
           if (order.hasTasks) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "Tasks", "@done of @count done".trParams({'done': '${order.tasksDone}', 'count': '${order.tasksCount}'}))],
 
@@ -193,13 +201,40 @@ class _BookingCard extends StatelessWidget {
             if (order.endTime != null) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "End Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.endTime!.toDate()))],
           ],
 
-          if (worker != null) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "Worker", worker.fullName().toString())],
+          if (worker != null) ...[
+            const DsDivider(spacing: DsSpace.sm),
+            detailRow(context, "Worker", worker.fullName().toString(),
+                valueWidget: BookingPersonValue(name: worker.fullName().toString(), verified: VerifiedRules.documents(worker.isDocumentVerify))),
+          ],
         ],
       ),
     );
   }
 
-  Widget detailRow(BuildContext context, String label, String value) {
-    return OrderMoneyRow(label: label.tr, value: value.tr);
+  Widget detailRow(BuildContext context, String label, String value, {Widget? valueWidget}) {
+    return OrderMoneyRow(label: label.tr, value: value.tr, valueWidget: valueWidget);
+  }
+}
+
+/// Client point 111: a person's name as a booking row's value, drawn as the
+/// row draws its value text, followed by the verified badge: [verified] when
+/// known at once (the worker's record), or [verifiedFuture] (the provider's
+/// users document, read once and cached). The name shrinks, the badge stays.
+class BookingPersonValue extends StatelessWidget {
+  const BookingPersonValue({super.key, required this.name, this.verified = false, this.verifiedFuture});
+
+  final String name;
+  final bool verified;
+  final Future<bool>? verifiedFuture;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    final Widget text = Text(name, textAlign: TextAlign.end, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong.tabular.withColor(c.textPrimary));
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: OrderUi.valueMaxWidth),
+      child: verifiedFuture != null ? FutureVerifiedName(future: verifiedFuture, size: 14, child: text) : VerifiedName(verified: verified, size: 14, child: text),
+    );
   }
 }

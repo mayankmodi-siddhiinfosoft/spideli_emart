@@ -54,6 +54,20 @@ class RentalOrderModel with CancellationFields {
   /// The listed price kept when a proposal changes `subTotal`. Not in [toJson].
   String? listedPrice;
 
+  /// Client point 112 (APP-SPEC-112 §3.2): "hourly" or "daily", on every new
+  /// booking. An older booking has none and is by the hour ([isDaily]).
+  String? rentalType;
+
+  /// A booking by the day: the days booked, and when the car is due back
+  /// (`bookingDateTime` + days x 24 h). [rentalPackageModel] then holds the
+  /// package scaled to the days (`RentalDays.scaledPackage`).
+  int? rentalDays;
+  Timestamp? returnDateTime;
+
+  /// The customer's note for the car owner, any booking: trimmed, 500
+  /// UTF-16 code units at most, absent when empty. Shown as plain text only.
+  String? bookingNote;
+
   // Cancellation (contract): fields from [CancellationFields], written by
   // `RentalBookingCancellation` with the status; [toJson] writes back only
   // the ones present, so no later save clears them.
@@ -93,6 +107,10 @@ class RentalOrderModel with CancellationFields {
     this.platformFee,
     this.taxSetting,
     this.platformTax,
+    this.rentalType,
+    this.rentalDays,
+    this.returnDateTime,
+    this.bookingNote,
   });
 
   RentalOrderModel.fromJson(Map<String, dynamic> json) {
@@ -119,7 +137,7 @@ class RentalOrderModel with CancellationFields {
     otpCode = json['otpCode'];
     sourceLocation = json['sourceLocation'] != null ? DestinationLocation.fromJson(json['sourceLocation']) : null;
     author = json['author'] != null ? UserModel.fromJson(json['author']) : null;
-    subTotal = json['subTotal'];
+    subTotal = json['subTotal']?.toString();
     driver = json['driver'] != null ? UserModel.fromJson(json['driver']) : null;
     driverId = json['driverId'];
     startTime = json['startTime'];
@@ -143,7 +161,44 @@ class RentalOrderModel with CancellationFields {
     }
     priceProposal = json['priceProposal'] is Map ? Map<String, dynamic>.from(json['priceProposal']) : null;
     listedPrice = json['listedPrice']?.toString();
+    rentalType = json['rentalType']?.toString();
+    rentalDays = RentalPackageModel.wholeNumber(json['rentalDays']);
+    returnDateTime = _timestampOf(json['returnDateTime']);
+    bookingNote = json['bookingNote']?.toString();
     readCancellation(json);
+  }
+
+  /// A booking by the day (client point 112); one without `rentalType` (made
+  /// before 19 Nov 2026, or by an older app) is by the hour.
+  bool get isDaily => rentalType?.trim().toLowerCase() == RentalPackageModel.daily;
+
+  /// The customer's note to show (plain text), or null when there is none.
+  String? get note {
+    final String text = bookingNote?.trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
+  /// `returnDateTime` as saved (a Timestamp); also a date, an ISO string,
+  /// milliseconds, or `{seconds, nanoseconds}`. Anything else (or out of
+  /// range): null, never an error that would hide the booking.
+  static Timestamp? _timestampOf(Object? value) {
+    try {
+      if (value is Timestamp) return value;
+      if (value is DateTime) return Timestamp.fromDate(value);
+      if (value is int) return Timestamp.fromMillisecondsSinceEpoch(value);
+      if (value is String) {
+        final DateTime? date = DateTime.tryParse(value.trim());
+        return date == null ? null : Timestamp.fromDate(date);
+      }
+      if (value is Map) {
+        final Object? seconds = value['seconds'] ?? value['_seconds'];
+        final Object? nanoseconds = value['nanoseconds'] ?? value['_nanoseconds'];
+        if (seconds is num) return Timestamp(seconds.toInt(), nanoseconds is num ? nanoseconds.toInt() : 0);
+      }
+    } catch (_) {
+      // Out of the Timestamp range: treated as missing.
+    }
+    return null;
   }
 
   /// "pending" | "accepted" | "rejected" | "countered", or null (no proposal).
@@ -218,6 +273,12 @@ class RentalOrderModel with CancellationFields {
       data['platformTax'] = platformTax!.map((v) => v.toJson()).toList();
     }
     if (regionId != null) data['regionId'] = regionId;
+    // Client point 112: only when set, so a booking by the hour gains nothing
+    // but `rentalType` (and its note, when it has one).
+    if (rentalType != null) data['rentalType'] = rentalType;
+    if (rentalDays != null) data['rentalDays'] = rentalDays;
+    if (returnDateTime != null) data['returnDateTime'] = returnDateTime;
+    if (bookingNote != null && bookingNote!.isNotEmpty) data['bookingNote'] = bookingNote;
     writeCancellation(data);
     return data;
   }

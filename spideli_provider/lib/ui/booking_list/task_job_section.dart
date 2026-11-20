@@ -4,12 +4,15 @@ import 'package:intl/intl.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/model/onprovider_order_model.dart';
+import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/services/task_job_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/task_detail_screen.dart';
 import 'package:spideliprovider/ui/booking_list/task_form_screen.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 
 /// The tasks of a job over several days, on a booking of a service that uses
 /// tasks: how the customer pays, its progress, the list (live) and "Add task"
@@ -129,9 +132,19 @@ class _TaskTile extends StatelessWidget {
                     TaskStatusBadge(task: task),
                     DsBadge(label: (task.paid ? "Paid" : "To pay").tr, tone: task.paid ? DsTone.success : DsTone.warning, small: true),
                     if ((task.workerId ?? '').isNotEmpty)
-                      FutureBuilder<String>(
-                        future: TaskJobService.workerName(task.workerId!),
-                        builder: (context, snapshot) => (snapshot.data ?? '').isEmpty ? const SizedBox.shrink() : DsBadge(label: snapshot.data!, icon: Icons.person_outline_rounded, small: true),
+                      FutureBuilder<User?>(
+                        future: TaskJobService.worker(task.workerId!),
+                        builder: (context, snapshot) {
+                          final String name = snapshot.data?.fullName() ?? '';
+                          if (name.isEmpty) return const SizedBox.shrink();
+                          // Client point 111: the green badge after a verified
+                          // worker's chip.
+                          return VerifiedName(
+                            verified: VerifiedRules.worker(flag: snapshot.data!.isDocumentVerify),
+                            size: 14,
+                            child: DsBadge(label: name, icon: Icons.person_outline_rounded, small: true),
+                          );
+                        },
                       ),
                     if (task.files.isNotEmpty) DsBadge(label: "${task.files.length}", icon: Icons.attach_file_rounded, small: true),
                   ],

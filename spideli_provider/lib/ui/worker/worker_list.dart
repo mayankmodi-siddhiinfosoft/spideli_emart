@@ -12,6 +12,7 @@ import 'package:spideliprovider/ui/worker/worker_document_review_screen.dart';
 import 'package:spideliprovider/ui/worker/worker_verification_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/utils/worker_removal.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -110,6 +111,8 @@ class AllWorkersScreen extends StatelessWidget {
       onTap: () async {
         Get.to(const AddOrUpdateWorkerScreen(), arguments: {
           "User": model,
+          // Client point 111: the badge decision shown on this card.
+          "verified": verification.verifiedBadgeOf(model),
         })!
             .then((value) {
           if (value != null) {
@@ -132,11 +135,18 @@ class AllWorkersScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  model.firstName + ' ' + model.lastName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.titleSm,
+                // Client point 111: the green badge after a verified worker's
+                // name (live flag and the documents status shown on this row).
+                Obx(
+                  () => VerifiedName(
+                    verified: verification.verifiedBadgeOf(model),
+                    child: Text(
+                      model.firstName + ' ' + model.lastName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.titleSm,
+                    ),
+                  ),
                 ),
                 const DsGap(DsSpace.xxs),
                 Text(
@@ -168,7 +178,7 @@ class AllWorkersScreen extends StatelessWidget {
             ),
           ),
           Obx(() {
-            final WorkerOverallStatus status = verification.stateOf(model);
+            final WorkerOverallStatus status = verification.stateOf(verification.liveOf(model));
             return DsIconButton(
               icon: status.icon,
               semanticLabel: '${'Documents'.tr}: ${status.label}',

@@ -7,6 +7,8 @@ import 'package:vendor/constant/constant.dart';
 import 'package:vendor/controller/edit_profile_controller.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/network_image_widget.dart';
+import 'package:vendor/utils/verified_store.dart';
+import 'package:vendor/widget/verified_badge.dart';
 
 class EditProfileScreen extends StatelessWidget {
   const EditProfileScreen({super.key});
@@ -76,12 +78,20 @@ class EditProfileScreen extends StatelessWidget {
                   ],
                 ),
                 const DsGap(DsSpace.md),
-                Text(
-                  "${controller.firstNameController.value.text} ${controller.lastNameController.value.text}".trim(),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.title.withColor(Colors.white),
+                // The owner's own name with the green badge (client point
+                // 111); never an employee's. After the name's own box, so the
+                // ellipsis never cuts it off.
+                VerifiedName(
+                  verified: VerifiedStore.ownName(controller.userModel.value),
+                  size: 18,
+                  onDark: true,
+                  child: Text(
+                    "${controller.firstNameController.value.text} ${controller.lastNameController.value.text}".trim(),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.title.withColor(Colors.white),
+                  ),
                 ),
                 const DsGap(DsSpace.sm),
               ],

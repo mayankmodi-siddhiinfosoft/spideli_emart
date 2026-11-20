@@ -1,13 +1,18 @@
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/rental_days.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
+import 'package:customer/screen_ui/widgets/order_ui.dart';
 
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
+import 'package:customer/models/currency_model.dart';
+import 'package:customer/models/rental_package_model.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/notification_center/notification_bell.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -128,8 +133,10 @@ class RentalHomeScreen extends StatelessWidget {
   }
 
   Widget selectPreferences(RentalHomeController controller) {
+    // A package by the day opens its days panel under it: taller from the start.
+    final bool anyByTheDay = controller.rentalPackages.any((p) => p.isDaily);
     return DraggableScrollableSheet(
-      initialChildSize: 0.40,
+      initialChildSize: anyByTheDay ? 0.6 : 0.40,
       minChildSize: 0.40,
       maxChildSize: 0.7,
       expand: false,
@@ -153,15 +160,37 @@ class RentalHomeScreen extends StatelessWidget {
               itemCount: controller.rentalPackages.length,
               itemBuilder: (context, index) {
                 final package = controller.rentalPackages[index];
-                return Obx(
-                  () => _PackageTile(
+                return Obx(() {
+                  final bool selected = controller.selectedPackage.value?.id == package.id;
+                  final Widget tile = _PackageTile(
                     name: package.name ?? "",
                     description: package.description ?? "",
-                    price: Constant.amountShow(amount: package.baseFare.toString(), currency: controller.quoteCurrency),
-                    selected: controller.selectedPackage.value?.id == package.id,
-                    onTap: () => controller.selectedPackage.value = package,
-                  ),
-                );
+                    // By the day (client point 112): the price per day and the km per day.
+                    price: package.isDaily
+                        ? "@value / day".trParams({'value': Constant.amountShow(amount: RentalDays.times(package.baseFare, 1), currency: controller.quoteCurrency)})
+                        : Constant.amountShow(amount: package.baseFare.toString(), currency: controller.quoteCurrency),
+                    kmPerDay: package.isDaily ? "@value / day".trParams({'value': "${RentalDays.times(package.includedDistance, 1)} ${Constant.distanceType}"}) : null,
+                    selected: selected,
+                    onTap: () => controller.selectPackage(package),
+                  );
+                  if (!selected || !package.isDaily) return tile;
+                  // Read here, inside this observer, so the panel follows them.
+                  final int days = controller.rentalDays.value;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      tile,
+                      _DaysPanel(
+                        package: package,
+                        days: days,
+                        pickup: controller.selectedDate.value,
+                        currency: controller.quoteCurrency,
+                        onLess: days > RentalDays.minDays(package) ? () => controller.changeDays(-1) : null,
+                        onMore: days < RentalDays.maxDays(package) ? () => controller.changeDays(1) : null,
+                      ),
+                    ],
+                  );
+                });
               },
             ),
           ),
@@ -199,7 +228,8 @@ class RentalHomeScreen extends StatelessWidget {
                 // Only check wallet if payment method is wallet
                 if (controller.selectedPaymentMethod.value == "wallet") {
                   num walletAmount = controller.userModel.value.walletAmount ?? 0;
-                  num baseFare = double.tryParse(controller.selectedPackage.value?.baseFare.toString() ?? "0") ?? 0;
+                  // The package's price, x the days for a package by the day.
+                  num baseFare = controller.packagePrice;
 
                   if (walletAmount < baseFare) {
                     ShowToastDialog.showToast("You do not have sufficient wallet balance".tr);
@@ -318,7 +348,13 @@ class _RentalHero extends StatelessWidget {
                   ),
                 ),
               )
-            : Text(Constant.userModel!.fullName(), style: t.labelSm.withColor(Colors.white.withValues(alpha: 0.88))),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: Text(Constant.userModel!.fullName(), style: t.labelSm.withColor(Colors.white.withValues(alpha: 0.88)))),
+                  const SelfVerifiedBadge(size: 14, onDark: true),
+                ],
+              ),
         const DsGap(DsSpace.xs),
         Text("Rent a vehicle".tr, style: t.display.withColor(Colors.white)),
       ],
@@ -450,10 +486,13 @@ class _PackageTile extends StatelessWidget {
   final String name;
   final String description;
   final String price;
+
+  /// A package by the day: its km per day ("200 km / day"), with the badge.
+  final String? kmPerDay;
   final bool selected;
   final VoidCallback onTap;
 
-  const _PackageTile({required this.name, required this.description, required this.price, required this.selected, required this.onTap});
+  const _PackageTile({required this.name, required this.description, required this.price, this.kmPerDay, required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -475,11 +514,108 @@ class _PackageTile extends StatelessWidget {
                 Text(name, style: t.titleSm),
                 const DsGap(DsSpace.xs),
                 Text(description, style: t.bodySm),
+                if (kmPerDay != null) ...[
+                  const DsGap(DsSpace.sm),
+                  Wrap(
+                    spacing: DsSpace.sm,
+                    runSpacing: DsSpace.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [const RentalByDayBadge(), Text(kmPerDay!, style: t.caption)],
+                  ),
+                ],
               ],
             ),
           ),
           const DsGap(DsSpace.md),
-          Text(price, style: t.title.tabular),
+          // A long price ("1500000 FCFA / day") wraps instead of overflowing.
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: OrderUi.valueMaxWidth),
+            child: Text(price, textAlign: TextAlign.end, style: t.title.tabular),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The days of a package by the day (client point 112), under its tile once
+/// picked: a stepper from its minDays to its maxDays, the return date (pickup
+/// + days x 24 h) and the price (price per day x days), before booking.
+class _DaysPanel extends StatelessWidget {
+  final RentalPackageModel package;
+  final int days;
+  final DateTime pickup;
+  final CurrencyModel? currency;
+
+  /// Null at the package's minimum / maximum.
+  final VoidCallback? onLess;
+  final VoidCallback? onMore;
+
+  const _DaysPanel({required this.package, required this.days, required this.pickup, required this.currency, required this.onLess, required this.onMore});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.dsText;
+    final int min = RentalDays.minDays(package);
+    final int max = RentalDays.maxDays(package);
+    final String perDay = Constant.amountShow(amount: RentalDays.times(package.baseFare, 1), currency: currency);
+    final String total = Constant.amountShow(amount: RentalDays.times(package.baseFare, days), currency: currency);
+    final DateTime back = RentalDays.returnDate(pickup, days);
+    return DsCard.tinted(
+      margin: const EdgeInsets.only(bottom: DsSpace.md),
+      padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.md, DsSpace.md, DsSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("Number of days".tr, style: t.titleSm),
+                    if (min < max) Text("From @min to @max days".trParams({'min': '$min', 'max': '$max'}), style: t.caption),
+                  ],
+                ),
+              ),
+              const DsGap(DsSpace.sm),
+              _DaysStepper(days: days, onLess: onLess, onMore: onMore),
+            ],
+          ),
+          const DsGap(DsSpace.xs),
+          OrderMoneyRow(label: "Return date".tr, value: Constant.formatTimestamp(Timestamp.fromDate(back))),
+          OrderMoneyRow(label: "Price".tr, labelSuffix: "$perDay × $days", value: total),
+        ],
+      ),
+    );
+  }
+}
+
+/// The "- days +" control of a booking by the day; a button is off at the
+/// package's limit.
+class _DaysStepper extends StatelessWidget {
+  final int days;
+  final VoidCallback? onLess;
+  final VoidCallback? onMore;
+
+  const _DaysStepper({required this.days, required this.onLess, required this.onMore});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 40),
+      decoration: BoxDecoration(color: c.surface, borderRadius: DsRadius.brPill, border: Border.all(color: c.border)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DsIconButton(icon: Icons.remove_rounded, semanticLabel: "Fewer days".tr, size: 32, onPressed: onLess),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 28),
+            child: Text("$days", textAlign: TextAlign.center, semanticsLabel: "${'Number of days'.tr}: $days", style: t.label.tabular),
+          ),
+          DsIconButton(icon: Icons.add_rounded, semanticLabel: "More days".tr, size: 32, onPressed: onMore),
         ],
       ),
     );

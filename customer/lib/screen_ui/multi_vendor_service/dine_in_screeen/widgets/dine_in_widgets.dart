@@ -6,6 +6,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import '../../../../widget/restaurant_image_view.dart';
+import '../../../../widget/verified_badge.dart';
 
 /// Private building blocks for the dine-in screens. They are composed only
 /// from DS primitives; nothing here is a new design token.
@@ -176,7 +177,7 @@ class DineInStoreCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.title),
+                StoreVerifiedName(vendor: vendorModel, size: 18, child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.title)),
                 const DsGap(DsSpace.xxs),
                 Text(vendorModel.locationText, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
               ],

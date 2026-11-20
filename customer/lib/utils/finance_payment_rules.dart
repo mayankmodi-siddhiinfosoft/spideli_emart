@@ -181,7 +181,11 @@ class FinancePayment extends FinanceFunding with MapMixin<String, dynamic> {
   bool get isPayout => destination != null;
 
   /// The funding alone (what `FinanceLedger.plan` takes).
-  FinanceFunding get funding => isWallet ? const FinanceFunding.wallet() : FinanceFunding.gateway(method, reference);
+  FinanceFunding get funding => isWallet
+      ? const FinanceFunding.wallet()
+      : isPocket
+          ? FinanceFunding.pocket(reference ?? '')
+          : FinanceFunding.gateway(method, reference);
 
   @override
   dynamic operator [](Object? key) => _map[key];
@@ -255,6 +259,12 @@ abstract final class FinancePayErrors {
     // The admin changed the limits since the form was checked.
     'amount_below_min': 'The amount is below the minimum.',
     'amount_above_max': 'The amount is above the maximum.',
+    // F17: wallet pockets.
+    'pocket_insufficient': 'Not enough money in this pocket',
+    'pocket_unavailable': 'This pocket cannot be used. It may be closed.',
+    'pockets_full': 'You have reached the most pockets you can have.',
+    'pocket_name_invalid': 'Enter a name for the pocket.',
+    'pocket_commission_pending': 'An investment paid from this pocket still has its commission to settle. Try again in a moment.',
   };
 
   static String messageKey(String? reason) =>

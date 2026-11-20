@@ -116,15 +116,15 @@ abstract final class FinanceTransferService {
     if (!_fundingAllowed(config.sourceMethods, funding)) throw const FinanceException('gateway_unavailable');
     if (d.internal && (d.recipientId ?? '').isEmpty) throw const FinanceException('recipient_not_found');
     if (d.recipientId == _uid) throw const FinanceException('self_transfer');
-    if (funding.isWallet) await FinancePaymentService.requireAllowed('transfers');
+    if (funding.isWalletMoney) await FinancePaymentService.requireAllowed('transfers');
     final String regionId = await FinanceRegion.require();
-    final String intent = 'transfer:${d.channel}:${d.recipientKey}:${d.currency}:${d.amount}:${funding.method}:${funding.reference ?? ''}';
+    final String intent = 'transfer:${d.channel}:${d.recipientKey}:${d.currency}:${d.amount}:${funding.intentKey}';
     final String id = FinanceRequestKeys.of(intent);
     final String tx = FinancePaymentService.txIdOf(id);
     final String guard = 'money_transfers/$id';
     // A gateway payment lands in the sender's wallet first (once), then pays
     // like the wallet: if the transfer then fails, the money is in the wallet.
-    if (!funding.isWallet) {
+    if (funding.isGateway) {
       await FinanceWalletService.depositGateway(funding: funding, currency: d.currency, amount: d.total, purposeKind: 'money_transfers', purposeId: id, regionId: regionId);
     }
     final already = await FinancePaymentService.read(guard).catchError((_) => null);
@@ -132,7 +132,9 @@ abstract final class FinanceTransferService {
       FinanceRequestKeys.done(intent);
       return {'status': d.internal ? 'succeeded' : 'processing', 'reference': already['reference'] ?? '', 'transferId': id};
     }
-    final String walletId = (await FinancePaymentService.requireBalance(d.currency, d.total)).id;
+    // The wallet, or the pocket the sender chose (F17).
+    final source = await FinancePaymentService.requireSource(funding, d.currency, d.total);
+    final String walletId = source.id;
     Map<String, dynamic>? done;
     List<FinanceWrite> writes;
     if (d.internal) {
@@ -152,6 +154,7 @@ abstract final class FinanceTransferService {
             senderName: _senderName,
             funding: funding,
             senderWalletId: walletId,
+            fundingSource: source.fundingSource,
             recipientWallet: (id: recipientWallet, exists: walletExists),
             txId: tx,
           ), regionId);
@@ -164,7 +167,7 @@ abstract final class FinanceTransferService {
         done = await FinancePaymentService.commit(writes, guard: guard, owner: 'senderId');
       }
     } else {
-      writes = FinanceRegion.stamp(TransferPlans.external(id: id, d: d, senderId: _uid, senderName: _senderName, funding: funding, senderWalletId: walletId, txId: tx), regionId);
+      writes = FinanceRegion.stamp(TransferPlans.external(id: id, d: d, senderId: _uid, senderName: _senderName, funding: funding, senderWalletId: walletId, fundingSource: source.fundingSource, txId: tx), regionId);
       done = await FinancePaymentService.commit(writes, guard: guard, owner: 'senderId');
     }
     FinanceRequestKeys.done(intent);
@@ -186,7 +189,8 @@ abstract final class FinanceTransferService {
 
   /// Whether [funding] is one of the [methods] the admin allows.
   static bool _fundingAllowed(List<String> methods, FinanceFunding funding) =>
-      funding.isWallet ? methods.contains('wallet') : FinanceGateways.accepts(methods, funding.method);
+      // A pocket (F17) pays where the wallet does.
+      funding.isWalletMoney ? methods.contains('wallet') : FinanceGateways.accepts(methods, funding.method);
 
   /// Asks the admin to cancel an external transfer still `processing` and
   /// not taken yet (`cancelRequested`); the admin cancels and refunds it.
@@ -277,13 +281,13 @@ abstract final class FinanceTransferService {
     if (!config.currencies.contains(b.currency)) throw const FinanceException('service_unavailable');
     if (!b.accountValid(d.account) || BillPlans.amountProblem(b, d.amount) != null) throw const FinanceException('amount_out_of_range');
     if (!_fundingAllowed(config.paymentMethods, funding)) throw const FinanceException('gateway_unavailable');
-    if (funding.isWallet) await FinancePaymentService.requireAllowed('payments');
+    if (funding.isWalletMoney) await FinancePaymentService.requireAllowed('payments');
     final String regionId = await FinanceRegion.require();
-    final String intent = 'bill:${b.id}:${d.account}:${d.package?.code ?? ''}:${d.amount}:${funding.method}:${funding.reference ?? ''}';
+    final String intent = 'bill:${b.id}:${d.account}:${d.package?.code ?? ''}:${d.amount}:${funding.intentKey}';
     final String id = FinanceRequestKeys.of(intent);
     final String guard = 'utility_payment_requests/$id';
     // A gateway payment lands in the wallet first (once), then pays like the wallet.
-    if (!funding.isWallet) {
+    if (funding.isGateway) {
       await FinanceWalletService.depositGateway(funding: funding, currency: b.currency, amount: d.total, purposeKind: 'utility_payment_requests', purposeId: id, regionId: regionId);
     }
     // Only a biller of the customer's Finance region (F4). Checked before the
@@ -295,8 +299,10 @@ abstract final class FinanceTransferService {
       FinanceRequestKeys.done(intent);
       return {'status': 'processing', 'reference': already['reference'] ?? '', 'requestId': id};
     }
-    final String walletId = (await FinancePaymentService.requireBalance(b.currency, d.total)).id;
-    final writes = FinanceRegion.stamp(BillPlans.payment(id: id, uid: _uid, d: d, funding: funding, walletId: walletId, txId: FinancePaymentService.txIdOf(id)), regionId);
+    // The wallet, or the pocket the customer chose (F17).
+    final source = await FinancePaymentService.requireSource(funding, b.currency, d.total);
+    final writes = FinanceRegion.stamp(
+        BillPlans.payment(id: id, uid: _uid, d: d, funding: funding, walletId: source.id, fundingSource: source.fundingSource, txId: FinancePaymentService.txIdOf(id)), regionId);
     final done = await FinancePaymentService.commit(writes, guard: guard);
     FinanceRequestKeys.done(intent);
     if (done == null && d.saveAccount) unawaited(_saveAccount(d));

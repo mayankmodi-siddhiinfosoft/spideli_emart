@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 
+import '../verified_names.dart';
+
 /// Archetype E — booking wizard on one page: party size, day, time slot,
 /// occasion, who is booking and a note, with "Book Now" pinned to the bottom.
 class BookTableScreen extends StatelessWidget {
@@ -279,7 +281,7 @@ class BookTableScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(Constant.userModel!.fullName(), style: t.titleSm),
+                            SelfVerifiedName(name: Constant.userModel!.fullName(), style: t.titleSm),
                             const DsGap(DsSpace.xxs),
                             Text("${Constant.userModel!.email}", style: t.caption),
                           ],

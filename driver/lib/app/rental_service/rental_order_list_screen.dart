@@ -4,6 +4,8 @@ import 'package:driver/utils/address_format.dart';
 import 'package:driver/app/widgets/order_ui.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/app/rental_service/rental_order_details_screen.dart';
+import 'package:driver/app/rental_service/widget/rental_by_day_info.dart';
+import 'package:driver/utils/rental_by_day.dart';
 import 'package:flutter/material.dart';
 import '../../constant/constant.dart';
 import '../../controllers/rental_order_list_controller.dart';
@@ -85,6 +87,7 @@ class _RentalOrderTile extends StatelessWidget {
     // driver's bookings).
     final bool canCancel =
         (order.status == Constant.orderPlaced || order.status == Constant.driverAccepted) && order.driverId != null && order.driverId == FireStoreUtils.getCurrentUid();
+    final RentalByDay byDay = order.byDay;
     return DsCard.outlined(
       margin: const EdgeInsets.only(bottom: DsSpace.md),
       onTap: () {
@@ -183,6 +186,10 @@ class _RentalOrderTile extends StatelessWidget {
               ],
             ),
           ),
+          if (!byDay.isEmpty) ...[
+            const DsGap(DsSpace.sm),
+            RentalByDayInfo(info: byDay, noteMaxLines: 2),
+          ],
           if (canCancel) ...[
             const DsGap(DsSpace.md),
             DsButton.danger(

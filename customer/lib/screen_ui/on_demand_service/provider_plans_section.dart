@@ -1,0 +1,486 @@
+import 'package:customer/constant/constant.dart';
+import 'package:customer/models/provider_subscription_model.dart';
+import 'package:customer/screen_ui/auth_screens/login_screen.dart';
+import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
+import 'package:customer/screen_ui/subscriptions/store_plans_section.dart' show StorePlanPoints;
+import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
+import 'package:customer/service/provider_subscription_service.dart';
+import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/finance_topup_rules.dart';
+import 'package:customer/utils/network_image_widget.dart';
+import 'package:customer/utils/provider_subscription_rules.dart';
+import 'package:customer/utils/region_service.dart';
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+
+// Client point 114 (APP-SPEC-114-PROVIDER-SUBSCRIPTIONS section 4.2): the
+// subscriptions a provider sells, on the provider's page, bought on the
+// website the F14 way (question 2): the app creates the request, opens the
+// website's page for it in F14's in-app browser and follows its status. The
+// website's server takes the payment and records the subscription.
+
+/// "Monthly" or "Annual" (translated); a plan of another length in days.
+String providerPlanPeriod(ProviderSubscriptionPlan plan) {
+  final String? key = plan.periodKey;
+  if (key != null) return key.tr;
+  return plan.days > 0 ? "@d days".trParams({'d': '${plan.days}'}) : '';
+}
+
+/// The plan's price in its region's currency ([regionId]: a subscription's
+/// own region, else the plan's), as "20000 FCFA".
+String providerPlanPrice(ProviderSubscriptionPlan plan, {String? regionId}) =>
+    Constant.amountShow(amount: plan.priceValue.toString(), currency: RegionService.currencyForRecord((regionId ?? '').isNotEmpty ? regionId : plan.regionId));
+
+/// "20000 FCFA / Monthly".
+String providerPlanPriceWithPeriod(ProviderSubscriptionPlan plan, {String? regionId}) {
+  final String period = providerPlanPeriod(plan);
+  final String price = providerPlanPrice(plan, regionId: regionId);
+  return period.isEmpty ? price : '$price / $period';
+}
+
+/// A guest sees the plans but signs in to subscribe (spec 4.2): Log In opens
+/// the sign-in, as the On-Demand Book Now does for a guest.
+Future<void> askToSignInToSubscribe() async {
+  final bool logIn = await DsDialog.confirm(title: "Please log in to subscribe".tr, confirmLabel: "Log In".tr, cancelLabel: "Cancel".tr, icon: Icons.login_rounded);
+  if (logIn) Get.offAll(const LoginScreen());
+}
+
+/// Buys [plan] by [method] on the website (spec question 2): creates the
+/// request, opens the website's page for it in F14's in-app browser and
+/// returns the request's last data, once its status is final or when the
+/// customer left (null: nothing read). Throws only when the request could
+/// not be made: nothing was charged.
+Future<Map<String, dynamic>?> buyProviderPlanOnWebsite({required ProviderSubscriptionPlan plan, required String method}) async {
+  ShowToastDialog.showLoader("Please wait...".tr);
+  final String id;
+  try {
+    id = await ProviderSubscriptionService.createCheckout(plan: plan, method: method);
+  } finally {
+    ShowToastDialog.closeLoader();
+  }
+  try {
+    return await Get.to<Map<String, dynamic>?>(
+      () => FinanceTopupScreen(
+        topupId: id,
+        title: ProviderSubscriptionCheckouts.label(method).tr,
+        page: ProviderSubscriptionCheckouts.page(id),
+        leaveMessage: ProviderSubscriptionCheckouts.leaveMessage.tr,
+        status: ProviderSubscriptionService.watchCheckout(id),
+        readNow: () => ProviderSubscriptionService.readCheckout(id),
+      ),
+    );
+  } catch (e) {
+    // The request exists and the website follows it: never "try again"
+    // (that could pay twice). It is told as not known yet.
+    debugPrint('provider subscription: after the page: ${e.runtimeType}');
+    return null;
+  }
+}
+
+/// The provider's enabled subscription plans on the provider's page (spec
+/// 4.2.1): title, price in the plan's region currency, monthly or annual,
+/// what it includes, its photo, and Subscribe. Nothing when the provider
+/// sells none.
+///
+/// Archetype **A — rail**, as the store's Subscriptions section.
+class ProviderPlansSection extends StatefulWidget {
+  final String providerId;
+
+  /// The provider's name for the subscribe screen (read there when null).
+  final String? providerName;
+
+  const ProviderPlansSection({super.key, required this.providerId, this.providerName});
+
+  @override
+  State<ProviderPlansSection> createState() => _ProviderPlansSectionState();
+}
+
+class _ProviderPlansSectionState extends State<ProviderPlansSection> {
+  List<ProviderSubscriptionPlan> _plans = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderPlansSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providerId != widget.providerId) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<ProviderSubscriptionPlan> plans = await ProviderSubscriptionService.plansOf(widget.providerId);
+      if (mounted) setState(() => _plans = plans);
+    } catch (e) {
+      // Not read this time: the page shows its services as before.
+      debugPrint('provider subscription: plans not read: ${e.runtimeType}');
+    }
+  }
+
+  void _subscribe(ProviderSubscriptionPlan plan) {
+    if (Constant.userModel == null) {
+      askToSignInToSubscribe();
+      return;
+    }
+    Get.to(() => ProviderSubscribeScreen(plan: plan, providerName: widget.providerName));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_plans.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DsSectionHeader(title: "Subscriptions".tr, icon: Icons.event_repeat_rounded, subtitle: "Monthly or annual plans from this provider".tr),
+        SizedBox(
+          height: 228,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: DsSpace.xs),
+            itemCount: _plans.length,
+            separatorBuilder: (context, index) => const DsGap(DsSpace.md),
+            itemBuilder: (context, index) {
+              final ProviderSubscriptionPlan plan = _plans[index];
+              return DsFadeSlideIn(
+                index: index,
+                offset: const Offset(16, 0),
+                child: SizedBox(width: 254, child: _PlanCard(plan: plan, onSubscribe: () => _subscribe(plan))),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One plan of the rail.
+class _PlanCard extends StatelessWidget {
+  final ProviderSubscriptionPlan plan;
+  final VoidCallback onSubscribe;
+
+  const _PlanCard({required this.plan, required this.onSubscribe});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    final String period = providerPlanPeriod(plan);
+    return DsCard.outlined(
+      padding: const EdgeInsets.all(DsSpace.md),
+      onTap: onSubscribe,
+      semanticLabel: plan.title.isEmpty ? null : plan.title,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ProviderPlanThumb(photo: plan.photo),
+              const DsGap(DsSpace.sm),
+              Expanded(child: Text(plan.title.isEmpty ? '-' : plan.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+            ],
+          ),
+          const DsGap(DsSpace.sm),
+          Row(
+            children: [
+              Flexible(
+                child: Text(providerPlanPrice(plan), maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.titleSm.copyWith(color: c.brandStrong).tabular),
+              ),
+              if (period.isNotEmpty) ...[const DsGap(DsSpace.xs), DsBadge(label: period, tone: DsTone.brand, small: true)],
+            ],
+          ),
+          if (plan.planPoints.isNotEmpty) ...[
+            const DsGap(DsSpace.xs),
+            StorePlanPoints(points: plan.planPoints.take(2).toList(), maxLines: 1),
+          ],
+          const Spacer(),
+          DsButton.tonal(label: "Subscribe".tr, icon: Icons.event_repeat_rounded, size: DsButtonSize.sm, expand: true, onPressed: onSubscribe),
+        ],
+      ),
+    );
+  }
+}
+
+/// A plan's photo when it has one, else the subscription icon.
+class ProviderPlanThumb extends StatelessWidget {
+  final String photo;
+  final double size;
+
+  const ProviderPlanThumb({super.key, required this.photo, this.size = 44});
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget icon = DsIconWell(icon: Icons.event_repeat_rounded, tone: DsTone.brand, size: size);
+    if (photo.isEmpty) return icon;
+    return ClipRRect(
+      borderRadius: DsRadius.brSm,
+      child: NetworkImageWidget(imageUrl: photo, width: size, height: size, fit: BoxFit.cover, errorWidget: icon),
+    );
+  }
+}
+
+/// The plan, then how to pay (spec 4.2.2 and section 2): the main wallet with
+/// its balance, or a #92 gateway the website takes in the plan's region and
+/// currency. Pay now creates the request and opens the website's page.
+///
+/// Archetype **C — checkout**, as the store's subscription checkout.
+class ProviderSubscribeScreen extends StatefulWidget {
+  final ProviderSubscriptionPlan plan;
+
+  /// The provider's name (read here when null).
+  final String? providerName;
+
+  const ProviderSubscribeScreen({super.key, required this.plan, this.providerName});
+
+  @override
+  State<ProviderSubscribeScreen> createState() => _ProviderSubscribeScreenState();
+}
+
+class _ProviderSubscribeScreenState extends State<ProviderSubscribeScreen> {
+  bool _loading = true;
+  bool _paying = false;
+  num? _balance;
+  Set<String> _gateways = const {};
+  String? _method;
+  String? _providerName;
+
+  ProviderSubscriptionPlan get _plan => widget.plan;
+
+  List<String> get _methods => ProviderSubscriptionCheckouts.available(signedIn: Constant.userModel != null, gateways: _gateways);
+
+  /// The wallet only when its balance covers the price; any listed gateway.
+  bool _usable(String method) => method != ProviderSubscriptionCheckouts.wallet || ProviderSubscriptionCheckouts.walletCovers(_balance, _plan.priceValue);
+
+  @override
+  void initState() {
+    super.initState();
+    _providerName = widget.providerName;
+    _load();
+  }
+
+  Future<void> _load() async {
+    final Future<num?> balance = _balanceNow();
+    final Future<Set<String>> gateways = _gatewaysNow();
+    final Future<String?> name = (_providerName ?? '').trim().isNotEmpty ? Future.value(_providerName) : ProviderSubscriptionService.providerName(_plan.providerId);
+    final num? b = await balance;
+    final Set<String> g = await gateways;
+    final String? n = await name;
+    if (!mounted) return;
+    setState(() {
+      _balance = b;
+      _gateways = g;
+      _providerName = n;
+      _method = _methods.where(_usable).firstOrNull;
+      _loading = false;
+    });
+  }
+
+  static Future<num?> _balanceNow() async {
+    try {
+      return await ProviderSubscriptionService.walletBalance() ?? Constant.userModel?.walletAmount;
+    } catch (_) {
+      return Constant.userModel?.walletAmount;
+    }
+  }
+
+  Future<Set<String>> _gatewaysNow() async {
+    try {
+      return await ProviderSubscriptionService.websiteGateways(_plan);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> _pay() async {
+    if (_paying || _loading) return;
+    if (Constant.userModel == null) {
+      await askToSignInToSubscribe();
+      return;
+    }
+    final String? method = _method;
+    if (method == null || !_usable(method)) {
+      ShowToastDialog.showToast("Please select payment method".tr);
+      return;
+    }
+    setState(() => _paying = true);
+    Map<String, dynamic>? last;
+    try {
+      last = await buyProviderPlanOnWebsite(plan: _plan, method: method);
+    } catch (e) {
+      // The request could not be made: nothing was charged.
+      debugPrint('provider subscription: request not made: ${e.runtimeType}');
+      if (mounted) setState(() => _paying = false);
+      ShowToastDialog.showToast("Could not start the payment. Check your connection and try again.".tr);
+      return;
+    }
+    if (!mounted) return;
+    await _result(last);
+    if (mounted) setState(() => _paying = false);
+  }
+
+  /// The answer once the browser closed (spec 3.5): subscribed, not paid,
+  /// paid and being recorded by the team, or not known yet.
+  Future<void> _result(Map<String, dynamic>? last) async {
+    final TopupStatus? status = TopupStatus.of(last?['status']);
+    final bool ok = status == TopupStatus.completed || status == TopupStatus.paidNotCredited;
+    final bool bad = status == TopupStatus.failed || status == TopupStatus.created;
+    final String? reason = last == null ? null : FinanceTopups.failureReason(last);
+    await DsDialog.show<void>(
+      DsDialog(
+        title: ProviderSubscriptionCheckouts.title(status).tr,
+        message: [ProviderSubscriptionCheckouts.message(status).tr, if (reason != null) '${"Reason".tr}: $reason'].join('\n'),
+        icon: ok ? Icons.check_circle_rounded : (bad ? Icons.error_outline_rounded : Icons.hourglass_top_rounded),
+        tone: ok ? DsTone.success : (bad ? DsTone.danger : DsTone.info),
+        primaryLabel: "Done".tr,
+        onPrimary: () => Get.back(),
+      ),
+      barrierDismissible: false,
+    );
+    if (!mounted) return;
+    switch (ProviderSubscriptionCheckouts.next(status)) {
+      case CheckoutNext.showMine:
+        Get.off(() => const MyProviderSubscriptionsScreen());
+      case CheckoutNext.close:
+        Get.back();
+      case CheckoutNext.stay:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    final ProviderSubscriptionPlan plan = _plan;
+    final String period = providerPlanPeriod(plan);
+    final String provider = (_providerName ?? '').trim();
+    final List<String> methods = _methods;
+    return DsScaffold(
+      title: "Subscribe".tr,
+      maxContentWidth: DsLayout.contentMax,
+      bottomBar: DsStickyBar(
+        child: DsButton.primary(
+          label: "Pay Now".tr,
+          size: DsButtonSize.lg,
+          expand: true,
+          icon: Icons.lock_outline_rounded,
+          loading: _paying,
+          onPressed: _loading || _paying || _method == null ? null : _pay,
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.md, DsSpace.lg, DsSpace.xxxl),
+        children: [
+          if (plan.photo.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: DsSpace.md),
+              child: ClipRRect(borderRadius: DsRadius.brLg, child: NetworkImageWidget(imageUrl: plan.photo, height: 170, width: double.infinity, fit: BoxFit.cover)),
+            ),
+          SubUi.card(
+            context,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SubUi.title(context, plan.title.isEmpty ? '-' : plan.title),
+                const DsGap(DsSpace.xs),
+                SubUi.price(context, providerPlanPriceWithPeriod(plan)),
+                if (plan.description.isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.sm), child: SubUi.body(context, plan.description)),
+                if (plan.planPoints.isNotEmpty) ...[
+                  const DsGap(DsSpace.md),
+                  StorePlanPoints(points: plan.planPoints),
+                ],
+                const DsGap(DsSpace.md),
+                SubUi.row(context, "Provider".tr, provider.isEmpty ? '-' : provider),
+                if (period.isNotEmpty) SubUi.row(context, "Validity".tr, period),
+              ],
+            ),
+          ),
+          SubUi.heading(context, "Payment Option".tr, icon: Icons.account_balance_wallet_outlined),
+          if (_loading)
+            const Padding(padding: EdgeInsets.all(DsSpace.lg), child: Center(child: CircularProgressIndicator()))
+          else if (methods.isEmpty)
+            DsInlineAlert(tone: DsTone.warning, icon: Icons.credit_card_off_outlined, message: "No payment method is available in your region.".tr)
+          else
+            for (final String m in methods) _methodRow(context, m),
+          const DsGap(DsSpace.md),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.lock_outline_rounded, size: 16, color: c.textMuted),
+              const DsGap(DsSpace.sm),
+              Expanded(child: Text("You will confirm the payment on Spideli's secure page.".tr, style: t.caption)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One method: its logo and name, the wallet's balance, and the choice. A
+  /// wallet short of the price stays listed, greyed out, with the reason.
+  Widget _methodRow(BuildContext context, String method) {
+    final c = context.dsColors;
+    final bool wallet = method == ProviderSubscriptionCheckouts.wallet;
+    final bool usable = _usable(method);
+    final bool selected = _method == method;
+    final String label = ProviderSubscriptionCheckouts.label(method).tr;
+    final Widget row = DsCard.outlined(
+      margin: EdgeInsets.only(bottom: usable ? DsSpace.sm : DsSpace.xxs),
+      padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
+      borderColor: selected ? c.brand : null,
+      color: selected ? c.brandSoft : null,
+      semanticLabel: label,
+      onTap: usable && !_paying ? () => setState(() => _method = method) : null,
+      child: Row(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(color: c.surface, borderRadius: DsRadius.brSm, border: Border.all(color: c.border)),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Image.asset(ProviderSubscriptionCheckouts.logo(method), errorBuilder: (context, error, stack) => Icon(Icons.payments_outlined, color: c.textMuted)),
+            ),
+          ),
+          const DsGap(DsSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: selected ? DsTypography.label.copyWith(color: c.brandStrong) : DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                if (wallet)
+                  Text(
+                    // The balance is account-level: shown in the customer's currency, as the other checkouts show it.
+                    Constant.amountShow(amount: (_balance ?? 0).toString(), currency: RegionService.customerCurrency),
+                    style: DsTypography.bodySm.copyWith(color: c.successStrong, fontWeight: FontWeight.w600).tabular,
+                  ),
+              ],
+            ),
+          ),
+          Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: selected ? c.brand : c.textMuted),
+        ],
+      ),
+    );
+    if (usable) return row;
+    return Semantics(
+      enabled: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          IgnorePointer(child: Opacity(opacity: 0.55, child: row)),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 66, end: DsSpace.sm, bottom: DsSpace.sm),
+            child: Text("Insufficient wallet balance".tr, style: DsTypography.caption.copyWith(color: c.danger)),
+          ),
+        ],
+      ),
+    );
+  }
+}

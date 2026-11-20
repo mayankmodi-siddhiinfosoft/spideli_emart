@@ -6,6 +6,7 @@ import 'package:customer/models/currency_model.dart';
 import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/rental_days.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/models/rental_package_model.dart';
@@ -54,6 +55,28 @@ class RentalHomeController extends GetxController {
 
   RxList<RentalPackageModel> rentalPackages = <RentalPackageModel>[].obs;
   Rx<RentalPackageModel?> selectedPackage = Rx<RentalPackageModel?>(null);
+
+  /// Days booked with a package by the day (client point 112), kept within
+  /// the selected package's minDays..maxDays (RentalDays.clampDays).
+  RxInt rentalDays = 1.obs;
+
+  /// Selects [package]; for one by the day, the days chosen so far are kept
+  /// within its limits.
+  void selectPackage(RentalPackageModel package) {
+    selectedPackage.value = package;
+    if (package.isDaily) rentalDays.value = RentalDays.clampDays(package, rentalDays.value);
+  }
+
+  /// One day more ([delta] 1) or less (-1) for the selected package by the day.
+  void changeDays(int delta) {
+    final RentalPackageModel? package = selectedPackage.value;
+    if (package == null || !package.isDaily) return;
+    rentalDays.value = RentalDays.clampDays(package, rentalDays.value + delta);
+  }
+
+  /// What the selected package costs before coupon, tax and fees: its price,
+  /// or its price per day x the days chosen.
+  double get packagePrice => RentalDays.priceOf(selectedPackage.value, rentalDays.value);
 
   Rx<UserModel> userModel = UserModel().obs;
 
@@ -148,7 +171,9 @@ class RentalHomeController extends GetxController {
     await FireStoreUtils.getRentalPackage(selectedVehicleType.value!.id.toString()).then((value) {
       rentalPackages.value = value;
       if (rentalPackages.isNotEmpty) {
-        selectedPackage.value = rentalPackages[0];
+        // The days start again from the first package's minimum.
+        rentalDays.value = 1;
+        selectPackage(rentalPackages[0]);
       }
     });
   }
@@ -178,8 +203,10 @@ class RentalHomeController extends GetxController {
     rentalOrderModel.paymentMethod = selectedPaymentMethod.value;
     rentalOrderModel.paymentStatus = false;
     rentalOrderModel.status = Constant.orderPlaced;
-    rentalOrderModel.subTotal = selectedPackage.value!.baseFare;
-    rentalOrderModel.rentalPackageModel = selectedPackage.value;
+    // `rentalType`, the package and `subTotal`: by the hour as before, by the
+    // day scaled to the days, with the days and the return date (client
+    // point 112, RentalDays.applyBooking). Needs `bookingDateTime`, set above.
+    RentalDays.applyBooking(rentalOrderModel, selectedPackage.value!, days: rentalDays.value);
     rentalOrderModel.taxSetting = Constant.orderProductTaxList;
     rentalOrderModel.createdAt = Timestamp.now();
     rentalOrderModel.sourceLocation = sourceLocation;

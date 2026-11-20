@@ -20,6 +20,8 @@ import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/themes/custom_dialog_box.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/utils/driver_verified_badge.dart';
+import 'package:driver/widget/verified_badge.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -57,11 +59,14 @@ class ParcelDashboardScreen extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: t.caption,
                   ),
-                  Text(
-                    Constant.userModel!.fullName().tr,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.titleSm.w700,
+                  VerifiedName(
+                    verified: DriverVerifiedBadge.of(controller.userModel.value),
+                    child: Text(
+                      Constant.userModel!.fullName().tr,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.titleSm.w700,
+                    ),
                   ),
                 ],
               ),
@@ -186,11 +191,14 @@ class DrawerView extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    Constant.userModel!.fullName().tr,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.titleSm.w700,
+                                  VerifiedName(
+                                    verified: DriverVerifiedBadge.of(controller.userModel.value),
+                                    child: Text(
+                                      Constant.userModel!.fullName().tr,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.titleSm.w700,
+                                    ),
                                   ),
                                   Text(
                                     '${Constant.userModel!.email}'.tr,

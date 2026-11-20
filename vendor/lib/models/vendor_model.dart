@@ -59,6 +59,14 @@ class VendorModel {
   /// back from here, so a stale copy can't overwrite a credit.
   num? storeWalletAmount;
 
+  /// `vendors/{id}.isDocumentVerify`, synced by the admin panel when it
+  /// approves the owner's documents (client point 111). null when absent (an
+  /// older store): then the owner's `users/{author}.isDocumentVerify` decides
+  /// (`VerifiedRules.store`). Read-only: never written back by [toJson], so a
+  /// store save or an order snapshot never overwrites or freezes the admin's
+  /// value.
+  bool? isDocumentVerify;
+
   VendorModel({
     this.author,
     this.dineInActive,
@@ -173,6 +181,7 @@ class VendorModel {
     regionId = json['regionId'];
     // Older panel writes stored this as a string (toFixed()), so parse.
     storeWalletAmount = num.tryParse(json['wallet_amount']?.toString() ?? '') ?? 0;
+    isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : null;
   }
 
   /// A latitude / longitude as stored by the apps (numbers) or the panels

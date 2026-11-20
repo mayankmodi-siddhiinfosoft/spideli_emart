@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/rental_by_day.dart';
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -540,16 +541,12 @@ class WalletScreen extends StatelessWidget {
               subTotal.value = double.tryParse(orderModel.subTotal?.toString() ?? "0") ?? 0.0;
               discount.value = double.tryParse(orderModel.discount?.toString() ?? "0") ?? 0.0;
 
-              if (orderModel.endTime != null) {
-                DateTime start = orderModel.startTime!.toDate();
-                DateTime end = orderModel.endTime!.toDate();
-                int hours = end.difference(start).inHours;
-                if (hours >= int.parse(orderModel.rentalPackageModel!.includedHours.toString())) {
-                  hours = hours - int.parse(orderModel.rentalPackageModel!.includedHours.toString());
-                  double hourlyRate = double.tryParse(orderModel.rentalPackageModel?.extraMinuteFare?.toString() ?? "0") ?? 0.0;
-                  extraMinutesCharge.value = (hours * 60) * hourlyRate;
-                }
-              }
+              // Late return in minutes, as the order details show it.
+              extraMinutesCharge.value = RentalByDay.lateCharge(
+                  start: orderModel.startTime?.toDate(),
+                  end: orderModel.endTime?.toDate(),
+                  includedHours: orderModel.rentalPackageModel?.includedHours,
+                  extraMinuteFare: orderModel.rentalPackageModel?.extraMinuteFare);
 
               if (orderModel.startKitoMetersReading != null && orderModel.endKitoMetersReading != null) {
                 double startKm = double.tryParse(orderModel.startKitoMetersReading?.toString() ?? "0") ?? 0.0;

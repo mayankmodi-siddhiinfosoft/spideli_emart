@@ -1,5 +1,6 @@
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/live_unread_badge.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 
 /// Chat-inbox row shared by the provider and worker inboxes (archetype J).
@@ -18,7 +19,22 @@ class InboxRow extends StatelessWidget {
   /// (the thread is shared with the order's other chat).
   final String? peerId;
 
-  const InboxRow({super.key, required this.name, required this.imageUrl, required this.time, required this.orderLabel, required this.onTap, this.threadId, this.peerId});
+  /// The other party is verified (client point 111): the green badge after
+  /// [name]. The caller decides by role (provider `users/{uid}`, worker
+  /// `providers_workers/{id}`, both `isDocumentVerify == true`).
+  final bool verified;
+
+  const InboxRow({
+    super.key,
+    required this.name,
+    required this.imageUrl,
+    required this.time,
+    required this.orderLabel,
+    required this.onTap,
+    this.threadId,
+    this.peerId,
+    this.verified = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +57,9 @@ class InboxRow extends StatelessWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                      Expanded(
+                        child: VerifiedName(verified: verified, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                      ),
                       const DsGap(DsSpace.sm),
                       Text(time, style: t.caption.tabular),
                     ],

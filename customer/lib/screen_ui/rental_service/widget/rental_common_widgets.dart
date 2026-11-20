@@ -1,6 +1,10 @@
+import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/constant/constant.dart';
+import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/rental_days.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -57,6 +61,83 @@ class RentalSummaryRow extends StatelessWidget {
     // of the app.
     if (emphasis) return OrderTotalRow(label: label, value: value, divider: false);
     return OrderMoneyRow(label: label, value: value, tone: tone, underline: underline, onTap: onTap);
+  }
+}
+
+/// "By the day" (client point 112): a package, or a booking, by the day.
+class RentalByDayBadge extends StatelessWidget {
+  const RentalByDayBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) => DsBadge(label: "By the day".tr, tone: DsTone.brand, icon: Icons.calendar_month_outlined, small: true);
+}
+
+/// A booking by the day, compact (booking list, checkout): the badge, the
+/// days and the return date. Nothing for a booking by the hour.
+class RentalDaysInfo extends StatelessWidget {
+  final RentalOrderModel order;
+  final EdgeInsetsGeometry padding;
+
+  const RentalDaysInfo({super.key, required this.order, this.padding = const EdgeInsets.only(top: DsSpace.sm)});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!order.isDaily) return const SizedBox.shrink();
+    final c = context.dsColors;
+    final t = context.dsText;
+    final DateTime? back = RentalDays.returnDateOf(order);
+    return Padding(
+      padding: padding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: DsSpace.sm,
+            runSpacing: DsSpace.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const RentalByDayBadge(),
+              if (order.rentalDays != null) Text("${'Number of days'.tr}: ${order.rentalDays}", style: t.bodySm),
+            ],
+          ),
+          if (back != null) ...[
+            const DsGap(DsSpace.xxs),
+            Row(
+              children: [
+                Icon(Icons.event_available_rounded, size: 13, color: c.textMuted),
+                const DsGap(DsSpace.xs),
+                Expanded(child: Text("${'Return date'.tr}: ${Constant.timestampToDateTime(Timestamp.fromDate(back))}", style: t.caption)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The customer's booking note, as plain text only (never HTML or rich
+/// text). [maxLines] shortens it in lists.
+class RentalNoteText extends StatelessWidget {
+  final String note;
+  final int? maxLines;
+
+  const RentalNoteText({super.key, required this.note, this.maxLines});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.sticky_note_2_outlined, size: 14, color: c.textMuted)),
+        const DsGap(DsSpace.xs),
+        Expanded(
+          child: Text(note, maxLines: maxLines, overflow: maxLines == null ? null : TextOverflow.ellipsis, semanticsLabel: "${'Note'.tr}: $note", style: t.bodySm),
+        ),
+      ],
+    );
   }
 }
 

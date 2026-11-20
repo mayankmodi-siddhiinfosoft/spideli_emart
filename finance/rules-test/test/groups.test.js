@@ -5,7 +5,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import {
   setUp, as, ALICE, BOB, CAROL, DAVE, MALLORY, plan, batchOf, create, update, patch, without, read, newKey, newRef,
-  walletId, platformId, walletFields, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl,
+  walletId, platformId, walletFields, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl, REGION,
 } from '../lib/fixtures.js';
 import { allowed, denied, assert } from '../lib/expect.js';
 
@@ -86,16 +86,16 @@ function seedActiveTontine({ beneficiary1 = BOB, commissionPercent } = {}) {
   return seed(docs);
 }
 
-async function tontineContribution(uid, cycleId, { funding = WALLET } = {}) {
+async function tontineContribution(uid, cycleId, { funding = WALLET, from, fundingSource } = {}) {
   const cycle = await read(`tontine_cycles/${cycleId}`);
   const id = `${cycleId}_${uid}`;
   const amount = 5000;
   const completes = cycle.collectedAmount + amount >= cycle.expectedAmount;
-  const p = plan({ type: 'tontine_contribution', from: funding.method === 'wallet' ? walletId(uid) : platformId(), to: `tontine_${T}`, amount, userIds: [uid], sourceKind: 'tontine_contributions', sourceId: id, createdBy: uid, funding });
+  const p = plan({ type: 'tontine_contribution', from: from ?? (funding.method === 'wallet' ? walletId(uid) : platformId()), to: `tontine_${T}`, amount, userIds: [uid], sourceKind: 'tontine_contributions', sourceId: id, createdBy: uid, funding });
   return {
     txId: p.txId,
     writes: [
-      create(`tontine_contributions/${id}`, { id, tontineId: T, cycleId, cycleNumber: cycle.number, userId: uid, amount, currency: 'XAF', status: 'paid', reference: p.reference, txId: p.txId, funding: funding.method === 'wallet' ? 'wallet' : 'gateway', ...(funding.method === 'wallet' ? {} : { gateway: funding }), paidAt: SERVER_TIME, createdAt: SERVER_TIME }),
+      create(`tontine_contributions/${id}`, { id, tontineId: T, cycleId, cycleNumber: cycle.number, userId: uid, amount, currency: 'XAF', status: 'paid', reference: p.reference, txId: p.txId, funding: funding.method === 'wallet' ? 'wallet' : 'gateway', ...(funding.method === 'wallet' ? {} : { gateway: funding }), ...(fundingSource ? { fundingSource } : {}), paidAt: SERVER_TIME, createdAt: SERVER_TIME }),
       ...p.writes,
       update(`tontine_cycles/${cycleId}`, { collectedAmount: inc(amount), ...(completes ? { status: 'payout_pending' } : {}), lastTxId: p.txId, updatedAt: SERVER_TIME }),
       ...(completes ? [create(`tontine_payouts/${cycleId}`, { id: cycleId, tontineId: T, cycleId, cycleNumber: cycle.number, beneficiaryUserId: cycle.beneficiaryUserId, amount: cycle.expectedAmount, currency: 'XAF', status: 'pending_approval', createdAt: SERVER_TIME })] : []),
@@ -353,6 +353,24 @@ describe('tontines', () => {
     denied(await as(MALLORY).get(`tontines/${T}`));
     denied(await as(MALLORY).query('tontine_cycles', { where: [['tontineId', '==', T]] }));
     denied(await as(MALLORY).get(`financial_accounts/tontine_${T}`));
+  });
+
+  it('F17: contributions from pockets, the one that completes the pot included', async () => {
+    await seedActiveTontine();
+    const pkt = (uid) => `pkt_${uid}_abcdefgh1`;
+    const pocket = (uid, balance = 20000) => ({
+      [`wallet_pockets/${pkt(uid)}`]: { id: pkt(uid), userId: uid, regionId: REGION, name: 'Spend', purpose: null, status: 'active', createdAt: new Date(), updatedAt: new Date() },
+      [`financial_accounts/pocket_${pkt(uid)}`]: { id: `pocket_${pkt(uid)}`, kind: 'pocket', userId: uid, currency: 'XAF', balance, normalSide: 'credit', status: 'active', lastTxId: '' },
+    });
+    const src = (uid) => ({ type: 'pocket', pocketId: pkt(uid), pocketName: 'Spend', accountId: `pocket_${pkt(uid)}` });
+    await seed({ ...pocket(ALICE), ...pocket(CAROL) });
+    denied(await as(ALICE).commit(batchOf((await tontineContribution(ALICE, `${T}_1`, { from: `pocket_${pkt(ALICE)}` })).writes)), 'from a pocket without its fundingSource');
+    allowed(await as(ALICE).commit(batchOf((await tontineContribution(ALICE, `${T}_1`, { from: `pocket_${pkt(ALICE)}`, fundingSource: src(ALICE) })).writes)));
+    allowed(await as(BOB).commit(batchOf((await tontineContribution(BOB, `${T}_1`)).writes)), 'from the wallet');
+    allowed(await as(CAROL).commit(batchOf((await tontineContribution(CAROL, `${T}_1`, { from: `pocket_${pkt(CAROL)}`, fundingSource: src(CAROL) })).writes)), 'the contribution that completes the pot');
+    assert.equal((await read(`tontine_cycles/${T}_1`)).status, 'payout_pending');
+    assert.equal((await read(`financial_accounts/pocket_${pkt(CAROL)}`)).balance, 15000);
+    assert.equal((await read(`financial_accounts/tontine_${T}`)).balance, 15000);
   });
 
   it('a member contributes once per cycle; collectedAmount follows the posting; a stranger cannot', async () => {

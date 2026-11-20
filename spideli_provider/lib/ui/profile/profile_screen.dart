@@ -11,7 +11,9 @@ import 'package:spideliprovider/ui/profile/edit_profile_screen.dart';
 import 'package:spideliprovider/ui/theme_change_screen/theme_change_screen.dart';
 import 'package:spideliprovider/utils/account_deletion.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/utils/worker_removal.dart';
+import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -32,6 +34,7 @@ class ProfileScreen extends StatelessWidget {
         // Read the observables here so the GetX observer tracks them.
         final String firstName = controller.user.value.firstName.toString();
         final String email = controller.user.value.email.toString();
+        final bool verified = VerifiedRules.documents(controller.user.value.isDocumentVerify);
         return Scaffold(
           backgroundColor: c.background,
           body: SingleChildScrollView(
@@ -58,8 +61,13 @@ class ProfileScreen extends StatelessWidget {
                           },
                         ),
                         const DsGap(DsSpace.lg),
-                        Text(
-                          firstName,
+                        // Client point 111: the green badge after the
+                        // provider's own name (centred, so inline in the text).
+                        Text.rich(
+                          TextSpan(children: [
+                            TextSpan(text: firstName),
+                            if (verified) VerifiedBadge.span(size: 18, onDark: true),
+                          ]),
                           textAlign: TextAlign.center,
                           style: DsTypography.title.copyWith(color: Colors.white),
                         ),

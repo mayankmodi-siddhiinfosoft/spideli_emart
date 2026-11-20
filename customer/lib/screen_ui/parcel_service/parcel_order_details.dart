@@ -2,6 +2,7 @@ import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/screen_ui/parcel_service/parcel_review_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
@@ -212,7 +213,16 @@ class ParcelOrderDetails extends StatelessWidget {
                                 ),
                                 const DsGap(DsSpace.lg),
                                 Expanded(
-                                  child: Text(controller.parcelOrder.value.driver?.fullName() ?? '', style: t.title),
+                                  child: ServiceVerified.nameText(
+                                    controller.parcelOrder.value.driver?.fullName() ?? '',
+                                    verified: ServiceVerified.driver(
+                                      fresh: controller.driverUser.value,
+                                      snapshot: controller.parcelOrder.value.driver,
+                                      driverId: controller.parcelOrder.value.driverId,
+                                    ),
+                                    style: t.title,
+                                    size: 18,
+                                  ),
                                 ),
                                 const DsGap(DsSpace.sm),
                                 DsBadge(
@@ -282,6 +292,7 @@ class ParcelOrderDetails extends StatelessWidget {
                                               "receivedProfileUrl": driverUser?.profilePictureURL,
                                               "token": driverUser?.fcmToken,
                                               "chatType": Constant.userRoleDriver,
+                                              "receivedVerified": driverUser?.isDocumentVerify == true,
                                             },
                                           );
                                         },

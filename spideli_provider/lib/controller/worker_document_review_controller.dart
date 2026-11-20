@@ -7,6 +7,7 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/worker_document_push.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 
 /// One worker's documents, reviewed by their provider. The worker record, the
 /// uploads, the required types and the verification setting are followed
@@ -103,6 +104,17 @@ class WorkerDocumentReviewController extends GetxController {
   WorkerOverallStatus get state =>
       WorkerVerificationRules.overall(types, uploads, isDocumentVerify: worker.value?.isDocumentVerify, verificationRequired: verificationRequired.value);
 
+  /// Client point 111: the green badge after the worker's name. The live
+  /// flag AND [state] (shown on this screen) must both say verified; never
+  /// while loading, when the required types could not be read, or for a
+  /// worker that is not this provider's.
+  bool get verifiedBadge =>
+      !isLoading.value &&
+      !typesLoadFailed.value &&
+      !notYourWorker.value &&
+      !notWorkerRecord.value &&
+      VerifiedRules.worker(flag: worker.value?.isDocumentVerify, overall: state);
+
   List<DocumentType> get missing => WorkerVerificationRules.missing(types, uploads);
 
   /// At least one required document waits for a decision.
@@ -110,13 +122,17 @@ class WorkerDocumentReviewController extends GetxController {
 
   bool get canAct => !isLoading.value && !busy.value && !notYourWorker.value && !notWorkerRecord.value && !typesLoadFailed.value;
 
-  Future<WorkerReviewResult> _run(WorkerReviewAction action, WorkerReviewOutcome Function(dynamic stored, bool? currentFlag, String reviewerId, Timestamp at) plan, {String reason = ''}) async {
+  /// [plan] gets the required types as read from the server by
+  /// [WorkerVerificationService.review], not this screen's (possibly cached)
+  /// list.
+  Future<WorkerReviewResult> _run(
+      WorkerReviewAction action, WorkerReviewOutcome Function(List<DocumentType> types, dynamic stored, bool? currentFlag, String reviewerId, Timestamp at) plan,
+      {String reason = ''}) async {
     busy.value = true;
     try {
       return await WorkerVerificationService.review(
         workerId: workerId,
         action: action,
-        types: types.toList(),
         reason: reason,
         plan: plan,
       );
@@ -127,19 +143,19 @@ class WorkerDocumentReviewController extends GetxController {
 
   Future<WorkerReviewResult> approve(DocumentType type) => _run(
         WorkerReviewAction.approve,
-        (stored, flag, reviewerId, at) => WorkerVerificationRules.approve(types: types.toList(), stored: stored, documentId: type.id, reviewerId: reviewerId, at: at, currentFlag: flag),
+        (serverTypes, stored, flag, reviewerId, at) => WorkerVerificationRules.approve(types: serverTypes, stored: stored, documentId: type.id, reviewerId: reviewerId, at: at, currentFlag: flag),
       );
 
   Future<WorkerReviewResult> reject(DocumentType type, String reason) => _run(
         WorkerReviewAction.reject,
-        (stored, flag, reviewerId, at) =>
-            WorkerVerificationRules.reject(types: types.toList(), stored: stored, documentId: type.id, reason: reason, reviewerId: reviewerId, at: at, currentFlag: flag),
+        (serverTypes, stored, flag, reviewerId, at) =>
+            WorkerVerificationRules.reject(types: serverTypes, stored: stored, documentId: type.id, reason: reason, reviewerId: reviewerId, at: at, currentFlag: flag),
         reason: reason,
       );
 
   Future<WorkerReviewResult> approveAll() => _run(
         WorkerReviewAction.approveAll,
-        (stored, flag, reviewerId, at) => WorkerVerificationRules.approveAll(types: types.toList(), stored: stored, reviewerId: reviewerId, at: at, currentFlag: flag),
+        (serverTypes, stored, flag, reviewerId, at) => WorkerVerificationRules.approveAll(types: serverTypes, stored: stored, reviewerId: reviewerId, at: at, currentFlag: flag),
       );
 
   @override

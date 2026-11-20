@@ -1,6 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/order_pod.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -30,7 +31,12 @@ class PodInfoBlock extends StatelessWidget {
   final bool takeAway;
   final EdgeInsetsGeometry padding;
 
-  const PodInfoBlock({super.key, required this.pod, this.takeAway = false, this.padding = EdgeInsets.zero});
+  /// The delivery man is a verified driver: the green badge right after his
+  /// name (client point 111). The "OTP Verified" row above is about the
+  /// delivery code, not the person, and stays as it is.
+  final bool deliveredByVerified;
+
+  const PodInfoBlock({super.key, required this.pod, this.takeAway = false, this.padding = EdgeInsets.zero, this.deliveredByVerified = false});
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +101,10 @@ class PodInfoBlock extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(deliveredBy.name ?? 'Delivery partner'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                        VerifiedName(
+                          verified: deliveredByVerified,
+                          child: Text(deliveredBy.name ?? 'Delivery partner'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                        ),
                         if (deliveredBy.phone != null) Text(deliveredBy.phone!, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.tabular),
                       ],
                     ),

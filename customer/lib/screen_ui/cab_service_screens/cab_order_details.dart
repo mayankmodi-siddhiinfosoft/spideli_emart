@@ -11,6 +11,7 @@ import 'package:customer/screen_ui/widgets/order_ui.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/cab_ride_options_widgets.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:get/get.dart';
 
@@ -291,7 +292,11 @@ class _DriverCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(order.driver?.fullName() ?? '', style: t.titleSm),
+                        ServiceVerified.nameText(
+                          order.driver?.fullName() ?? '',
+                          verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: order.driver, driverId: order.driverId),
+                          style: t.titleSm,
+                        ),
                         if (vehicle != null) ...[
                           if (vType.isNotEmpty || car.isNotEmpty) ...[
                             const DsGap(DsSpace.xxs),
@@ -346,6 +351,7 @@ class _DriverCard extends StatelessWidget {
                               "receivedProfileUrl": driverUser?.profilePictureURL,
                               "token": driverUser?.fcmToken,
                               "chatType": Constant.userRoleDriver,
+                              "receivedVerified": driverUser?.isDocumentVerify == true,
                             },
                           );
                         },

@@ -17,6 +17,7 @@ import 'package:spideliprovider/ui/documents/provider_documents_screen.dart';
 import 'package:spideliprovider/ui/help_support_screen/help_support_screen.dart';
 import 'package:spideliprovider/ui/privacyPolicy/privacy_policy.dart';
 import 'package:spideliprovider/ui/profile/profile_screen.dart';
+import 'package:spideliprovider/ui/provider_subscriptions/provider_subscriptions_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_history_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_plan_screen.dart';
 import 'package:spideliprovider/ui/termsAndCondition/terms_and_codition.dart';
@@ -41,6 +42,8 @@ class DashBoardController extends GetxController {
     DrawerItem('Worker', "assets/icons/ic_worker.svg", id: 'workers'),
     DrawerItem('Documents', "assets/icons/ic_check.svg", id: 'documents'),
     DrawerItem('Coupon', "assets/icons/ic_worker.svg", id: 'coupons'),
+    // Plans the provider sells to their own clients (client point 114).
+    DrawerItem('Client Subscriptions', "assets/icons/ic_subscription.svg", id: 'clientSubscriptions'),
     DrawerItem('My Wallet', "assets/icons/ic_wallet.svg", id: 'wallet'),
     if (selectedSectionModel?.adminCommision?.enable == true || isSubscriptionModelApplied == true) DrawerItem('Subscription', "assets/icons/ic_subscription.svg", id: 'subscription'),
     DrawerItem('Subscription History', "assets/icons/ic_history.svg", id: 'subscriptionHistory'),
@@ -66,6 +69,8 @@ class DashBoardController extends GetxController {
         return const ProviderDocumentsScreen();
       case 'coupons':
         return const CouponList();
+      case 'clientSubscriptions':
+        return const ProviderSubscriptionsScreen();
       case 'wallet':
         return const WalletScreen();
       case 'subscription':

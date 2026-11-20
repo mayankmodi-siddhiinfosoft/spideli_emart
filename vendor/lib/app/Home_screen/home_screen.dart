@@ -38,6 +38,8 @@ import 'package:vendor/utils/push_payload.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/utils/store_order_write.dart';
 import 'package:vendor/widget/cancel_reason_sheet.dart';
+import 'package:vendor/utils/verified_store.dart';
+import 'package:vendor/widget/verified_badge.dart';
 import 'package:vendor/widget/cancellation_block.dart';
 import 'package:vendor/widget/delivery_otp_sheet.dart';
 import 'package:vendor/widget/pod_block.dart';
@@ -2009,11 +2011,18 @@ class HomeScreen extends StatelessWidget {
                       style: t.bodySm.copyWith(color: Colors.white.withValues(alpha: 0.85)),
                     ),
                     const DsGap(DsSpace.xxs),
-                    Text(
-                      controller.userModel.value.fullName().tr,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.headline.copyWith(color: Colors.white),
+                    // The owner's own name (client point 111); never an
+                    // employee's.
+                    VerifiedName(
+                      verified: VerifiedStore.ownName(controller.userModel.value),
+                      size: 20,
+                      onDark: true,
+                      child: Text(
+                        controller.userModel.value.fullName().tr,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.headline.copyWith(color: Colors.white),
+                      ),
                     ),
                   ],
                 ),
@@ -2049,7 +2058,12 @@ class HomeScreen extends StatelessWidget {
           if (hasStore)
             Padding(
               padding: const EdgeInsets.only(top: DsSpace.lg),
-              child: CurrentStoreCard(storeName: controller.vendermodel.value.title, storePhoto: controller.vendermodel.value.photo, isDark: isDark),
+              child: CurrentStoreCard(
+                storeName: controller.vendermodel.value.title,
+                storePhoto: controller.vendermodel.value.photo,
+                isDark: isDark,
+                store: controller.vendermodel.value,
+              ),
             ),
           if (counts != null)
             Padding(

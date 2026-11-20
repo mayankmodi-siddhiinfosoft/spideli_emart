@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../widgets/order_ui.dart';
+import '../verified_names.dart';
 
 /// Archetype F (detail) — reservation ticket: status hero, the restaurant with
 /// map / call actions, then the booking facts.
@@ -64,7 +65,10 @@ class DineInBookingDetails extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(booking.vendor!.title.toString(), style: t.title),
+                                      VerifiedBuilder(
+                                        future: verifiedStoreOf(vendorId: booking.vendorID, snapshot: booking.vendor),
+                                        builder: (context, verified) => VerifiedRichName(name: booking.vendor!.title.toString(), verified: verified, style: t.title, size: 18),
+                                      ),
                                       const DsGap(DsSpace.xxs),
                                       Text(booking.vendor!.locationText, style: t.bodySecondary),
                                     ],

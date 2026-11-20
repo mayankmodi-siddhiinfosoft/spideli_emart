@@ -16,6 +16,8 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/verified_rules.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -24,6 +26,7 @@ import '../../../service/fire_store_utils.dart';
 import '../../../themes/show_toast_dialog.dart';
 import '../../widgets/order_ui.dart';
 import '../chat_screens/chat_screen.dart';
+import '../verified_names.dart';
 import '../rate_us_screen/rate_product_screen.dart';
 import 'live_tracking_screen.dart';
 
@@ -123,7 +126,12 @@ class OrderDetailsScreen extends StatelessWidget {
                       DeliveryCodeWatcher(order: order, padding: const EdgeInsets.only(top: DsSpace.md)),
 
                       // ---------- proof of delivery, once verified ----------
-                      PodInfoBlock(pod: order.pod, takeAway: order.takeAway == true, padding: const EdgeInsets.only(top: DsSpace.md)),
+                      PodInfoBlock(
+                        pod: order.pod,
+                        takeAway: order.takeAway == true,
+                        deliveredByVerified: podDeliveryManVerified(pod: order.pod, driver: order.driver),
+                        padding: const EdgeInsets.only(top: DsSpace.md),
+                      ),
 
                       // ---------- who cancelled / rejected and why ----------
                       CancellationInfoBlock(
@@ -166,6 +174,8 @@ class OrderDetailsScreen extends StatelessWidget {
                                       steps: [
                                         DsTimelineStep(
                                           title: "${order.vendor!.title}",
+                                          // Client point 111: the store's badge from the live store, not the checkout snapshot.
+                                          titleTrailing: FutureVerifiedBadge(future: verifiedStoreOf(vendorId: order.vendorID, snapshot: order.vendor), size: 16),
                                           // '' (no usable address) hides the line (02#18).
                                           subtitle: order.vendor!.locationText.isEmpty ? null : order.vendor!.locationText,
                                           state: DsStepState.done,
@@ -470,7 +480,10 @@ class _VendorRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("${order.vendor!.title}", style: t.titleSm.withColor(c.brandStrong)),
+              VerifiedBuilder(
+                future: verifiedStoreOf(vendorId: order.vendorID, snapshot: order.vendor),
+                builder: (context, verified) => VerifiedRichName(name: "${order.vendor!.title}", verified: verified, style: t.titleSm.withColor(c.brandStrong)),
+              ),
               if (order.vendor!.locationText.isNotEmpty) ...[const DsGap(DsSpace.xxs), Text(order.vendor!.locationText, style: t.bodySm)],
             ],
           ),
@@ -516,6 +529,8 @@ class _ContactActions extends StatelessWidget {
             UserModel? restaurantUser = await FireStoreUtils.getUserProfile(order.vendor!.author.toString());
             VendorModel? vendorModel = await FireStoreUtils.getVendorById(restaurantUser!.vendorID.toString());
             ShowToastDialog.closeLoader();
+            // The store named in the chat header, from the reads just made.
+            final bool storeVerified = VerifiedRules.store(storeFlag: vendorModel?.isDocumentVerify, ownerFlag: restaurantUser.isDocumentVerify);
 
             Get.to(
               const ChatScreen(),
@@ -529,6 +544,7 @@ class _ContactActions extends StatelessWidget {
                 "receivedProfileUrl": vendorModel.photo,
                 "token": restaurantUser.fcmToken,
                 "chatType": Constant.userRoleVendor,
+                "receivedVerified": storeVerified,
               },
             );
           },
@@ -591,7 +607,7 @@ class _DriverBlock extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(order.driver!.fullName().toString(), style: t.titleSm),
+                VerifiedRichName(name: order.driver!.fullName().toString(), verified: VerifiedRules.documents(order.driver!.isDocumentVerify), style: t.titleSm),
                 Text(order.driver!.email.toString(), style: t.caption.withColor(c.successStrong)),
               ],
             ),
@@ -638,6 +654,7 @@ class _DriverBlock extends StatelessWidget {
                   "receivedProfileUrl": restaurantUser.profilePictureURL,
                   "token": restaurantUser.fcmToken,
                   "chatType": Constant.userRoleDriver,
+                  "receivedVerified": VerifiedRules.documents(restaurantUser.isDocumentVerify),
                 },
               );
             },

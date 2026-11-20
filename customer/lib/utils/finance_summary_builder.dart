@@ -186,6 +186,8 @@ abstract final class FinanceSummaryBuilder {
       // neither, so the month's net is the balance's real change (a refunded
       // withdrawal is neither money out nor money in).
       if (t['status'] == 'reversed' || (t['type'] == 'reversal' && t['reversalOf'] != null) || (t['currency'] ?? cur) != cur) continue;
+      // F17: a move between the wallet and a pocket is neither money in nor out.
+      if (LedgerView.internalTypes.contains(t['type'])) continue;
       final DateTime? at = toDate(t['createdAt']);
       if (at == null) continue;
       final lines = ((t['lines'] as List?) ?? const []).whereType<Map>().map((l) => Map<String, dynamic>.from(l)).toList();

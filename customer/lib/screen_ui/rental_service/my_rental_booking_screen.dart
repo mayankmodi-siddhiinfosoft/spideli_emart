@@ -5,6 +5,7 @@ import 'package:customer/utils/region_service.dart';
 import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/screen_ui/rental_service/rental_order_details_screen.dart';
+import 'package:customer/screen_ui/rental_service/widget/rental_common_widgets.dart';
 import 'package:customer/screen_ui/rental_service/widget/rental_proposal_widgets.dart';
 import 'package:customer/utils/rental_proposal_service.dart';
 import 'package:customer/screen_ui/widgets/order_ui.dart';
@@ -207,9 +208,21 @@ class _RentalBookingCard extends StatelessWidget {
             ),
             footer: Padding(
               padding: const EdgeInsets.only(top: DsSpace.xxs),
-              child: Text(order.rentalPackageModel!.description.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(order.rentalPackageModel!.description.toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySm),
+                  // By the day (client point 112): the days and the return date.
+                  RentalDaysInfo(order: order, padding: const EdgeInsets.only(top: DsSpace.xs)),
+                ],
+              ),
             ),
           ),
+          // The customer's note, plain text (client point 112).
+          if (order.note != null) ...[
+            const DsGap(DsSpace.sm),
+            RentalNoteText(note: order.note!, maxLines: 2),
+          ],
           if (Constant.isEnableOTPTripStartForRental == true) ...[
             const DsGap(DsSpace.md),
             DsCard.tinted(

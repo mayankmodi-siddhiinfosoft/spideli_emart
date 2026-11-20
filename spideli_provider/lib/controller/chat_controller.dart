@@ -8,6 +8,7 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/utils/args.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/send_notification.dart';
 import 'package:flutter/material.dart';
@@ -178,6 +179,12 @@ class ChatController extends GetxController {
       log("Chat notification not sent: $e");
     }
   }
+
+  /// Client point 111: the green badge after the receiver's name, for a
+  /// verified WORKER only (the Provider app shows no customer KYC badge).
+  /// From the receiver record already read; none for the admin or while it is
+  /// not read.
+  static bool verifiedWorker(User? receiver) => _recipientApp(receiver) == PushApp.worker && VerifiedRules.worker(flag: receiver!.isDocumentVerify);
 
   /// Which app the other side of the thread uses, for the push's Android
   /// channel: workers live in `providers_workers` and carry their provider's

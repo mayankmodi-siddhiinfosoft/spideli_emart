@@ -23,6 +23,7 @@ import 'package:customer/screen_ui/multi_vendor_service/home_screen/widgets/stor
 import 'package:customer/screen_ui/multi_vendor_service/restaurant_details_screen/restaurant_details_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/scan_qrcode_screen/scan_qr_code_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/search_screen/search_screen.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/screen_ui/notification_center/notification_bell.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
@@ -32,6 +33,7 @@ import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
 import 'package:customer/widget/place_picker/selected_location_model.dart';
 import 'package:customer/widget/shop_widgets.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:customer/widget/video_widget.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -101,7 +103,15 @@ class HomeECommerceScreen extends StatelessWidget {
                     },
                     child: Text("Login".tr, style: DsTypography.title.copyWith(color: Colors.white)),
                   )
-                  : Text(Constant.userModel!.fullName(), maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.title.copyWith(color: Colors.white)),
+                  : SelfVerifiedName(
+                    name: Constant.userModel!.fullName(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DsTypography.title.copyWith(color: Colors.white),
+                    size: 18,
+                    onDark: true,
+                    rich: false,
+                  ),
               const DsGap(DsSpace.md),
               DsCard.glass(
                 padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: DsSpace.md),
@@ -606,7 +616,7 @@ class _StoreRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                StoreVerifiedName(vendor: item, child: Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
                 const DsGap(DsSpace.xs),
                 Row(
                   children: [
@@ -663,7 +673,7 @@ class NewArrivalCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                StoreVerifiedName(vendor: item, size: 14, child: Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong)),
                 const DsGap(DsSpace.xxs),
                 Row(
                   children: [

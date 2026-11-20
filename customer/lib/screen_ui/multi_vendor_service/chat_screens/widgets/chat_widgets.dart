@@ -1,6 +1,7 @@
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/chat_scroll.dart';
 import 'package:customer/widget/live_unread_badge.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -401,7 +402,23 @@ class ChatInboxRow extends StatelessWidget {
   /// (the thread is shared with the order's other chat).
   final String? peerId;
 
-  const ChatInboxRow({super.key, required this.name, required this.time, required this.subtitle, required this.onTap, this.imageUrl, this.threadId, this.peerId});
+  /// The other party is verified: the green badge after [name] (client point
+  /// 111). [verifiedFuture], when given, decides instead once it answers.
+  final bool verified;
+  final Future<bool>? verifiedFuture;
+
+  const ChatInboxRow({
+    super.key,
+    required this.name,
+    required this.time,
+    required this.subtitle,
+    required this.onTap,
+    this.imageUrl,
+    this.threadId,
+    this.peerId,
+    this.verified = false,
+    this.verifiedFuture,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -422,7 +439,11 @@ class ChatInboxRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                    Expanded(
+                      child: verifiedFuture != null
+                          ? FutureVerifiedName(future: verifiedFuture, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm))
+                          : VerifiedName(verified: verified, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                    ),
                     const DsGap(DsSpace.sm),
                     Text(time, style: t.caption.tabular),
                   ],

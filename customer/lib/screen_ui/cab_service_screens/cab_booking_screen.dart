@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:customer/controllers/cab_traffic_fare.dart';
 import 'package:customer/controllers/cab_ride_options.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/cab_ride_options_widgets.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -863,6 +864,7 @@ class CabBookingScreen extends StatelessWidget {
                                     photoUrl: order.driver?.profilePictureURL,
                                     vehicle: order.driver?.vehicleDetails?[order.sectionId ?? ''],
                                     rating: controller.driverModel.value.averageRating.toStringAsFixed(1),
+                                    verified: ServiceVerified.driver(fresh: controller.driverModel.value, snapshot: order.driver, driverId: order.driverId),
                                   ),
                                   const DsGap(DsSpace.lg),
                                   Row(
@@ -903,6 +905,7 @@ class CabBookingScreen extends StatelessWidget {
                                                 "receivedProfileUrl": driverUser?.profilePictureURL,
                                                 "token": driverUser?.fcmToken,
                                                 "chatType": Constant.userRoleDriver,
+                                                "receivedVerified": driverUser?.isDocumentVerify == true,
                                               },
                                             );
                                           },

@@ -322,7 +322,7 @@ const Map<String, String> deGR = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "Verifiziert",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -791,4 +791,10 @@ const Map<String, String> deGR = {
   "Payment canceled": "Zahlung abgebrochen",
   "Payment Unsuccessful!!": "Zahlung fehlgeschlagen!",
   "Payment Successful!!": "Zahlung erfolgreich!",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "Mietart",
+  "By the day": "Tageweise",
+  "Number of days": "Anzahl der Tage",
+  "Return date": "Rückgabedatum",
+  "Customer note": "Notiz des Kunden",
 };

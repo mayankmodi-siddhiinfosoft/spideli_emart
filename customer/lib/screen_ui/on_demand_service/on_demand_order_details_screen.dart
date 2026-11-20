@@ -2,7 +2,9 @@ import 'package:customer/models/onprovider_order_model.dart' show ExtraCharge;
 import 'package:customer/utils/platform_fee_charge.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/verified_rules.dart';
 import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -195,7 +197,11 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                             child: Column(
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
-                                                Text(controller.worker.value?.fullName() ?? '', style: t.titleSm),
+                                                ServiceVerified.nameText(
+                                                  controller.worker.value?.fullName() ?? '',
+                                                  verified: VerifiedRules.documents(controller.worker.value?.isDocumentVerify),
+                                                  style: t.titleSm,
+                                                ),
                                                 const DsGap(DsSpace.xs),
                                                 Row(
                                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -278,6 +284,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                                           "receivedProfileUrl": controller.worker.value?.profilePictureURL,
                                                           "token": controller.worker.value?.fcmToken,
                                                           "chatType": Constant.userRoleWorker,
+                                                          "receivedVerified": controller.worker.value?.isDocumentVerify == true,
                                                         },
                                                       );
                                                     },
@@ -314,7 +321,11 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(controller.providerUser.value?.fullName() ?? '', style: t.titleSm),
+                                        ServiceVerified.nameText(
+                                          controller.providerUser.value?.fullName() ?? '',
+                                          verified: VerifiedRules.documents(controller.providerUser.value?.isDocumentVerify),
+                                          style: t.titleSm,
+                                        ),
                                         const DsGap(DsSpace.xs),
                                         Text(controller.providerUser.value?.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
                                       ],
@@ -395,6 +406,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                                     "receivedProfileUrl": controller.providerUser.value?.profilePictureURL,
                                                     "token": controller.providerUser.value?.fcmToken,
                                                     "chatType": Constant.userRoleProvider,
+                                                    "receivedVerified": controller.providerUser.value?.isDocumentVerify == true,
                                                   },
                                                 );
                                               },

@@ -24,6 +24,11 @@ class WorkerModel {
   /// `providers_workers.regionId` (the provider's region).
   String? regionId;
 
+  /// `providers_workers.isDocumentVerify`: the worker's provider approved
+  /// every required document (client point 111). null when absent. Read-only:
+  /// never written back by [toJson].
+  bool? isDocumentVerify;
+
   WorkerModel({
     this.id = '',
     this.firstName = '',
@@ -44,6 +49,7 @@ class WorkerModel {
     this.reviewsCount = 0,
     this.reviewsSum = 0,
     this.regionId,
+    this.isDocumentVerify,
   }) : geoFireData = geoFireData ?? GeoFireData(geohash: "", geoPoint: const GeoPoint(0.0, 0.0));
 
   String fullName() {
@@ -71,6 +77,7 @@ class WorkerModel {
       reviewsCount: parsedJson['reviewsCount'] ?? 0,
       reviewsSum: parsedJson['reviewsSum'] ?? 0,
       regionId: (parsedJson['regionId'] == null || parsedJson['regionId'].toString().isEmpty) ? null : parsedJson['regionId'].toString(),
+      isDocumentVerify: parsedJson['isDocumentVerify'] is bool ? parsedJson['isDocumentVerify'] : null,
     );
   }
 

@@ -24,7 +24,10 @@ rules_version = '2';
 //
 // What this adds: a field-protection layer on users/{uid} (role, wallet shape,
 // business approval, subscription, verification, ownership) and on
-// providers_workers/{uid} (provider link, activation, salary, verification),
+// providers_workers/{uid} (provider link, activation, salary; verification:
+// raised only by the worker's provider or the admin), the documents_verify
+// records (no self-approval) and the store badge flag on vendors (client
+// point 111, .claude/DOCUMENT-VERIFICATION-WORKER.md section 5),
 // admin detection, order_pod access, an OTP-bypass guard on vendor_orders.pod,
 // the driver-dispatch guards on vendor_orders / rides / parcel_orders /
 // rental_orders (who may name, accept, pass on or release a driver), the
@@ -241,9 +244,12 @@ service cloud.firestore {
         || (role == 'provider' && setting('provider').get('auto_approve_provider', false) == true);
     }
 
-    // Mirrors the apps: isDocumentVerify / isAutoVerify start true only when the
-    // matching verification is switched off (an absent setting counts as off,
-    // exactly as `Constant.isXVerification == true ? false : true` does).
+    // Mirrors the apps: isAutoVerify starts true only when the matching
+    // verification is switched off (an absent setting counts as off, exactly
+    // as `Constant.isXVerification == true ? false : true` does).
+    // isDocumentVerify (the admin's verdict and the green "Verified" badge,
+    // client point 111) never starts true at sign-up, also when verification
+    // is off: the apps carry "verification off" in isAutoVerify only.
     function verificationOff(role, owner) {
       let s = setting('document_verification_settings');
       return (role == 'driver' && (owner ? s.get('isOwnerVerification', false) != true : s.get('isDriverVerification', false) != true))
@@ -258,7 +264,8 @@ service cloud.firestore {
       let role = txt(d, 'role');
       return selfServiceRole(role)
         && (!flag(d, 'active') || autoApproved(role))
-        && ((!flag(d, 'isDocumentVerify') && !flag(d, 'isAutoVerify')) || verificationOff(role, flag(d, 'isOwner')))
+        && !flag(d, 'isDocumentVerify')
+        && (!flag(d, 'isAutoVerify') || verificationOff(role, flag(d, 'isOwner')))
         && (!flag(d, 'isOwner') || role == 'driver')
         && txt(d, 'ownerId') == ''
         && txt(d, 'employeePermissionId') == ''
@@ -426,13 +433,17 @@ service cloud.firestore {
     }
 
     // Store app (add_driver / add_employee / driver & employee lists): names,
-    // phone, permission role, the on/off switch.
+    // phone, permission role, the on/off switch. Never raising isDocumentVerify
+    // (the admin's verdict; the store app strips it from every write but a
+    // new account's, which is false).
     function storeManagerOf(target) {
       return txt(target, 'role') in ['driver', 'employee'] && managesStore(txt(target, 'vendorID'));
     }
 
     // Driver app fleet owner (driver_create_controller): writes its driver's
-    // whole profile, including active / isDocumentVerify and contact details.
+    // whole profile, including active and contact details. Its document review
+    // of a company driver (owner_verification_service) sets isDocumentVerify
+    // true or false: the company's approval is that driver's badge.
     function fleetOwnerOf(target) { return isFleetOwner() && txt(target, 'ownerId') == uid(); }
     function fleetEditOk(ch) {
       return txt(newU(), 'role') == 'driver' && managedSame(ch)
@@ -451,13 +462,14 @@ service cloud.firestore {
       return !ch.hasAny(privilegedKeys().concat(identityKeys()).concat(['wallet_amount']))
         || plainOtherEditOk(ch)
         || (fleetOwnerOf(oldU()) && fleetEditOk(ch))
-        || (storeManagerOf(oldU()) && managedSame(ch));
+        || (storeManagerOf(oldU()) && managedSame(ch)
+            && (!('isDocumentVerify' in ch) || notRaised('isDocumentVerify')));
     }
 
     // ----- someone else creating an account (staff) -----
 
     function notPrivilegedAtCreate(d) {
-      return !flag(d, 'isOwner') && !flag(d, 'isAutoVerify') && !hasPlan(d)
+      return !flag(d, 'isOwner') && !flag(d, 'isAutoVerify') && !flag(d, 'isDocumentVerify') && !hasPlan(d)
         && txt(d, 'carrierId') == '' && val(d, 'businessProfile') == null
         && (val(d, 'wallet_amount') == null || d.wallet_amount == 0);
     }
@@ -471,7 +483,9 @@ service cloud.firestore {
     // Store app creates its delivery men and employees, the fleet owner its
     // drivers, both through a secondary FirebaseApp for the Auth account and the
     // main (owner's) session for this document. The store/owner vouches for
-    // them, so they may start active and verified.
+    // them, so they may start active; never verified (isDocumentVerify /
+    // isAutoVerify false: the fleet owner verifies its driver later through
+    // its document review, the admin everyone else).
     function staffCreateOk(userId) {
       let d = newU();
       return userId != uid() && notPrivilegedAtCreate(d) && (
@@ -565,9 +579,14 @@ service cloud.firestore {
     //    FirebaseApp, this document from the provider's own session with
     //    providerId = provider uid, active: true), edits them with its whole
     //    User.toJson() (firebaseUpdateWorker), deletes them.
-    //  - customer app, rating: writes back the whole WorkerModel it read
-    //    (reviewsCount / reviewsSum change; absent fields come back as ''/false).
-    // isDocumentVerify / isAutoVerify are never written by an app (panel only).
+    //  - customer app, rating: field-level increments of reviewsCount /
+    //    reviewsSum only (fire_store_utils _addReviewTotals); it no longer
+    //    writes the whole WorkerModel back.
+    //  - isDocumentVerify (client point 111, the worker's green badge): the
+    //    provider app's document review sets it true or false (the worker's
+    //    own provider only, worker_verification_service review); the worker
+    //    app's document submit may only lower it (false). isAutoVerify is
+    //    never written by an app (panel only).
 
     function workerGuardKeys() {
       return ['providerId', 'role', 'active', 'isActive', 'salary', 'isDocumentVerify', 'isAutoVerify', 'wallet_amount'];
@@ -594,20 +613,23 @@ service cloud.firestore {
 
     function worksForMe(w) { return myRole() == 'provider' && txt(w, 'providerId') == uid(); }
 
-    // The worker's provider: activation, salary, profile; never re-pointing the
-    // worker to another provider or verifying it.
+    // The worker's provider: activation, salary, profile, and isDocumentVerify
+    // true or false (its review of the worker's documents_verify record,
+    // client point 111); never re-pointing the worker to another provider or
+    // raising isAutoVerify.
     function workerProviderEditOk(ch) {
       return worksForMe(oldU())
         && (!('providerId' in ch) || sameTxt('providerId'))
         && (!('role' in ch) || sameTxt('role'))
-        && (!('isDocumentVerify' in ch) || notRaised('isDocumentVerify'))
         && (!('isAutoVerify' in ch) || notRaised('isAutoVerify'))
         && (!('wallet_amount' in ch) || walletShapeOk());
     }
 
-    // Anyone else (a customer rating the worker): none of the guarded keys or
-    // the contact / push details may change. Compared normalised, so the ''
-    // and false the customer's model writes for an absent field pass.
+    // Anyone else (a customer rating the worker, with review increments): none
+    // of the guarded keys or the contact / push details may change (never
+    // isDocumentVerify). Compared normalised (absent == '' == false), so an
+    // older app writing a whole model back with '' / false for an absent
+    // field still passes.
     function workerOtherEditOk(ch) {
       return (!('providerId' in ch) || sameTxt('providerId'))
         && (!('role' in ch) || sameTxt('role'))
@@ -834,9 +856,101 @@ service cloud.firestore {
       allow update: if signedIn() && (dispatchUpdateOk('rides') || isAdmin());
     }
 
+    // -------------------------------------------------------------------------
+    // rental_orders - the dispatch guards above, plus car rental by the day
+    // and the booking note (client point 112, APP-SPEC-112 section 5).
+    //
+    // Create: rentalType absent (older Customer app versions: by the hour),
+    // "hourly" (no rentalDays / returnDateTime) or "daily" (rentalDays an int
+    // 1..365, returnDateTime a timestamp = bookingDateTime + rentalDays x 24 h
+    // within a second, when bookingDateTime is a timestamp); bookingNote absent
+    // or a string of at most 500 characters. Prices are not checked against
+    // rental_packages (as for hourly bookings before 112).
+    //
+    // After creation: rentalType, rentalDays, returnDateTime and bookingNote
+    // never change (no app writes them again; absent == null). The booked
+    // price (subTotal, listedPrice, rentalPackageModel) changes:
+    //   - by the order's customer (authorID) only when accepting the driver's
+    //     counter-offer (customer RentalProposalService.acceptCounter):
+    //     priceProposal 'countered' -> 'accepted' on a 'Driver Pending' order
+    //     offered to the driver who countered (priceProposal.counteredBy),
+    //     subTotal = the stored counterAmount, listedPrice set once to the old
+    //     subTotal, rentalPackageModel untouched;
+    //   - by any driver account (role 'driver': the named driver, a driver
+    //     answering a proposal on an open booking, a company answering for its
+    //     driver; the Driver app's rentalOrderPlace re-sends rentalPackageModel
+    //     with null for a key it lacks) - as before 112;
+    //   - by the admin.
+    // The guard reads nothing unless one of those keys changes.
+
+    function rentalNoteOk(d) {
+      return d.get('bookingNote', null) == null || (d.bookingNote is string && d.bookingNote.size() <= 500);
+    }
+
+    function rentalReturnOk(d) {
+      return d.get('returnDateTime', null) is timestamp
+        && (!(d.get('bookingDateTime', null) is timestamp)
+            || math.abs(d.returnDateTime.toMillis() - d.bookingDateTime.toMillis() - d.rentalDays * 86400000) < 1000);
+    }
+
+    function rentalTypeOk(d) {
+      let type = d.get('rentalType', null);
+      return ((type == null || type == 'hourly') && d.get('rentalDays', null) == null && d.get('returnDateTime', null) == null)
+        || (type == 'daily' && d.get('rentalDays', null) is int && d.rentalDays >= 1 && d.rentalDays <= 365 && rentalReturnOk(d));
+    }
+
+    function rentalCreateOk() {
+      return rentalNoteOk(request.resource.data) && rentalTypeOk(request.resource.data);
+    }
+
+    // A non-admin create is the signed-in customer's own new booking, as the
+    // Customer app writes it (RentalHomeController.completeOrder sets status
+    // Constant.orderPlaced, then RentalConformationController.placeOrder -
+    // also behind proposePrice, "Propose my price" - writes it with
+    // setKnownFields): authorID = the caller, status 'Order Placed', no driver
+    // yet (driverId / driverID absent or null). `allow create` only matches a
+    // document that does not exist yet; a write over an existing one is an
+    // update and goes through the update guards.
+    function rentalOwnNewOrderOk() {
+      let d = request.resource.data;
+      return d.get('authorID', null) == uid() && d.get('status', null) == 'Order Placed'
+        && d.get('driverId', null) == null && d.get('driverID', null) == null;
+    }
+
+    // The customer accepting the counter-offer of the driver the order is
+    // offered to; subTotal compared as a number ("15000" == 15000).
+    function rentalCounterAcceptOk(ch, o, n) {
+      let op = o.get('priceProposal', null);
+      let np = n.get('priceProposal', null);
+      let by = op is map ? txt(op, 'counteredBy') : '';
+      let counter = op is map ? op.get('counterAmount', null) : null;
+      return ch.hasAll(['priceProposal', 'subTotal']) && !ch.hasAny(['rentalPackageModel'])
+        && op is map && np is map && txt(op, 'status') == 'countered' && txt(np, 'status') == 'accepted'
+        && txt(o, 'status') == 'Driver Pending' && by != '' && (txt(o, 'driverId') == by || txt(o, 'driverID') == by)
+        && (counter is number || counter is string) && n.subTotal is string
+        && float(n.subTotal) == float(counter)
+        && (!('listedPrice' in ch) || (val(o, 'listedPrice') == null && n.listedPrice == val(o, 'subTotal')));
+    }
+
+    function rentalTermsUpdateOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = n.diff(o).affectedKeys();
+      return (!ch.hasAny(['rentalType', 'rentalDays', 'returnDateTime', 'bookingNote'])
+          || (val(n, 'rentalType') == val(o, 'rentalType') && val(n, 'rentalDays') == val(o, 'rentalDays')
+              && val(n, 'returnDateTime') == val(o, 'returnDateTime') && val(n, 'bookingNote') == val(o, 'bookingNote')))
+        && (!ch.hasAny(['subTotal', 'listedPrice', 'rentalPackageModel'])
+          || (txt(o, 'authorID') == uid() ? rentalCounterAcceptOk(ch, o, n) : myRole() == 'driver'));
+    }
+
+    // Delete: the admin only - no app deletes a rental order (a booking is
+    // cancelled with a status update), and a delete + re-create would get
+    // round the "never changes after creation" guard (APP-SPEC-112 section 5).
     match /rental_orders/{id} {
-      allow read, create, delete: if signedIn();
-      allow update: if signedIn() && (dispatchUpdateOk('rental_orders') || isAdmin());
+      allow read: if signedIn();
+      allow delete: if isAdmin();
+      allow create: if signedIn() && ((rentalCreateOk() && rentalOwnNewOrderOk()) || isAdmin());
+      allow update: if signedIn() && ((dispatchUpdateOk('rental_orders') && rentalTermsUpdateOk()) || isAdmin());
     }
 
     // =========================================================================
@@ -964,15 +1078,30 @@ service cloud.firestore {
     // =========================================================================
     // Stores
     // =========================================================================
+    // Writers: the store app (its own store: create with toJson, updateVendor
+    // = setKnownFields of VendorModel.toJson, plan / wallet / fcmToken
+    // field updates), the customer app (a product rating: increments of
+    // reviewsCount / reviewsSum only), the driver app (wallet_amount of the
+    // store it delivered for), the admin panel.
+    // isDocumentVerify (client point 111, the store's green badge) is the
+    // admin's: the panel copies the owner's document approval onto every store
+    // of that author (spideliSyncVendorStoresVerified). No app write carries
+    // it (VendorModel.toJson has no such key): a non-admin create may not set
+    // it true and a non-admin update must keep it, compared normalised
+    // (absent == null == false). The admin goes last so the other writes need
+    // no extra read.
     // TODO: subscriptionPlanId / subscriptionExpiryDate / subscriptionTotalOrders
     // / adminCommission / wallet_amount on vendors are as open as they were on
-    // users. Blocker: the customer app writes the WHOLE vendor document when a
-    // product is rated (rate_product_controller -> updateVendor), and the driver
-    // app credits vendors.wallet_amount. Only the owner link is locked here.
+    // users: any signed-in account may change them (the driver app credits
+    // vendors.wallet_amount). Only the owner link and the badge are locked here.
     match /vendors/{vendorId} {
       allow read: if true;
-      allow create: if signedIn() && (txt(request.resource.data, 'author') == uid() || isAdmin());
-      allow update: if signedIn() && (txt(request.resource.data, 'author') == txt(resource.data, 'author') || isAdmin());
+      allow create: if signedIn() && (
+        (txt(request.resource.data, 'author') == uid() && !flag(request.resource.data, 'isDocumentVerify'))
+        || isAdmin());
+      allow update: if signedIn() && (
+        (txt(request.resource.data, 'author') == txt(resource.data, 'author') && sameFlag('isDocumentVerify'))
+        || isAdmin());
       allow delete: if signedIn() && (txt(resource.data, 'author') == uid() || isAdmin());
     }
 
@@ -1171,16 +1300,243 @@ service cloud.firestore {
     match /vendor_subscriptions/{id} { allow read, write: if signedIn(); }
     match /vendor_subscription_payments/{id} { allow read, write: if signedIn(); }
 
+    // -------------------------------------------------------------------------
+    // Subscriptions a provider sells to its clients (client point 114,
+    // APP-SPEC-114 section 5). Never mixed with vendor_subscription_* (store)
+    // or subscription_plans (the platform's).
+    //
+    // provider_subscription_plans/{planId}: exactly the 12 fields of spec 3.1.
+    // Read: an enabled plan by anyone (signed-out guests too, the Customer
+    // app's providerId + isEnable query); any plan by its provider (its
+    // providerId query) and the admin. Written by its provider: create with
+    // exactly the 12 keys (role 'provider', providerId == uid, id == the
+    // document id, regionId / sectionId equal to the provider's own
+    // users.regionId / section_id now (absent section = ''), price a
+    // positive number as a string, expiryDay "30" or "365"); edit (set with
+    // mergeFields of the same keys) and enable / disable change only those
+    // keys, never id or providerId, a changed regionId / sectionId again the
+    // provider's current ones, createdAt kept (unless the stored one is not a
+    // timestamp); a key the app does not know (a panel's) is kept but never
+    // added by the app. Delete: its provider or the admin.
+    // plan_points is a list of at most 100 entries (rules cannot check each
+    // entry's type).
+
+    function provPlanDoc(id) { return /databases/$(database)/documents/provider_subscription_plans/$(id); }
+
+    function provPlanKeys() {
+      return ['id', 'providerId', 'regionId', 'sectionId', 'title', 'description', 'photo', 'price', 'expiryDay', 'plan_points', 'isEnable', 'createdAt'];
+    }
+
+    // "20000", "12.5": digits with an optional decimal part, above 0.
+    function provPlanPriceOk(p) {
+      return p is string && p.matches('[0-9]{1,12}([.][0-9]{1,6})?') && !p.matches('[0.]*');
+    }
+
+    // The values of the keys [ch] the write sets ([d] = the new document).
+    function provPlanValuesOk(d, ch) {
+      return (!('title' in ch) || (d.title is string && d.title.trim().size() > 0 && d.title.size() <= 300))
+        && (!('description' in ch) || (d.description is string && d.description.size() <= 5000))
+        && (!('photo' in ch) || (d.photo is string && d.photo.size() <= 2048))
+        && (!('price' in ch) || provPlanPriceOk(d.price))
+        && (!('expiryDay' in ch) || d.expiryDay in ['30', '365'])
+        && (!('plan_points' in ch) || (d.plan_points is list && d.plan_points.size() <= 100))
+        && (!('isEnable' in ch) || d.isEnable is bool)
+        && (!('createdAt' in ch) || d.createdAt is timestamp)
+        && (!ch.hasAny(['regionId', 'sectionId'])
+            || (d.regionId is string && d.regionId != '' && d.regionId == txt(myProfile(), 'regionId')
+                && d.sectionId is string && d.sectionId == txt(myProfile(), 'section_id')));
+    }
+
+    match /provider_subscription_plans/{planId} {
+      allow read: if resource.data.isEnable == true
+        || (signedIn() && (resource.data.providerId == uid() || isAdmin()));
+      allow create: if signedIn() && ((myRole() == 'provider'
+          && request.resource.data.keys().hasOnly(provPlanKeys()) && request.resource.data.keys().hasAll(provPlanKeys())
+          && request.resource.data.id == planId && request.resource.data.providerId == uid()
+          && provPlanValuesOk(request.resource.data, request.resource.data.keys()))
+        || isAdmin());
+      allow update: if signedIn() && ((resource.data.providerId == uid()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(provPlanKeys())
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'providerId'])
+          && (!('createdAt' in request.resource.data.diff(resource.data).affectedKeys()) || !(resource.data.get('createdAt', null) is timestamp))
+          && provPlanValuesOk(request.resource.data, request.resource.data.diff(resource.data).affectedKeys()))
+        || isAdmin());
+      allow delete: if signedIn() && (resource.data.providerId == uid() || isAdmin());
+    }
+
+    // provider_subscriptions / provider_subscription_payments: written only by
+    // the website's server (Admin SDK, rules do not apply) at purchase; the
+    // admin may correct one (a paid_not_credited checkout completed by hand).
+    // Read by the client (customerId), the provider (providerId) and the
+    // admin; list queries must filter on customerId == me or providerId == me.
+    match /provider_subscriptions/{id} {
+      allow read: if signedIn() && (resource.data.customerId == uid() || resource.data.providerId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+    match /provider_subscription_payments/{id} {
+      allow read: if signedIn() && (resource.data.customerId == uid() || resource.data.providerId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // provider_subscription_checkouts/{psc_<autoId>}: the Customer app's
+    // purchase request (spec 3.5 / question 2, the F14 pattern), carried out
+    // by the website's server. The app creates exactly {id, planId,
+    // providerId, customerId, method, regionId, sectionId, source 'app',
+    // status 'created', createdAt = request.time} for itself, for an
+    // existing ENABLED plan of that provider, region and section ('' when
+    // the plan has none), never its own plan, and never an amount (the
+    // server prices it). Get: its customer (a missing request reads as
+    // missing: the app's server read after a lost create) and the admin;
+    // lists: the admin. No client update or delete (the server moves the
+    // status).
+    function provCheckoutOk(id) {
+      let d = request.resource.data;
+      let keys = ['id', 'planId', 'providerId', 'customerId', 'method', 'regionId', 'sectionId', 'source', 'status', 'createdAt'];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.id == id && id.matches('psc_[A-Za-z0-9]{1,64}')
+        && d.customerId == uid() && d.providerId is string && d.providerId != uid()
+        && d.method in ['wallet', 'mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi']
+        && d.source == 'app' && d.status == 'created' && d.createdAt == request.time
+        && d.planId is string && d.planId.matches('[^/]{1,128}') && exists(provPlanDoc(d.planId))
+        && provCheckoutPlanOk(d, get(provPlanDoc(d.planId)).data);
+    }
+    function provCheckoutPlanOk(d, plan) {
+      return plan.get('isEnable', false) == true && txt(plan, 'providerId') == d.providerId
+        && d.regionId is string && d.regionId == txt(plan, 'regionId')
+        && d.sectionId is string && d.sectionId == txt(plan, 'sectionId');
+    }
+
+    match /provider_subscription_checkouts/{checkoutId} {
+      allow get: if signedIn() && (resource == null || resource.data.customerId == uid() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if signedIn() && (provCheckoutOk(checkoutId) || isAdmin());
+      allow update, delete: if isAdmin();
+    }
+
     // People and money around them.
-    // documents_verify/{uid}: TODO. Each actor uploads its own documents with
-    // a per-document `status`; the admin approves them there. The worker and
-    // provider apps derive "verified" partly from those statuses, so an actor
-    // writing 'approved' on its own entry would pass that part of the gate.
-    // Rules cannot inspect every element of the `documents` list; the real
-    // fix is a status map keyed by document id, or approval server-side. The
-    // account-level flag (users / providers_workers.isDocumentVerify) IS
-    // protected above / below.
-    match /documents_verify/{id} { allow read, write: if signedIn(); }
+    // -------------------------------------------------------------------------
+    // documents_verify/{id} - an account's uploaded documents (client point
+    // 111, .claude/DOCUMENT-VERIFICATION-WORKER.md section 5). id is the
+    // holder's uid (driver, company owner, store owner, provider: users;
+    // worker: providers_workers); {id, type, documents: [{documentId, status
+    // 'uploaded' | 'approved' | 'rejected', frontImage, backImage, extras}]}.
+    // The holder uploads; the admin reviews every holder type; the worker's
+    // provider reviews its workers (type 'worker') and the fleet owner its
+    // company drivers (type 'driver'). The account flag (users /
+    // providers_workers.isDocumentVerify) is guarded above.
+    //
+    // The reviewer link (providers_workers.providerId, users.ownerId) can be
+    // forged: a provider may create providers_workers/{X} for any uid with no
+    // worker doc (a driver, a store owner, another provider), a fleet owner
+    // users/{X} for a worker (no users doc). So the link reaches only its own
+    // holder type: the provider a stored type 'worker' record (the Worker app
+    // always writes it), the fleet owner a 'driver' or untyped record (an
+    // untyped record is a legacy Driver-app one; the Worker, Store and
+    // Provider apps always write their type), or no record yet (a get reads
+    // as missing; a review create writes the reviewer's type). A forged link
+    // can still create an empty record of the reviewer's type for an account
+    // with none yet.
+    //
+    // No self-approval: every entry the holder writes whose raw status is not
+    // 'uploaded' or 'rejected' must be the old entry at the same index with
+    // the same decision (dvSame: the worker / provider apps keep the other
+    // entries as stored; the driver app re-serialises them, adding backImage
+    // null and expireAt from a legacy expiryDate / expiry_date, dropping blank
+    // reasons), or identical to an old entry anywhere. So a new record holds
+    // no approved entry, and an uploaded / rejected entry turned approved, or
+    // an approved entry whose documentId / images / number / expiry changed,
+    // is refused. Known residual (kept to fit the expression budget): an
+    // approved entry WITHOUT backImage / expireAt may gain one; for an entry
+    // holding its expiry only in a legacy key that lets the holder show a
+    // later expireAt. The admin closes it by saving expireAt on such entries.
+    // Rules cannot loop: the check is unrolled over the first 12 entries and
+    // longer lists are refused (no app writes more than the enabled document
+    // types). Measured cost: finance/rules-test/README.md, "Verified badge
+    // (client point 111)".
+    //
+    // Reads are per document only: list queries (whereIn on the id) are the
+    // admin's, because a list rule cannot read providers_workers / users of
+    // each result. The provider app reads its workers' records one by one.
+    // -------------------------------------------------------------------------
+
+    function dvList(m) { return listOrEmpty(m.get('documents', [])); }
+    // [d] = new entry .diff(old entry at the same index). The decision keys
+    // never change, appear or disappear; backImage and expireAt may only be
+    // added (driver Documents.toJson writes backImage: null when absent and
+    // expireAt from a legacy expiryDate / expiry_date), never changed or
+    // removed. Other keys (review, reason, submittedAt...) are free.
+    function dvSame(d) {
+      return !d.affectedKeys().hasAny(['status', 'documentId', 'frontImage', 'number', 'expiryDate', 'expiry_date'])
+        && !d.affectedKeys().difference(d.addedKeys()).hasAny(['backImage', 'expireAt']);
+    }
+    // Entry [e] at index [i] of the new list, against the old list [o]: an
+    // upload / rejection (raw status 'uploaded' or 'rejected'; anything else,
+    // 'approved' / 'Verified' / '' included, must be kept), the old entry at
+    // the same index with the same decision, or identical to an old entry
+    // anywhere. o[i] past the end, a missing status or a non-map entry is an
+    // error, which || skips (the next test decides; none left: refused).
+    function dvE(o, e, i) {
+      return e.status in ['uploaded', 'rejected'] || dvSame(e.diff(o[i])) || o.hasAny([e]);
+    }
+    // Unrolled (rules cannot loop); entry i is checked only when the list has
+    // it ([s] = n.size(), evaluated once).
+    function dvAllKept(o, n, s) {
+      return s <= 12
+        && (s <= 0 || (dvE(o, n[0], 0) &&
+          (s <= 1 || (dvE(o, n[1], 1) &&
+          (s <= 2 || (dvE(o, n[2], 2) &&
+          (s <= 3 || (dvE(o, n[3], 3) &&
+          (s <= 4 || (dvE(o, n[4], 4) &&
+          (s <= 5 || (dvE(o, n[5], 5) &&
+          (s <= 6 || (dvE(o, n[6], 6) &&
+          (s <= 7 || (dvE(o, n[7], 7) &&
+          (s <= 8 || (dvE(o, n[8], 8) &&
+          (s <= 9 || (dvE(o, n[9], 9) &&
+          (s <= 10 || (dvE(o, n[10], 10) &&
+          (s <= 11 || (dvE(o, n[11], 11)))))))))))))))))))))))));
+    }
+    function dvAllKeptOf(o, n) { return dvAllKept(o, n, n.size()); }
+    function dvHolderWriteOk(id) {
+      return request.resource.data.get('id', id) == id
+        && request.resource.data.get('documents', []) is list
+        && dvAllKeptOf(resource == null ? [] : dvList(resource.data), dvList(request.resource.data));
+    }
+    // The worker's own provider. providers_workers.providerId is set only at
+    // the worker's creation by that provider (or by the admin).
+    function dvProviderOf(id) { return exists(workerDoc(id)) && worksForMe(get(workerDoc(id)).data); }
+    // The company (fleet owner) of the driver. users.ownerId is set only when
+    // the fleet owner creates the driver (or by the admin).
+    function dvFleetOwnerOf(id) {
+      return isFleetOwner() && exists(userDoc(id)) && txt(get(userDoc(id)).data, 'ownerId') == uid();
+    }
+    // The stored record is none yet or one of the reviewer's holder [types]
+    // (header: the provider ['worker'], the fleet owner ['', 'driver']).
+    function dvTypeIn(types) { return resource == null || txt(resource.data, 'type') in types; }
+    // A reviewer's write: the record keeps its holder type, and only id, type
+    // and documents are written (what both review transactions merge).
+    function dvReviewOk(id, type, types) {
+      let d = request.resource.data;
+      return d.get('id', id) == id && txt(d, 'type') == type
+        && d.get('documents', []) is list
+        && dvTypeIn(types)
+        && (resource == null
+            ? d.keys().hasOnly(['id', 'type', 'documents'])
+            : d.diff(resource.data).affectedKeys().hasOnly(['id', 'type', 'documents']));
+    }
+
+    match /documents_verify/{id} {
+      allow get: if signedIn() && (id == uid() || isAdmin()
+        || (dvProviderOf(id) && dvTypeIn(['worker']))
+        || (dvFleetOwnerOf(id) && dvTypeIn(['', 'driver'])));
+      allow list: if isAdmin();
+      allow create, update: if signedIn() && (
+        (id == uid() && dvHolderWriteOk(id))
+        || isAdmin()
+        || (id != uid() && dvProviderOf(id) && dvReviewOk(id, 'worker', ['worker']))
+        || (id != uid() && dvFleetOwnerOf(id) && dvReviewOk(id, 'driver', ['', 'driver'])));
+      // No app deletes a record today; the holder (account deletion) or the admin.
+      allow delete: if signedIn() && (id == uid() || isAdmin());
+    }
     match /referral/{id} { allow read, write: if signedIn(); }
     match /payouts/{id} { allow read, write: if signedIn(); }
     match /driver_payouts/{id} { allow read, write: if signedIn(); }
@@ -1250,14 +1606,16 @@ service cloud.firestore {
     // paid by a gateway; conversion) stay at about 10-12 distinct documents.
     // The emulator also stops a write at 1000 evaluated expressions (per
     // write, not per batch); every batch of the test suite passes under it.
-    // This block is ~110 KB of the file; Firestore's limit is 256 KB.
+    // This block is ~170 KB of the file; Firestore's limit is 256 KB (the
+    // whole file must stay under it, comments included).
     //
     // NOT PROVABLE BY RULES (left to the admin's reconciliation, see
     // finance/rules-test/README.md): a gateway payment's reality (device
     // reported; receipts are verified:false until the PHP panel checks the
     // provider), daily / monthly limits, "one open request" uniqueness, list
     // contents (loan schedules, payout order fairness), counts across
-    // documents (maxCardsPerUser, tontine active + invited <= membersLimit),
+    // documents (maxCardsPerUser, tontine active + invited <= membersLimit,
+    // F17's maxPockets),
     // the interest base of Spideli's commission on a lender's share (F18: the
     // interest and late fees the repayments covered come from the schedule;
     // the rules only bound collected + commissionWithheld + lateFeeWithheld
@@ -1374,8 +1732,10 @@ service cloud.firestore {
     // the moves between the customer's main wallet and their Finance wallet
     // (main_wallet_in: platform -> their wallet; main_wallet_out: their wallet
     // -> platform), funding 'main_wallet', each with its wallet_moves record.
+    // F17 added the moves between the customer's wallet and one of their
+    // pockets (pocket_in: wallet -> pocket; pocket_out: back), funding 'wallet'.
     function fClientTxTypes() {
-      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion|main_wallet_in|main_wallet_out)$';
+      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion|main_wallet_in|main_wallet_out|pocket_in|pocket_out)$';
     }
 
     // Postings paid by the user (from their wallet, or a gateway payment):
@@ -1473,11 +1833,12 @@ service cloud.firestore {
     // Who may debit what (design table 2.1).
     function fTxDebitOk(t, txId, a0, a1) {
       let k = a0.get('kind', '');
-      return k == 'wallet' ? fWalletDebitOk(t, txId, a0, a1)
+      return k == 'wallet' ? (t.type == 'pocket_in' ? fPocketInOk(t, a0, a1) : fWalletDebitOk(t, txId, a0, a1))
         : k == 'platform' ? fPlatformDebitOk(t, txId, a1)
         : k == 'savings_goal' ? fGoalDebitOk(t, txId, a0, a1)
         : k == 'tontine_pot' ? fPotDebitOk(t, txId, a0, a1)
         : k == 'loan' ? fLoanDebitOk(t, txId, a0, a1)
+        : k == 'pocket' ? fPocketDebitOk(t, txId, a0, a1)
         : false;
     }
 
@@ -1656,7 +2017,12 @@ service cloud.firestore {
           // wallet_, goal_, tontine_ or loan_). No client reads them (the
           // app reads a refusal as "exists").
           || (a.kind == 'insurer_payable' && !a.keys().hasAny(['userId', 'refId', 'memberIds'])
-              && (id == 'loan_insurance_' + a.currency || id == 'insurance_payable_' + a.currency) && fFirstCreditOk(id, a)));
+              && (id == 'loan_insurance_' + a.currency || id == 'insurance_payable_' + a.currency) && fFirstCreditOk(id, a))
+          // F17: a pocket of the caller, opened empty with its wallet_pockets
+          // document (fPocketCreateOk checks it back).
+          || (a.kind == 'pocket' && !a.keys().hasAny(['refId', 'memberIds']) && a.get('userId', '') == uid()
+              && id.matches('^pocket_pkt_' + uid() + '_[A-Za-z0-9]{8,40}$') && a.balance == 0 && a.get('lastTxId', null) in [null, '']
+              && fAfter('wallet_pockets', id.replace('^pocket_', '')).get('createdAt', null) == request.time));
     }
 
     function fFirstCreditOk(id, a) {
@@ -1680,7 +2046,14 @@ service cloud.firestore {
       let n = request.resource.data;
       let ch = fChanged();
       return (ch.hasOnly(['balance', 'lastTxId', 'updatedAt']) && ch.hasAll(['balance', 'lastTxId']) && fPostingDeltaOk(id, o, n, ch))
-        || (ch.hasOnly(['memberIds', 'updatedAt']) && o.get('kind', '') == 'savings_goal' && n.memberIds == fGet('savings_goals', o.refId).memberIds);
+        || (ch.hasOnly(['memberIds', 'updatedAt']) && o.get('kind', '') == 'savings_goal' && n.memberIds == fGet('savings_goals', o.refId).memberIds)
+        // F17: a pocket closes for good (its wallet_pockets document too, in
+        // the same batch): emptied by this request's pocket_out, or empty.
+        || (o.get('kind', '') == 'pocket' && n.status == 'closed' && n.balance == 0
+            && fAfter('wallet_pockets', id.replace('^pocket_', '')).get('status', '') == 'closed'
+            && ((ch.hasOnly(['status', 'updatedAt']) && o.status == 'active' && o.balance == 0 && fStampCh(ch, n, 'updatedAt'))
+                || (ch.hasOnly(['balance', 'lastTxId', 'status', 'updatedAt']) && ch.hasAll(['balance', 'lastTxId', 'status'])
+                    && fPostingDeltaOk(id, o, n, ch) && fTx(n.lastTxId).type == 'pocket_out')));
     }
 
     function fPostingDeltaOk(id, o, n, ch) {
@@ -1897,6 +2270,101 @@ service cloud.firestore {
         && w.get('payment_status', '') == 'success' && w.get('date', null) == request.time;
     }
 
+    // ---- Finance F17: wallet pockets ----------------------------------------
+    // APP-SPEC-F17-WALLET-POCKETS (18 Nov 2026): a pocket is the caller's own
+    // account financial_accounts/pocket_{id} (kind pocket, userId), named by
+    // wallet_pockets/{id} (no balance). Moves wallet <-> pocket (pocket_in /
+    // pocket_out) follow the region's finance_settings/{regionId}_wallet.pockets
+    // switch and limits; money going back to the wallet is never switched off,
+    // and the pocket_out that closes a pocket takes all it holds whatever the
+    // limits. A pocket pays what the wallet pays (the types below), the
+    // request recording fundingSource (fSourceOk). maxPockets is the app's
+    // (rules cannot count).
+
+    // Money into the caller's pocket from their own wallet (pocket_in); not
+    // for a customer restricted for the wallet (money back out stays open).
+    function fPocketInOk(t, a0, a1) {
+      return a0.get('userId', '') == uid() && t.funding == 'wallet' && a1.get('kind', '') == 'pocket' && !fRestricted('wallet') && fPocketMoveOk(t);
+    }
+
+    // The caller's pocket pays: back to their own wallet (pocket_out), or
+    // one of their requests, as the wallet would (type, what it credits and
+    // the request's collection in one pattern: the 1000-expression budget),
+    // the request naming this posting.
+    function fPocketDebitOk(t, txId, a0, a1) {
+      return a0.get('userId', '') == uid() && t.funding == 'wallet'
+        && (t.type == 'pocket_out'
+            ? (a1.get('kind', '') == 'wallet' && a1.get('userId', '') == uid() && fPocketMoveOk(t))
+            : (uid() in t.userIds && (t.type + ':' + a1.get('kind', '') + ':' + t.source.kind).matches('^(transfer:wallet:money_transfers|transfer_out:platform:money_transfers|bill_payment:platform:utility_payment_requests|card_funding:platform:card_funding_requests|savings_contribution:savings_goal:savings_contributions|tontine_contribution:tontine_pot:tontine_contributions|loan_funding:loan:loan_fundings|loan_repayment:loan:loan_repayments|investment_subscription:platform:investment_subscriptions|investment_commission:platform:investment_subscriptions|insurance_premium:platform:insurance_premiums)$')
+               && fAfter(t.source.kind, t.source.id).get(t.type == 'investment_commission' ? 'commissionTxId' : 'txId', '') == txId
+               // A commission names its subscription, which names the pocket.
+               && fPocketSourceOk(fAfter(t.source.kind, t.source.id).get('fundingSource', null), t)));
+    }
+
+    // A move between the caller's wallet and their pocket source.id.
+    function fPocketMoveOk(t) {
+      let p = fAcct('pocket_' + t.source.id);
+      let w = fAfter('wallet_pockets', t.source.id);
+      return t.source.kind == 'wallet_pockets' && t.lines.size() == 2 && t.userIds == [uid()]
+        && (t.type == 'pocket_in' ? t.lines[1].accountId : t.lines[0].accountId) == 'pocket_' + t.source.id
+        && p.get('kind', '') == 'pocket' && p.get('userId', '') == uid() && w.get('userId', '') == uid()
+        && ((t.type == 'pocket_out' && p.get('status', '') == 'closed' && p.get('balance', -1) == 0 && w.get('status', '') == 'closed')
+            || (w.get('status', '') == 'active' && fPocketLimitsOk(t, fRegionSettings(fRegionOf(w), 'wallet').get('pockets', {}))));
+    }
+
+    // The switch (moves in only) and minTransfer / maxTransfer (above 0).
+    function fPocketLimitsOk(t, c) {
+      let mn = fPerCur(c.get('minTransfer', null), t.currency, null);
+      let mx = fPerCur(c.get('maxTransfer', null), t.currency, null);
+      return (t.type == 'pocket_out' || c.get('enabled', false) == true)
+        && (!(mn is number) || mn <= 0 || t.lines[0].amount >= mn) && (!(mx is number) || mx <= 0 || t.lines[0].amount <= mx);
+    }
+
+    // A request paid from a pocket names it (fundingSource.accountId = the
+    // posting's debit); one paid from the wallet or a gateway names none. One
+    // comparison: the transfer rule sits near the 1000-expression limit; the
+    // rest of fundingSource is fPocketSourceOk's, in the posting's rule.
+    function fSourceOk(d, t) {
+      return t.lines[0].accountId.matches('^pocket_.*') ? d.get('fundingSource', {}).get('accountId', '') == t.lines[0].accountId : !('fundingSource' in d);
+    }
+
+    // The fundingSource [s] of a request a pocket paid by the posting [t].
+    function fPocketSourceOk(s, t) {
+      return s is map && s.keys().hasOnly(['type', 'pocketId', 'pocketName', 'accountId']) && s.get('type', '') == 'pocket'
+        && 'pocket_' + s.get('pocketId', '') == t.lines[0].accountId && fOptStr(s, 'pocketName', 60);
+    }
+
+    function fPocketCreateOk(id) {
+      let d = request.resource.data;
+      let a = fAcct('pocket_' + id);
+      let c = fRegionSettings(d.get('regionId', ''), 'wallet');
+      return d.keys().hasOnly(['id', 'userId', 'regionId', 'name', 'purpose', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['id', 'userId', 'regionId', 'name', 'status', 'createdAt'])
+        && d.id == id && id.matches('^pkt_' + uid() + '_[A-Za-z0-9]{8,40}$') && d.userId == uid() && d.status == 'active'
+        && fStr(d.name, 1, 60) && fOptStr(d, 'purpose', 120) && d.createdAt == request.time && fStamp(d, 'updatedAt')
+        && fFinanceRegion(d.regionId) && c.get('pockets', {}).get('enabled', false) == true && !fRestricted('wallet')
+        && a.get('kind', '') == 'pocket' && a.get('userId', '') == uid() && a.get('balance', -1) == 0 && a.get('currency', '') in c.get('currencies', []);
+    }
+
+    // Renamed, or closed with its account (closed and empty after the batch).
+    function fPocketUpdateOk(id) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let ch = fChanged();
+      return o.userId == uid() && o.status == 'active' && fStampCh(ch, n, 'updatedAt')
+        && ((ch.hasOnly(['name', 'purpose', 'updatedAt']) && fStr(n.name, 1, 60) && fOptStr(n, 'purpose', 120))
+            || (ch.hasOnly(['status', 'updatedAt']) && n.status == 'closed'
+                && fAcct('pocket_' + id).get('status', '') == 'closed' && fAcct('pocket_' + id).get('balance', -1) == 0));
+    }
+
+    match /wallet_pockets/{pocketId} {
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid());
+      allow list: if signedIn() && resource.data.userId == uid();
+      allow create: if signedIn() && fPocketCreateOk(pocketId);
+      allow update: if signedIn() && fPocketUpdateOk(pocketId);
+      // No delete: a pocket closes (its postings keep naming it).
+    }
+
     // ---- Finance F14: top-ups run on the website ---------------------------
     // finance_topups/{id} (APP-SPEC-F14-FINANCE-TOPUP-GATEWAYS, 17 Nov 2026):
     // "Add money" with MyCoolPay, MyPVIT, Sebpay or PI-SPI. The customer
@@ -1963,7 +2431,7 @@ service cloud.firestore {
       let d = request.resource.data;
       let cfg = fRegionSettings(d.regionId, 'transfers');
       let ch = cfg.get('channels', {}).get(d.channel, {});
-      return d.keys().hasOnly(['id', 'senderId', 'senderName', 'recipientId', 'participantIds', 'channel', 'recipient', 'recipientName', 'recipientVerified', 'currency', 'amount', 'fee', 'total', 'receiveAmount', 'note', 'funding', 'regionId', 'createdAt', 'status', 'reference', 'txId', 'completedAt'])
+      return d.keys().hasOnly(['id', 'senderId', 'senderName', 'recipientId', 'participantIds', 'channel', 'recipient', 'recipientName', 'recipientVerified', 'currency', 'amount', 'fee', 'total', 'receiveAmount', 'note', 'funding', 'fundingSource', 'regionId', 'createdAt', 'status', 'reference', 'txId', 'completedAt'])
         && fFinanceRegion(d.get('regionId', null))
         && d.get('id', id) == id && d.senderId == uid() && fOptStr(d, 'senderName', 200) && fOptStr(d, 'recipientName', 200) && fOptStr(d, 'note', 500)
         && d.recipient is map && d.recipient.size() <= 12
@@ -1975,6 +2443,7 @@ service cloud.firestore {
         && fReauthOk(cfg, d.currency, d.amount)
         // How it was paid (a gateway payment was deposited into the wallet first).
         && d.funding is map && (d.funding == {'method': 'wallet'} ? 'wallet' in cfg.get('sourceMethods', []) : fGatewayOk(d.funding))
+        && fSourceOk(d, fTx(d.get('txId', '')))
         && !fRestricted('transfers')
         && (d.channel == 'internal' ? fInternalTransferOk(id, d) : fExternalTransferOk(id, d));
     }
@@ -2032,7 +2501,7 @@ service cloud.firestore {
     function fBillCreateOk(id) {
       let d = request.resource.data;
       let b = fGet('utility_billers', d.billerId);
-      return d.keys().hasOnly(['id', 'userId', 'billerId', 'billerName', 'category', 'account', 'customerName', 'packageCode', 'packageName', 'currency', 'amount', 'fee', 'total', 'status', 'reference', 'txId', 'funding', 'regionId', 'createdAt'])
+      return d.keys().hasOnly(['id', 'userId', 'billerId', 'billerName', 'category', 'account', 'customerName', 'packageCode', 'packageName', 'currency', 'amount', 'fee', 'total', 'status', 'reference', 'txId', 'funding', 'fundingSource', 'regionId', 'createdAt'])
         && fFinanceRegion(d.get('regionId', null)) && d.currency in fRegionSettings(d.regionId, 'bills').get('currencies', [])
         && d.get('id', id) == id && d.userId == uid() && d.status == 'processing' && d.createdAt == request.time
         && fStr(d.account, 1, 64) && fStr(d.reference, 1, 40) && fIdOk(d.billerId)
@@ -2042,7 +2511,7 @@ service cloud.firestore {
         && fPos(d.amount) && fNonNeg(d.fee) && d.total == d.amount + d.fee
         && fMinOk(b, d.currency, d.amount) && fMaxOk(b, d.currency, d.amount) && d.fee >= fFee(b, d.currency, d.amount)
         && fReauthOk(fRegionSettings(d.regionId, 'bills'), d.currency, d.total)
-        && d.funding is map && (d.funding == {'method': 'wallet'} || fGatewayOk(d.funding))
+        && d.funding is map && (d.funding == {'method': 'wallet'} || fGatewayOk(d.funding)) && fSourceOk(d, fTx(d.get('txId', '')))
         && !fRestricted('payments')
         && fTxNow(d.get('txId', '')) && fTx(d.txId).type == 'bill_payment' && fTx(d.txId).source == {'kind': 'utility_payment_requests', 'id': id}
         && fTx(d.txId).currency == d.currency && fTx(d.txId).lines.size() == 2 && fTx(d.txId).lines[0].amount == d.total;
@@ -2120,13 +2589,13 @@ service cloud.firestore {
     function fCardRequestOk(id) {
       let d = request.resource.data;
       let c = fGet('virtual_cards', d.cardId);
-      return d.keys().hasOnly(['id', 'userId', 'cardId', 'type', 'amount', 'fee', 'total', 'currency', 'status', 'txId', 'reference', 'payment', 'destination', 'recipientId', 'recipient', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'userId', 'cardId', 'type', 'amount', 'fee', 'total', 'currency', 'status', 'txId', 'reference', 'payment', 'fundingSource', 'destination', 'recipientId', 'recipient', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null)) && d.currency in fRegionSettings(d.regionId, 'cards').get('currencies', [])
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.cardId) && c.userId == uid() && c.status == 'active' && d.currency == c.currency
         && fPos(d.amount) && fNonNeg(d.fee) && d.status == 'pending' && d.createdAt == request.time && fStamp(d, 'updatedAt') && fOptStr(d, 'reference', 40)
-        && (d.type == 'fund' ? fCardFundOk(id, d)
+        && (d.type == 'fund' ? (fCardFundOk(id, d) && fSourceOk(d, fTx(d.get('txId', ''))))
            // card balance out (re-auth): to the wallet, or another user's card
-           : (d.type in ['withdraw', 'transfer'] && d.fee == 0 && !('txId' in d) && fFresh() && d.amount <= c.get('balance', 0)
+           : (d.type in ['withdraw', 'transfer'] && d.fee == 0 && !('txId' in d) && !('fundingSource' in d) && fFresh() && d.amount <= c.get('balance', 0)
               && (d.type == 'withdraw'
                   ? (fRegionSettings(d.regionId, 'cards').get('capabilities', {}).get('withdraw', false) == true && d.destination is map)
                   : (fIdOk(d.recipientId) && d.recipientId != uid() && d.recipient is map && d.recipient.size() <= 6))));
@@ -2278,11 +2747,11 @@ service cloud.firestore {
       let d = request.resource.data;
       let g = fGet('savings_goals', d.goalId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'goalId', 'userId', 'amount', 'currency', 'status', 'reference', 'txId', 'funding', 'gateway', 'createdAt'])
+      return d.keys().hasOnly(['id', 'goalId', 'userId', 'amount', 'currency', 'status', 'reference', 'txId', 'funding', 'gateway', 'fundingSource', 'createdAt'])
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.goalId) && uid() in g.memberIds && g.status == 'active' && d.currency == g.currency
         && fPos(d.amount) && d.status == 'succeeded' && fStr(d.reference, 1, 40) && d.createdAt == request.time
         && fTxNow(d.txId) && t.type == 'savings_contribution' && t.source == {'kind': 'savings_contributions', 'id': id}
-        && t.lines[1].accountId == 'goal_' + d.goalId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding
+        && t.lines[1].accountId == 'goal_' + d.goalId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding && fSourceOk(d, t)
         && fAfter('savings_goals', d.goalId).get('lastTxId', '') == d.txId;
     }
 
@@ -2513,13 +2982,13 @@ service cloud.firestore {
       let tn = fGet('tontines', d.tontineId);
       let c = fGet('tontine_cycles', d.cycleId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'tontineId', 'cycleId', 'cycleNumber', 'userId', 'amount', 'currency', 'status', 'reference', 'txId', 'funding', 'gateway', 'paidAt', 'createdAt'])
+      return d.keys().hasOnly(['id', 'tontineId', 'cycleId', 'cycleNumber', 'userId', 'amount', 'currency', 'status', 'reference', 'txId', 'funding', 'gateway', 'fundingSource', 'paidAt', 'createdAt'])
         && fIdOk(d.cycleId) && id == d.cycleId + '_' + uid() && d.get('id', id) == id && d.userId == uid()
         && uid() in tn.memberIds && tn.status == 'active' && c.tontineId == d.tontineId && c.status == 'collecting' && d.cycleNumber == c.number
         && d.amount == tn.contributionAmount && d.currency == tn.currency && d.status == 'paid' && fStr(d.reference, 1, 40)
         && d.createdAt == request.time && fStamp(d, 'paidAt')
         && fTxNow(d.txId) && t.type == 'tontine_contribution' && t.source == {'kind': 'tontine_contributions', 'id': id}
-        && t.lines[1].accountId == 'tontine_' + d.tontineId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding
+        && t.lines[1].accountId == 'tontine_' + d.tontineId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding && fSourceOk(d, t)
         && fAfter('tontine_cycles', d.cycleId).get('lastTxId', '') == d.txId;
     }
 
@@ -2869,7 +3338,7 @@ service cloud.firestore {
       let d = request.resource.data;
       let l = fGet('loan_applications', d.loanId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'loanId', 'lenderId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'reference', 'txId', 'requestKey', 'collected', 'commissionWithheld', 'lateFeeWithheld', 'createdAt'])
+      return d.keys().hasOnly(['id', 'loanId', 'lenderId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'fundingSource', 'reference', 'txId', 'requestKey', 'collected', 'commissionWithheld', 'lateFeeWithheld', 'createdAt'])
         && fIdOk(d.loanId) && id.matches('^' + d.loanId + '_' + uid() + '_[0-9]{1,4}$') && d.get('id', id) == id && d.lenderId == uid()
         && d.get('borrowerId', l.borrowerId) == l.borrowerId
         && fLoanLender(l) && l.status == 'funding'
@@ -2878,7 +3347,7 @@ service cloud.firestore {
         && d.createdAt == request.time && fStr(d.reference, 1, 40)
         && fAfter('loan_applications', d.loanId).fundedAmount == l.fundedAmount + d.amount
         && fTxNow(d.txId) && t.type == 'loan_funding' && t.source == {'kind': 'loan_fundings', 'id': id}
-        && t.lines[1].accountId == 'loan_' + d.loanId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding
+        && t.lines[1].accountId == 'loan_' + d.loanId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding && fSourceOk(d, t)
         && !fRestricted('loans');
     }
 
@@ -2962,13 +3431,13 @@ service cloud.firestore {
       let d = request.resource.data;
       let l = fGet('loan_applications', d.loanId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'loanId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'reference', 'txId', 'requestKey', 'createdAt'])
+      return d.keys().hasOnly(['id', 'loanId', 'borrowerId', 'amount', 'currency', 'status', 'funding', 'fundingSource', 'reference', 'txId', 'requestKey', 'createdAt'])
         && fIdOk(d.loanId) && d.get('id', id) == id && d.borrowerId == uid() && l.borrowerId == uid() && l.status in ['active', 'overdue']
         && fPos(d.amount) && d.amount <= l.outstandingAmount && d.currency == l.currency && d.status == 'succeeded'
         && fStr(d.reference, 1, 40) && d.createdAt == request.time
         && fAfter('loan_applications', d.loanId).outstandingAmount == l.outstandingAmount - d.amount
         && fTxNow(d.txId) && t.type == 'loan_repayment' && t.source == {'kind': 'loan_repayments', 'id': id}
-        && t.lines[1].accountId == 'loan_' + d.loanId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding;
+        && t.lines[1].accountId == 'loan_' + d.loanId && t.lines[1].amount == d.amount && d.get('funding', t.funding) == t.funding && fSourceOk(d, t);
     }
 
     match /loan_applications/{loanId} {
@@ -3077,7 +3546,7 @@ service cloud.firestore {
       let cfg = fRegionSettings(d.regionId, 'investments');
       let fee = fFeeRound(d.amount, fPct(f.get('fees', {}).get('subscriptionPercent', 0)));
       let holder = exists(fPath('investment_holdings', uid() + '_' + d.fundId)) && fGet('investment_holdings', uid() + '_' + d.fundId).get('units', 0) > 0;
-      return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'assetClass', 'currency', 'amount', 'fee', 'commissionPercent', 'commission', 'termsVersion', 'signatureName', 'riskAcknowledged', 'acceptedAt', 'status', 'txId', 'reference', 'payment', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'assetClass', 'currency', 'amount', 'fee', 'commissionPercent', 'commission', 'termsVersion', 'signatureName', 'riskAcknowledged', 'acceptedAt', 'status', 'txId', 'reference', 'payment', 'fundingSource', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null)) && d.currency in cfg.get('currencies', [])
         && d.get('commissionPercent', 0) == fComPct(cfg.get('commission', {}).get('subscriptionPercent', 0))
         && d.get('commission', 0) == fComOn(d.amount - fee, fComPct(cfg.get('commission', {}).get('subscriptionPercent', 0)))
@@ -3087,7 +3556,7 @@ service cloud.firestore {
         && fPos(d.amount) && fNonNeg(d.get('fee', 0))
         && d.amount >= (holder ? fNum(f.get('minAdditional', f.get('minInvestment', 0))) : fNum(f.get('minInvestment', 0)))
         && fTxNow(d.txId) && t.type == 'investment_subscription' && t.source == {'kind': 'investment_subscriptions', 'id': id}
-        && t.currency == d.currency && t.lines[0].amount == d.amount - d.get('commission', 0);
+        && t.currency == d.currency && t.lines[0].amount == d.amount - d.get('commission', 0) && fSourceOk(d, t);
     }
 
     // F8: the subscription's commission posted once, by its owner, in its own
@@ -3203,22 +3672,22 @@ service cloud.firestore {
       let d = request.resource.data;
       let p = fAfter('insurance_policies', d.policyId);
       let t = fTx(d.txId);
-      return d.keys().hasOnly(['id', 'userId', 'policyId', 'amount', 'currency', 'dueDate', 'status', 'paidAt', 'txId', 'reference', 'payment', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'userId', 'policyId', 'amount', 'currency', 'dueDate', 'status', 'paidAt', 'txId', 'reference', 'payment', 'fundingSource', 'createdAt', 'updatedAt'])
         && fIdOk(d.policyId) && id == d.policyId + '_1' && d.get('id', id) == id && d.userId == uid() && p.userId == uid()
         && p.status == 'pending_activation' && p.createdAt == request.time
         && d.status == 'paid' && d.amount == p.get('installmentAmount', p.premium) && d.currency == p.currency
         && d.paidAt == request.time && d.createdAt == request.time
         && fTxNow(d.txId) && t.type == 'insurance_premium' && t.source == {'kind': 'insurance_premiums', 'id': id}
-        && t.currency == d.currency && t.lines[0].amount == d.amount;
+        && t.currency == d.currency && t.lines[0].amount == d.amount && fSourceOk(d, t);
     }
 
     function fPremiumPayOk(id) {
       let o = resource.data;
       let n = request.resource.data;
       return o.userId == uid() && o.status in ['due', 'overdue', 'failed'] && n.status == 'paid'
-        && fChanged().hasOnly(['status', 'paidAt', 'txId', 'reference', 'payment', 'updatedAt']) && n.paidAt == request.time
+        && fChanged().hasOnly(['status', 'paidAt', 'txId', 'reference', 'payment', 'fundingSource', 'updatedAt']) && n.paidAt == request.time
         && fTxNow(n.txId) && fTx(n.txId).type == 'insurance_premium' && fTx(n.txId).source == {'kind': 'insurance_premiums', 'id': id}
-        && fTx(n.txId).currency == o.currency && fTx(n.txId).lines[0].amount == o.amount;
+        && fTx(n.txId).currency == o.currency && fTx(n.txId).lines[0].amount == o.amount && fSourceOk(n, fTx(n.txId));
     }
 
     // F8: the insurer's share of a later premium (not {policyId}_1, set

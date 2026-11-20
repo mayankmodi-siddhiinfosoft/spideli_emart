@@ -4,6 +4,7 @@ import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/FlutterWaveSettingDataModel.dart';
 import 'package:spideliprovider/model/payment_model/hosted_gateway_settings.dart';
 import 'package:spideliprovider/model/paypalSettingData.dart';
+import 'package:spideliprovider/model/provider_subscription_model.dart';
 import 'package:spideliprovider/model/stripeSettingData.dart';
 import 'package:spideliprovider/model/topupTranHistory.dart';
 import 'package:spideliprovider/model/user.dart';
@@ -11,6 +12,7 @@ import 'package:spideliprovider/model/withdrawHistoryModel.dart';
 import 'package:spideliprovider/model/withdraw_method_model.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
+import 'package:spideliprovider/services/provider_subscription_service.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/model/currency_model.dart';
 import 'package:flutter/material.dart';
@@ -36,8 +38,15 @@ class WalletController extends GetxController {
   /// `provider_orders.regionId` of the bookings the wallet rows refer to.
   RxMap<String, String> bookingRegionIds = <String, String>{}.obs;
 
-  /// Currency of a wallet row: its booking's region, else the provider's.
-  CurrencyModel? currencyForRow(TopupTranHistoryModel row) => RegionService.currencyForBooking(bookingRegionIds[row.orderId]);
+  /// `provider_subscriptions.regionId` of the client subscriptions the wallet
+  /// rows refer to (client point 114: their `order_id` is a subscription).
+  RxMap<String, String> subscriptionRegionIds = <String, String>{}.obs;
+
+  /// Currency of a wallet row: its booking's region, else the provider's. A
+  /// client's subscription: its own region's, else the provider's.
+  CurrencyModel? currencyForRow(TopupTranHistoryModel row) => row.isSubscriptionPayment
+      ? (RegionService.currencyForRegion(subscriptionRegionIds[row.orderId]) ?? RegionService.liveCurrency)
+      : RegionService.currencyForBooking(bookingRegionIds[row.orderId]);
 
   UserBankDetails? userBankDetail = MyAppState.currentUser!.userBankDetails;
   Rx<TextEditingController> amountController = TextEditingController(text: 50.toString()).obs;
@@ -114,8 +123,10 @@ class WalletController extends GetxController {
       topupHistoryQuery.clear();
       topupHistoryQuery.addAll(value);
     });
-    // Rows tied to a booking are shown in that booking's currency (history).
-    bookingRegionIds.value = await RegionService.bookingRegionIds(topupHistoryQuery.map((e) => e.orderId));
+    // Rows tied to a booking are shown in that booking's currency (history);
+    // a client's subscription is not a booking.
+    bookingRegionIds.value = await RegionService.bookingRegionIds(topupHistoryQuery.where((e) => !e.isSubscriptionPayment).map((e) => e.orderId));
+    subscriptionRegionIds.value = await _subscriptionRegionIds();
 
     await FireStoreUtils.getWithdrawTransaction(userId.value).then((value) {
       withdrawHistoryQuery.clear();
@@ -123,6 +134,20 @@ class WalletController extends GetxController {
     });
 
     update();
+  }
+
+  /// `regionId` of the client subscriptions the rows were credited for, read
+  /// with the provider's own subscriptions: one query, and only when such a
+  /// row is there.
+  Future<Map<String, String>> _subscriptionRegionIds() async {
+    if (!topupHistoryQuery.any((e) => e.isSubscriptionPayment)) return {};
+    try {
+      final List<ProviderSubscriptionModel> subscriptions = await ProviderSubscriptionService.subscriptionsOf(userId.value);
+      return {for (final ProviderSubscriptionModel s in subscriptions) if (s.regionId.isNotEmpty) s.id: s.regionId};
+    } catch (e) {
+      debugPrint('Subscription regions not read: $e');
+      return {};
+    }
   }
 
   getPaymentSettings() async {

@@ -6,6 +6,7 @@ import 'package:spideliprovider/model/document_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
+import 'package:spideliprovider/utils/verified_rules.dart';
 
 /// The provider's own workers (`providers_workers` where `providerId` is the
 /// provider) with their overall verification status (Not submitted / Pending
@@ -148,6 +149,21 @@ class WorkerVerificationController extends GetxController {
 
   WorkerOverallStatus statusOfId(String workerId, {bool? isDocumentVerify}) =>
       WorkerVerificationRules.overall(types, uploads[workerId] ?? const {}, isDocumentVerify: isDocumentVerify, verificationRequired: verificationRequired.value);
+
+  /// The worker as followed live here (the list's copy when not, or not yet,
+  /// among [workers]).
+  User liveOf(User worker) => workers.firstWhereOrNull((w) => w.id == worker.id) ?? worker;
+
+  /// Client point 111: the green badge after [worker]'s name. The live flag
+  /// AND the overall status computed here ([stateOf]) must both say verified,
+  /// so the badge never contradicts the status shown next to it. Never while
+  /// the required types are loading or could not be read (no states yet, so
+  /// the status would follow the flag alone).
+  bool verifiedBadgeOf(User worker) {
+    if (isLoading.value || loadFailed.value) return false;
+    final User live = liveOf(worker);
+    return VerifiedRules.worker(flag: live.isDocumentVerify, overall: stateOf(live));
+  }
 
   int countOf(WorkerOverallStatus state) => workers.where((w) => stateOf(w) == state).length;
 

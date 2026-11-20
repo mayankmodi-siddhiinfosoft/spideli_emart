@@ -59,6 +59,13 @@ class VendorModel {
   bool? isSelfDelivery;
   String? packagingCharge;
 
+  /// `vendors/{id}.isDocumentVerify`, synced by the admin panel when it
+  /// approves the owner's documents (client point 111). null when absent (an
+  /// older store): then the owner's `users/{author}.isDocumentVerify` decides
+  /// (`VerifiedRules.store`). Read-only: never written back by [toJson], so an
+  /// order or booking snapshot never freezes it.
+  bool? isDocumentVerify;
+
   VendorModel({
     this.author,
     this.dineInActive,
@@ -174,6 +181,7 @@ class VendorModel {
             ? Timestamp.fromMillisecondsSinceEpoch((json['subscriptionExpiryDate']['_seconds'] ?? 0) * 1000)
             : null;
     packagingCharge = json['packagingCharge'] ?? "0";
+    isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : null;
     final position = parsePosition(json);
     latitude = position?.lat;
     longitude = position?.lng;

@@ -796,6 +796,8 @@ class _QuoteScreenState extends State<QuoteScreen> {
       amount: amount,
       currency: cur,
       methods: widget.config.paymentMethods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       // Idempotent on the quote: one policy per quote, a retry after a lost
       // answer finds it accepted and charges nothing more.
       submit: (FinanceFunding funding) => FinanceInsuranceService.acceptQuote(
@@ -1036,6 +1038,8 @@ class PolicyScreen extends StatelessWidget {
       amount: amount,
       currency: cur,
       methods: config.paymentMethods,
+      // F17: a pocket of the wallet can pay too.
+      pockets: true,
       submit: (FinanceFunding funding) => FinanceInsuranceService.payPremium(policyId, premiumId, cur, funding),
     );
   }

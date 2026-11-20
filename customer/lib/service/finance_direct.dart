@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 
@@ -190,25 +191,43 @@ abstract final class FinanceDirect {
     final String uid = FinanceService.uid;
     if (uid.isEmpty) throw const FinanceException('sign_in_required');
     if (amount <= 0) throw const FinanceException('amount_out_of_range');
-    if (!funding.isWallet) await _deposit(uid, funding, currency, amount, sourceKind, sourceId, regionId);
+    if (funding.isGateway) await _deposit(uid, funding, currency, amount, sourceKind, sourceId, regionId);
     final done = await existing();
     if (done != null) return {'status': 'succeeded', 'reference': done['reference'] ?? ''};
-    // The wallet must hold [amount]; this posting moves [postingAmount] of it
-    // (F8: a commission then goes as its own posting, see [settleOnce]).
-    final String wallet = await walletWith(uid, currency, amount);
+    // The wallet (or the pocket chosen, F17) must hold [amount]; this
+    // posting moves [postingAmount] of it (F8: a commission then goes as its
+    // own posting, see [settleOnce]).
+    final source = await sourceWith(uid, funding, currency, amount);
     final posting = FinancePay.toPlatform(
       type: type,
       uid: uid,
       currency: currency,
-      walletId: wallet,
+      walletId: source.id,
       amount: postingAmount ?? amount,
       sourceKind: sourceKind,
       sourceId: sourceId,
       description: description,
     );
-    await commit(FinanceRegion.stamp(writes(posting), regionId));
+    await commit(FinanceRegion.stamp(withFundingSource(writes(posting), '$sourceKind/$sourceId', source.fundingSource), regionId));
     return {'status': 'succeeded', 'reference': posting.reference};
   }
+
+  /// The account a payment of [amount] comes out of: the wallet, or (F17)
+  /// the pocket [funding] names, with what the request records about it.
+  static Future<({String id, Map<String, dynamic>? fundingSource})> sourceWith(String uid, FinanceFunding funding, String currency, int amount) async {
+    if (!funding.isPocket) return (id: await walletWith(uid, currency, amount), fundingSource: null);
+    final s = await FinancePaymentService.requireSource(funding, currency, amount);
+    return (id: s.id, fundingSource: s.fundingSource);
+  }
+
+  /// [writes] with [fundingSource] (F17: the pocket that pays) on the request
+  /// at [path], the one write that creates or pays it. Unchanged without one.
+  static List<FinanceWrite> withFundingSource(List<FinanceWrite> writes, String path, Map<String, dynamic>? fundingSource) => fundingSource == null
+      ? writes
+      : [
+          for (final w in writes)
+            w.path == path && (w.op == 'create' || w.op == 'update') ? FinanceWrite(w.path, w.op, {...w.data, 'fundingSource': fundingSource}) : w,
+        ];
 
   /// A second posting of a request, made once (F8: an investment's commission,
   /// an insurance premium's insurer share): one batch can post to an account

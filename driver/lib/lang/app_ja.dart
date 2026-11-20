@@ -322,7 +322,7 @@ const Map<String, String> jaJP = {
   "Upload your ID Proof to complete the verification process and ensure compliance.":
   "Upload your ID Proof to complete the verification process and ensure compliance.",
   "Photo": "Photo",
-  "Verified": "Verified",
+  "Verified": "認証済み",
   "Rejected": "Rejected",
   "Uploaded": "Uploaded",
   "Pending": "Pending",
@@ -791,4 +791,10 @@ const Map<String, String> jaJP = {
   "Payment canceled": "支払いがキャンセルされました",
   "Payment Unsuccessful!!": "支払いに失敗しました！",
   "Payment Successful!!": "支払いが完了しました！",
+  // Rental by the day and the customer's note (#112).
+  "Rental type": "レンタルの種類",
+  "By the day": "日単位",
+  "Number of days": "日数",
+  "Return date": "返却日",
+  "Customer note": "お客様のメモ",
 };

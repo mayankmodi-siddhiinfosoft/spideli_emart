@@ -6,6 +6,7 @@ import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
 import 'package:vendor/utils/address_format.dart';
+import 'package:vendor/widget/store_verified_name.dart';
 
 /// The stores this vendor account owns: switch between them, or add another.
 /// Owners only - an employee always works on the one store they belong to.
@@ -166,7 +167,10 @@ class StoreListTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(store.title?.isNotEmpty == true ? store.title! : "Unnamed store".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                    StoreVerifiedName(
+                      store: store,
+                      child: Text(store.title?.isNotEmpty == true ? store.title! : "Unnamed store".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                    ),
                     if (storeLocation.isNotEmpty) ...[
                       const DsGap(DsSpace.xxs),
                       Row(
@@ -276,11 +280,16 @@ class _ConsolidatedOverview extends StatelessWidget {
                             child: Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    store.title?.isNotEmpty == true ? store.title! : "Unnamed store".tr,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: DsTypography.bodySm.copyWith(color: muted),
+                                  child: StoreVerifiedName(
+                                    store: store,
+                                    size: 14,
+                                    onDark: true,
+                                    child: Text(
+                                      store.title?.isNotEmpty == true ? store.title! : "Unnamed store".tr,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: DsTypography.bodySm.copyWith(color: muted),
+                                    ),
                                   ),
                                 ),
                                 DsGap.sm,

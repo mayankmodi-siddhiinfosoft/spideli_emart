@@ -5,6 +5,12 @@ root) compiles. It is **not deployed**, and nothing in this repo can deploy it:
 `firebase.json` has no `firestore` section on purpose. It must be **merged with
 the rules that are live today** before anyone publishes it (section 5).
 
+**20 Nov 2026 changes:** rental by the day and the booking note on
+`rental_orders` (client point 112, section 1.5; delete by the admin only, a
+non-admin create the caller's own `Order Placed` booking with no driver) and the provider subscriptions
+collections (client point 114, section 1.6), with their emulator tests in
+`finance/rules-test`.
+
 **7 Oct 2026 changes:** driver-dispatch guards on `vendor_orders`, `rides`,
 `parcel_orders` and `rental_orders` (section 1.4,
 `.claude/DRIVER-DISPATCH-CONTRACT.md`); the server-owned parcel SMS fields
@@ -42,7 +48,9 @@ the apps' `fromJson` defaults write them back that way.
 |---|---|---|---|
 | `role` | never changes it | never (store manager / fleet owner neither) | `''`, `customer`, `user`, `driver`, `vendor`, `provider` only. Never `admin` / `employee` |
 | `active` | may drop, never raise (legacy provider docs with only `isActive: true` may write `active: true`) | store owner on its own drivers / employees; fleet owner on its drivers; nobody else | `true` only if the app's auto-approve setting is on (`DriverNearBy.auto_approve_driver`, `vendor.auto_approve_vendor`, `provider.auto_approve_provider`; customers always) |
-| `isDocumentVerify`, `isAutoVerify` | may drop, never raise | store owner / fleet owner may set `isDocumentVerify` on their own staff; `isAutoVerify` never raised by anyone | `true` only if that verification is switched off in `document_verification_settings` |
+| `isDocumentVerify` (the green "Verified" badge of drivers, providers and store owners, client point 111) | may drop, never raise | the admin; a fleet owner on its own company drivers (its document review, `owner_verification_service`), true or false; a store owner / employee may only lower it on its staff; nobody else | never `true`, also when verification is off (the apps carry that in `isAutoVerify`) |
+| `isAutoVerify` | may drop, never raise | never raised by anyone | `true` only if that verification is switched off in `document_verification_settings` |
+| `kycLevel`, `kycStatus`, `financeRestriction` (the customer's badge reads `kycStatus` / `kycLevel`) | never | never (the admin only) | never |
 | `isOwner` | never raised | never raised | `true` only with role `driver` (company sign-up) |
 | `ownerId`, `carrierId`, `employeePermissionId` | never changed | `employeePermissionId` by the store owner; `ownerId` / `carrierId` never (the admin links a company to its carrier, COMPANY-CARRIER-LINK.md) | must be empty |
 | `vendorID` | may point at a store it **authors** (`vendors/{id}.author == uid`) or be cleared | never | `''` or a store it authors |
@@ -55,8 +63,9 @@ the apps' `fromJson` defaults write them back that way.
 
 - Create by someone else: a store owner creates `driver` / `employee` accounts
   for a store it manages, a verified active fleet owner creates `driver`
-  accounts with `ownerId == uid`; neither may create verified-by-admin
-  (`isAutoVerify`), owner, planned, business or funded accounts.
+  accounts with `ownerId == uid`; neither may create verified
+  (`isDocumentVerify` or `isAutoVerify`), owner, planned, business or funded
+  accounts.
 - Delete: the account itself, a fleet owner its driver, an admin.
 - Read: any signed-in account (TODO, section 4).
 
@@ -67,10 +76,11 @@ the apps' `fromJson` defaults write them back that way.
 | `providerId`, `role` | never changed | never changed | never changed |
 | `active`, `isActive` | may drop, never raise (legacy docs with only one of them pass) | free | never changed |
 | `salary` | never changed | free | never changed |
-| `isDocumentVerify`, `isAutoVerify` | never raised | never raised | never changed |
+| `isDocumentVerify` (the worker's badge) | may drop, never raise (its document submit writes `false`) | true or false (its review of the worker's documents) | never changed |
+| `isAutoVerify` | never raised | never raised | never changed |
 | `wallet_amount` | any number (KNOWN GAP) | any number | paying accounts only |
 | `fcmToken`, `email`, `phoneNumber` | free | free | never changed |
-| everything else (`online`, location, `g`, profile, reviews) | free | free | free |
+| everything else (`online`, location, `g`, profile, reviews) | free | free | free (the customer's rating writes `reviewsCount` / `reviewsSum` increments only) |
 
 Create: a provider for its own worker (`providerId == uid`, never verified,
 no money), or an admin. Delete: the worker, its provider, an admin.
@@ -83,13 +93,16 @@ no money), or an admin. Delete: the worker, its provider, an admin.
 | `push_rate_limits/*` | no client access at all (server only). |
 | `order_pod/{orderId}` | `get`: the order's customer, its driver, its store (owner or employee), an admin; a missing document reads as missing for anyone signed in (listeners and transactions read it first). `list`: admin. create / update: the order's driver or store (`vendor_orders/{id}.driverID` / `vendorID`), the generating driver after a release, an admin. Delete: admin. |
 | `vendor_orders/{id}` | open to signed-in accounts (TODO), **except** `pod.status` may become `verified` only in the same write that marks `order_pod/{id}` verified (both apps' verification transactions do that), and the dispatch guards of 1.4. |
-| `rides/{id}`, `rental_orders/{id}` | read / create / delete signed-in (TODO); update open except the dispatch guards of 1.4. |
+| `rides/{id}` | read / create / delete signed-in (TODO); update open except the dispatch guards of 1.4. |
+| `rental_orders/{id}` | read signed-in; delete the admin only (no app deletes a rental order); create and update as `rides`, plus rental by the day and the create guard (1.5). |
 | `parcel_orders/{id}` | read / delete signed-in (TODO); create: `smsSent` absent, `smsOptOut` absent or `false`, `sendReceiverSms` bool, `smsCharge` number >= 0; update: the dispatch guards of 1.4, nobody but the admin changes `smsSent` / `smsOptOut`, and `sendReceiverSms`, `smsCharge`, `receiverName`, `receiverPhone`, `receiverCountryCode` change only by the order's author while it is `Quote Requested` (the quote payment). |
 | `wallet/{rowId}` | rows created with their own `id`; customers read / list only their own rows (`where('user_id', '==', uid)`); paying accounts read all and may re-set a row in a retry (same `user_id`); delete admin only. |
 | `parcel_sms_outbox/{id}`, `sms_log/{id}` | **no client access** (server only; the admin through the wildcard). The outbox is retired (PARCEL-SMS-OUTBOX.md): no app writes it since 7 Oct. |
+| `provider_subscription_plans/{id}`, `provider_subscriptions/{id}`, `provider_subscription_payments/{id}`, `provider_subscription_checkouts/{psc_id}` | client point 114, section 1.6. |
 | `subscription_plans/*` | public read, admin write. (`spideli_provider` `FireStoreUtils.setSubscriptionPlan` writes here but is never called.) |
 | `subscription_history/*` | create the buyer's own row; read signed-in (TODO). |
-| `vendors/{id}` | public read; create with `author == uid`; update keeps `author`; delete by the author. Plan / commission / wallet fields TODO. |
+| `vendors/{id}` | public read; create with `author == uid`; update keeps `author`; delete by the author. `isDocumentVerify` (the store's badge) is the admin's: a non-admin create may not set it `true` and a non-admin update must keep it (absent == `false`); no app write carries it. Plan / commission / wallet fields TODO. |
+| `documents_verify/{id}` | get: the holder, the worker's provider, the driver's fleet owner, the admin; list queries: admin only. Create / update: the holder, at most 12 entries and never an approved entry it did not already hold (same index and decision fields, or identical); the worker's provider (`type: "worker"`) and the fleet owner (`type: "driver"`) as reviewers, writing only `id` / `type` / `documents` with the stored type kept; the admin. The reviewer link reaches only its holder type (get and review: the provider a stored `worker` record, the fleet owner a `driver` or untyped one, or none yet), so a forged `providers_workers` / `users` link reads nothing. Delete: the holder or the admin. DOCUMENT-VERIFICATION-WORKER.md section 5. |
 | `delivery_carriers/{id}` | read signed-in; the linked company account (`users/{me}.carrierId`, or the fallback owner fields) may edit only its commercial fields and `regionPricing`, and in `regionPricing` only the entries of regions in the carrier's `regionIds`; create / delete admin. |
 | platform configuration (`sections`, `zone`, `regions`, `currencies`, `on_boarding`, `banner_items`, `tax`, vehicle / rental / parcel catalogues, `gift_cards`, `cashback`, coupons, `documents`, ...) | public read, admin write. `admin_products`, `dynamic_notification`, `email_templates`: signed-in read. |
 | everything listed under "TODO" in the file | signed-in read and write, as today. |
@@ -127,8 +140,34 @@ The store never writes `rejectedByDrivers`, `driverRejections` or `pod`.
 Customer app writes on `rides` / `rental_orders` after creation: `paymentMethod`,
 `paymentStatus`, `regionId`, a cancel (status, the reason fields, and the null
 driver fields before acceptance), and the rental price-proposal fields
-(`priceProposal`, `subTotal`, `listedPrice`). Never `rejectedByDrivers` or a
-driver's id.
+(`priceProposal`, `subTotal`, `listedPrice`; since 20 Nov `subTotal` /
+`listedPrice` only in the counter-offer acceptance, section 1.5). Never
+`rejectedByDrivers` or a driver's id.
+
+### 1.5 Rental by the day and the booking note (`rental_orders`, client point 112)
+
+APP-SPEC-112 section 5; tested by `finance/rules-test/test/rental_days.test.js`.
+
+| Write | Rule |
+|---|---|
+| create (non-admin) | the caller's own new booking, as the Customer app writes it (`RentalHomeController.completeOrder` sets `status` `Constant.orderPlaced`; `RentalConformationController.placeOrder`, also behind `proposePrice` / "Propose my price", writes it with `setKnownFields`): `authorID` == the caller, `status` `"Order Placed"`, `driverId` / `driverID` absent or null. `allow create` matches only a document that does not exist; a write over an existing booking is an update (the guards below). The admin creates anything. And: `rentalType` absent (older Customer app versions: by the hour), `"hourly"` (then no `rentalDays` / `returnDateTime`) or `"daily"`: `rentalDays` an integer 1..365, `returnDateTime` a timestamp equal to `bookingDateTime` + `rentalDays` x 24 h (within one second; checked when `bookingDateTime` is a timestamp). `bookingNote` absent / null or a string of at most 500 characters. The price is not checked against `rental_packages` (as for hourly bookings before). |
+| delete | the admin only. No app deletes a `rental_orders` document (a booking is cancelled with a status update); before 20 Nov any signed-in account could, so a customer could delete a 3-day booking and re-create it as 1 day. |
+| `rentalType`, `rentalDays`, `returnDateTime`, `bookingNote` after creation | never changed (absent == null), except by the admin. No app writes them again (the Driver app's model never writes them back). |
+| `subTotal`, `listedPrice`, `rentalPackageModel` after creation | the order's customer (`authorID`) only when accepting the driver's counter-offer (`RentalProposalService.acceptCounter`): `priceProposal.status` `countered` -> `accepted`, the order `Driver Pending` and offered to `priceProposal.counteredBy`, `subTotal` equal (as a number) to the stored `counterAmount`, `listedPrice` set once (from null) to the old `subTotal`, `rentalPackageModel` untouched. Any other account only with role `driver` (the named driver, a driver answering a proposal on an open booking, a company answering for its driver, the trip save that re-sends the order); the admin. |
+
+Measured expression cost (padding probe, 20 Nov 2026): see `finance/rules-test/README.md`, "Rental by the day and provider subscriptions".
+
+### 1.6 Provider subscriptions (client point 114)
+
+APP-SPEC-114 section 5; tested by `finance/rules-test/test/provider_subscriptions.test.js`.
+
+| Path | Read | Write |
+|---|---|---|
+| `provider_subscription_plans/{id}` | an enabled plan (`isEnable == true`) by anyone, signed out too (the Customer app's `providerId` + `isEnable` query); every plan by its provider (`providerId == me` query) and the admin | create: role `provider`, exactly the 12 keys of spec 3.1, `id` == the document id, `providerId` == uid, `regionId` (non-empty) / `sectionId` equal to the provider's own `users.regionId` / `section_id` (absent section = `''`), `title` 1..300 characters (not blank), `description` <= 5000, `photo` a string <= 2048 (`''` allowed), `price` a positive number as a string (`"20000"`, `"12.5"`), `expiryDay` `"30"` / `"365"`, `plan_points` a list (<= 100), `isEnable` bool, `createdAt` timestamp. Update (the app's mergeFields edit, the `{isEnable}` toggle): its provider, only those 12 keys (a key the panel added is kept but never added by the app), never `id` / `providerId`, `createdAt` kept unless the stored one is not a timestamp, a changed `regionId` / `sectionId` again the provider's current ones, the same value checks. Delete: its provider or the admin. |
+| `provider_subscriptions/{id}`, `provider_subscription_payments/{id}` | `customerId == me`, `providerId == me` (queries must filter on one of them), the admin | the website's server (Admin SDK) only; the admin may correct one |
+| `provider_subscription_checkouts/{psc_id}` | get: its customer, the admin; a missing request reads as missing (the app's server read after a lost create); lists: the admin | create: the signed-in customer for itself, exactly `{id (== doc id, psc_...), planId, providerId, customerId (== uid), method (wallet, mycoolpay, mypvit, sebpay_cm, sebpay_gn, pispi), regionId, sectionId, source: 'app', status: 'created', createdAt: request.time}`; the plan exists, is enabled, and has the same `providerId`, `regionId` and `sectionId` (`''` when the plan has none); never the plan's own provider; no amount. Update / delete: the admin (the server moves the status) |
+
+The provider's region change (`ProviderRegion.change`: `{regionId}` on its `providers_services` and `providers_workers`, `users/{uid}` set merge) passes the existing rules (tested). Plans are not moved by a region change; they take the new region at their next edit.
 
 ---
 
@@ -181,7 +220,7 @@ the website are **not** in this table (check them before merging, section 5).
 | `currencies` | R | R | R | R | R | config |
 | `delivery_carriers` | R | RW |  |  |  | linked company: commercial fields + `regionPricing` |
 | `documents` |  | R | R | R | R | config |
-| `documents_verify` |  | RW | RW | Rt | t | TODO open (see 4) |
+| `documents_verify` |  | RWt (own; fleet owner review) | RWt | RWt (own; workers' review) | RWt | 1.3 (client point 111) |
 | `driver_payouts` |  | RW |  |  |  | TODO open |
 | `dynamic_notification` | R | R | R | R | R | signed-in read, admin write |
 | `email_templates` | R | R | R | R |  | signed-in read, admin write |
@@ -209,7 +248,10 @@ the website are **not** in this table (check them before merging, section 5).
 | `referral` | RW | R | RW | R | R | TODO open |
 | `regions` | R | R | R | R | R | config |
 | `rental_coupons`, `rental_packages` | R |  |  |  |  | config |
-| `rental_orders` | RWt | RWt |  |  |  | 1.4 |
+| `provider_subscription_plans` | R (guests too) |  |  | RWD |  | 1.6 |
+| `provider_subscription_checkouts` | Wt (create), R |  |  |  |  | 1.6 |
+| `provider_subscriptions`, `provider_subscription_payments` | R (`subscriptions`) |  |  | R |  | 1.6 (server writes) |
+| `rental_orders` | RWt | RWt |  |  |  | 1.4, 1.5 |
 | `rental_vehicle_type`, `vehicle_type` | R | R |  |  |  | config |
 | `review_attributes` | R |  | R |  |  | TODO open |
 | `rides` | RWt | RWt |  |  |  | 1.4 |
@@ -229,7 +271,7 @@ the website are **not** in this table (check them before merging, section 5).
 | `vendor_products` | RW | R | RWD |  |  | TODO open |
 | `vendor_subscription_payments`, `vendor_subscriptions` | Rt |  | R |  |  | TODO open |
 | `vendor_subscription_plans` | R |  | RWD |  |  | TODO open |
-| `vendors` | RWt | Rt | RWDt |  |  | 1.3 |
+| `vendors` | RW (rating increments) | RWt | RWDt |  |  | 1.3 |
 | `wallet` | RWt | RWt | RWt | RW | RW | 1.3 |
 | `withdraw_method` |  | RW | RW | RW |  | TODO open |
 | `zone` | R | R | R | R |  | config |
@@ -257,17 +299,27 @@ Server only: `push_rate_limits` (sendPush), `parcel_sms_outbox`, `sms_log`
    "customer may read, driver may not" needs code generation and verification
    in a Cloud Function; then reduce the rule to customer read and no client
    writes.
-4. **`documents_verify`:** an actor could write `status: 'approved'` on its own
-   uploaded document. The worker app's `canReceiveJobs` and the provider's
-   document screen derive "approved" from those statuses. Rules cannot check
-   every element of the `documents` list; use a map keyed by document id, or
-   approve server-side. The account flags (`isDocumentVerify`) are protected.
+4. **`documents_verify`:** closed (client point 111). Rules cannot loop over a
+   list, so the holder check is unrolled over at most 12 entries (longer lists
+   are refused) and compares each entry with the old entry at the same index
+   (DOCUMENT-VERIFICATION-WORKER.md section 5; measured cost in
+   finance/rules-test/README.md, "Verified badge (client point 111)"). The
+   Store app's upload now keeps every other entry as stored, in a
+   transaction (no longer refused on an approved entry with an expiry or a
+   `number`). Limits: list queries are the admin's only (the Provider app
+   reads its workers' records one by one); an approved entry without
+   `backImage` / `expireAt` may gain one; a forged reviewer link (a provider
+   claiming a non-worker in `providers_workers`, a fleet owner a worker in
+   `users`) reads and reviews nothing but can still create an empty record
+   of its type for an account with no record yet. The rules do not
+   recompute `isDocumentVerify` from the documents.
 5. `subscriptionTotalOrders` (decremented by the provider / store apps, string
    `'-1'` = unlimited) and `adminCommission` (copied by the provider app from its
    section) are not guarded on `users`.
 6. `vendors` plan / commission / wallet fields are as open as before (the
-   customer app writes the whole vendor document on a rating; the driver app
-   credits `vendors.wallet_amount`).
+   driver app credits `vendors.wallet_amount`; the customer app's rating now
+   writes only `reviewsCount` / `reviewsSum` increments). Only `author` and
+   `isDocumentVerify` are guarded.
 7. Orders, chats, favourites, reviews, payouts, referral, catalogue
    collections: signed-in read / write, as today (section "TODO" in the file).
 8. A legacy `users` document with no `role` is treated as a sign-up on every
@@ -396,13 +448,22 @@ delivery man D, company Co (`isOwner`, `carrierId: c1`), carrier c1
 
 Re-run them, with the 3 Oct cases, against the merged file you will publish.
 
+The current suite is `finance/rules-test` (Node `node:test` against the
+emulator, no dependencies; its README). Client point 111 (the verified badge)
+is covered by `test/verified_badge_documents.test.js` (documents_verify,
+providers_workers.isDocumentVerify) and `test/verified_badge_accounts.test.js`
+(users isDocumentVerify / kycStatus / kycLevel, vendors.isDocumentVerify).
+
 ### 6.2 By hand
 
 - Firebase console > Firestore > Rules > **Rules Playground**: paste the
   merged rules (do not publish), simulate a few real documents with real uids,
   e.g. a driver updating `location` on its own doc (allowed), the same driver
   setting `isDocumentVerify: true` (denied), a customer reading another
-  customer's `order_pod` (denied).
+  customer's `order_pod` (denied), a worker writing `status: "approved"` on
+  its own `documents_verify` entry (denied), its provider doing the same
+  (allowed), a store owner setting `isDocumentVerify: true` on its own
+  `vendors` document (denied).
 - Or run an app against the emulator (`FirebaseFirestore.instance.useFirestoreEmulator('10.0.2.2', 8080)`
   in a debug build, data seeded from an export) and walk sign-up, order, POD,
   wallet and chat.

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:spideliworker/constant/constants.dart';
 import 'package:spideliworker/constant/show_toast_dialog.dart';
 import 'package:spideliworker/controller/profile_controller.dart';
+import 'package:spideliworker/controller/verification_controller.dart';
 import 'package:spideliworker/ui/documents/verification_gate.dart';
 import 'package:spideliworker/main.dart';
 import 'package:spideliworker/services/firebase_helper.dart';
@@ -17,6 +18,8 @@ import 'package:spideliworker/ui/termsAndCondition/terms_and_codition.dart';
 import 'package:spideliworker/ui/theme_change_screen/theme_change_screen.dart';
 import 'package:spideliworker/utils/account_deletion.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
+import 'package:spideliworker/utils/verified_rules.dart';
+import 'package:spideliworker/widgets/verified_badge.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -164,6 +167,9 @@ class ProfileScreen extends StatelessWidget {
   Widget _identityCard(BuildContext context, ProfileController controller, bool online) {
     final c = context.dsColors;
     final t = context.dsText;
+    // Client point 111: read here, synchronously inside the GetX builder, so
+    // the badge follows the live verification state.
+    final bool verified = VerificationController.ensure().showsVerifiedBadge;
     return DsCard(
       padding: const EdgeInsets.all(DsSpace.xl),
       child: Column(
@@ -188,7 +194,16 @@ class ProfileScreen extends StatelessWidget {
             ],
           ),
           const DsGap(DsSpace.lg),
-          Text(MyAppState.currentUser!.fullName(), textAlign: TextAlign.center, style: t.title),
+          // The badge goes after the name, never on the avatar, whose green
+          // ring means online.
+          Text.rich(
+            TextSpan(children: [
+              TextSpan(text: MyAppState.currentUser!.fullName()),
+              if (verified) VerifiedBadge.span(size: 18),
+            ]),
+            textAlign: TextAlign.center,
+            style: t.title,
+          ),
           const DsGap(DsSpace.xxs),
           Text(MyAppState.currentUser!.email.toString(), textAlign: TextAlign.center, style: t.bodySecondary),
           const DsGap(DsSpace.lg),
@@ -260,7 +275,10 @@ class ProfileScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(controller.provider.value.fullName().toString(), style: t.titleSm),
+                          VerifiedName(
+                            verified: VerifiedRules.documents(controller.provider.value.isDocumentVerify),
+                            child: Text(controller.provider.value.fullName().toString(), style: t.titleSm),
+                          ),
                           const DsGap(DsSpace.xs),
                           RatingBar.builder(
                             initialRating: double.parse(controller.provider.value.reviewsCount != 0

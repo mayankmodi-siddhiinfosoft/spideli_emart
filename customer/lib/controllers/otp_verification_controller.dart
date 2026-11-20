@@ -11,6 +11,7 @@ import '../screen_ui/auth_screens/login_screen.dart';
 import '../screen_ui/auth_screens/sign_up_screen.dart';
 import '../screen_ui/service_home_screen/service_list_screen.dart';
 import '../service/fire_store_utils.dart';
+import '../service/verified_self.dart';
 import '../utils/mfa_challenge.dart';
 import '../utils/push_token.dart';
 import '../utils/push_token_sync.dart';
@@ -101,6 +102,7 @@ class OtpVerifyController extends GetxController {
 
       final userModel = await FireStoreUtils.getUserProfile(result.user!.uid);
       if (userModel == null || userModel.role != 'customer') {
+        VerifiedSelf.stop();
         await _auth.signOut();
         Get.offAll(() => const LoginScreen());
         return;
@@ -108,6 +110,7 @@ class OtpVerifyController extends GetxController {
 
       if (userModel.active == false) {
         ShowToastDialog.showToast("This user is disabled".tr);
+        VerifiedSelf.stop();
         await _auth.signOut();
         Get.offAll(() => const LoginScreen());
         return;
@@ -115,6 +118,7 @@ class OtpVerifyController extends GetxController {
 
       await FireStoreUtils.updateUser(userModel);
       unawaited(PushTokenSync.syncForCurrentUser());
+      VerifiedSelf.start(userModel.id ?? result.user!.uid);
 
       if (userModel.shippingAddress?.isNotEmpty ?? false) {
         final defaultAddress = userModel.shippingAddress!.firstWhere((e) => e.isDefault == true, orElse: () => userModel.shippingAddress!.first);

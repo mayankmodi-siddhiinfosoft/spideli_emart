@@ -101,10 +101,12 @@ abstract final class FinanceTopups {
   /// Whether [uri] is the website's own page of the top-up [id] (with or
   /// without `www.`, whatever its query), not the gateway's page it leads
   /// to: an error answer there (not uploaded, request unknown) shows the
-  /// app's "Could not open the payment page." with Retry.
-  static bool isPage(Uri? uri, String id) {
+  /// app's "Could not open the payment page." with Retry. [pageUri]: the
+  /// website's page the same browser opened instead (client point 114, a
+  /// provider subscription's checkout); the top-up's own page when null.
+  static bool isPage(Uri? uri, String id, {Uri? pageUri}) {
     if (uri == null || uri.scheme != 'https') return false;
-    final Uri p = page(id);
+    final Uri p = pageUri ?? page(id);
     final String host = uri.host.toLowerCase();
     return (host == p.host || host == 'www.${p.host}') && uri.path.replaceFirst(RegExp(r'/+$'), '') == p.path;
   }
@@ -121,10 +123,11 @@ abstract final class FinanceTopups {
   ///   it; iOS gives none, so [started] (the page the browser started
   ///   loading) stands in. A frame inside the page failing on iOS during
   ///   that first load looks the same: a rare false Retry, never a payment.
-  static bool pageError({required int status, Uri? uri, Uri? started, required bool shown, required String id}) {
+  /// [pageUri]: as for [isPage].
+  static bool pageError({required int status, Uri? uri, Uri? started, required bool shown, required String id, Uri? pageUri}) {
     if (shown) return false;
     if (status != 404 && (status < 500 || status > 599)) return false;
-    return isPage(uri ?? started, id);
+    return isPage(uri ?? started, id, pageUri: pageUri);
   }
 
   /// Whether [a] and [b] are the same page: scheme, host (any case), path

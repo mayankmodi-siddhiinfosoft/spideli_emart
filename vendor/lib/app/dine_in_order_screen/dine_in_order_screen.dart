@@ -15,6 +15,9 @@ import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/widget/cancel_reason_sheet.dart';
 import 'package:vendor/widget/cancellation_block.dart';
+import 'package:vendor/utils/verified_store.dart';
+import 'package:vendor/widget/store_verified_name.dart';
+import 'package:vendor/widget/verified_badge.dart';
 
 class DineInOrderScreen extends StatelessWidget {
   const DineInOrderScreen({super.key});
@@ -64,7 +67,12 @@ class DineInOrderScreen extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text("Welcome to spideli Store".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
-                              Text(controller.userModel.value.fullName().tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                              // The owner's own name (client point 111); never an
+                              // employee's.
+                              VerifiedName(
+                                verified: VerifiedStore.ownName(controller.userModel.value),
+                                child: Text(controller.userModel.value.fullName().tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                              ),
                             ],
                           ),
                         ),
@@ -240,7 +248,15 @@ class DineInOrderScreen extends StatelessWidget {
                           children: [
                             DsAvatar(imageUrl: orderModel.vendor!.photo.toString(), name: orderModel.vendor!.title.toString(), size: 20),
                             const DsGap(DsSpace.xs),
-                            Expanded(child: Text(orderModel.vendor!.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm)),
+                            Expanded(
+                              // The store as loaded now rather than the booking's
+                              // copy, which carries no verification flag.
+                              child: StoreVerifiedName(
+                                store: orderModel.vendor!.id == controller.vendorModel.value.id ? controller.vendorModel.value : orderModel.vendor,
+                                size: 14,
+                                child: Text(orderModel.vendor!.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
+                              ),
+                            ),
                           ],
                         ),
                         const DsGap(DsSpace.xs),
