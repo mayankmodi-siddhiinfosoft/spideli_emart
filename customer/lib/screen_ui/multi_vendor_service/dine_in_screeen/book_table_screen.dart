@@ -187,11 +187,11 @@ class BookTableScreen extends StatelessWidget {
                           runSpacing: DsSpace.sm,
                           children: <Widget>[
                             ...controller.timeSlotList.map((timeSlotList) {
-                              final String label = DateFormat('hh:mm a').format(timeSlotList.time!);
+                              final String label = DateFormat('hh:mm a', 'en_US').format(timeSlotList.time!);
                               final bool selected = controller.selectedTimeSlot.value == label;
                               return DsPressable(
                                 onTap: () {
-                                  controller.selectedTimeSlot.value = DateFormat('hh:mm a').format(timeSlotList.time!);
+                                  controller.selectedTimeSlot.value = DateFormat('hh:mm a', 'en_US').format(timeSlotList.time!);
                                   controller.selectedTimeDiscount.value = timeSlotList.discountPer!;
                                   controller.selectedTimeDiscountType.value = timeSlotList.discountType!;
                                 },

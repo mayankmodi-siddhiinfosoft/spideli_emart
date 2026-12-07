@@ -2481,7 +2481,7 @@ class FireStoreUtils {
       newString = newString.replaceAll("{passengername}", orderModel.author?.fullName() ?? '');
       newString = newString.replaceAll("{rideid}", orderModel.id.toString());
       newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(orderModel.createdAt!.toDate()));
-      newString = newString.replaceAll("{time}", DateFormat('hh:mm a').format(orderModel.createdAt!.toDate()));
+      newString = newString.replaceAll("{time}", DateFormat('hh:mm a', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{pickuplocation}", displayAddress(orderModel.sourceLocationName));
       newString = newString.replaceAll("{dropofflocation}", displayAddress(orderModel.destinationLocationName));
       newString = newString.replaceAll("{drivername}", orderModel.driver?.fullName() ?? '');
@@ -2502,7 +2502,7 @@ class FireStoreUtils {
       newString = newString.replaceAll("{username}", orderModel.author?.fullName() ?? '');
       newString = newString.replaceAll("{passengername}", orderModel.author?.fullName() ?? '');
       newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(orderModel.createdAt!.toDate()));
-      newString = newString.replaceAll("{time}", DateFormat('hh:mm a').format(orderModel.createdAt!.toDate()));
+      newString = newString.replaceAll("{time}", DateFormat('hh:mm a', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{pickuplocation}", displayAddress(orderModel.sourceLocationName));
 
       String subjectNewString = emailTemplateModel.subject.toString();

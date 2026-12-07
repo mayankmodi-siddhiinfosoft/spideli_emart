@@ -1170,7 +1170,7 @@ abstract final class FinanceGroupService {
         final now = DateTime.now();
         await _commit(TontineWrites.start(t: t, order: order, now: now, drawn: rewrite));
         final first = TontineWrites.firstDue(t, now);
-        FinancePeople.push('tontine_started', t.memberIds, {'tontineId': tontineId}, {'tontineName': t.name, 'firstDueDate': DateFormat('dd MMM yyyy').format(first)});
+        FinancePeople.push('tontine_started', t.memberIds, {'tontineId': tontineId}, {'tontineName': t.name, 'firstDueDate': DateFormat('dd MMM yyyy', 'en_US').format(first)});
       });
 
   /// Pays the member's contribution to the collecting cycle [cycleId] from

@@ -572,12 +572,12 @@ class Constant {
 
   static String timestampToDate(Timestamp timestamp) {
     DateTime dateTime = timestamp.toDate();
-    return DateFormat('MMM dd,yyyy').format(dateTime);
+    return DateFormat('MMM dd, yyyy').format(dateTime);
   }
 
   static String timestampToDateTime(Timestamp timestamp) {
     DateTime dateTime = timestamp.toDate();
-    return DateFormat('MMM dd,yyyy hh:mm aa').format(dateTime);
+    return DateFormat('MMM dd, yyyy hh:mm a').format(dateTime);
   }
 
   static String timestampToDateTime2(Timestamp timestamp) {

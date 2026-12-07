@@ -7,7 +7,9 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:vendor/controller/splash_controller.dart';
 import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/utils/maintenance_mode.dart';
@@ -67,6 +69,9 @@ void main() async {
   // The language of this start: the user's choice, else the admin's default
   // (spec F26). Read before the first screen.
   await AppLanguage.prepare();
+  // Dates in the app's language: "07 déc. 2026", not "Dec 07, 2026".
+  await initializeDateFormatting();
+  LocalizationService.followInIntl(AppLanguage.startLocale);
   Get.put(ThemeController());
   await configEasyLoading();
   // The admin can close the app (spec F28): the setting, and the first screen.
@@ -83,6 +88,16 @@ void main() async {
   });
   runApp(const MyApp());
 }
+
+/// Flutter's own widgets (the date picker, dialogs) in the app's language too,
+/// with [LocalizationService.supportedLocales]: the date picker said "Select
+/// date" and "Cancel" in a French app. No GlobalWidgetsLocalizations: the
+/// text direction stays as it was.
+const List<LocalizationsDelegate<Object>> appLocalizationsDelegates = [
+  CountryLocalizations.delegate,
+  GlobalMaterialLocalizations.delegate,
+  GlobalCupertinoLocalizations.delegate,
+];
 
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
@@ -117,7 +132,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         customTransition: DsPageTransition(),
         transitionDuration: DsMotion.page,
         navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
-        localizationsDelegates: const [CountryLocalizations.delegate],
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: LocalizationService.supportedLocales,
         locale: AppLanguage.startLocale,
         // GetX's own observer changes the app's language when the phone's
         // changes: the phone's never decides (spec F26).

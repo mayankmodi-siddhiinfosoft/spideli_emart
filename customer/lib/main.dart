@@ -22,8 +22,10 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart' as material_ui;
 import 'controllers/global_setting_controller.dart';
 import 'controllers/theme_controller.dart';
@@ -92,6 +94,9 @@ void main() async {
   // The language of this start: the user's choice, else the admin's default
   // (spec F26). Read before the first screen.
   await AppLanguage.prepare();
+  // Dates in the app's language: "14 déc. 2026", not "14 Dec 2026".
+  await initializeDateFormatting();
+  LocalizationService.followInIntl(AppLanguage.startLocale);
 
   Get.put(ThemeController());
   await configEasyLoading();
@@ -118,7 +123,16 @@ void main() async {
 /// `MaterialApp` never registers. Without these, `showModalBottomSheet` threw
 /// "No MaterialLocalizations found" and the schedule-time picker never
 /// appeared anywhere in the app.
+///
+/// The Global ones give both kinds their words in French and Arabic too (with
+/// [LocalizationService.supportedLocales]): the date picker said "Select
+/// date" and "Cancel" in a French app. No GlobalWidgetsLocalizations: the
+/// text direction stays as it was.
 const List<LocalizationsDelegate<Object>> appLocalizationsDelegates = [
+  GlobalMaterialLocalizations.delegate,
+  GlobalCupertinoLocalizations.delegate,
+  material_ui.GlobalMaterialLocalizations.delegate,
+  cupertino_ui.GlobalCupertinoLocalizations.delegate,
   material_ui.DefaultMaterialLocalizations.delegate,
   cupertino_ui.DefaultCupertinoLocalizations.delegate,
 ];
@@ -149,6 +163,7 @@ class MyApp extends StatelessWidget {
         onReady: () => WidgetsBinding.instance.removeObserver(Get.rootController),
         fallbackLocale: LocalizationService.locale,
         localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: LocalizationService.supportedLocales,
         themeMode: themeController.themeMode,
         // Design-system themes (lib/themes/ds). The brand color is read from
         // AppThemeData.primary300 (app color, then the active service

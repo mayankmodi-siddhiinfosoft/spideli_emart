@@ -83,7 +83,7 @@ class DineInRestaurantDetailsController extends GetxController {
     final int mark = TransactionGuard.mark();
     try {
       DateTime dt = selectedDate.value.toDate();
-      String hour = DateFormat("kk:mm").format(DateFormat('hh:mm a').parse((Intl.getCurrentLocale() == "en_US") ? selectedTimeSlot.value : selectedTimeSlot.value.toLowerCase()));
+      String hour = DateFormat("kk:mm", 'en_US').format(DateFormat('hh:mm a', 'en_US').parse(selectedTimeSlot.value));
       dt = DateTime(dt.year, dt.month, dt.day, int.parse(hour.split(":")[0]), int.parse(hour.split(":")[1]), dt.second, dt.millisecond, dt.microsecond);
       Timestamp selectedDateTime = Timestamp.fromDate(dt);
       if (selectedDateTime.toDate().isBefore(DateTime.now())) {
@@ -177,7 +177,7 @@ class DineInRestaurantDetailsController extends GetxController {
 
     timeSet(selectedDate.value);
     if (timeSlotList.isNotEmpty) {
-      selectedTimeSlot.value = DateFormat('hh:mm a').format(timeSlotList[0].time!);
+      selectedTimeSlot.value = DateFormat('hh:mm a', 'en_US').format(timeSlotList[0].time!);
     }
   }
 
