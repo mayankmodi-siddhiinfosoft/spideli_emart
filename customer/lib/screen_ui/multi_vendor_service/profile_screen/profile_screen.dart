@@ -3,6 +3,7 @@ import 'package:customer/controllers/my_profile_controller.dart';
 import 'package:customer/screen_ui/change_password_screen/change_password_screen.dart';
 import 'package:customer/screen_ui/help_support_screen/help_support_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/profile_screen/profile_actions.dart';
+import 'package:customer/screen_ui/events/my_event_tickets_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_inbox_screen.dart';
 import 'package:customer/screen_ui/notification_center/notification_center_screen.dart';
@@ -178,6 +179,11 @@ class ProfileScreen extends StatelessWidget {
                               if (Constant.userModel != null)
                                 _tile(context, null, icon: Icons.home_repair_service_outlined, "My provider subscriptions".tr, subtitle: "Plans from your service providers".tr, () {
                                   Get.to(() => const MyProviderSubscriptionsScreen());
+                                }),
+                              // Spideli F5: the event tickets bought on Spideli, with their QR codes.
+                              if (Constant.userModel != null)
+                                _tile(context, null, icon: Icons.confirmation_number_outlined, "My tickets".tr, subtitle: "Your event tickets and their QR codes".tr, () {
+                                  Get.to(() => const MyEventTicketsScreen());
                                 }),
                               _tile(context, null, icon: Icons.card_giftcard_rounded, "Gift Card".tr, () {
                                 Get.to(const GiftCardScreen());

@@ -5,6 +5,13 @@ root) compiles. It is **not deployed**, and nothing in this repo can deploy it:
 `firebase.json` has no `firestore` section on purpose. It must be **merged with
 the rules that are live today** before anyone publishes it (section 5).
 
+**1 Dec 2026 changes:** Spideli F5 event tickets (section 1.7): `events`,
+`event_categories`, `event_organizers` (public read of what is published,
+admin writes), `event_orders` / `event_tickets` (the buyer reads its own; no
+client writes), `event_organizer_payouts` (admin) and the Customer app's
+`event_checkouts` request, with their emulator tests in
+`finance/rules-test/test/event_tickets.test.js`.
+
 **20 Nov 2026 changes:** rental by the day and the booking note on
 `rental_orders` (client point 112, section 1.5; delete by the admin only, a
 non-admin create the caller's own `Order Placed` booking with no driver) and the provider subscriptions
@@ -99,6 +106,7 @@ no money), or an admin. Delete: the worker, its provider, an admin.
 | `wallet/{rowId}` | rows created with their own `id`; customers read / list only their own rows (`where('user_id', '==', uid)`); paying accounts read all and may re-set a row in a retry (same `user_id`); delete admin only. |
 | `parcel_sms_outbox/{id}`, `sms_log/{id}` | **no client access** (server only; the admin through the wildcard). The outbox is retired (PARCEL-SMS-OUTBOX.md): no app writes it since 7 Oct. |
 | `provider_subscription_plans/{id}`, `provider_subscriptions/{id}`, `provider_subscription_payments/{id}`, `provider_subscription_checkouts/{psc_id}` | client point 114, section 1.6. |
+| `events/{id}`, `event_categories/{id}`, `event_organizers/{id}`, `event_orders/{id}`, `event_tickets/{id}`, `event_checkouts/{evc_id}`, `event_organizer_payouts/{id}` | Spideli F5 (event tickets), section 1.7. |
 | `subscription_plans/*` | public read, admin write. (`spideli_provider` `FireStoreUtils.setSubscriptionPlan` writes here but is never called.) |
 | `subscription_history/*` | create the buyer's own row; read signed-in (TODO). |
 | `vendors/{id}` | public read; create with `author == uid`; update keeps `author`; delete by the author. `isDocumentVerify` (the store's badge) is the admin's: a non-admin create may not set it `true` and a non-admin update must keep it (absent == `false`); no app write carries it. Plan / commission / wallet fields TODO. |
@@ -169,6 +177,48 @@ APP-SPEC-114 section 5; tested by `finance/rules-test/test/provider_subscription
 
 The provider's region change (`ProviderRegion.change`: `{regionId}` on its `providers_services` and `providers_workers`, `users/{uid}` set merge) passes the existing rules (tested). Plans are not moved by a region change; they take the new region at their next edit.
 
+### 1.7 Event tickets (Spideli F5)
+
+APP-SPEC-F5-EVENT-TICKETS sections 2, 3.3 and 4; tested by `finance/rules-test/test/event_tickets.test.js`.
+Event Management is its own service, not Spideli Finance. The admin panel writes the catalogue; the
+website's server (`App\Services\EventShop`, Admin SDK) prices and carries out every purchase, refund
+and check-in, so the rules bind only the apps.
+
+| Path | Read | Write |
+|---|---|---|
+| `events/{id}` | get: a published event (`isPublished == true`) by anyone, signed out too; a missing event reads as missing; list: queries filtering on `isPublished == true` (the Customer app's `sectionId` (+ `regionId`) and `categoryId` queries); the admin everything | the admin only |
+| `event_categories/{id}`, `event_organizers/{id}` | everyone, every document (the app keeps `isActive != false` itself) | the admin only |
+| `event_orders/{id}`, `event_tickets/{id}` | the buyer (`userId == me`; lists must filter on it), the admin | the admin only (the server purchase, refunds and Check-in bypass the rules); no client write, so nobody changes a price, `sold` or a ticket's status |
+| `event_organizer_payouts/{id}` | the admin | the admin |
+| `event_checkouts/{evc_id}` | get: its customer, the admin; a missing request reads as missing (the app's server read after a lost create); lists: the admin | create: the signed-in customer for itself, exactly `{id (== doc id, evc_ + letters / digits), eventId, customerId (== uid), method (wallet, mycoolpay, mypvit, sebpay_cm, sebpay_gn, pispi), items (a list of 1..20 entries), quantity (int 1..100, <= the event's maxPerOrder, 10 when absent or not a number), regionId, sectionId (equal to the event's), source: 'app', status: 'created', createdAt: request.time}`; the event exists, is published and its `status` is not `canceled`; no price or amount. Update / delete: the admin |
+
+Decisions and limits:
+
+- An **unpublished** event is refused to everyone but the admin, its ticket holders included (rules cannot
+  find a ticket by event). The app's tickets list must not depend on `events/{eventId}` (the order's
+  `eventTitle` is readable) if the admin unpublishes an event that has sold tickets.
+- A **postponed** event can still be requested (only `canceled` is refused, as asked); the server decides
+  whether it sells (spec 2.3: buying only while Available or Almost sold out). Ended events (`endAt` /
+  `startAt` past) are not checked by the rules either.
+- **The server must re-check** what the rules cannot loop over: each `items` entry (keys `ticketTypeId`,
+  `quantity`, `holderNames`; an active ticket type of this event; an int quantity >= 1; the quantities
+  summing to `quantity`; `holderNames` a list of that many strings), the tickets left per type
+  (`sold + quantity <= quantity`), the event not Ended / Postponed / sold out, the region's gateways, and
+  every price and commission (the request carries none).
+- Expression cost of the app's create: about 255 of 1000 (padding probe, `finance/rules-test/README.md`).
+
+| Path | Read | Write |
+|---|---|---|
+| Path | Read | Write |
+|---|---|---|
+| `loan_offers/{loanId}` | public and `status == 'funding'`: every signed-in account (get, and the list `where visibility == 'public' and status == 'funding'`); another public one: get by the loan's borrower (one get of the loan), get and list by the admin; a group's copy: every signed-in account, as before (lists ask for `visibility == 'group'` or a `groupId`; an unfiltered list is the admin's) | a party to the loan (borrower, lender, voter, guarantor), as `LoanPlans.offerSync` writes it; never `publishedAt`, `approvedBy`, `approvedAt` (nor `borrowerId`). `visibility`, and `regionId` whenever it is written, are the loan's own. A group's copy, and a Loan Centre one before publication (loan `guarantor_pending`, `submitted`, `under_review`, `voting`, `rejected`, `cancelled`): the fields of `LoanPlans.offerCopy` and `regionId` (17); on a Loan Centre loan the copy's `status` is the loan's, never `funding`. A Loan Centre copy once published (any other loan status): an update only (a missing copy is not made again) of `status` (the loan's, never `funding`), `fundedAmount` (always the loan's), `updatedAt` (the request's time) and `regionId` (the loan's, only onto a copy without one); its terms are the panel's |
+| `loan_applications/{id}` | get as before (a funding Loan Centre loan is read by every signed-in account, to lend); list: the borrower, the guarantor, a voter, a lender (each by its own filter) and the admin, never the published loans by others (the whole documents name the borrower, the guarantor and the documents): the Loan Centre lists `loan_offers` | a supporting document is added by the borrower in `guarantor_pending` too (before: from `submitted`); `funding`, `approvedBy`, `approvedAt`, `publishedAt` by the admin only (no client update has these keys; `funding` only came from a vote). A vote is never counted nor closed on a Loan Centre loan; cancelling, the guarantor's answer, fundings, the agreement and repayments as before; group loans unchanged |
+| Path | Read | Write |
+|---|---|---|
+|---|---|---|
+|---|---|
+|---|---|
+| `tontines/{id}` modify | only `name`, `description`, the terms (`contributionAmount`, `potAmount`, `durationCycles`, `frequency`, `startDate`, `payoutOrderMethod`, `penaltyAmount`, `rules`, `membersLimit`), `termsVersion`, `memberIds`, `updatedAt` (server time). Name / description only: `termsVersion` and `memberIds` unchanged. A term: `termsVersion` = (old, absent = 1) + 1 (int), `memberIds` = `[createdBy]` if the creator was in it, else `[]` (professional); `adminIds` = `[createdBy]` (F23 administrators are invited again as members). Each changed setting checked as at the creation: frequency, payout order, `minContribution`, `minMembers`..`maxMembers` and not below the members (`memberIds` before), the penalty only when `penaltyAmount` changes (offered and within the region's max; the grace days stay the tontine's own, never compared with the region's current ones), `pot.enabled` / `maxCycles` only when the pot or duration changes; a pot tontine keeps a pot (both fields), one without never gains one; `contributionAmount * durationCycles == potAmount` and `membersLimit >= durationCycles` always. Never changed: `currency`, `regionId`, `type`, `sponsorId`, `createdBy`, `potAccountId`, `commissionPercent`, `penaltyGraceDays`, `previousTontineId`, `round`, `status` (but cancel), `adminIds` with it |
 ---
 
 ## 2. What each app writes on its own profile (checked, so no flow breaks)
@@ -248,6 +298,9 @@ the website are **not** in this table (check them before merging, section 5).
 | `referral` | RW | R | RW | R | R | TODO open |
 | `regions` | R | R | R | R | R | config |
 | `rental_coupons`, `rental_packages` | R |  |  |  |  | config |
+| `events`, `event_categories`, `event_organizers` | R (guests too) |  |  |  |  | 1.7 (admin writes) |
+| `event_checkouts` | Wt (create), R |  |  |  |  | 1.7 |
+| `event_orders`, `event_tickets` | R (own) |  |  |  |  | 1.7 (server writes) |
 | `provider_subscription_plans` | R (guests too) |  |  | RWD |  | 1.6 |
 | `provider_subscription_checkouts` | Wt (create), R |  |  |  |  | 1.6 |
 | `provider_subscriptions`, `provider_subscription_payments` | R (`subscriptions`) |  |  | R |  | 1.6 (server writes) |
@@ -452,7 +505,7 @@ The current suite is `finance/rules-test` (Node `node:test` against the
 emulator, no dependencies; its README). Client point 111 (the verified badge)
 is covered by `test/verified_badge_documents.test.js` (documents_verify,
 providers_workers.isDocumentVerify) and `test/verified_badge_accounts.test.js`
-(users isDocumentVerify / kycStatus / kycLevel, vendors.isDocumentVerify).
+(users isDocumentVerify / kycStatus / kycLevel, vendors.isDocumentVerify);
 
 ### 6.2 By hand
 

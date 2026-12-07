@@ -81,4 +81,16 @@ class CollectionName {
   static const String providerSubscriptionPlans = "provider_subscription_plans";
   static const String providerSubscriptions = "provider_subscriptions";
   static const String providerSubscriptionCheckouts = "provider_subscription_checkouts";
+
+  // Spideli F5 (APP-SPEC-F5-EVENT-TICKETS section 2): event tickets, sold by
+  // Spideli in an Event section (`serviceTypeFlag: "event-service"`). The
+  // customer reads the events, their categories and organizers, and their own
+  // orders and tickets, and creates checkout requests only: the website's
+  // server writes the orders, the tickets and the payments.
+  static const String events = "events";
+  static const String eventCategories = "event_categories";
+  static const String eventOrganizers = "event_organizers";
+  static const String eventCheckouts = "event_checkouts";
+  static const String eventOrders = "event_orders";
+  static const String eventTickets = "event_tickets";
 }

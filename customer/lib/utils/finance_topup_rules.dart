@@ -98,6 +98,15 @@ abstract final class FinanceTopups {
   static const String pageBase = 'https://spideli.com/finance/topup/';
   static Uri page(String id) => Uri.parse('$pageBase${Uri.encodeComponent(id)}');
 
+  /// The HTTP headers of the website page's first load that tell the
+  /// website who is paying (F5 events and #114, decision of 1 Dec 2026):
+  /// `Authorization: Bearer <the signed-in user's Firebase ID token>`. Null
+  /// without a token: the page opens as before (F14's top-ups send none).
+  static Map<String, String>? bearerHeaders(String? idToken) {
+    final String token = (idToken ?? '').trim();
+    return token.isEmpty ? null : {'Authorization': 'Bearer $token'};
+  }
+
   /// Whether [uri] is the website's own page of the top-up [id] (with or
   /// without `www.`, whatever its query), not the gateway's page it leads
   /// to: an error answer there (not uploaded, request unknown) shows the

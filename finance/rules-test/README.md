@@ -62,6 +62,7 @@ seed a Finance region (`REGION`), one without Finance and one that is nobody's;
 | `test/main_wallet.test.js` | F6: moves between the main wallet and the Finance wallet |
 | `test/topups.test.js` | F14: website top-ups |
 | `test/provider_subscriptions.test.js` | #114: provider plans (create, mergeFields edit, enable / disable, delete, guests' list of enabled plans), subscriptions and payments (read only), the Customer app's checkout request |
+| `test/event_tickets.test.js` | F5: events (published: anyone, guests too; the app's sectionId / categoryId + isPublished queries), categories and organizers (public), orders and tickets (the buyer's own, never written by a client), organizer payouts (admin), the Customer app's event_checkouts request (allowed shape, maxPerOrder, refused shapes, reads) |
 | `test/rental_days.test.js` | #112: rental_orders by the day and the booking note (creates: the caller's own new booking, status `Order Placed`, no driver; delete by the admin only; what the customer may change afterwards, the counter-offer acceptance, the Driver app's writes) |
 
 ## What the tests prove
@@ -205,6 +206,15 @@ of 1000, the trip save about 400, the customer's cancel while offered about 370,
 counter-offer acceptance about 290, a daily create about 140 (measured before the create's
 author / status / driver check, which adds a few terms; not re-measured); a plan create about 400, a
 plan mergeFields edit about 190, a checkout create about 245.
+
+**Event tickets (F5).** Expression cost, measured 1 Dec 2026 with the same padding probe
+(the pad split into helper functions of 10 terms: one expression of about 200 terms does
+not compile; a bare `allow write: if pad()` passes 196 terms, about 5.1 expressions per
+term): the app's checkout create (two items, a customer, the event read) leaves 146 terms, so
+it costs about 255 of 1000. The rules check only `items.size()` (1..20); the website's server
+must re-check each entry (its keys, an active ticket type of the event, an int quantity >= 1,
+the quantities summing to `quantity`, `holderNames` a list of that many strings), the tickets
+left per type, the event not Ended / Postponed / sold out, the region's gateways and every price.
 
 ## Emulator facts the rules rely on (measured, `scratchpad` probes)
 

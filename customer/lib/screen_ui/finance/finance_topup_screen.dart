@@ -9,6 +9,7 @@ import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
+import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -48,6 +49,28 @@ Future<TopupStatus?> financeWebsiteTopup({required String gateway, required int 
     return null;
   }
 }
+
+/// The signed-in user's Firebase ID token (tests give their own).
+@visibleForTesting
+Future<String?> Function() websiteIdToken = () async => await auth.FirebaseAuth.instance.currentUser?.getIdToken();
+
+/// The headers that tell the website who is paying (FinanceTopups.
+/// bearerHeaders): F5's event checkouts and #114's subscriptions send them
+/// on the page's first load, F14's top-ups none. Null when no token could be
+/// read (signed out, offline).
+Future<Map<String, String>?> websiteAuthHeaders() async {
+  try {
+    return FinanceTopups.bearerHeaders(await websiteIdToken().timeout(const Duration(seconds: 10)));
+  } catch (e) {
+    debugPrint('website page: no ID token: ${e.runtimeType}');
+    return null;
+  }
+}
+
+/// Opens [browser] (a website request's page: #114's subscriptions, F5's
+/// event checkouts) and returns the request's last data (tests give their
+/// own: there is no platform WebView in a widget test).
+Future<Map<String, dynamic>?> Function(FinanceTopupScreen browser) openWebsitePage = (browser) async => await Get.to<Map<String, dynamic>?>(() => browser);
 
 /// The answer once the browser closed (spec section 2, the status table).
 Future<void> _result(TopupStatus? status, {required int amount, required String currency, String? failureReason, String? reference}) async {
@@ -114,7 +137,9 @@ Future<void> _result(TopupStatus? status, {required int amount, required String 
 /// Client point 114 opens it on another website request with the same
 /// statuses (a provider subscription's checkout): [page], [status],
 /// [readNow] and [leaveMessage] name that request; left out, it is the
-/// top-up's, as before.
+/// top-up's, as before. F5 opens it on an event checkout, whose statuses
+/// add `refunded_sold_out` ([isFinal]). Both send [headers] (the customer's
+/// ID token, websiteAuthHeaders); F14's top-ups send none.
 class FinanceTopupScreen extends StatefulWidget {
   final String topupId;
   final String title;
@@ -136,7 +161,15 @@ class FinanceTopupScreen extends StatefulWidget {
   /// What "Leave the payment?" says; the top-up's words when null.
   final String? leaveMessage;
 
-  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow, this.page, this.leaveMessage});
+  /// HTTP headers of this screen's own loads of [page] (the first one, and
+  /// Retry's), e.g. `Authorization: Bearer <ID token>`; none when null.
+  final Map<String, String>? headers;
+
+  /// Whether the request's data means nothing more will happen (the screen
+  /// then closes with it); a top-up's final statuses when null.
+  final bool Function(Map<String, dynamic>? data)? isFinal;
+
+  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow, this.page, this.leaveMessage, this.headers, this.isFinal});
 
   @override
   State<FinanceTopupScreen> createState() => FinanceTopupScreenState();
@@ -201,7 +234,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
       unawaited(web.setOnJavaScriptAlertDialog((r) => _alert(r.message)));
       unawaited(web.setOnJavaScriptConfirmDialog((r) => _confirm(r.message)));
       unawaited(web.setOnJavaScriptTextInputDialog((r) => _prompt(r.message, r.defaultText)));
-      unawaited(web.loadRequest(_page));
+      unawaited(_load(web));
       _web = web;
     } else {
       _loading = false;
@@ -209,10 +242,19 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
     _sub = (widget.status ?? FinanceTopupService.watch(widget.topupId)).listen((t) {
       if (!mounted || _done) return;
       setState(() => _last = t ?? _last);
-      if (TopupStatus.of(t?['status'])?.isFinal == true) _finish(t);
+      if (_isFinal(t)) _finish(t);
     }, onError: (Object _) {
       // Not readable this time: the page still shows where the payment is.
     });
+  }
+
+  bool _isFinal(Map<String, dynamic>? data) => widget.isFinal?.call(data) ?? TopupStatus.of(data?['status'])?.isFinal == true;
+
+  @visibleForTesting
+  /// This screen's own load of the website's page, with [headers] when set.
+  Future<void> _load(WebViewController web) {
+    final Map<String, String>? headers = widget.headers;
+    return headers == null || headers.isEmpty ? web.loadRequest(_page) : web.loadRequest(_page, headers: headers);
   }
 
   @override
@@ -289,7 +331,8 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   void _retry() {
     _loadFailed = false;
     setState(() => _retrying = true);
-    unawaited(_web?.loadRequest(_page));
+    final WebViewController? web = _web;
+    if (web != null) unawaited(_load(web));
   }
 
   /// A link to another app (a mobile money app, a phone call) opens outside

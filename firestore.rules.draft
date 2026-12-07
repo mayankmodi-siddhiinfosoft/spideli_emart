@@ -8,7 +8,9 @@ rules_version = '2';
 // .claude/PARCEL-SMS-CONTRACT.md, .claude/COMPANY-CARRIER-LINK.md;
 // 14 Oct 2026: the SPIDELI FINANCE block - every finance collection, the
 // ledger core and the users' finance fields - .claude/FINANCE-DIRECT-FIRESTORE.md,
-// tested on the emulator by finance/rules-test, see its README)
+// tested on the emulator by finance/rules-test, see its README;
+// 1 Dec 2026: Spideli F5 event tickets - events, event_categories,
+// event_organizers, event_orders, event_tickets, event_checkouts,
 //
 // NOT DEPLOYED, and deliberately not referenced by any firebase.json (a
 // `firebase deploy` from this repo can never replace the live rules).
@@ -1410,6 +1412,93 @@ service cloud.firestore {
       allow get: if signedIn() && (resource == null || resource.data.customerId == uid() || isAdmin());
       allow list: if isAdmin();
       allow create: if signedIn() && (provCheckoutOk(checkoutId) || isAdmin());
+      allow update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Event tickets (Spideli F5, APP-SPEC-F5-EVENT-TICKETS sections 2, 3.3, 4;
+    // its own service, not Spideli Finance). The admin panel writes the
+    // catalogue; the website's server (App\Services\EventShop, Admin SDK, rules
+    // do not apply) prices and carries out every purchase and refund.
+    //
+    // events/{eventId}: a published event (isPublished == true) is read by
+    // anyone, signed out too (guests browse; the Customer app's sectionId /
+    // categoryId + isPublished queries); every event by the admin. A get of a
+    // missing event reads as missing. An UNPUBLISHED event is refused to
+    // everyone else, its ticket holders included (rules cannot look up a
+    // ticket by event): the tickets list must not depend on that get.
+    // event_categories, event_organizers: public read (the app lists them all
+    // and keeps isActive != false itself). All three: written by the admin.
+    function eventDoc(id) { return /databases/$(database)/documents/events/$(id); }
+
+    match /events/{eventId} {
+      allow get: if resource == null || resource.data.isPublished == true || isAdmin();
+      allow list: if resource.data.isPublished == true || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /event_categories/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /event_organizers/{id} { allow read: if true; allow write: if isAdmin(); }
+
+    // event_orders, event_tickets: the buyer reads their own (get, and lists
+    // that filter on userId == me), the admin everything. Written only by the
+    // server purchase, the admin's refunds and Check-in: no client writes, so
+    // nobody changes a price, sold counts or a ticket's status.
+    // event_organizer_payouts: the admin only (not shown in the app).
+    match /event_orders/{id} {
+      allow read: if signedIn() && (resource.data.userId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+    match /event_tickets/{id} {
+      allow read: if signedIn() && (resource.data.userId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+    match /event_organizer_payouts/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // event_checkouts/{evc_<autoId>}: the Customer app's purchase request (the
+    // F14 / #114 pattern); the server re-prices and carries it out and moves its
+    // status. The app creates, for itself, exactly {id (== the document id,
+    // evc_...), eventId, customerId (== uid), method (wallet or a #92
+    // gateway), items (a list of 1..20 {ticketTypeId, quantity, holderNames}),
+    // quantity (the int total, 1..100 and <= the event's maxPerOrder, 10 when
+    // absent), regionId and sectionId (the event's), source 'app', status
+    // 'created', createdAt = request.time}: never a price or an amount. The
+    // event must exist, be published and not canceled. Rules cannot loop over
+    // items: THE SERVER MUST RE-CHECK each entry (a map of those three keys,
+    // ticketTypeId an active type of this event, quantity an int >= 1, the
+    // quantities summing to quantity, holderNames a list of quantity strings),
+    // the tickets left per type (sold + quantity <= quantity), the event not
+    // Ended / Postponed / sold out, the region's gateways, and the prices.
+    // Get: its customer (a missing request reads as missing: the app's server
+    // read after a lost create) and the admin; lists, update, delete: the
+    // admin (the server bypasses the rules).
+    function eventCheckoutOk(id) {
+      let d = request.resource.data;
+      let keys = ['id', 'eventId', 'customerId', 'method', 'items', 'quantity', 'regionId', 'sectionId', 'source', 'status', 'createdAt'];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.id == id && id.matches('evc_[A-Za-z0-9]{1,64}')
+        && d.customerId == uid()
+        && d.method in ['wallet', 'mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi']
+        && d.source == 'app' && d.status == 'created' && d.createdAt == request.time
+        && d.items is list && d.items.size() >= 1 && d.items.size() <= 20
+        && d.quantity is int && d.quantity >= 1 && d.quantity <= 100
+        && d.eventId is string && d.eventId.matches('[^/]{1,128}') && exists(eventDoc(d.eventId))
+        && eventCheckoutEventOk(d, get(eventDoc(d.eventId)).data);
+    }
+    function eventCheckoutEventOk(d, ev) {
+      return ev.get('isPublished', false) == true && ev.get('status', '') != 'canceled'
+        && d.regionId is string && d.regionId == txt(ev, 'regionId')
+        && d.sectionId is string && d.sectionId == txt(ev, 'sectionId')
+        && d.quantity <= eventMaxPerOrder(ev.get('maxPerOrder', 10));
+    }
+    // maxPerOrder absent, null or not a number: 10 (spec 2.3).
+    function eventMaxPerOrder(m) { return m is number ? m : 10; }
+
+    match /event_checkouts/{checkoutId} {
+      allow get: if signedIn() && (resource == null || resource.data.customerId == uid() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if signedIn() && (eventCheckoutOk(checkoutId) || isAdmin());
       allow update, delete: if isAdmin();
     }
 
@@ -3462,8 +3551,6 @@ service cloud.firestore {
 
     // The anonymous copy of a loan (LoanPlans.offerCopy): no borrower id or name.
     // Written apart from the loan's steps, from the loan as it now is, by whoever
-    // took part in it. The Customer app no longer reads it: the Loan Centre lists
-    // the requests being funded from loan_applications.
     match /loan_offers/{loanId} {
       allow get, list: if signedIn();
       allow create, update: if signedIn() && fLoanParty(fGet('loan_applications', loanId))
