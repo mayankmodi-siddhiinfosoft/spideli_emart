@@ -3025,6 +3025,7 @@ const Map<String, String> enUS = {
   "Approved company account": "Approved company account",
   "Are you sure you want to remove @name from this association tontine?": "Are you sure you want to remove @name from this association tontine?",
   "Association": "Association",
+  "Professional": "Professional",
   "Association Account Required": "Association Account Required",
   "Association details": "Association details",
   "Association name": "Association name",

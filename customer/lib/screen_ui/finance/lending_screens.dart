@@ -2035,6 +2035,8 @@ class _Funding extends StatelessWidget {
       ],
       total: ("Amount".tr, FinanceMoney.format(amount, l.currency)),
       confirmLabel: "Continue".tr,
+      // Nothing is kept: "Keep it" read as nonsense here.
+      cancelLabel: "Not now".tr,
     );
     if (!ok || !context.mounted) return;
     await _pay(

@@ -3013,6 +3013,7 @@ const Map<String, String> frFR = {
   "Approved company account": "Compte d'entreprise approuvé",
   "Are you sure you want to remove @name from this association tontine?": "Êtes-vous sûr de vouloir retirer @name de cette tontine associative ?",
   "Association": "Association",
+  "Professional": "Professionnelle",
   "Association Account Required": "Compte d'association requis",
   "Association details": "Détails de l'association",
   "Association name": "Nom de l'association",

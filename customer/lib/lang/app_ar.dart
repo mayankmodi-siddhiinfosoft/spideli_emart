@@ -3486,6 +3486,7 @@ const Map<String, String> arAR = {
   "Declared salary": "الراتب المصرَّح به",
   "Update declared salary": "تحديث الراتب المصرَّح به",
   "Association": "جمعية",
+  "Professional": "مهنية",
   "Member removed from tontine.": "تمت إزالة العضو من التونتين.",
   "Pending HR confirmation": "بانتظار تأكيد الموارد البشرية",
   "Declare your monthly salary to enable salary-capped loans (up to ⅓ of salary).": "صرّح براتبك الشهري لتفعيل القروض المحدودة بالراتب (حتى ⅓ الراتب).",
