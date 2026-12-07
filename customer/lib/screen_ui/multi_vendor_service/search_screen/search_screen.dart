@@ -166,7 +166,7 @@ class _StoreResultRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                StoreVerifiedName(vendor: vendorModel, child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                StoreAccountName(vendor: vendorModel, child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
                 Text(vendorModel.locationText, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
                 const DsGap(DsSpace.sm),
                 Wrap(

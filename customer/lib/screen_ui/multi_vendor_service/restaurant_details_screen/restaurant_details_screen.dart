@@ -10,6 +10,7 @@ import 'package:customer/models/vendor_category_model.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/quantity_stepper.dart';
+import 'package:customer/widget/store_logo_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_html/flutter_html.dart';
@@ -140,6 +141,8 @@ class RestaurantDetailsScreen extends StatelessWidget {
                       // Favourite state is observable: its own observer keeps the
                       // heart in sync without rebuilding the bar.
                       Obx(() {
+                        // No favourite for a store whose owner deleted the account (F33).
+                        if (controller.storeMark.value.isDeleted || controller.vendorModel.value.ownerDeleted) return const SizedBox.shrink();
                         final bool favourite = controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty;
                         return DsIconButton(
                           semanticLabel: "Favourite Store".tr,
@@ -213,7 +216,7 @@ class RestaurantDetailsScreen extends StatelessWidget {
                             )
                           else
                             const SizedBox(),
-                          StorePlansSection(vendor: vendor),
+                          if (!vendor.ownerDeleted) StorePlansSection(vendor: vendor),
                           DsSectionHeader(title: "Menu".tr, icon: Icons.menu_book_outlined),
                           DsSearchBar(
                             controller: controller.searchEditingController.value,
@@ -406,6 +409,9 @@ class _StoreHeroMedia extends StatelessWidget {
                   },
                 ),
           const DecoratedBox(decoration: BoxDecoration(gradient: DsGradients.imageScrim)),
+          // The company's logo, in the corner of its cover (client point 46).
+          // It takes no touch: the photos under it still swipe.
+          if (vendor.hasLogo) PositionedDirectional(start: DsSpace.lg, bottom: DsSpace.lg, child: IgnorePointer(child: StoreLogoBadge(vendor: vendor))),
           if (photos != null && photos!.isNotEmpty)
             Positioned(
               bottom: DsSpace.md,
@@ -460,10 +466,10 @@ class _StoreIdentityCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.start,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    StoreVerifiedBuilder(
+                    StoreMarkBuilder(
                       vendor: vendor,
-                      builder: (context, verified) =>
-                          VerifiedRichName(name: vendor.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline, size: 20),
+                      builder: (context, mark) =>
+                          MarkedRichName(name: vendor.title.toString(), mark: mark, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline, size: 20),
                     ),
                     const DsGap(DsSpace.xxs),
                     Text(vendor.locationText, style: t.bodySm),
@@ -1183,9 +1189,9 @@ class ProductListView extends StatelessWidget {
             ],
           ),
           heading("Store".tr),
-          StoreVerifiedBuilder(
+          StoreMarkBuilder(
             vendor: controller.vendorModel.value,
-            builder: (context, verified) => VerifiedRichName(name: controller.vendorModel.value.title ?? '', verified: verified, style: valueStyle, size: 14),
+            builder: (context, mark) => MarkedRichName(name: controller.vendorModel.value.title ?? '', mark: mark, style: valueStyle, size: 14),
           ),
           if (controller.vendorModel.value.locationText.isNotEmpty) Text(controller.vendorModel.value.locationText, style: labelStyle),
           if ((productModel.description ?? '').isNotEmpty) ...[heading("Description".tr), Text(productModel.description!, style: labelStyle)],

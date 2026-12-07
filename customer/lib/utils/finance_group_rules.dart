@@ -126,6 +126,19 @@ class TontineConfig {
   /// Minimum contribution per currency, minor units.
   final Map<String, int> minContribution;
 
+  /// The late contribution penalty offered at creation (F23).
+  final TontinePenaltyConfig penalty;
+
+  /// The automatic payment of contributions offered to the members (F29).
+  final TontineAutopayConfig autopay;
+
+  /// F31: the creator sets the pot and the duration (`pot.enabled`); the
+  /// longest duration (`pot.maxCycles`, null = no limit); "Restart" offered
+  /// on a finished tontine (`restart.enabled`). All off when missing.
+  final bool potEnabled;
+  final int? potMaxCycles;
+  final bool restartEnabled;
+
   const TontineConfig({
     required this.currencies,
     required this.frequencies,
@@ -140,6 +153,11 @@ class TontineConfig {
     this.commissionContributionPercent = 0.0,
     this.commissionPayoutPercent = 0.0,
     this.commissionPercent = 0.0,
+    this.penalty = TontinePenaltyConfig.off,
+    this.autopay = TontineAutopayConfig.off,
+    this.potEnabled = false,
+    this.potMaxCycles,
+    this.restartEnabled = false,
   });
 
   static TontineConfig? parse(Map<String, dynamic>? raw) {
@@ -173,10 +191,74 @@ class TontineConfig {
       commissionContributionPercent: comContrib,
       commissionPayoutPercent: comPayout,
       commissionPercent: TontineCommission.percentOf(raw['commissionPercent']),
+      penalty: TontinePenaltyConfig.parse(raw['penalty']),
+      autopay: TontineAutopayConfig.parse(raw['autopay']),
+      // Read as the security rules do, so the app never offers what they refuse:
+      // only nested `pot.enabled == true`, and a numeric maxCycles below 1 allows no duration.
+      potEnabled: raw['pot'] is Map && (raw['pot'] as Map)['enabled'] == true && !_noCycles((raw['pot'] as Map)['maxCycles']),
+      potMaxCycles: raw['pot'] is Map ? _maxCycles((raw['pot'] as Map)['maxCycles']) : null,
+      restartEnabled: raw['restart'] is Map && (raw['restart'] as Map)['enabled'] == true,
     );
   }
 
+  /// `pot.maxCycles`: a number (rounded down) of at least 1; anything else (missing, text) is no limit.
+  static int? _maxCycles(dynamic v) => v is num && v.isFinite && v >= 1 ? v.floor() : null;
+
+  /// A numeric `pot.maxCycles` below 1: the rules accept no duration, so the pot is not offered.
+  static bool _noCycles(dynamic v) => v is num && (!v.isFinite || v < 1);
+
   int minFor(String currency) => minContribution[currency] ?? 1;
+}
+
+/// The late contribution penalty a region offers (F23,
+/// `finance_settings/{regionId}_tontines.penalty`): whether the creator may
+/// set one, the days of grace copied onto each new tontine, and the most they
+/// may set per currency (minor units; a currency without one has no limit).
+class TontinePenaltyConfig {
+  final bool enabled;
+
+  /// 0 to 60; missing = 0.
+  final int graceDays;
+  final Map<String, int> max;
+
+  const TontinePenaltyConfig({this.enabled = false, this.graceDays = 0, this.max = const {}});
+
+  static const TontinePenaltyConfig off = TontinePenaltyConfig();
+
+  /// Read tolerantly (a hand edit, text numbers): anything missing or
+  /// malformed is off, no grace, no limit.
+  static TontinePenaltyConfig parse(dynamic raw) {
+    if (raw is! Map) return off;
+    final dynamic e = raw['enabled'];
+    return TontinePenaltyConfig(
+      enabled: e == true || e == 1 || '${e ?? ''}'.trim().toLowerCase() == 'true' || '${e ?? ''}'.trim() == '1',
+      graceDays: _number(raw['graceDays'])?.clamp(0, 60).toInt() ?? 0,
+      max: raw['max'] is Map
+          ? {
+              for (final m in (raw['max'] as Map).entries)
+                if (_number(m.value) case final int v when v >= 0) m.key.toString(): v,
+            }
+          : const {},
+    );
+  }
+
+  /// A whole number (or its text), or null.
+  static int? _number(dynamic v) {
+    final num? n = v is num ? v : num.tryParse('${v ?? ''}'.trim());
+    return n == null || !n.isFinite ? null : n.round();
+  }
+
+  int? maxFor(String currency) => max[currency];
+
+  /// Why a new tontine cannot have a penalty of [amount] (minor units, 0 =
+  /// none), as a reason key; null when it can.
+  String? problem(int amount, String currency) {
+    if (amount == 0) return null;
+    if (amount < 0) return 'amount_out_of_range';
+    if (!enabled) return 'penalty_unavailable';
+    final int? most = maxFor(currency);
+    return most != null && amount > most ? 'penalty_above_max' : null;
+  }
 }
 
 /// A savings goal as the server stores it (`savings_goals/{id}`).
@@ -336,6 +418,39 @@ class Tontine {
   /// 2026) pays none.
   final double commissionPercent;
 
+  /// Who created it: always an administrator, and the only one who may
+  /// change the administrators (F23).
+  final String createdBy;
+
+  /// What a member who did not pay a cycle in time owes its beneficiary
+  /// (F23, minor units), fixed at creation; 0 (every tontine created
+  /// before) = no penalty.
+  final int penaltyAmount;
+
+  /// The region's days of grace when it was created (F23).
+  final int penaltyGraceDays;
+
+  /// F31: what each member receives (before the commission, minor units)
+  /// and the number of cycles, both fixed at creation; 0 for a tontine
+  /// without a pot (one cycle per member, as before).
+  final int potAmount;
+  final int durationCycles;
+
+  /// F31: a restart, the finished tontine it continues, and its round (0 when missing).
+  final String? previousTontineId;
+  final int round;
+
+  final DateTime? completedAt;
+
+  /// F32: when it was started (no settings change nor deletion after), and
+  /// the version of its terms (missing = 1, + 1 at each change of them).
+  final DateTime? startedAt;
+  final int termsVersion;
+
+  /// F32: deleted by its creator before its first cycle.
+  final DateTime? cancelledAt;
+  final String cancelReason;
+
   const Tontine({
     required this.id,
     required this.name,
@@ -356,6 +471,18 @@ class Tontine {
     this.type = 'group',
     this.sponsorId,
     this.commissionPercent = 0.0,
+    this.createdBy = '',
+    this.penaltyAmount = 0,
+    this.penaltyGraceDays = 0,
+    this.potAmount = 0,
+    this.durationCycles = 0,
+    this.previousTontineId,
+    this.round = 0,
+    this.completedAt,
+    this.startedAt,
+    this.termsVersion = 1,
+    this.cancelledAt,
+    this.cancelReason = '',
   });
 
   static Tontine fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) => Tontine(
@@ -378,9 +505,29 @@ class Tontine {
         type: m['type']?.toString().isNotEmpty == true ? m['type']!.toString() : 'group',
         sponsorId: m['sponsorId']?.toString(),
         commissionPercent: TontineCommission.percentOf(m['commissionPercent']),
+        createdBy: m['createdBy']?.toString() ?? '',
+        penaltyAmount: max(0, _int(m['penaltyAmount'])),
+        penaltyGraceDays: max(0, _int(m['penaltyGraceDays'])),
+        potAmount: max(0, _int(m['potAmount'])),
+        durationCycles: max(0, _int(m['durationCycles'])),
+        previousTontineId: (m['previousTontineId'] ?? '').toString().isEmpty ? null : m['previousTontineId'].toString(),
+        round: max(0, _int(m['round'])),
+        completedAt: toDate(m['completedAt']),
+        startedAt: toDate(m['startedAt']),
+        termsVersion: _int(m['termsVersion']) < 1 ? 1 : _int(m['termsVersion']),
+        cancelledAt: toDate(m['cancelledAt']),
+        cancelReason: (m['cancelReason'] ?? '').toString().trim(),
       );
 
+  /// An administrator: the creator, and the members they designated (F23).
+  /// Every administrator does the same things, except changing the
+  /// administrators ([isCreator]).
   bool isAdmin(String uid) => adminIds.contains(uid);
+
+  bool isCreator(String uid) => createdBy.isNotEmpty && createdBy == uid;
+
+  /// The penalty a late member owes, or null when it has none (F23).
+  TontinePenaltyTerms? get penaltyTerms => TontinePenaltyTerms.of({'penaltyAmount': penaltyAmount, 'penaltyGraceDays': penaltyGraceDays, 'currency': currency});
 
   /// In a professional tontine, the HR administrator is in adminIds but NOT in memberIds (does not contribute).
   bool isHrAdmin(String uid) => isProfessional && adminIds.contains(uid) && !memberIds.contains(uid);
@@ -392,18 +539,43 @@ class Tontine {
   /// The pot's ledger account (`financial_accounts/tontine_{id}`).
   String get potAccountId => FinanceLedger.tontineAccountId(id);
 
-  /// What each beneficiary receives per cycle.
-  int get potPerCycle => contributionAmount * memberIds.length;
+  /// A tontine with a pot and a duration (F31); without, everything works as before.
+  bool get hasPot => potAmount > 0 && durationCycles > 0;
+
+  /// What each beneficiary receives per cycle: the pot (F31), else what the members pay.
+  int get potPerCycle => hasPot ? potAmount : contributionAmount * memberIds.length;
+
+  /// The number of cycles: the duration (F31), else one per member.
+  int get cycleCount => hasPot ? durationCycles : memberIds.length;
 
   bool get isForming => status == 'forming';
   bool get isActive => status == 'active';
+  bool get isCompleted => status == 'completed';
+  bool get isCancelled => status == 'cancelled';
 
-  /// The full schedule: one cycle per member, from [startDate].
+  /// F32: the settings its creator may change, as stored (to compare with a change).
+  Map<String, dynamic> get storedSettings => {
+        'name': name,
+        'description': description,
+        if (hasPot) ...{'potAmount': potAmount, 'durationCycles': durationCycles},
+        'contributionAmount': contributionAmount,
+        'frequency': frequency,
+        'startDate': startDate,
+        'payoutOrderMethod': payoutOrderMethod,
+        'penaltyAmount': penaltyAmount,
+        'rules': rules,
+        'membersLimit': membersLimit,
+      };
+
+  /// F32: its creator may still modify or delete it: forming and never started.
+  bool editableBy(String uid) => isCreator(uid) && isForming && startedAt == null;
+
+  /// The full schedule: one date per cycle ([cycleCount]), from [startDate].
   List<DateTime> schedule() {
     final start = startDate;
-    if (start == null || memberIds.isEmpty) return const [];
+    if (start == null || cycleCount <= 0) return const [];
     final out = <DateTime>[start];
-    while (out.length < memberIds.length) {
+    while (out.length < cycleCount) {
       out.add(Frequency.next(out.last, frequency));
     }
     return out;
@@ -414,6 +586,7 @@ class Tontine {
         'active': 'Active',
         'completed': 'Completed',
         'suspended': 'Suspended',
+        'cancelled': 'Deleted',
       }[s] ??
       (s ?? '-');
 
@@ -465,6 +638,117 @@ abstract final class TontineCommission {
   }
 }
 
+/// The penalty a tontine's members agree to (F23): `penaltyAmount` (minor
+/// units), `penaltyGraceDays` and the currency of `tontines/{id}`, copied onto
+/// each invitation (an invitee may not be able to read the tontine).
+class TontinePenaltyTerms {
+  final int amount;
+  final int graceDays;
+  final String currency;
+
+  const TontinePenaltyTerms({required this.amount, required this.graceDays, required this.currency});
+
+  /// Of a stored tontine or invitation; null without a penalty.
+  static TontinePenaltyTerms? of(Map<String, dynamic>? m) {
+    final int amount = _int(m?['penaltyAmount']);
+    if (m == null || amount <= 0) return null;
+    return TontinePenaltyTerms(amount: amount, graceDays: max(0, _int(m['penaltyGraceDays'])), currency: m['currency']?.toString() ?? '');
+  }
+
+  /// The days after the due date from which an unpaid contribution is late:
+  /// the daily job decides at dueDate + (1 + grace) days (spec 3.4).
+  int get lateAfterDays => 1 + graceDays;
+
+  /// The sentence shown before joining (translation key with `@days` and
+  /// `@amount`).
+  static const String notice =
+      'A member who has not paid @days after the due date pays a penalty of @amount to the member receiving that cycle. No penalty if nobody paid.';
+}
+
+/// A late contribution penalty (`tontine_penalties/{cycleId}_{uid}`, F23):
+/// recorded by the admin's daily job (`owed`), paid by the member in the app
+/// (`paid`) or cancelled by the panel (`waived`).
+class TontinePenalty {
+  final String id;
+  final String tontineId;
+  final String tontineName;
+  final int cycleNumber;
+  final String userId;
+
+  /// The member who was to receive the cycle: the penalty is theirs, all of
+  /// it (F31: with several beneficiaries, one penalty each, its share).
+  final String beneficiaryUserId;
+  final String regionId;
+  final String currency;
+  final int amount;
+  final String status;
+  final DateTime? dueDate;
+  final DateTime? createdAt;
+  final DateTime? paidAt;
+  final String reference;
+  final String waivedReason;
+
+  const TontinePenalty({
+    required this.id,
+    required this.tontineId,
+    required this.tontineName,
+    required this.cycleNumber,
+    required this.userId,
+    required this.beneficiaryUserId,
+    required this.regionId,
+    required this.currency,
+    required this.amount,
+    required this.status,
+    this.dueDate,
+    this.createdAt,
+    this.paidAt,
+    this.reference = '',
+    this.waivedReason = '',
+  });
+
+  static TontinePenalty fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) => TontinePenalty(
+        id: m['id']?.toString() ?? '',
+        tontineId: m['tontineId']?.toString() ?? '',
+        tontineName: m['tontineName']?.toString() ?? '',
+        cycleNumber: _int(m['cycleNumber']),
+        userId: m['userId']?.toString() ?? '',
+        beneficiaryUserId: m['beneficiaryUserId']?.toString() ?? '',
+        regionId: m['regionId']?.toString() ?? '',
+        currency: m['currency']?.toString() ?? '',
+        amount: _int(m['amount']),
+        status: m['status']?.toString() ?? '',
+        dueDate: toDate(m['dueDate']),
+        createdAt: toDate(m['createdAt']),
+        paidAt: toDate(m['paidAt']),
+        reference: m['reference']?.toString() ?? '',
+        waivedReason: (m['waivedReason'] ?? '').toString().trim(),
+      );
+
+  bool get isOwed => status == 'owed';
+  bool get isWaived => status == 'waived';
+
+  /// The status chip's key: owed stands out, a waived one reads as cancelled.
+  String get chip => isOwed ? 'overdue' : (isWaived ? 'cancelled' : status);
+
+  /// F31: the penalties still owed for one late contribution, shared
+  /// between the cycle's beneficiaries (`{cycleId}_{uid}_{beneficiaryUid}`),
+  /// together; every other one alone. In the order of [all].
+  static List<List<TontinePenalty>> grouped(Iterable<TontinePenalty> all) {
+    final out = <String, List<TontinePenalty>>{};
+    for (final p in all) {
+      out.putIfAbsent(p.isOwed ? 'owed:${p.tontineId}:${p.cycleNumber}:${p.userId}' : 'one:${p.id}', () => []).add(p);
+    }
+    return out.values.toList();
+  }
+
+  /// Those still owed first, then the newest first.
+  static List<TontinePenalty> sorted(Iterable<TontinePenalty> all) => all.toList()
+    ..sort((a, b) {
+      if (a.isOwed != b.isOwed) return a.isOwed ? -1 : 1;
+      return (b.createdAt ?? b.dueDate ?? DateTime(0)).compareTo(a.createdAt ?? a.dueDate ?? DateTime(0));
+    });
+}
+
 abstract final class TontineActions {
   /// Inviting: an admin, while the tontine is forming (the members, amount
   /// and order are fixed once it starts), below its size.
@@ -489,11 +773,486 @@ abstract final class TontineActions {
     if (!t.isAdmin(uid)) return 'Only an administrator of the tontine can start it.';
     if (!t.isForming) return 'This tontine has already started.';
     if (t.memberIds.length < cfg.minMembers) return 'More members are needed to start.';
+    // F31: every cycle pays somebody (key with @n).
+    if (t.hasPot && t.memberIds.length < t.durationCycles) return TontinePlan.tooFewMembers;
+    if (t.hasPot && TontinePlan.tooMany(t.memberIds.length, t.durationCycles)) return TontinePlan.tooManyPerCycle;
     if (t.payoutOrderMethod == 'fixed' && (payoutOrder.length != t.memberIds.length || !t.memberIds.every(payoutOrder.contains))) {
       return 'Set the payout order for every member first.';
     }
     return null;
   }
+}
+
+/// F31 (APP-SPEC-F31 section 4): the plan of a tontine with a pot. Over
+/// `members` in payout order and `duration` cycles, cycle k pays
+/// n(k) = floor(members x k / duration) - floor(members x (k - 1) / duration)
+/// members: everybody receives exactly once and the fund (the pot account)
+/// is never negative and ends at 0.
+abstract final class TontinePlan {
+  /// The start refusal (key, @n = the duration).
+  static const String tooFewMembers = 'At least @n members are needed for @n cycles';
+
+  /// The start refusal when a member of `memberIds` has no active membership (key).
+  static const String inactiveMember = 'Every member must be active before the tontine starts.';
+
+  /// The most members one cycle may pay (closing a cycle reads each of its payouts).
+  static const int maxPerCycle = 6;
+
+  /// The refusal when a cycle would pay more than [maxPerCycle] (key, @most).
+  static const String tooManyPerCycle = 'At most @most members can receive in one cycle: choose more cycles or fewer members.';
+
+  /// Whether [members] over [duration] cycles pay more than [maxPerCycle] in a cycle (ceil(members / duration)).
+  static bool tooMany(int members, int duration) => duration > 0 && (members + duration - 1) ~/ duration > maxPerCycle;
+
+  /// n(k) for k = 1..[duration]; empty unless both are positive.
+  static List<int> counts(int members, int duration) {
+    if (members <= 0 || duration <= 0) return const [];
+    return [for (int k = 1; k <= duration; k++) members * k ~/ duration - members * (k - 1) ~/ duration];
+  }
+
+  /// The beneficiaries of each cycle: [order] taken in turn by [counts].
+  static List<List<String>> beneficiaries(List<String> order, int duration) {
+    final out = <List<String>>[];
+    int from = 0;
+    for (final n in counts(order.length, duration)) {
+      out.add(order.sublist(from, from + n));
+      from += n;
+    }
+    return out;
+  }
+
+  /// The fund after each cycle: k x members x contribution -
+  /// floor(members x k / duration) x pot.
+  static List<int> fundAfter(int members, int duration, int contribution, int pot) => [
+        if (members > 0 && duration > 0)
+          for (int k = 1; k <= duration; k++) k * members * contribution - members * k ~/ duration * pot,
+      ];
+
+  /// The contribution of [pot] over [duration] cycles, or null when it is not
+  /// a whole amount (minor units).
+  static int? contribution(int pot, int duration) => pot > 0 && duration > 0 && pot % duration == 0 ? pot ~/ duration : null;
+
+  /// The nearest pots around [pot] that [duration] divides (the lower one
+  /// only when its contribution is at least [min]).
+  static List<int> nearestPots(int pot, int duration, {int min = 1}) {
+    if (pot <= 0 || duration <= 0 || pot % duration == 0) return const [];
+    final int lower = pot - pot % duration;
+    // The upper one too gives at least the minimum.
+    final int upper = max(lower + duration, min * duration);
+    return [if (lower > 0 && lower ~/ duration >= min) lower, upper];
+  }
+
+  /// The cycle (1..) whose [plan] pays [uid], or null.
+  static int? cycleOf(String uid, List<List<String>> plan) {
+    for (final (i, b) in plan.indexed) {
+      if (b.contains(uid)) return i + 1;
+    }
+    return null;
+  }
+
+  /// Why [pot] over [duration] cycles with up to [membersLimit] members
+  /// cannot be created in [currency], as a reason code, or null.
+  static String? problem({required int pot, required int duration, required int membersLimit, required TontineConfig cfg, required String currency}) {
+    if (pot <= 0 || duration <= 0) return 'pot_missing';
+    final int? max = cfg.potMaxCycles;
+    if (max != null && duration > max) return 'pot_too_long';
+    final int? each = contribution(pot, duration);
+    if (each == null) return 'pot_not_whole';
+    if (each < cfg.minFor(currency)) return 'pot_below_minimum';
+    if (membersLimit < duration) return 'pot_members_below_duration';
+    if (tooMany(membersLimit, duration)) return 'pot_too_many_per_cycle';
+    return null;
+  }
+
+  /// The text of a [problem] (keys: @max cycles, @min contribution, @n cycles, @most per cycle).
+  static String message(String code) => switch (code) {
+        'pot_too_long' => 'At most @max cycles.',
+        'pot_not_whole' => 'The pot must be divisible by the number of cycles.',
+        'pot_below_minimum' => 'The contribution is below the minimum of @min.',
+        'pot_members_below_duration' => 'At least @n members are needed for @n cycles',
+        'pot_too_many_per_cycle' => tooManyPerCycle,
+        _ => 'Enter the pot and the number of cycles.',
+      };
+}
+
+/// F32: the user's tontines as the lists show them: a deleted one leaves
+/// them, and only its creator finds it again under "Deleted".
+abstract final class TontineLists {
+  static ({List<Tontine> shown, List<Tontine> deleted}) of(List<Tontine> all, String uid) => (
+        shown: [for (final t in all) if (!t.isCancelled) t],
+        deleted: [for (final t in all) if (t.isCancelled && t.isCreator(uid)) t],
+      );
+}
+
+/// F32: the texts of a change or a deletion (keys).
+abstract final class TontineChangeText {
+  static const String stale = 'The terms of this tontine changed: check them before joining.';
+  static const String seats = 'At least @n places are needed: the members and the people invited.';
+  static const String potNotEmpty = 'There is money in the pot of this tontine: it cannot be deleted.';
+  static const String termsPush = '@creator changed @tontine: @changes. Accept again to take part.';
+  static const String updatedPush = '@creator changed @tontine: @changes.';
+  static const String cancelledPush = '@creator deleted @tontine before its first cycle.';
+  static const String deleted = 'This tontine was deleted by its creator';
+
+  /// The name of a setting ([TontineWrites.editable]).
+  static String label(String field) => switch (field) {
+        'name' => 'Name',
+        'description' => 'Description',
+        'potAmount' => 'Pot',
+        'durationCycles' => 'Duration',
+        'contributionAmount' => 'Contribution',
+        'frequency' => 'Frequency',
+        'startDate' => 'First contribution date',
+        'payoutOrderMethod' => 'Who receives the pot first',
+        'penaltyAmount' => 'Penalty for a late contribution',
+        'membersLimit' => 'Number of members',
+        _ => 'Rules',
+      };
+}
+
+/// F31 (spec 5.6): restarting a finished tontine as a new one, linked to it.
+abstract final class TontineRestart {
+  /// Refused: the tontine has a restart already (key).
+  static const String already = 'This tontine has already been restarted.';
+
+  /// What an invitation to a restart compares with the finished tontine
+  /// (fields of the tontine and of the invitation, same names).
+  static const List<String> compared = [
+    'potAmount',
+    'durationCycles',
+    'contributionAmount',
+    'frequency',
+    'membersLimit',
+    'payoutOrderMethod',
+    'penaltyAmount',
+    'commissionPercent',
+    'rules',
+  ];
+
+  /// "Restart this tontine": its creator, once it is completed, where its
+  /// region offers it (an older tontine without a region cannot: the new one
+  /// keeps its region), and only while no tontine continues it ([restarted]).
+  static bool offered(Tontine t, String uid, TontineConfig? cfg, {required bool restarted}) =>
+      t.isCompleted && t.isCreator(uid) && t.regionId.isNotEmpty && cfg?.restartEnabled == true && !restarted;
+
+  /// The round of the new tontine: the finished one's (1 when missing) + 1.
+  static int nextRound(Tontine old) => (old.round < 1 ? 1 : old.round) + 1;
+
+  /// The terms in [compared] whose value differs between [before] (the
+  /// finished tontine) and [after] (the invitation): missing reads as 0 or ''.
+  static List<String> changed(Map<String, dynamic> before, Map<String, dynamic> after) {
+    Object norm(String k, dynamic v) => switch (k) {
+          'frequency' || 'payoutOrderMethod' || 'rules' => (v ?? '').toString().trim(),
+          'commissionPercent' => TontineCommission.percentOf(v),
+          _ => _int(v),
+        };
+    return [for (final k in compared) if (norm(k, before[k]) != norm(k, after[k])) k];
+  }
+}
+
+/// The automatic payment of contributions a region offers (F29,
+/// `finance_settings/{regionId}_tontines.autopay`): whether members may
+/// authorize it, and the earliest day before the due date they may choose.
+class TontineAutopayConfig {
+  static const int defaultMaxDays = 7;
+
+  final bool enabled;
+
+  /// 0 to 30; missing = 7.
+  final int maxDaysBefore;
+
+  const TontineAutopayConfig({this.enabled = false, this.maxDaysBefore = defaultMaxDays});
+
+  static const TontineAutopayConfig off = TontineAutopayConfig();
+
+  /// Read tolerantly (a hand edit, text numbers): anything missing or
+  /// malformed is off, 7 days.
+  static TontineAutopayConfig parse(dynamic raw) {
+    if (raw is! Map) return off;
+    final dynamic e = raw['enabled'];
+    final dynamic d = raw['maxDaysBefore'];
+    final num? days = d is num ? d : num.tryParse('${d ?? ''}'.trim());
+    // Below 0, no day can be chosen: the rules refuse every authorization.
+    final bool noDay = days != null && days < 0;
+    return TontineAutopayConfig(
+      enabled: !noDay && (e == true || e == 1 || '${e ?? ''}'.trim().toLowerCase() == 'true' || '${e ?? ''}'.trim() == '1'),
+      // Rounded down: the rules compare with the number as it is saved.
+      maxDaysBefore: days == null || !days.isFinite ? defaultMaxDays : days.clamp(0, 30).floor(),
+    );
+  }
+}
+
+/// A member's authorization of the automatic payment of their contribution
+/// (`tontine_autopay/{tontineId}_{uid}`, F29): written by the member; the
+/// admin's daily job pays and alone writes the `last*` fields.
+class TontineAutopay {
+  final String id;
+  final String tontineId;
+  final String tontineName;
+  final bool enabled;
+  final int daysBefore;
+
+  /// The contribution authorized, minor units.
+  final int amount;
+  final String currency;
+
+  /// The pocket that pays; null: the Finance wallet.
+  final String? pocketId;
+  final String pocketName;
+  final DateTime? consentAt;
+
+  /// `paid` | `failed`, or '' before the first try.
+  final String lastResult;
+  final String lastReason;
+  final String lastCycleId;
+  final DateTime? lastAttemptAt;
+  final DateTime? lastPaidAt;
+
+  const TontineAutopay({
+    required this.id,
+    required this.tontineId,
+    required this.tontineName,
+    required this.enabled,
+    required this.daysBefore,
+    required this.amount,
+    required this.currency,
+    this.pocketId,
+    this.pocketName = '',
+    this.consentAt,
+    this.lastResult = '',
+    this.lastReason = '',
+    this.lastCycleId = '',
+    this.lastAttemptAt,
+    this.lastPaidAt,
+  });
+
+  static TontineAutopay fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) {
+    final Object? s = m['source'];
+    final Map source = s is Map ? s : const {};
+    return TontineAutopay(
+      id: m['id']?.toString() ?? '',
+      tontineId: m['tontineId']?.toString() ?? '',
+      tontineName: m['tontineName']?.toString() ?? '',
+      enabled: m['enabled'] == true,
+      daysBefore: max(0, _int(m['daysBefore'])),
+      amount: _int(m['amount']),
+      currency: m['currency']?.toString() ?? '',
+      pocketId: source['type'] == 'pocket' ? (source['pocketId'] ?? '').toString() : null,
+      pocketName: (source['pocketName'] ?? '').toString().trim(),
+      consentAt: toDate(m['consentAt']),
+      lastResult: m['lastResult']?.toString() ?? '',
+      lastReason: m['lastReason']?.toString() ?? '',
+      lastCycleId: m['lastCycleId']?.toString() ?? '',
+      lastAttemptAt: toDate(m['lastAttemptAt']),
+      lastPaidAt: toDate(m['lastPaidAt']),
+    );
+  }
+
+  /// The last try failed and the failure still counts: a consent given since
+  /// answered it, and so did the contribution of its cycle ([settled]: the
+  /// cycles the member has paid) or the end of that cycle ([collectingId]:
+  /// the one that collects now, null when none does).
+  bool failing({required String? collectingId, Set<String> settled = const {}}) {
+    if (lastResult != 'failed') return false;
+    final DateTime? tried = lastAttemptAt, agreed = consentAt;
+    if (tried != null && agreed != null && tried.isBefore(agreed)) return false;
+    return lastCycleId.isEmpty || (lastCycleId == collectingId && !settled.contains(lastCycleId));
+  }
+
+  /// The contribution is no longer what was authorized (spec 5.5): the job
+  /// refuses it until the member authorizes the new one.
+  bool needsNewConsent(Tontine t, {required String? collectingId, Set<String> settled = const {}}) =>
+      amount != t.contributionAmount || currency != t.currency || (lastReason == 'amount_changed' && failing(collectingId: collectingId, settled: settled));
+}
+
+/// The checks, dates and writes of the automatic payment of contributions (F29).
+abstract final class TontineAutopayRules {
+  static const String collection = 'tontine_autopay';
+
+  static String id(String tontineId, String uid) => '${tontineId}_$uid';
+
+  /// The sentence the member accepts (translation key, spec 5.3); the text
+  /// shown, in their language, is the one saved.
+  static const String consent =
+      'I authorize Spideli Finance to take @amount from @account @days day(s) before each due date to pay my contribution to @tontine, until I stop it. If there is not enough money, it will be tried again every day until the due date.';
+
+  static const int consentMax = 2000;
+
+  /// What an automatic contribution's line in the history reads (key).
+  static const String historyTitle = 'Automatic contribution: @tontine';
+  static const String _historyPrefix = 'Automatic contribution:';
+
+  /// Why a payment could not be made (the job's `lastReason`), as a key.
+  static String reason(String? code) => switch (code) {
+        'insufficient_funds' => 'There was not enough money in the account. It is tried again every day until the due date.',
+        'amount_changed' => 'The contribution of the tontine changed. Authorize the new amount.',
+        'currency_changed' => 'The currency of the tontine changed. Authorize the automatic payment again.',
+        'account_missing' => 'The account was not found. Choose another account.',
+        'account_not_active' || 'account_closed' || 'pocket_closed' || 'pocket_unavailable' => 'The account is not active. Choose another account.',
+        'account_not_own' || 'account_not_yours' || 'account_wrong_currency' => 'This account cannot pay this contribution. Choose another account.',
+        _ => 'The contribution could not be paid automatically. You can pay it yourself.',
+      };
+
+  /// The refusals of [blocker], as keys; null for another reason.
+  static String? refusal(String reason) => switch (reason) {
+        'autopay_unavailable' => 'Automatic payment is not offered in this region now.',
+        'autopay_unverified' => 'Verify your identity to save, pay and withdraw.',
+        'autopay_days' => 'This number of days is no longer allowed. Choose another one.',
+        'autopay_changed' => 'The contribution of the tontine changed. Check the new amount and authorize it again.',
+        _ => null,
+      };
+
+  /// What paying by hand says when the contribution exists and is not paid yet.
+  static const String pendingContribution = 'Your contribution to this cycle is already being confirmed.';
+
+  /// Why [uid] cannot authorize [amount] [daysBefore] days before each due
+  /// date, or null: an active member of a tontine that forms or runs, where
+  /// its region offers it, for exactly the contribution. [member]: their own
+  /// member document.
+  static String? blocker({
+    required Tontine t,
+    required String uid,
+    required Map<String, dynamic>? member,
+    required TontineAutopayConfig config,
+    required int daysBefore,
+    required int amount,
+    required String currency,
+  }) {
+    if (!t.memberIds.contains(uid) || member?['status'] != 'active') return 'permission_denied';
+    if (!t.isForming && !t.isActive) return 'invalid_state';
+    if (!config.enabled) return 'autopay_unavailable';
+    if (daysBefore < 0 || daysBefore > config.maxDaysBefore) return 'autopay_days';
+    if (amount <= 0 || amount != t.contributionAmount || currency != t.currency) return 'autopay_changed';
+    return null;
+  }
+
+  /// Whether the automatic payment of [uid] has lost its reason (spec 5.7):
+  /// the tontine ended or is gone, or they are no longer in it. [tontine] null
+  /// with [readable] false: the rules no longer let them read it. A
+  /// restricted member still pays; a suspended tontine may resume.
+  static bool ended({required Tontine? tontine, required bool readable, required Map<String, dynamic>? member, required String uid}) {
+    final String status = (member?['status'] ?? '').toString();
+    if (const {'removed', 'declined', 'left'}.contains(status)) return true;
+    if (!readable) return member == null || (status != 'active' && status != 'restricted');
+    if (tontine == null) return true;
+    if (const {'completed', 'cancelled', 'closed'}.contains(tontine.status)) return true;
+    return !tontine.memberIds.contains(uid) && status != 'restricted';
+  }
+
+  /// The due date of the next contribution the job can pay: the collecting
+  /// cycle the member has not paid ([settled]: the cycles they have, or which
+  /// is being confirmed), whose penalties are not decided yet and which the
+  /// job has not given up on, else the next cycle. A tontine still forming: its first date, while it is to come.
+  static DateTime? nextDue(Tontine t, List<Map<String, dynamic>> cycles, Set<String> settled, DateTime? Function(dynamic) toDate, DateTime now) {
+    if (t.isForming) {
+      final DateTime? start = t.startDate;
+      return start != null && _day(start).isAfter(_day(now)) ? _day(start) : null;
+    }
+    if (!t.isActive) return null;
+    final list = [...cycles]..sort((a, b) => _int(a['number']).compareTo(_int(b['number'])));
+    for (final (i, c) in list.indexed) {
+      final bool collecting = c['status'] == 'collecting';
+      if (!collecting && c['status'] != 'upcoming') continue;
+      if (collecting && (settled.contains(c['id']) || c['penaltyCheckedAt'] != null)) continue;
+      final DateTime? due = toDate(c['dueDate']);
+      if (due == null) continue;
+      // It opened when the cycle before it was paid out.
+      if (collecting && givenUp(t, due, i == 0 ? null : toDate(list[i - 1]['paidAt']), now)) continue;
+      return due;
+    }
+    return null;
+  }
+
+  /// The job stops trying one day after the time of the penalties (the due
+  /// date + 1 day + the days of grace); a cycle that [opened] after its due
+  /// date counts from then.
+  static bool givenUp(Tontine t, DateTime due, DateTime? opened, DateTime now) {
+    final DateTime from = opened != null && opened.isAfter(due) ? opened : due;
+    return now.isAfter(DateTime(from.year, from.month, from.day + 2 + t.penaltyGraceDays, from.hour, from.minute));
+  }
+
+  /// The day the payment for [due] is made, [daysBefore] days before it. One
+  /// already [reached] is tried from the next daily run (06:00): never a day
+  /// in the past.
+  static ({DateTime day, bool reached}) nextPayment(DateTime due, int daysBefore, DateTime now) {
+    final DateTime day = DateTime(due.year, due.month, due.day - daysBefore);
+    final DateTime today = _day(now);
+    if (day.isAfter(today)) return (day: day, reached: false);
+    return (day: now.hour < 6 ? today : DateTime(today.year, today.month, today.day + 1), reached: true);
+  }
+
+  /// The tontine's name when the ledger transaction [tx] is a contribution
+  /// the job paid (its own mark, its description, or [known] from the
+  /// contribution it pays); null for any other.
+  static String? automaticName(Map<String, dynamic> tx, {bool known = false}) {
+    if (tx['type'] != 'tontine_contribution') return null;
+    final String d = (tx['description'] ?? '').toString().trim();
+    final bool prefixed = d.toLowerCase().startsWith(_historyPrefix.toLowerCase());
+    if (!known && !prefixed && tx['autopay'] != true) return null;
+    return prefixed ? d.substring(_historyPrefix.length).trim() : d;
+  }
+
+  /// The contribution a ledger transaction pays, or ''.
+  static String contributionIdOf(Map<String, dynamic> tx) {
+    final Object? s = tx['source'];
+    return tx['type'] == 'tontine_contribution' && s is Map ? (s['id'] ?? '').toString() : '';
+  }
+
+  /// The account that pays: the wallet, or a pocket.
+  static Map<String, dynamic> source({String? pocketId, String pocketName = ''}) => pocketId == null
+      ? {'type': 'wallet'}
+      : {
+          'type': 'pocket',
+          'pocketId': pocketId,
+          'accountId': FinanceLedger.pocketAccountId(pocketId),
+          'pocketName': pocketName.length > 100 ? pocketName.substring(0, 100) : pocketName,
+        };
+
+  /// The authorization (spec 3.2), or a change of it ([exists]): a new
+  /// consent, never the job's `last*` fields nor `createdAt`.
+  static List<FinanceWrite> authorize({
+    required bool exists,
+    required Tontine t,
+    required String uid,
+    required String regionId,
+    required int daysBefore,
+    required int amount,
+    required String currency,
+    required Map<String, dynamic> source,
+    required String consentText,
+  }) {
+    final String docId = id(t.id, uid);
+    final terms = <String, dynamic>{
+      'tontineName': t.name,
+      'regionId': regionId,
+      'enabled': true,
+      'daysBefore': daysBefore,
+      'amount': amount,
+      'currency': currency,
+      'source': source,
+      'consentText': consentText,
+      'consentAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    return [
+      if (exists)
+        FinanceWrite('$collection/$docId', 'update', terms)
+      else
+        FinanceWrite('$collection/$docId', 'create', {
+          'id': docId,
+          'tontineId': t.id,
+          'userId': uid,
+          ...terms,
+          'createdAt': FieldValue.serverTimestamp(),
+        }),
+    ];
+  }
+
+  /// Stopped: the document is kept.
+  static FinanceWrite stop(String docId) => FinanceWrite('$collection/$docId', 'update', {
+        'enabled': false,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
 }
 
 /// One cycle's contributions, for the group view (who paid, who has not).
@@ -591,6 +1350,14 @@ abstract final class GroupLabels {
         'approved': 'Approved',
         'paid': 'Paid',
         'failed': 'Failed',
+      }[s] ??
+      _humanize(s);
+
+  /// A late contribution penalty (F23).
+  static String penalty(String? s) => const {
+        'owed': 'Owed',
+        'paid': 'Paid',
+        'waived': 'Cancelled',
       }[s] ??
       _humanize(s);
 
@@ -981,9 +1748,32 @@ abstract final class TontineWrites {
   static String contributionId(String cycleId, String uid) => '${cycleId}_$uid';
   static String payoutId(String cycleId) => cycleId;
 
+  /// F31: with a pot, one payout per beneficiary of the cycle.
+  static String potPayoutId(String cycleId, String uid) => '${cycleId}_$uid';
+
+  /// F31: a restart's id, `{previousTontineId}_r{round}` (the security rules
+  /// require it): one restart per finished tontine and round.
+  static String restartId(String previousTontineId, int round) => '${previousTontineId}_r$round';
+
+  /// The beneficiaries of a cycle (F31: `beneficiaryUserIds`; an older cycle: its one beneficiary).
+  static List<String> beneficiariesOf(Map<String, dynamic> cycle) {
+    final ids = _strings(cycle['beneficiaryUserIds']);
+    final String one = (cycle['beneficiaryUserId'] ?? '').toString();
+    return ids.isNotEmpty ? ids : [if (one.isNotEmpty) one];
+  }
+
   static Timestamp _ts(DateTime d) => Timestamp.fromDate(_day(d));
 
   // ── Checks ────────────────────────────────────────────────────────────
+
+  /// A contribution [c] whose payment has started and is not confirmed yet:
+  /// `processing`, or `pending` with a payment attached (a pending record
+  /// without one is only a contribution still to pay).
+  static bool contributionStarted(Map<String, dynamic> c) {
+    final String status = c['status']?.toString() ?? '';
+    if (status == 'processing') return true;
+    return status == 'pending' && ((c['paymentId'] ?? '').toString().isNotEmpty || (c['reference'] ?? '').toString().isNotEmpty);
+  }
 
   /// Joining or creating: refused while the user is restricted for tontines.
   static String? restrictionBlocker(Map<String, dynamic>? user) => FinanceRestriction.blocks(user, FinanceRestriction.tontines) ? 'finance_restricted' : null;
@@ -1023,6 +1813,81 @@ abstract final class TontineWrites {
   /// payout then waits for Spideli's approval).
   static bool waitsForSpideli(Tontine t, Map<String, dynamic> payout) => t.adminIds.length <= 1 && t.adminIds.contains(payout['beneficiaryUserId']);
 
+  /// Why [uid] cannot make [memberUid] an administrator ([admin]) or remove
+  /// that role (F23), or null: the tontine's creator only, never for
+  /// themselves (they always stay one), and only an active member ([members]:
+  /// the tontine's member documents) can be made one.
+  static String? adminBlocker(Tontine t, String uid, String memberUid, bool admin, List<Map<String, dynamic>> members) {
+    if (!t.isCreator(uid)) return 'tontine_creator_only';
+    if (memberUid.isEmpty) return 'invalid_state';
+    if (t.isCreator(memberUid)) return 'tontine_creator_admin';
+    final bool active = t.memberIds.contains(memberUid) && members.any((m) => m['userId'] == memberUid && m['status'] == 'active');
+    if (!active) return 'tontine_member_inactive';
+    return null;
+  }
+
+  /// Why [uid] cannot remove the member [memberUid], or null: any
+  /// administrator can, except that removing an administrator changes the
+  /// administrators (the creator only), and nobody removes the creator (F23).
+  static String? removeBlocker(Tontine t, String uid, String memberUid) {
+    if (!t.isAdmin(uid)) return 'permission_denied';
+    if (memberUid == uid) return 'cannot_remove_self';
+    if (t.isCreator(memberUid)) return 'tontine_creator_admin';
+    if (t.isAdmin(memberUid) && !t.isCreator(uid)) return 'tontine_creator_only';
+    // F31: the amounts were agreed for the members of the plan; nobody leaves a started tontine with a pot.
+    if (t.hasPot && !t.isForming) return 'invalid_state';
+    return null;
+  }
+
+  /// F31: why [payout] of [cycle] cannot be paid from a pot holding
+  /// [potBalance] now, or null. As [approveBlocker] first.
+  static String? potApproveBlocker(Tontine t, Map<String, dynamic> cycle, Map<String, dynamic> payout, String uid, int potBalance) {
+    final String? who = approveBlocker(t, payout, uid);
+    if (who != null) return who;
+    if (!beneficiariesOf(cycle).contains(payout['beneficiaryUserId']) || payout['cycleId'] != cycle['id']) return 'invalid_state';
+    if (cycle['status'] != 'payout_pending' || _int(cycle['collectedAmount']) < _int(cycle['expectedAmount'])) return 'invalid_state';
+    if (_int(cycle['number']) != t.currentCycle || !t.isActive) return 'invalid_state';
+    if (potBalance < t.potAmount) return 'insufficient_funds';
+    return null;
+  }
+
+  /// F31: the cycle closes with the payout [payoutId] when every other payout of it ([payouts], as stored) is paid.
+  static bool lastOfCycle(Map<String, dynamic> cycle, String payoutId, Map<String, Map<String, dynamic>?> payouts) => [
+        for (final uid in beneficiariesOf(cycle))
+          if (potPayoutId('${cycle['id']}', uid) != payoutId) payouts[potPayoutId('${cycle['id']}', uid)]?['status'],
+      ].every((s) => s == 'paid');
+
+  /// Why [uid] cannot pay [penalty] (`tontine_penalties/{id}` as stored now),
+  /// or null: their own, still owed. Payable whatever became of the cycle or
+  /// the tontine.
+  static String? penaltyBlocker(Map<String, dynamic>? penalty, String uid) {
+    if (penalty == null) return 'invalid_state';
+    if (uid.isEmpty || penalty['userId'] != uid) return 'permission_denied';
+    switch (penalty['status']) {
+      case 'paid':
+        return 'penalty_paid';
+      case 'waived':
+        return 'penalty_cancelled';
+      case 'owed':
+        break;
+      default:
+        return 'invalid_state';
+    }
+    final String beneficiary = (penalty['beneficiaryUserId'] ?? '').toString();
+    final bool complete = _int(penalty['amount']) > 0 && (penalty['currency'] ?? '').toString().isNotEmpty && beneficiary.isNotEmpty && beneficiary != uid;
+    return complete ? null : 'invalid_state';
+  }
+
+  /// Why [wallet] (the member's Finance wallet as stored now, null when they
+  /// have none) cannot pay [amount], or null.
+  static String? penaltyWalletBlocker(Map<String, dynamic>? wallet, {required String uid, required String currency, required int amount}) {
+    if (wallet == null) return 'finance_wallet_insufficient';
+    if (wallet['userId'] != uid || wallet['currency'] != currency || (wallet['kind'] ?? 'wallet') != 'wallet') return 'invalid_state';
+    if (wallet['status'] != 'active') return 'finance_wallet_inactive';
+    final Object? balance = wallet['balance'];
+    return balance is num && balance >= amount ? null : 'finance_wallet_insufficient';
+  }
+
   // ── Plans ─────────────────────────────────────────────────────────────
 
   /// The tontine (`forming`; the creator is its admin; in a professional tontine,
@@ -1045,7 +1910,14 @@ abstract final class TontineWrites {
     String type = 'group',
     String? sponsorId,
     double commissionPercent = 0.0,
+    int penaltyAmount = 0,
+    int penaltyGraceDays = 0,
+    int potAmount = 0,
+    int durationCycles = 0,
+    String? previousTontineId,
+    int round = 0,
   }) {
+    assert((potAmount > 0) == (durationCycles > 0) && (potAmount == 0 || potAmount == contributionAmount * durationCycles), 'pot = contribution x duration');
     final String pot = FinanceLedger.tontineAccountId(tontineId);
     final bool isProfessional = type == 'professional';
     return [
@@ -1070,6 +1942,19 @@ abstract final class TontineWrites {
         // Fixed for the tontine's life: a later change of the setting never
         // alters a tontine already running (F21).
         'commissionPercent': TontineCommission.percentOf(commissionPercent),
+        // The late contribution penalty (F23; 0 = none) and the region's days
+        // of grace: fixed too, the members agreed to them.
+        'penaltyAmount': penaltyAmount,
+        'penaltyGraceDays': penaltyGraceDays,
+        // F31: the pot and the duration (both or neither), and a restart's link; never written again.
+        if (potAmount > 0 && durationCycles > 0) ...{
+          'potAmount': potAmount,
+          'durationCycles': durationCycles,
+        },
+        if (previousTontineId != null && previousTontineId.isNotEmpty) ...{
+          'previousTontineId': previousTontineId,
+          'round': round,
+        },
         'createdBy': uid,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
@@ -1127,6 +2012,24 @@ abstract final class TontineWrites {
         'invitedBy': inviterUid,
         'invitedByName': inviterName,
         if (effectiveSponsor != null && effectiveSponsor.isNotEmpty) 'sponsoredBy': effectiveSponsor,
+        // Invited again: every term of the older copy is replaced (F32).
+        ...inviteTerms(t, refresh: again),
+        if (again) 'reinvitedAt': FieldValue.delete(),
+        'invitedAt': FieldValue.serverTimestamp(),
+        if (!again) 'createdAt': FieldValue.serverTimestamp(),
+      }),
+    ];
+  }
+
+  /// The terms an invitation copies from [t] (the invitee cannot read the
+  /// tontine). [refresh] (F32, an invitation renewed after a change of the
+  /// terms): the penalty is always written, so an older copy cannot stay.
+  static Map<String, dynamic> inviteTerms(Tontine t, {bool refresh = false}) => {
+        // F36: the tontine's region, whose switch decides whether the invitee
+        // may join (the security rules read the tontine's): the invitee's
+        // app asks the same switch. A tontine without a region has none.
+        if (t.regionId.isNotEmpty) 'regionId': t.regionId,
+        'tontineName': t.name,
         'contributionAmount': t.contributionAmount,
         'currency': t.currency,
         'frequency': t.frequency,
@@ -1134,13 +2037,26 @@ abstract final class TontineWrites {
         if (t.startDate != null) 'startDate': _ts(t.startDate!),
         'rules': t.rules,
         'payoutOrderMethod': t.payoutOrderMethod,
-        // The invitee cannot read the tontine: what Spideli takes of each payout.
+        // What Spideli takes of each payout.
         'commissionPercent': t.commissionPercent,
-        'invitedAt': FieldValue.serverTimestamp(),
-        if (!again) 'createdAt': FieldValue.serverTimestamp(),
-      }),
-    ];
-  }
+        // ...and the penalty terms they agree to (F23), as the tontine has them.
+        if (refresh || t.penaltyAmount > 0 || t.penaltyGraceDays > 0) ...{
+          'penaltyAmount': t.penaltyAmount,
+          'penaltyGraceDays': t.penaltyGraceDays,
+        },
+        // F31: the pot and the duration, shown before accepting; a restart
+        // names the finished tontine so the invitee sees what changed.
+        if (t.hasPot) ...{
+          'potAmount': t.potAmount,
+          'durationCycles': t.durationCycles,
+        },
+        if (t.previousTontineId != null) ...{
+          'previousTontineId': t.previousTontineId,
+          'round': t.round,
+        },
+        // F32: the version of the terms accepted (missing = 1).
+        if (t.termsVersion > 1) 'termsVersion': t.termsVersion,
+      };
 
   /// The invitee's answer: own member document `active` (and `memberIds`
   /// += self) or `declined`.
@@ -1156,6 +2072,185 @@ abstract final class TontineWrites {
             'updatedAt': FieldValue.serverTimestamp(),
           }),
       ];
+
+  // ── F32: modify or delete before the first cycle ──────────────────────
+
+  /// The refusal once the tontine has started (key).
+  static const String startedText = 'This tontine has started: it can no longer be changed';
+
+  /// The settings the creator may change, in the order they are shown.
+  /// Every one but the name and the description is a term: the members
+  /// accept again when one changes.
+  static const List<String> editable = [
+    'name',
+    'description',
+    'potAmount',
+    'durationCycles',
+    'contributionAmount',
+    'frequency',
+    'startDate',
+    'payoutOrderMethod',
+    'penaltyAmount',
+    'rules',
+    'membersLimit',
+  ];
+
+  static bool isTerm(String field) => field != 'name' && field != 'description';
+
+  /// Why [uid] cannot modify or delete [t] now, or null: its creator only,
+  /// while forming and never started.
+  static String? editBlocker(Tontine t, String uid) {
+    if (!t.isCreator(uid)) return 'tontine_creator_only';
+    if (!t.isForming || t.startedAt != null) return 'invalid_state';
+    return null;
+  }
+
+  /// Why a change of [t] to [next] cannot be saved under the region's
+  /// settings [cfg] (the creation checks, on the changed values only, as
+  /// the security rules do), as a reason code (`pot_*`: [TontinePlan.message]),
+  /// or null. A setting kept as it was stays allowed.
+  static String? changeProblem(TontineConfig? cfg, Tontine t, Map<String, dynamic> next) {
+    if (cfg == null) return 'invalid_state';
+    final changed = {for (final c in changesOf(t.storedSettings, next)) c['field'] as String};
+    T value<T>(String f, T stored) => next.containsKey(f) ? next[f] as T : stored;
+    final int limit = value('membersLimit', t.membersLimit);
+    if (changed.contains('frequency') && !cfg.frequencies.contains(next['frequency'])) return 'invalid_state';
+    if (changed.contains('payoutOrderMethod') && !cfg.payoutOrderMethods.contains(next['payoutOrderMethod'])) return 'invalid_state';
+    if (changed.contains('membersLimit') && (limit < cfg.minMembers || limit > cfg.maxMembers)) return 'invalid_state';
+    if (changed.contains('contributionAmount') && value('contributionAmount', t.contributionAmount) < cfg.minFor(t.currency)) return 'below_minimum';
+    if (t.hasPot) {
+      final int pot = value('potAmount', t.potAmount), duration = value('durationCycles', t.durationCycles);
+      if (changed.contains('potAmount') || changed.contains('durationCycles')) {
+        if (!cfg.potEnabled) return 'invalid_state';
+        final String? p = TontinePlan.problem(pot: pot, duration: duration, membersLimit: limit, cfg: cfg, currency: t.currency);
+        if (p != null) return p;
+        if (TontinePlan.contribution(pot, duration) != value('contributionAmount', t.contributionAmount)) return 'pot_not_whole';
+      } else if (changed.contains('membersLimit')) {
+        if (limit < duration) return 'pot_members_below_duration';
+        if (TontinePlan.tooMany(limit, duration)) return 'pot_too_many_per_cycle';
+      }
+    }
+    if (changed.contains('penaltyAmount')) return cfg.penalty.problem(value('penaltyAmount', t.penaltyAmount), t.currency);
+    return null;
+  }
+
+  /// The seats taken now: the members and the open invitations.
+  static int seatsNow(Tontine t, List<Map<String, dynamic>> members) => TontineActions.seatsTaken(t, members);
+
+  /// A stored value as compared and recorded: whole numbers for amounts,
+  /// the day for the start date, text otherwise; null when absent.
+  static Object? _value(String field, dynamic v) {
+    if (v == null) return null;
+    return switch (field) {
+      'potAmount' || 'durationCycles' || 'contributionAmount' || 'penaltyAmount' || 'membersLimit' => _int(v),
+      'startDate' => v is Timestamp ? _ts(v.toDate()) : (v is DateTime ? _ts(v) : null),
+      _ => v.toString().trim(),
+    };
+  }
+
+  /// Whether two values of [field] differ (an absent amount counts as 0, an absent text as '').
+  static bool _differs(String field, Object? a, Object? b) {
+    if (field == 'startDate') return a != b;
+    final Object zero = a is String || b is String ? '' : 0;
+    return (a ?? zero) != (b ?? zero);
+  }
+
+  /// The changes of [next] (field -> new value; [editable] fields only,
+  /// `startDate` a DateTime) against [before] (`tontines/{id}` as stored):
+  /// `[{field, from, to}]`, from/to null when absent.
+  static List<Map<String, dynamic>> changesOf(Map<String, dynamic> before, Map<String, dynamic> next) => [
+        for (final f in editable)
+          if (next.containsKey(f) && _differs(f, _value(f, before[f]), _value(f, next[f]))) {'field': f, 'from': _value(f, before[f]), 'to': _value(f, next[f])},
+      ];
+
+  /// The creator's change of [before] (`tontines/{id}` as stored, with `id`):
+  /// the tontine (only the changed settings; a change of the terms also
+  /// bumps `termsVersion` and leaves only the creator in `memberIds`), one
+  /// `tontine_changes/{changeId}`, and, when the terms changed, every member
+  /// document but the creator's that is `active` or `invited` ([members])
+  /// invited again with the new terms. Nothing when nothing changed.
+  static ({List<FinanceWrite> writes, List<Map<String, dynamic>> changes, bool terms, List<String> reinvited}) modify({
+    required Map<String, dynamic> before,
+    required Map<String, dynamic> next,
+    required List<Map<String, dynamic>> members,
+    required String uid,
+    required String changeId,
+    DateTime? Function(dynamic)? toDate,
+  }) {
+    final changes = changesOf(before, next);
+    if (changes.isEmpty) return (writes: const [], changes: const [], terms: false, reinvited: const []);
+    final String id = before['id'].toString();
+    final bool terms = changes.any((c) => isTerm(c['field'] as String));
+    final int version = (_int(before['termsVersion']) < 1 ? 1 : _int(before['termsVersion'])) + (terms ? 1 : 0);
+    final List<String> memberIds = _strings(before['memberIds']);
+    final update = <String, dynamic>{
+      for (final c in changes) c['field'] as String: c['to'],
+      'updatedAt': FieldValue.serverTimestamp(),
+      if (terms) ...{
+        'termsVersion': version,
+        // The others are members again once they accept the new terms; the
+        // administrators they made stop being ones (only the creator stays).
+        'memberIds': [if (memberIds.contains(uid)) uid],
+        'adminIds': [uid],
+      },
+    };
+    final after = Tontine.fromMap({...before, ...update, 'termsVersion': version}, toDate ?? (v) => v is Timestamp ? v.toDate() : null);
+    final reinvited = <String>[
+      if (terms)
+        for (final m in members)
+          if (m['userId'] != uid && (m['status'] == 'active' || m['status'] == 'invited') && (m['userId'] ?? '').toString().isNotEmpty) m['userId'].toString(),
+    ];
+    return (
+      writes: [
+        FinanceWrite('tontines/$id', 'update', update),
+        FinanceWrite('tontine_changes/$changeId', 'create', {
+          'id': changeId,
+          'tontineId': id,
+          'changedBy': uid,
+          'createdAt': FieldValue.serverTimestamp(),
+          'termsChanged': terms,
+          'changes': changes,
+        }),
+        for (final m in reinvited)
+          FinanceWrite('tontine_members/${memberId(id, m)}', 'update', {
+            'status': 'invited',
+            'role': 'member',
+            'reinvitedAt': FieldValue.serverTimestamp(),
+            // The days of grace never change and are never written on a change.
+            ...{...inviteTerms(after, refresh: true)}..remove('penaltyGraceDays'),
+            // The start date exactly as stored (never this phone's midnight).
+            if ((update['startDate'] ?? before['startDate']) != null) 'startDate': update['startDate'] ?? before['startDate'],
+            'termsVersion': version,
+          }),
+      ],
+      changes: changes,
+      terms: terms,
+      reinvited: reinvited,
+    );
+  }
+
+  /// The creator deletes [t] before its first cycle: kept, `cancelled`, and
+  /// its open invitations `removed` ([members]: its member documents).
+  /// Nothing is deleted.
+  static List<FinanceWrite> cancel({required Tontine t, required String uid, required List<Map<String, dynamic>> members, String reason = ''}) {
+    // Cut by characters, never inside one.
+    final String why = String.fromCharCodes(reason.trim().runes.take(500)).trim();
+    return [
+      FinanceWrite('tontines/${t.id}', 'update', {
+        'status': 'cancelled',
+        'cancelledAt': FieldValue.serverTimestamp(),
+        'cancelledBy': uid,
+        if (why.isNotEmpty) 'cancelReason': why,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+      for (final m in members)
+        if (m['status'] == 'invited' && (m['userId'] ?? '').toString().isNotEmpty)
+          FinanceWrite('tontine_members/${memberId(t.id, m['userId'].toString())}', 'update', {
+            'status': 'removed',
+            'updatedAt': FieldValue.serverTimestamp(),
+          }),
+    ];
+  }
 
   /// The payout order (fixed): each active member's `payoutPosition`.
   static List<FinanceWrite> payoutOrder(String tontineId, List<String> order) => [
@@ -1180,11 +2275,17 @@ abstract final class TontineWrites {
   /// beneficiary, expected pot (`contributionAmount` × members) and nothing
   /// collected; the first `collecting`, the others `upcoming`. [drawn]: the
   /// order was drawn on the device and is saved on the member documents.
+  ///
+  /// F31, with a pot: one cycle per [Tontine.durationCycles] instead, each
+  /// with its `beneficiaryUserIds` ([TontinePlan] over [order], the active
+  /// members) and the first of them as `beneficiaryUserId`.
   static List<FinanceWrite> start({required Tontine t, required List<String> order, required DateTime now, bool drawn = false}) {
     final DateTime first = firstDue(t, now);
     final bool moved = t.startDate == null || !_day(t.startDate!).isAtSameMomentAs(first);
+    final List<List<String>> plan = t.hasPot ? TontinePlan.beneficiaries(order, t.durationCycles) : [for (final uid in order) [uid]];
+    assert(!t.hasPot || order.length >= t.durationCycles, 'every cycle pays somebody');
     final dates = <DateTime>[first];
-    while (dates.length < order.length) {
+    while (dates.length < plan.length) {
       dates.add(Frequency.next(dates.last, t.frequency));
     }
     final int expected = t.contributionAmount * order.length;
@@ -1198,13 +2299,14 @@ abstract final class TontineWrites {
         'startedAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       }),
-      for (final (i, uid) in order.indexed)
+      for (final (i, ids) in plan.indexed)
         FinanceWrite('tontine_cycles/${cycleId(t.id, i + 1)}', 'create', {
           'id': cycleId(t.id, i + 1),
           'tontineId': t.id,
           'number': i + 1,
           'dueDate': _ts(dates[i]),
-          'beneficiaryUserId': uid,
+          'beneficiaryUserId': ids.first,
+          if (t.hasPot) 'beneficiaryUserIds': ids,
           'expectedAmount': expected,
           'collectedAmount': 0,
           'currency': t.currency,
@@ -1219,7 +2321,10 @@ abstract final class TontineWrites {
   /// posting `wallet or platform (gateway) -> tontine_{id}`
   /// (`tontine_contribution`) and `collectedAmount` += amount. The
   /// contribution that completes the pot also sets the cycle
-  /// `payout_pending` and creates its payout `{cycleId}` (`pending_approval`).
+  /// `payout_pending` and creates its payout `{cycleId}` (`pending_approval`),
+  /// unless it is there already ([payoutExists]: the daily job made it, F29).
+  /// F31, with a pot: one payout `{cycleId}_{uid}` of the pot per beneficiary
+  /// of the cycle, except those in [existingPayouts] (their ids).
   static FinancePosting contribute({
     required Tontine t,
     required Map<String, dynamic> cycle,
@@ -1227,6 +2332,8 @@ abstract final class TontineWrites {
     required String walletId,
     required FinanceFunding funding,
     Map<String, dynamic>? fundingSource,
+    bool payoutExists = false,
+    Set<String> existingPayouts = const {},
     String? txId,
     String? reference,
   }) {
@@ -1277,7 +2384,21 @@ abstract final class TontineWrites {
         'lastTxId': p.txId,
         'updatedAt': FieldValue.serverTimestamp(),
       }),
-      if (completes)
+      if (completes && t.hasPot)
+        for (final b in beneficiariesOf(cycle))
+          if (!existingPayouts.contains(potPayoutId(cid, b)))
+            FinanceWrite('tontine_payouts/${potPayoutId(cid, b)}', 'create', {
+              'id': potPayoutId(cid, b),
+              'tontineId': t.id,
+              'cycleId': cid,
+              'cycleNumber': number,
+              'beneficiaryUserId': b,
+              'amount': t.potAmount,
+              'currency': t.currency,
+              'status': 'pending_approval',
+              'createdAt': FieldValue.serverTimestamp(),
+            }),
+      if (completes && !t.hasPot && !payoutExists)
         FinanceWrite('tontine_payouts/${payoutId(cid)}', 'create', {
           'id': payoutId(cid),
           'tontineId': t.id,
@@ -1300,6 +2421,10 @@ abstract final class TontineWrites {
   /// `amount` what the member received, its cycle `paid`, and the
   /// next cycle `collecting` with `currentCycle` + 1 — or, after the last
   /// cycle, the tontine `completed`.
+  ///
+  /// F31, with a pot: the pot is debited [Tontine.potAmount] (never what the
+  /// cycle collected), and the cycle closes (paid, the next one opens) only
+  /// with its last payout: [closesCycle] false leaves both as they are.
   static FinancePosting approvePayout({
     required Tontine t,
     required Map<String, dynamic> payout,
@@ -1307,6 +2432,7 @@ abstract final class TontineWrites {
     required String approverUid,
     required String walletId,
     required bool walletExists,
+    bool closesCycle = true,
     String? txId,
     String? reference,
   }) {
@@ -1314,8 +2440,8 @@ abstract final class TontineWrites {
     final String cid = (payout['cycleId'] ?? pid).toString();
     final String beneficiary = payout['beneficiaryUserId'].toString();
     final int number = _int(payout['cycleNumber']);
-    // Awaiting approval, the payout's amount is what the cycle collected.
-    final split = TontineCommission.split(_int(payout['amount']), t.commissionPercent);
+    // Awaiting approval, the payout's amount is what the cycle collected (F31: the pot).
+    final split = TontineCommission.split(t.hasPot ? t.potAmount : _int(payout['amount']), t.commissionPercent);
     final p = FinanceLedger.plan(
       type: 'tontine_payout',
       currency: t.currency,
@@ -1346,12 +2472,13 @@ abstract final class TontineWrites {
         'approvedAt': FieldValue.serverTimestamp(),
         'paidAt': FieldValue.serverTimestamp(),
       }),
-      FinanceWrite('tontine_cycles/$cid', 'update', {
-        'status': 'paid',
-        'paidAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }),
-      if (nextCycle != null) ...[
+      if (closesCycle)
+        FinanceWrite('tontine_cycles/$cid', 'update', {
+          'status': 'paid',
+          'paidAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }),
+      if (closesCycle && nextCycle != null) ...[
         FinanceWrite('tontine_cycles/${nextCycle['id']}', 'update', {
           'status': 'collecting',
           'updatedAt': FieldValue.serverTimestamp(),
@@ -1361,7 +2488,7 @@ abstract final class TontineWrites {
           if (nextCycle['dueDate'] != null) 'nextDueAt': nextCycle['dueDate'],
           'updatedAt': FieldValue.serverTimestamp(),
         }),
-      ] else
+      ] else if (closesCycle)
         FinanceWrite('tontines/${t.id}', 'update', {
           'status': 'completed',
           'nextDueAt': FieldValue.delete(),
@@ -1371,17 +2498,79 @@ abstract final class TontineWrites {
     ]);
   }
 
-  /// An association administrator removes a member (`removed`).
-  static List<FinanceWrite> removeMember(String tontineId, String uid) => [
+  /// An association administrator removes a member (`removed`). One who was an
+  /// administrator ([admin]) stops being one in the same write (F23).
+  static List<FinanceWrite> removeMember(String tontineId, String uid, {bool admin = false}) => [
         FinanceWrite('tontine_members/${memberId(tontineId, uid)}', 'update', {
           'status': 'removed',
+          if (admin) 'role': 'member',
           'removedAt': FieldValue.serverTimestamp(),
         }),
         FinanceWrite('tontines/$tontineId', 'update', {
           'memberIds': FieldValue.arrayRemove([uid]),
+          if (admin) 'adminIds': FieldValue.arrayRemove([uid]),
           'updatedAt': FieldValue.serverTimestamp(),
         }),
       ];
+
+  /// The creator makes [uid] an administrator ([admin]) or removes that role
+  /// (F23): `adminIds` and the member document's role, in one write.
+  static List<FinanceWrite> setAdmin(String tontineId, String uid, bool admin) => [
+        FinanceWrite('tontines/$tontineId', 'update', {
+          'adminIds': admin ? FieldValue.arrayUnion([uid]) : FieldValue.arrayRemove([uid]),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }),
+        FinanceWrite('tontine_members/${memberId(tontineId, uid)}', 'update', {
+          'role': admin ? 'admin' : 'member',
+        }),
+      ];
+
+  /// The member pays their [penalty] (F23): the posting `member's wallet ->
+  /// beneficiary's wallet` (`tontine_penalty`, all of it: no commission; the
+  /// beneficiary's wallet is created when [beneficiaryWalletExists] is false)
+  /// and the penalty `paid`. Nothing of the tontine itself moves (its pot,
+  /// the cycle's collectedAmount, the payout). The posting has the spec's own
+  /// shape: no `funding` and `createdBy: "user:{uid}"`.
+  static FinancePosting payPenalty({
+    required TontinePenalty penalty,
+    required String walletId,
+    required String beneficiaryWalletId,
+    required bool beneficiaryWalletExists,
+    String? txId,
+    String? reference,
+  }) {
+    final p = FinanceLedger.plan(
+      type: 'tontine_penalty',
+      currency: penalty.currency,
+      from: walletId,
+      to: beneficiaryWalletId,
+      amount: penalty.amount,
+      newAccounts: beneficiaryWalletExists ? const {} : {beneficiaryWalletId: FinanceLedger.walletFields(penalty.beneficiaryUserId, penalty.currency)},
+      userIds: [penalty.userId, penalty.beneficiaryUserId],
+      sourceKind: 'tontine_penalties',
+      sourceId: penalty.id,
+      createdBy: 'user:${penalty.userId}',
+      description: 'Tontine penalty: ${penalty.tontineName} #${penalty.cycleNumber}',
+      txId: txId,
+      reference: reference,
+    );
+    return FinancePosting(p.txId, p.reference, [
+      for (final w in p.writes)
+        w.path.startsWith('ledger_transactions/')
+            ? FinanceWrite(w.path, w.op, {
+                for (final e in w.data.entries)
+                  if (e.key != 'funding') e.key: e.value,
+                if (penalty.regionId.isNotEmpty) 'regionId': penalty.regionId,
+              })
+            : w,
+      FinanceWrite('tontine_penalties/${penalty.id}', 'update', {
+        'status': 'paid',
+        'txId': p.txId,
+        'reference': p.reference,
+        'paidAt': FieldValue.serverTimestamp(),
+      }),
+    ]);
+  }
 
   /// A dispute raised by an active member (`open`), for the admins.
   static List<FinanceWrite> dispute({

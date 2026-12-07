@@ -22,6 +22,7 @@ import '../../constant/show_toast_dialog.dart';
 import '../../models/user_model.dart';
 import '../../utils/fire_store_utils.dart';
 import '../chat_screens/chat_screen.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Parcel home (archetype A/J hybrid): a scan-first job board. The scan FAB
 /// stays on top of a live list of assigned parcels, each one a route card with
@@ -380,18 +381,26 @@ class _ParcelJobCard extends StatelessWidget {
                     DsAvatar(imageUrl: order.author?.profilePictureURL ?? '', name: order.author?.fullName() ?? '', size: 48),
                     const DsGap(DsSpace.md),
                     Expanded(
-                      child: Text(
-                        (order.author?.fullName() ?? '').tr,
+                      child: RecordName(
+                        id: order.authorID,
+                        name: (order.author?.fullName() ?? '').tr,
                         textAlign: TextAlign.start,
+                        maxLines: 2,
                         style: t.titleSm.w700,
                       ),
                     ),
-                    const DsGap(DsSpace.sm),
-                    DsIconButton(
-                      icon: Icons.chat_bubble_outline_rounded,
-                      semanticLabel: "Chat".tr,
-                      variant: DsIconButtonVariant.tonal,
-                      onPressed: onChat,
+                    // F33: no chat with a deleted customer.
+                    UnlessDeleted(
+                      id: order.authorID,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(start: DsSpace.sm),
+                        child: DsIconButton(
+                          icon: Icons.chat_bubble_outline_rounded,
+                          semanticLabel: "Chat".tr,
+                          variant: DsIconButtonVariant.tonal,
+                          onPressed: onChat,
+                        ),
+                      ),
                     ),
                   ],
                 ),

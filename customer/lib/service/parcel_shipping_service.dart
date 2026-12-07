@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer';
 import 'dart:math' show Random;
 
@@ -7,8 +8,10 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/parcel_order_model.dart';
 import 'package:customer/models/parcel_shipping_models.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/booking_payment.dart';
 import 'package:customer/utils/carrier_owner_link.dart';
 import 'package:customer/utils/parcel_pricing.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:intl/intl.dart';
 
 /// Firestore access for parcel / mail shipping and tracking (PARCEL-CONTRACT).
@@ -243,13 +246,75 @@ class ParcelShippingService {
   /// `receiverCountryCode` and owns `smsSent`. A known-fields write never
   /// touches a field it does not carry, so `smsSent`, `smsOptOut` and the flat
   /// receiver fields the server or panel wrote survive a quote payment.
-  static Future<void> save(ParcelOrderModel order, List<ParcelTrackingEvent> events, {required bool isNew}) async {
-    final ref = _orders.doc(order.id);
-    final _ParcelSave w = _saveData(order, events, isNew: isNew);
-    await ref.setKnownFields(w.data);
-    if (w.statusUpdate != null) await ref.update(w.statusUpdate!);
+  ///
+  /// One transaction through `TransactionGuard` (spec F27): throws its
+  /// exceptions. [onLate] follows a save only known later.
+  static Future<void> save(ParcelOrderModel order, List<ParcelTrackingEvent> events, {required bool isNew, FutureOr<void> Function()? onLate}) async {
+    final ParcelToSave what = toSave(order, events, isNew: isNew);
+    Future<void> late() async {
+      applySaved(order, events, isNew: isNew);
+      await onLate?.call();
+    }
+
+    if (isNew) {
+      await FireStoreUtils.saveOnline(what.writes, scope: payScope(what.id), id: what.id, label: 'Order', checks: [what.check], onLate: late);
+    } else {
+      await BookingPayment.saveOnce(what.check, what.writes, scope: payScope(what.id), id: what.id, label: 'Order', onLate: late);
+    }
     applySaved(order, events, isNew: isNew);
   }
+
+  /// What a parcel's payment, or the saving of it without one, is called.
+  static String payScope(String? orderId) => 'parcel:${orderId ?? ''}';
+
+  /// The statuses of a quote that was paid.
+  static const List<String> _paidQuoteStatuses = [
+    Constant.orderPlaced,
+    Constant.driverPending,
+    Constant.driverRejected,
+    Constant.orderAccepted,
+    Constant.driverAccepted,
+    Constant.orderShipped,
+    Constant.orderInTransit,
+    Constant.orderCompleted,
+  ];
+
+  /// Proves a [save]: the new order is there, or the quote is an order.
+  static GuardCheck savedCheck(String? orderId, {required bool isNew}) =>
+      isNew ? GuardCheck(_orders.doc(orderId).path) : GuardCheck(_orders.doc(orderId).path, field: 'status', values: _paidQuoteStatuses);
+
+  /// What saving [order] as it is now writes, in every way it can be saved.
+  static ParcelToSave toSave(ParcelOrderModel order, List<ParcelTrackingEvent> events, {required bool isNew}) {
+    final _ParcelSave w = _saveData(order, events, isNew: isNew);
+    return ParcelToSave(
+      id: order.id ?? '',
+      check: savedCheck(order.id, isNew: isNew),
+      writes: saveWrites(order, events, isNew: isNew),
+      later: [
+        GuardWrite.set(_orders.doc(order.id).path, {
+          ...w.data,
+          // Saved later, there is no arrayUnion: the events as loaded.
+          if (w.statusUpdate != null) ...{
+            'parcelStatus': events.last.status,
+            'trackingEvents': [for (final e in [...order.trackingEvents, ...events]) e.toJson()],
+          },
+        }),
+      ],
+    );
+  }
+
+  /// Saves an order a gateway has ALREADY been paid for, [what] worked out
+  /// before it was (`BookingPayment.record`): never lost, never paid again.
+  /// Call [applySaved] once it is saved.
+  static Future<void> saveGatewayPaid(ParcelToSave what, {required bool isNew, FutureOr<void> Function()? onLate}) => BookingPayment.record(
+        scope: payScope(what.id),
+        id: what.id,
+        label: 'Order',
+        check: what.check,
+        writes: what.later,
+        send: isNew ? null : () => BookingPayment.commitOnce(what.check, what.writes),
+        onLate: onLate,
+      );
 
   /// [save]'s writes, for a wallet payment (`FireStoreUtils.payFromWallet`
   /// commits them with the debit, all or nothing). Call [applySaved] once
@@ -258,7 +323,7 @@ class ParcelShippingService {
     final ref = _orders.doc(order.id);
     final _ParcelSave w = _saveData(order, events, isNew: isNew);
     return [
-      WalletOrderWrite.setKnownFields(ref, w.data),
+      isNew ? WalletOrderWrite.create(ref, w.data) : WalletOrderWrite.setKnownFields(ref, w.data),
       if (w.statusUpdate != null) WalletOrderWrite.update(ref, w.statusUpdate!),
     ];
   }
@@ -303,6 +368,20 @@ class ParcelShippingService {
   /// The fields [append] writes, for a caller that writes them inside its own
   /// transaction (the customer's cancel).
   static Map<String, dynamic> appendFields(ParcelTrackingEvent e) => {'parcelStatus': e.status, 'trackingEvents': FieldValue.arrayUnion([e.toJson()])};
+}
+
+/// What saving a parcel writes ([ParcelShippingService.toSave]).
+class ParcelToSave {
+  const ParcelToSave({required this.id, required this.check, required this.writes, required this.later});
+
+  final String id;
+
+  /// Proves it was saved.
+  final GuardCheck check;
+  final List<WalletOrderWrite> writes;
+
+  /// What a gateway payment whose save failed writes later.
+  final List<GuardWrite> later;
 }
 
 /// The two parts of a parcel save: the known fields, and (paying a priced

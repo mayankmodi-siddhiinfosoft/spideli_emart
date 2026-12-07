@@ -10,6 +10,7 @@ import 'package:vendor/constant/send_notification.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/dine_in_order_controller.dart';
 import 'package:vendor/models/dine_in_booking_model.dart';
+import 'package:vendor/models/user_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
@@ -17,7 +18,8 @@ import 'package:vendor/widget/cancel_reason_sheet.dart';
 import 'package:vendor/widget/cancellation_block.dart';
 import 'package:vendor/utils/verified_store.dart';
 import 'package:vendor/widget/store_verified_name.dart';
-import 'package:vendor/widget/verified_badge.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 
 class DineInOrderScreen extends StatelessWidget {
   const DineInOrderScreen({super.key});
@@ -67,10 +69,10 @@ class DineInOrderScreen extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text("Welcome to spideli Store".tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
-                              // The owner's own name (client point 111); never an
-                              // employee's.
-                              VerifiedName(
-                                verified: VerifiedStore.ownName(controller.userModel.value),
+                              // The owner's own name, green or grey (client point 111,
+                              // F33); never an employee's.
+                              AccountName(
+                                mark: VerifiedStore.ownMark(controller.userModel.value),
                                 child: Text(controller.userModel.value.fullName().tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
                               ),
                             ],
@@ -193,6 +195,12 @@ class DineInOrderScreen extends StatelessWidget {
     // A booking the guest (or admin) already cancelled is over: no accept /
     // reject on it.
     final showActions = !(isNew == false || (orderModel.status == Constant.orderAccepted || orderModel.status == Constant.orderRejected) || orderModel.isEnded);
+    // The name the booking saved; without one, its copy of the customer, else
+    // "Deleted account" when the guest's badge is black (F33), "Customer"
+    // otherwise.
+    final String? guestId = orderModel.authorID ?? orderModel.author?.id;
+    final String savedGuest = "${orderModel.guestFirstName ?? ''} ${orderModel.guestLastName ?? ''}".trim();
+    String guestName(AccountMark mark) => savedGuest.isNotEmpty ? savedGuest : UserModel.nameOf(orderModel.author, deleted: mark.isDeleted);
     return Padding(
       padding: const EdgeInsets.only(bottom: DsSpace.md),
       child: DsCard(
@@ -231,11 +239,17 @@ class DineInOrderScreen extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                "${orderModel.guestFirstName} ${orderModel.guestLastName}",
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.titleSm,
+                              // The guest's badge (F33): green, grey, or black
+                              // when the account was deleted.
+                              child: RecordName(
+                                id: guestId,
+                                rule: PersonRule.customer,
+                                text: (mark) => Text(
+                                  guestName(mark),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.titleSm,
+                                ),
                               ),
                             ),
                             const DsGap(DsSpace.sm),
@@ -278,7 +292,11 @@ class DineInOrderScreen extends StatelessWidget {
                   equalHeight: false,
                   runSpacing: DsSpace.md,
                   children: [
-                    _Info(icon: Icons.person_outline_rounded, label: "Name".tr, value: "${orderModel.guestFirstName} ${orderModel.guestLastName}"),
+                    PersonMark(
+                      id: guestId,
+                      rule: PersonRule.customer,
+                      builder: (context, mark) => _Info(icon: Icons.person_outline_rounded, label: "Name".tr, value: guestName(mark)),
+                    ),
                     _Info(icon: Icons.phone_outlined, label: "Phone number".tr, value: "${orderModel.guestPhone}"),
                     _Info(icon: Icons.groups_2_outlined, label: "Guest".tr, value: orderModel.totalGuest!),
                     _Info(

@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:developer';
 
 import 'package:driver/app/auth_screen/login_screen.dart';
-import 'package:driver/app/maintenance_mode_screen/maintenance_mode_screen.dart';
 import 'package:driver/app/on_boarding_screen.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/services/driver_sign_in.dart';
-import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/maintenance_mode.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -14,7 +12,18 @@ import 'package:get/get.dart';
 
 class SplashController extends GetxController {
   static const Duration _retryDelay = Duration(seconds: 5);
-  bool _offlineToastShown = false;
+
+  /// Shown instead of the logo while the app cannot open without a
+  /// connection; the app keeps trying by itself.
+  bool offline = false;
+
+  /// Why, when it is known.
+  Object? error;
+
+  /// A try is running.
+  bool get redirecting => _redirecting;
+  bool _redirecting = false;
+  Timer? _retry;
 
   @override
   void onInit() {
@@ -23,31 +32,30 @@ class SplashController extends GetxController {
   }
 
   Future<void> redirectScreen() async {
+    if (_redirecting) return;
+    _redirecting = true;
+    _retry?.cancel();
+    if (offline) update();
     bool routed = true;
     try {
       routed = await _redirect();
     } finally {
+      _redirecting = false;
+      if (offline && !isClosed) update();
       // A notification tap that opened the app is handled after this
       // navigation, or this navigation would replace the screen it opened.
       if (routed) NotificationService.onAppRouted();
     }
-    if (!routed && !isClosed) Timer(_retryDelay, () => redirectScreen());
+    if (!routed && !isClosed) _retry = Timer(_retryDelay, () => redirectScreen());
   }
 
   /// False when nothing opened yet: the profile could not be read, and the
   /// driver stays signed in while the app tries again.
   Future<bool> _redirect() async {
-    bool maintenance = false;
-    try {
-      maintenance = await FireStoreUtils.isMaintenanceMode() == true;
-    } catch (e) {
-      // A failed check used to leave the splash screen up for ever.
-      log("Maintenance check failed: $e");
-    }
-    if (maintenance) {
-      Get.offAll(() => MaintenanceModeScreen());
-      return true;
-    }
+    // Closed by the admin: the maintenance screen covers this one until it is
+    // over (spec F28). Without a connection the app goes on with the last
+    // setting known: a driver in a dead zone must get back to the trip.
+    await MaintenanceMode.passed(offlineOk: true, limit: const Duration(seconds: 6));
     if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
       Get.offAll(const OnboardingScreen());
       return true;
@@ -64,10 +72,8 @@ class SplashController extends GetxController {
     final AccountResult result = await DriverSignIn.open(uid, atLaunch: true);
     if (result.outcome == AccountOutcome.opened) return true;
     if (result.outcome == AccountOutcome.unreachable) {
-      if (!_offlineToastShown) {
-        _offlineToastShown = true;
-        ShowToastDialog.showToast("No internet connection. Please check your connection and try again.".tr);
-      }
+      offline = true;
+      update();
       return false;
     }
     if (result.outcome == AccountOutcome.missing) await DriverSignIn.signOutQuietly(clearStoredToken: false);

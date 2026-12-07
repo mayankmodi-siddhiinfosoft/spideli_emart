@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:developer' show log;
+import 'package:customer/utils/maintenance_mode.dart';
 import 'package:customer/utils/wallet_checkout.dart';
 import 'package:customer/payment/create_razor_pay_order_model.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
@@ -55,7 +57,19 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import '../themes/show_toast_dialog.dart';
+import '../utils/gateway_request.dart';
+import '../utils/transaction_guard.dart';
 import '../utils/external_wallet.dart';
+
+/// A gift card purchase, ready to be saved.
+class GiftCardPurchase {
+  const GiftCardPurchase({required this.scope, required this.price, required this.card, required this.write});
+
+  final String scope;
+  final double price;
+  final GiftCardsOrderModel card;
+  final WalletOrderWrite write;
+}
 
 class GiftCardController extends GetxController {
   RxBool isLoading = true.obs;
@@ -98,22 +112,78 @@ class GiftCardController extends GetxController {
     await getPaymentSettings();
   }
 
-  Future<void> placeOrder() async {
+  /// A payment is running: the Pay button waits.
+  RxBool isPaying = false.obs;
+
+  /// The gift card being bought, the same on every attempt (spec F27).
+  String get _scope => 'giftcard:${selectedGiftCard.value.id}:${amountController.value.text}';
+
+  /// The card a gateway is being paid for, built before the gateway is opened:
+  /// nothing may fail any more once it took the money.
+  GiftCardPurchase? _prepared;
+
+  /// One tap on Pay Now: another one does nothing until [pay] is finished.
+  Future<void> oneTap(Future<void> Function() pay) async {
+    if (isPaying.value) return;
+    isPaying.value = true;
+    _prepared = null;
+    try {
+      await pay();
+      await _placing;
+    } finally {
+      isPaying.value = false;
+    }
+  }
+
+  Future<void>? _placing;
+
+  /// Before a gateway is opened: online, and no purchase of this card still to
+  /// be confirmed. False when the customer was told why not.
+  Future<bool> prepareOrder() async {
+    if (!await GatewayRequest.ready(_scope)) return false;
+    return (_prepared = _tryBuild()) != null;
+  }
+
+  /// The card as chosen, or null after telling the customer that it cannot be
+  /// bought (a validity the admin left empty, for example).
+  GiftCardPurchase? _tryBuild() {
+    try {
+      return buildPurchase(FireStoreUtils.getCurrentUid());
+    } catch (e) {
+      log('gift card not built: $e');
+      TransactionGuard.show(e);
+      return null;
+    }
+  }
+
+  Future<void> placeOrder() {
+    isPaying.value = true;
+    return _placing ??= _placeOrder().whenComplete(() {
+      _placing = null;
+      isPaying.value = false;
+    });
+  }
+
+  Future<void> _placeOrder() async {
+    if (_prepared == null && !await GatewayRequest.ready(_scope, paidOnly: true)) return;
     if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
       if (double.parse(userModel.value.walletAmount.toString()) >= double.parse(amountController.value.text)) {
-        setOrder();
+        await setOrder();
       } else {
         ShowToastDialog.showToast("You don't have sufficient wallet balance to purchase gift card".tr);
       }
     } else {
-      setOrder();
+      await setOrder();
     }
   }
 
-  Future<void> setOrder() async {
-    ShowToastDialog.showLoader("Please wait...".tr);
+  @visibleForTesting
+  GiftCardPurchase buildPurchase(String userId) {
+    final String scope = _scope;
     GiftCardsOrderModel giftCardsOrderModel = GiftCardsOrderModel();
-    giftCardsOrderModel.id = const Uuid().v4();
+    final double price = double.parse(amountController.value.text);
+    final int validity = int.parse(selectedGiftCard.value.expiryDay ?? "2");
+    giftCardsOrderModel.id = AttemptIds.of(scope, const Uuid().v4);
     giftCardsOrderModel.giftId = selectedGiftCard.value.id.toString();
     giftCardsOrderModel.giftTitle = selectedGiftCard.value.title.toString();
     giftCardsOrderModel.price = amountController.value.text;
@@ -123,14 +193,24 @@ class GiftCardController extends GetxController {
     giftCardsOrderModel.giftCode = generateGiftCode();
     giftCardsOrderModel.paymentType = selectedPaymentMethod.value;
     giftCardsOrderModel.createdDate = Timestamp.now();
-    DateTime dateTime = DateTime.now().add(Duration(days: int.parse(selectedGiftCard.value.expiryDay ?? "2")));
-    giftCardsOrderModel.expireDate = Timestamp.fromDate(dateTime);
-    giftCardsOrderModel.userid = FireStoreUtils.getCurrentUid();
+    giftCardsOrderModel.expireDate = Timestamp.fromDate(DateTime.now().add(Duration(days: validity)));
+    giftCardsOrderModel.userid = userId;
+    return GiftCardPurchase(scope: scope, price: price, card: giftCardsOrderModel, write: FireStoreUtils.giftCardOrderWrite(giftCardsOrderModel));
+  }
 
-    if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
+  Future<void> setOrder() async {
+    final GiftCardPurchase? purchase = _prepared ?? _tryBuild();
+    _prepared = null;
+    if (purchase == null) return;
+    final String scope = purchase.scope;
+    final GiftCardsOrderModel giftCardsOrderModel = purchase.card;
+    final WalletOrderWrite write = purchase.write;
+    ShowToastDialog.showLoader("Please wait...".tr);
+    final int mark = TransactionGuard.mark();
+    if (giftCardsOrderModel.paymentType == PaymentGateway.wallet.name) {
       WalletTransactionModel transactionModel = WalletTransactionModel(
-        id: Constant.getUuid(),
-        amount: double.parse(amountController.value.text),
+        id: AttemptIds.of('$scope#wallet', Constant.getUuid),
+        amount: purchase.price,
         date: Timestamp.now(),
         paymentMethod: PaymentGateway.wallet.name,
         transactionUser: "user",
@@ -144,22 +224,41 @@ class GiftCardController extends GetxController {
       // (WalletCheckout): never money taken without the card.
       final WalletPayOutcome outcome = await WalletCheckout.pay(
         commit: () => FireStoreUtils.payFromWallet(
-          amount: double.parse(amountController.value.text),
+          amount: purchase.price,
           userId: FireStoreUtils.getCurrentUid(),
           walletTransaction: transactionModel,
-          orderWrites: [FireStoreUtils.giftCardOrderWrite(giftCardsOrderModel)],
+          orderWrites: [write],
+          scope: scope,
+          label: 'Gift card',
         ),
       );
       if (outcome != WalletPayOutcome.paid) {
         ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
+        WalletCheckout.showFailure(outcome);
         return;
       }
     } else {
-      await FireStoreUtils.placeGiftCardOrder(giftCardsOrderModel);
+      try {
+        await TransactionGuard.record(
+          scope: scope,
+          id: giftCardsOrderModel.id.toString(),
+          label: 'Gift card',
+          guard: write.ref.path,
+          writes: [GuardWrite.set(write.ref.path, write.data)],
+        );
+      } catch (e) {
+        ShowToastDialog.closeLoader();
+        if (TransactionGuard.failureOf(e) == TransactionFailure.busy) return;
+        // Paid, and kept on the device until it is saved: the checkout closes,
+        // so that it is not paid again.
+        AttemptIds.done(scope);
+        if (!TransactionGuard.leftSince(mark)) Get.off(const HistoryGiftCard());
+        TransactionGuard.show(const UnconfirmedException(paid: true));
+        return;
+      }
     }
     ShowToastDialog.closeLoader();
-    Get.off(const HistoryGiftCard());
+    if (!TransactionGuard.leftSince(mark)) Get.off(const HistoryGiftCard());
     ShowToastDialog.showToast("Gift card Purchases successfully".tr);
   }
 
@@ -337,12 +436,10 @@ class GiftCardController extends GetxController {
   Future<void> razorpayMakePayment({required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
     if (charge == null) return;
-    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
-    if (order == null) {
-      Get.back();
-      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      return;
-    }
+    final CreateRazorPayOrderModel? order = await GatewayRequest.send(
+      () => RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency),
+    );
+    if (order == null) return;
     openCheckout(amount: amount, orderId: order.id);
   }
 
@@ -351,8 +448,9 @@ class GiftCardController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.stripe.name, amount);
     if (charge == null) return;
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
-      if (paymentIntentData!.containsKey("error")) {
+      final Map<String, dynamic>? paymentIntentData = await GatewayRequest.send(() => createStripeIntent(charge: charge));
+      if (paymentIntentData == null) return;
+      if (paymentIntentData.containsKey("error")) {
         Get.back();
         ShowToastDialog.showToast("Something went wrong, please contact admin.");
       } else {
@@ -367,7 +465,7 @@ class GiftCardController extends GetxController {
             merchantDisplayName: 'GoRide',
           ),
         );
-        displayStripePaymentSheet(amount: amount);
+        await displayStripePaymentSheet(amount: amount);
       }
     } catch (e, s) {
       ShowToastDialog.showToast("exception:$e \n$s");
@@ -376,10 +474,10 @@ class GiftCardController extends GetxController {
 
   Future<void> displayStripePaymentSheet({required String amount}) async {
     try {
-      await Stripe.instance.presentPaymentSheet().then((value) {
-        ShowToastDialog.showToast("Payment successfully".tr);
-        placeOrder();
-      });
+      MaintenanceMode.holdBriefly();
+      await Stripe.instance.presentPaymentSheet();
+      ShowToastDialog.showToast("Payment successfully".tr);
+      await placeOrder();
     } on StripeException catch (e) {
       var lo1 = jsonEncode(e);
       var lo2 = jsonDecode(lo1);
@@ -390,31 +488,27 @@ class GiftCardController extends GetxController {
     }
   }
 
-  Future createStripeIntent({required GatewayCharge charge}) async {
-    try {
-      Map<String, dynamic> body = {
-        'amount': charge.units.toString(),
-        'currency': charge.currency,
-        'payment_method_types[]': 'card',
-        "description": "Strip Payment",
-        "shipping[name]": userModel.value.fullName(),
-        "shipping[address][line1]": "510 Townsend St",
-        "shipping[address][postal_code]": "98140",
-        "shipping[address][city]": "San Francisco",
-        "shipping[address][state]": "CA",
-        "shipping[address][country]": "US",
-      };
-      var stripeSecret = stripeModel.value.stripeSecret;
-      var response = await http.post(
-        Uri.parse('https://api.stripe.com/v1/payment_intents'),
-        body: body,
-        headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'},
-      );
+  Future<Map<String, dynamic>?> createStripeIntent({required GatewayCharge charge}) async {
+    Map<String, dynamic> body = {
+      'amount': charge.units.toString(),
+      'currency': charge.currency,
+      'payment_method_types[]': 'card',
+      "description": "Strip Payment",
+      "shipping[name]": userModel.value.fullName(),
+      "shipping[address][line1]": "510 Townsend St",
+      "shipping[address][postal_code]": "98140",
+      "shipping[address][city]": "San Francisco",
+      "shipping[address][state]": "CA",
+      "shipping[address][country]": "US",
+    };
+    var stripeSecret = stripeModel.value.stripeSecret;
+    var response = await http.post(
+      Uri.parse('https://api.stripe.com/v1/payment_intents'),
+      body: body,
+      headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'},
+    );
 
-      return jsonDecode(response.body);
-    } catch (e) {
-      print(e.toString());
-    }
+    return jsonDecode(response.body);
   }
 
   //mercadoo
@@ -439,19 +533,14 @@ class GiftCardController extends GetxController {
       "auto_return": "approved", // Automatically return after payment is approved
     });
 
-    final response = await http.post(Uri.parse("https://api.mercadopago.com/checkout/preferences"), headers: headers, body: body);
+    final response = await GatewayRequest.send(() => http.post(Uri.parse("https://api.mercadopago.com/checkout/preferences"), headers: headers, body: body));
+    if (response == null) return null;
 
     if (response.statusCode == 200 || response.statusCode == 201) {
       final data = jsonDecode(response.body);
       ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['init_point']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          placeOrder();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
-      });
+      final value = await Get.to(MercadoPagoScreen(initialURl: data['init_point']));
+      if (GatewayRequest.paid(value)) await placeOrder();
     } else {
       ShowToastDialog.closeLoader();
       print('Error creating preference: ${response.body}');
@@ -464,36 +553,26 @@ class GiftCardController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await PayStackURLGen.payStackURLGen(
-      amount: charge.units.toString(),
-      currency: charge.currency,
-      secretKey: payStackModel.value.secretKey.toString(),
-      userModel: userModel.value,
-    ).then((value) async {
-      if (value != null) {
-        PayStackUrlModel payStackModel0 = value;
-        ShowToastDialog.closeLoader();
-        Get.to(
-          PayStackScreen(
-            secretKey: payStackModel.value.secretKey.toString(),
-            callBackUrl: payStackModel.value.callbackURL.toString(),
-            initialURl: payStackModel0.data.authorizationUrl,
-            amount: totalAmount,
-            reference: payStackModel0.data.reference,
-          ),
-        )!.then((value) {
-          if (value) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            placeOrder();
-          } else {
-            ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-          }
-        });
-      } else {
-        ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      }
-    });
+    final PayStackUrlModel? payStackModel0 = await GatewayRequest.send(
+      () async => await PayStackURLGen.payStackURLGen(
+        amount: charge.units.toString(),
+        currency: charge.currency,
+        secretKey: payStackModel.value.secretKey.toString(),
+        userModel: userModel.value,
+      ),
+    );
+    if (payStackModel0 == null) return;
+    ShowToastDialog.closeLoader();
+    final value = await Get.to(
+      PayStackScreen(
+        secretKey: payStackModel.value.secretKey.toString(),
+        callBackUrl: payStackModel.value.callbackURL.toString(),
+        initialURl: payStackModel0.data.authorizationUrl,
+        amount: totalAmount,
+        reference: payStackModel0.data.reference,
+      ),
+    );
+    if (GatewayRequest.paid(value)) await placeOrder();
   }
 
   //flutter wave Payment Method
@@ -518,19 +597,14 @@ class GiftCardController extends GetxController {
       "customizations": {"title": "Payment for Services", "description": "Payment for XYZ services"},
     });
 
-    final response = await http.post(url, headers: headers, body: body);
+    final response = await GatewayRequest.send(() => http.post(url, headers: headers, body: body));
+    if (response == null) return null;
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
       ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['data']['link']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          placeOrder();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
-      });
+      final value = await Get.to(MercadoPagoScreen(initialURl: data['data']['link']));
+      if (GatewayRequest.paid(value)) await placeOrder();
     } else {
       ShowToastDialog.closeLoader();
       print('Payment initialization failed: ${response.body}');
@@ -552,29 +626,24 @@ class GiftCardController extends GetxController {
   }
 
   // payFast
-  void payFastPayment({required BuildContext context, required String amount}) {
+  Future<void> payFastPayment({required BuildContext context, required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.payFast.name, amount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value).then((String? value) async {
-      ShowToastDialog.closeLoader();
-      bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
-      if (isDone) {
-        Get.back();
-        ShowToastDialog.showToast("Payment successfully".tr);
-        placeOrder();
-      } else {
-        Get.back();
-        ShowToastDialog.showToast("Payment Failed".tr);
-      }
-    });
+    final String? html = await GatewayRequest.send(() => PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value));
+    if (html == null) return;
+    ShowToastDialog.closeLoader();
+    final isDone = await Get.to(PayFastScreen(htmlData: html, payFastSettingData: payFastModel.value));
+    Get.back();
+    if (GatewayRequest.paid(isDone, paid: "Payment successfully", notPaid: "Payment Failed")) await placeOrder();
   }
 
   //PayPal
-  void paypalPaymentSheet(String amount, context) {
+  Future<void> paypalPaymentSheet(String amount, context) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
     if (charge == null) return;
-    Navigator.of(context).push(
+    MaintenanceMode.holdBriefly();
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder:
             (BuildContext context) => UsePaypal(
@@ -594,10 +663,11 @@ class GiftCardController extends GetxController {
               ],
               note: "Contact us for any questions on your order.",
               onSuccess: (Map params) async {
-                placeOrder();
+                unawaited(GatewayRequest.afterPage(placeOrder));
                 ShowToastDialog.showToast("Payment Successful!!".tr);
               },
               onError: (error) {
+                if (GatewayRequest.payPalUnanswered(error)) return;
                 Get.back();
                 ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
               },
@@ -735,6 +805,7 @@ class GiftCardController extends GetxController {
     };
 
     try {
+      MaintenanceMode.holdBriefly();
       razorPay.open(options);
     } catch (e) {
       debugPrint('Error: $e');
@@ -762,19 +833,13 @@ class GiftCardController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.midTrans.name, amount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: charge.units).then((url) {
-      ShowToastDialog.closeLoader();
-      if (url != '') {
-        Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            placeOrder();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
-    });
+    final String? url = await GatewayRequest.send(() => createPaymentLink(amount: charge.units));
+    if (url == null) return;
+    ShowToastDialog.closeLoader();
+    if (url != '') {
+      final value = await Get.to(() => MidtransScreen(initialURl: url));
+      if (GatewayRequest.paid(value, notPaid: "Payment Unsuccessful!!")) await placeOrder();
+    }
   }
 
   Future<String> createPaymentLink({required dynamic amount}) async {
@@ -818,16 +883,14 @@ class GiftCardController extends GetxController {
     ShowToastDialog.showLoader("Please wait".tr);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
+    final Object? paymentURL = await GatewayRequest.send<Object>(() async => await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency));
+    if (paymentURL == null) return;
     ShowToastDialog.closeLoader();
     if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
-        if (value == true) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          placeOrder();
-          ();
-        }
-      });
+      final value = await Get.to(
+        () => OrangeMoneyScreen(initialURl: paymentURL.toString(), accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken),
+      );
+      if (GatewayRequest.paid(value, notPaid: null)) await placeOrder();
     } else {
       ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
     }
@@ -906,20 +969,13 @@ class GiftCardController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.xendit.name, amount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
-      ShowToastDialog.closeLoader();
-      if (model.id != null) {
-        Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            placeOrder();
-            ();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
-    });
+    final XenditModel? model = await GatewayRequest.send(() => createXenditInvoice(amount: charge.amountNum, currency: charge.currency));
+    if (model == null) return;
+    ShowToastDialog.closeLoader();
+    if (model.id != null) {
+      final value = await Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()));
+      if (GatewayRequest.paid(value, notPaid: "Payment Unsuccessful!!")) await placeOrder();
+    }
   }
 
   Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {
@@ -938,16 +994,12 @@ class GiftCardController extends GetxController {
       'currency': currency,
     });
 
-    try {
-      final response = await http.post(Uri.parse(url), headers: headers, body: body);
+    final response = await http.post(Uri.parse(url), headers: headers, body: body);
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        XenditModel model = XenditModel.fromJson(jsonDecode(response.body));
-        return model;
-      } else {
-        return XenditModel();
-      }
-    } catch (e) {
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      XenditModel model = XenditModel.fromJson(jsonDecode(response.body));
+      return model;
+    } else {
       return XenditModel();
     }
   }

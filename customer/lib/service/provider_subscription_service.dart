@@ -2,9 +2,12 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/models/provider_subscription_model.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:customer/service/finance_website_checkouts.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/finance_topup_rules.dart' show TopupStatus;
 import 'package:customer/utils/provider_subscription_rules.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/foundation.dart';
 
 /// Client point 114 (APP-SPEC-114-PROVIDER-SUBSCRIPTIONS section 4.2): the
@@ -65,18 +68,18 @@ abstract final class ProviderSubscriptionService {
   /// Returns its id (`psc_` and a Firestore auto id). Online only: a
   /// transaction, never queued to be sent later; when the answer is lost,
   /// the request is read back from the server.
-  static Future<String> createCheckout({required ProviderSubscriptionPlan plan, required String method}) async {
+  /// [id]: the one kept for this purchase ([openCheckout]), else a new one.
+  static Future<String> createCheckout({required ProviderSubscriptionPlan plan, required String method, String? id}) async {
     final String uid = uidSource();
     if (uid.isEmpty) throw StateError('sign_in_required');
     if (!ProviderSubscriptionCheckouts.isMethod(method)) throw ArgumentError.value(method, 'method', 'not the wallet or a website gateway');
-    final CollectionReference<Map<String, dynamic>> checkouts = _db.collection(CollectionName.providerSubscriptionCheckouts);
-    final String id = ProviderSubscriptionCheckouts.newId(checkouts.doc().id);
-    final DocumentReference<Map<String, dynamic>> ref = checkouts.doc(id);
+    id ??= _newId();
+    final DocumentReference<Map<String, dynamic>> ref = _db.collection(CollectionName.providerSubscriptionCheckouts).doc(id);
     final Map<String, dynamic> data = ProviderSubscriptionCheckouts.request(id: id, plan: plan, customerId: uid, method: method);
     try {
       await _db.runTransaction<void>((t) async {
         t.set(ref, data);
-      }, timeout: const Duration(seconds: 30), maxAttempts: 1).timeout(const Duration(seconds: 40));
+      }, timeout: TransactionGuard.firestoreLimit, maxAttempts: 1).timeout(TransactionGuard.firestoreLimit);
     } catch (e) {
       // The answer was lost: the request may be there.
       if (!await _mine(ref, uid)) rethrow;
@@ -84,9 +87,25 @@ abstract final class ProviderSubscriptionService {
     return id;
   }
 
+  static String _newId() => ProviderSubscriptionCheckouts.newId(_db.collection(CollectionName.providerSubscriptionCheckouts).doc().id);
+
+  static bool _isFinal(Map<String, dynamic> data) => TopupStatus.of(data['status'])?.isFinal == true;
+
+  /// The request to buy [plan] by [method] (F27): the one left unfinished,
+  /// else a new one, made here ([createCheckout]).
+  static Future<WebsiteCheckout> openCheckout({required ProviderSubscriptionPlan plan, required String method}) async {
+    await TransactionGuard.requireOnline();
+    final WebsiteCheckout c = await WebsiteCheckouts.attempt(target: 'psc:${plan.id}', choice: method, newId: _newId, read: readCheckout, isFinal: _isFinal);
+    if (c.data == null) await createCheckout(plan: plan, method: method, id: c.id);
+    return c;
+  }
+
+  /// The customer is back from the page of [plan]'s request with its [last] data.
+  static void settleCheckout(ProviderSubscriptionPlan plan, Map<String, dynamic>? last) => WebsiteCheckouts.settle('psc:${plan.id}', last, _isFinal);
+
   static Future<bool> _mine(DocumentReference<Map<String, dynamic>> ref, String uid) async {
     try {
-      final snap = await ref.get(const GetOptions(source: Source.server));
+      final snap = await ref.get(const GetOptions(source: Source.server)).timeout(TransactionGuard.readLimit);
       return snap.exists && snap.data()?['customerId'] == uid;
     } catch (_) {
       return false;

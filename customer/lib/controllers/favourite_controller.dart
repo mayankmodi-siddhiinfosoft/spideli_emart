@@ -39,7 +39,8 @@ class FavouriteController extends GetxController {
       List<VendorModel> favouriteVendorData = [];
       for (var element in favouriteList) {
         await FireStoreUtils.getVendorById(element.restaurantId.toString()).then((value) async {
-          if (value != null) {
+          // Not a store whose owner deleted their account (spec F30).
+          if (value != null && !value.ownerDeleted) {
             if ((Constant.isSubscriptionModelApplied == true || value.adminCommission?.isEnabled == true) && value.subscriptionPlan != null) {
               if (value.subscriptionTotalOrders == "-1") {
                 favouriteVendorData.add(value);
@@ -74,6 +75,7 @@ class FavouriteController extends GetxController {
             await FireStoreUtils.fireStore.collection(CollectionName.vendors).doc(value.vendorID.toString()).get().then((value1) async {
               if (value1.exists) {
                 VendorModel vendorModel = VendorModel.fromJson(value1.data()!);
+                if (vendorModel.ownerDeleted) return;
                 if (Constant.isSubscriptionModelApplied == true || vendorModel.adminCommission?.isEnabled == true) {
                   if (vendorModel.subscriptionPlan != null) {
                     if (vendorModel.subscriptionTotalOrders == "-1") {

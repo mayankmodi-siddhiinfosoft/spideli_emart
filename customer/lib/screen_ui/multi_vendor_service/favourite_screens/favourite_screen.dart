@@ -249,7 +249,7 @@ class _FavouriteStoreCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                StoreVerifiedName(vendor: vendorModel, size: 18, child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.title)),
+                StoreAccountName(vendor: vendorModel, size: 18, child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.title)),
                 Text(vendorModel.locationText, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
               ],
             ),

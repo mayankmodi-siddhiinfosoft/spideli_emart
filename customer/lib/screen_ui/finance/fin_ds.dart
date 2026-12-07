@@ -13,8 +13,8 @@ import 'dart:math' as math;
 
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -161,8 +161,8 @@ class FinScaffold extends StatelessWidget {
   /// False on a tab of the Finance dashboard: no back arrow.
   final bool showBack;
 
-  /// Right after the title, e.g. the green "Verified" badge after a
-  /// person's name (client point 111); the title shrinks, this stays.
+  /// Right after the title, e.g. the badge after a person's name (client
+  /// point 111, F33); the title shrinks, this stays.
   final Widget? titleTrailing;
 
   const FinScaffold({super.key, required this.title, this.subtitle, this.actions, this.body, this.bottomBar, this.showBack = true, this.titleTrailing});
@@ -509,9 +509,9 @@ class FinHeader extends StatelessWidget {
   /// The title's color (e.g. money received in green); default text color.
   final Color? titleColor;
 
-  /// The subtitle ends with the name of a verified person ("To Awa"): the
-  /// green "Verified" badge follows it (client point 111).
-  final bool subtitleVerified;
+  /// The subtitle ends with a person's name ("To Awa"): their badge follows
+  /// it (client point 111, F33); [AccountMark.none]: no badge.
+  final AccountMark subtitleMark;
 
   const FinHeader({
     super.key,
@@ -523,42 +523,55 @@ class FinHeader extends StatelessWidget {
     this.icon,
     this.below,
     this.titleColor,
-    this.subtitleVerified = false,
+    this.subtitleMark = AccountMark.none,
   });
+
+  /// Narrower than this (scaled with the text size), the status goes under
+  /// the title instead of beside it, as in [FinListTile]: on a small phone or
+  /// with large text a long status ("Members are voting") would otherwise
+  /// leave the amount no room, or overflow the row.
+  static const double _sideBySideWidth = 280;
 
   @override
   Widget build(BuildContext context) {
     final c = DsColors.of(context);
+    final bool hasStatus = status != null && statusLabel != null;
     return FinSurface(
       padding: const EdgeInsets.all(DsSpace.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (icon != null) ...[
-                DsIconWell(icon: icon, tone: status == null ? DsTone.brand : FinStatus.tone(status), size: 40),
-                const DsGap(DsSpace.md),
-              ],
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (overline != null) Text(overline!, style: DsTypography.caption.copyWith(color: c.textSecondary)),
-                  Text(title, style: FinText.amount.copyWith(color: titleColor ?? c.textPrimary)),
-                  if (subtitle != null && subtitle!.isNotEmpty) ...[
-                    const DsGap(DsSpace.xxs),
-                    if (subtitleVerified)
-                      Text.rich(
-                        TextSpan(children: [TextSpan(text: subtitle!), VerifiedBadge.span(size: 14)]),
-                        style: DsTypography.bodySm.copyWith(color: c.textSecondary),
-                      )
-                    else
-                      Text(subtitle!, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
+          LayoutBuilder(
+            builder: (context, box) {
+              final bool stacked = hasStatus && box.maxWidth < _sideBySideWidth * MediaQuery.textScalerOf(context).scale(1);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (icon != null) ...[
+                    DsIconWell(icon: icon, tone: status == null ? DsTone.brand : FinStatus.tone(status), size: 40),
+                    const DsGap(DsSpace.md),
                   ],
-                ]),
-              ),
-              if (status != null && statusLabel != null) ...[const DsGap(DsSpace.sm), FinStatusChip(status: status!, label: statusLabel!, icon: true)],
-            ],
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      if (overline != null) Text(overline!, style: DsTypography.caption.copyWith(color: c.textSecondary)),
+                      Text(title, style: FinText.amount.copyWith(color: titleColor ?? c.textPrimary)),
+                      if (subtitle != null && subtitle!.isNotEmpty) ...[
+                        const DsGap(DsSpace.xxs),
+                        if (subtitleMark != AccountMark.none)
+                          Text.rich(
+                            TextSpan(children: [TextSpan(text: subtitle!), AccountBadge.span(subtitleMark, size: 14)]),
+                            style: DsTypography.bodySm.copyWith(color: c.textSecondary),
+                          )
+                        else
+                          Text(subtitle!, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
+                      ],
+                      if (stacked) ...[const DsGap(DsSpace.xs), FinStatusChip(status: status!, label: statusLabel!, icon: true)],
+                    ]),
+                  ),
+                  if (hasStatus && !stacked) ...[const DsGap(DsSpace.sm), FinStatusChip(status: status!, label: statusLabel!, icon: true)],
+                ],
+              );
+            },
           ),
           if (below != null) ...[const DsGap(DsSpace.md), below!],
         ],
@@ -755,15 +768,21 @@ class FinListTile extends StatelessWidget {
   /// the balance card (rows of the Home and Wallet tabs).
   final bool private;
 
-  /// The title is the name of a verified person: the green "Verified" badge
-  /// follows it (client point 111); the name shrinks, the badge stays.
-  final bool titleVerified;
+  /// The title is a person's name: their badge follows it (client point
+  /// 111, F33: green, grey or black); the name shrinks, the badge stays.
+  /// [AccountMark.none]: no badge.
+  final AccountMark titleMark;
+
+  /// The subtitle names a person: their badge right after the first
+  /// occurrence of the name (`(name, mark)`), e.g. "Invited by Awa ⊗ · ...".
+  final (String, AccountMark)? subtitleBadge;
 
   const FinListTile({
     super.key,
     this.leading,
     this.private = false,
-    this.titleVerified = false,
+    this.titleMark = AccountMark.none,
+    this.subtitleBadge,
     required this.icon,
     this.iconTone = DsTone.neutral,
     required this.title,
@@ -784,6 +803,24 @@ class FinListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => private ? FinPrivacy.watch((hidden) => _tile(context, hidden)) : _tile(context, false);
+
+  /// The subtitle, with [subtitleBadge] right after the name it names.
+  Widget _subtitle(String text, bool hidden, TextStyle style) {
+    final (String, AccountMark)? badge = subtitleBadge;
+    final int at = badge == null || hidden || badge.$1.isEmpty || badge.$2 == AccountMark.none ? -1 : text.indexOf(badge.$1);
+    if (at < 0) return Text(text, style: style, maxLines: 3, overflow: TextOverflow.ellipsis);
+    final int end = at + badge!.$1.length;
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: text.substring(0, end)),
+        AccountBadge.span(badge.$2, size: 12),
+        if (end < text.length) TextSpan(text: text.substring(end)),
+      ]),
+      style: style,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
 
   Widget _tile(BuildContext context, bool hidden) {
     final String? amount = this.amount == null ? null : (hidden ? FinPrivacy.maskAll(this.amount!) : this.amount);
@@ -828,8 +865,8 @@ class FinListTile extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        VerifiedName(
-                          verified: titleVerified,
+                        AccountName(
+                          mark: titleMark,
                           size: 14,
                           child: Text(
                             title,
@@ -842,12 +879,7 @@ class FinListTile extends StatelessWidget {
                           const DsGap(DsSpace.xxs),
                           // Three lines: a row's subtitle often ends with the
                           // detail that matters (a date, what is left to repay).
-                          Text(
-                            subtitle!,
-                            style: DsTypography.caption.copyWith(color: c.textSecondary),
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          _subtitle(subtitle, hidden, DsTypography.caption.copyWith(color: c.textSecondary)),
                         ],
                         if (stacked) ...[const DsGap(DsSpace.xs), figures(CrossAxisAlignment.start)],
                       ],
@@ -1026,7 +1058,11 @@ class FinAction {
   final String label;
   final VoidCallback? onTap;
 
-  const FinAction(this.icon, this.label, this.onTap);
+  /// F36: its service is switched off: greyed with "Not available", and
+  /// still tappable ([onTap] says why).
+  final bool off;
+
+  const FinAction(this.icon, this.label, this.onTap, {this.off = false});
 }
 
 /// Up to four primary actions in a row (more wrap), each a square icon and a label.
@@ -1068,27 +1104,33 @@ class FinActions extends StatelessWidget {
               child: Semantics(
                 button: true,
                 enabled: a.onTap != null,
-                label: a.label,
+                label: a.off ? '${a.label}, ${"Not available".tr}' : a.label,
                 onTap: a.onTap,
                 child: ExcludeSemantics(
                   child: InkWell(
                     onTap: a.onTap,
                     customBorder: const StadiumBorder(),
-                    child: Opacity(
-                      opacity: a.onTap == null ? 0.45 : 1,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
-                        child: Column(children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: circle,
-                            child: Icon(a.icon, color: fg, size: 22),
-                          ),
-                          const DsGap(DsSpace.xs),
-                          Text(a.label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: DsTypography.caption.copyWith(color: text, fontWeight: FontWeight.w600)),
-                        ]),
-                      ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
+                      child: Column(children: [
+                        Opacity(
+                          opacity: a.onTap == null || a.off ? 0.45 : 1,
+                          child: Column(children: [
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: circle,
+                              child: Icon(a.icon, color: fg, size: 22),
+                            ),
+                            const DsGap(DsSpace.xs),
+                            Text(a.label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: DsTypography.caption.copyWith(color: text, fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                        // F36: switched off by the admin (the tap says why).
+                        if (a.off)
+                          Text("Not available".tr,
+                              textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: DsTypography.caption.copyWith(color: onHero ? Colors.white.withValues(alpha: 0.85) : c.textSecondary)),
+                      ]),
                     ),
                   ),
                 ),
@@ -1318,9 +1360,8 @@ class FinMissing extends StatelessWidget {
 }
 
 /// A confirmation sheet: what will happen, the figures, then one action.
-/// Returns true when confirmed. A line whose label is in [verifiedLabels]
-/// names a verified person: the green "Verified" badge follows it (client
-/// point 111).
+/// Returns true when confirmed. A line whose label is a key of [marks] names
+/// a person: their badge follows it (client point 111, F33).
 Future<bool> finConfirm({
   required String title,
   String? message,
@@ -1329,7 +1370,7 @@ Future<bool> finConfirm({
   required String confirmLabel,
   String? cancelLabel,
   bool destructive = false,
-  Set<String> verifiedLabels = const {},
+  Map<String, AccountMark> marks = const {},
 }) async {
   final ok = await finSheet<bool>(
     title: title,
@@ -1340,7 +1381,7 @@ Future<bool> finConfirm({
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (message != null) Padding(padding: const EdgeInsets.only(bottom: DsSpace.md), child: Text(message, style: DsTypography.body.copyWith(color: c.textSecondary))),
-          for (final (l, v) in lines) FinRow(l, v, trailing: verifiedLabels.contains(l) ? const VerifiedBadge(size: 14) : null),
+          for (final (l, v) in lines) FinRow(l, v, trailing: (marks[l] ?? AccountMark.none) == AccountMark.none ? null : AccountBadge(mark: marks[l]!, size: 14)),
           if (total != null) ...[
             Divider(height: DsSpace.lg, color: c.divider),
             FinRow(total.$1, total.$2, strong: true),

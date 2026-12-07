@@ -11,8 +11,10 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/booking_details_screen.dart';
 import 'package:spideliprovider/ui/wallet/withdraw_history.dart';
+import 'package:spideliprovider/utils/plan_purchase.dart';
 import 'package:spideliprovider/utils/product_service_commission.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -444,17 +446,20 @@ class WalletScreen extends StatelessWidget {
                     bottomSpacing: 0,
                   ),
                   const DsGap(DsSpace.xl),
-                  DsButton.primary(
-                    label: "WITHDRAW".tr,
-                    icon: Icons.arrow_outward_rounded,
-                    expand: true,
-                    onPressed: () {
-                      if (controller.amountController.value.text.isEmpty) {
-                        ShowToastDialog.showToast("Please enter amount");
-                      } else {
-                        withdrawRequest(controller);
-                      }
-                    },
+                  Obx(
+                    () => DsButton.primary(
+                      label: "WITHDRAW".tr,
+                      icon: Icons.arrow_outward_rounded,
+                      expand: true,
+                      loading: controller.withdrawing.value,
+                      onPressed: () {
+                        if (controller.amountController.value.text.isEmpty) {
+                          ShowToastDialog.showToast("Please enter amount");
+                        } else {
+                          withdrawRequest(controller);
+                        }
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -465,53 +470,68 @@ class WalletScreen extends StatelessWidget {
     );
   }
 
-  withdrawRequest(WalletController controller) {
+  Future<void> withdrawRequest(WalletController controller) async {
+    if (controller.withdrawing.value) return;
     // Only a method the sheet shows is sent (never "bank" without a bank account).
     if (!controller.withdrawOptionsShown.contains(controller.selectedValue.value)) {
       ShowToastDialog.showToast("Please select payment method");
       return;
     }
+    final double? amount = double.tryParse(controller.amountController.value.text);
+    if (amount == null || amount <= 0) {
+      ShowToastDialog.showToast("*Invalid Amount");
+      return;
+    }
+    controller.withdrawing.value = true;
     Get.back();
     ShowToastDialog.showLoader("Please wait");
 
-    FireStoreUtils.createPaymentId(collectionName: PAYOUTS).then((value) async {
-      final paymentID = value;
+    final String method = controller.selectedValue.value == 0
+        ? "bank"
+        : controller.selectedValue.value == 1
+        ? "flutterwave"
+        : controller.selectedValue.value == 2
+        ? "paypal"
+        : controller.selectedValue.value == 3
+        ? "razorpay"
+        : controller.selectedValue.value == 4
+        ? "stripe"
+        : "mycoolpay";
+    final WithdrawHistoryModel withdrawHistory = WithdrawHistoryModel(
+      amount: amount,
+      vendorID: controller.userId.value.toString(),
+      paymentStatus: "Pending",
+      paidDate: Timestamp.now(),
+      // The same on every attempt of this withdrawal.
+      id: AttemptIds.of(FireStoreUtils.withdrawScope(amount, method), () => FireStoreUtils.firestore.collection(PAYOUTS).doc().id),
+      note: controller.noteController.value.text,
+      role: "provider",
+      withdrawMethod: method,
+      // The operator and number the admin pays to (APP-SPEC-92 §7).
+      myCoolPay: controller.selectedValue.value == 5 ? controller.withdrawMethodModel.value.myCoolPay?.toJson() : null,
+    );
+    Future<void> done() async {
+      controller.getData();
+      await FireStoreUtils.sendPayoutMail(amount: amount.toString(), payoutrequestid: withdrawHistory.id);
+    }
 
-      WithdrawHistoryModel withdrawHistory = WithdrawHistoryModel(
-        amount: double.parse(controller.amountController.value.text.toString()),
-        vendorID: controller.userId.value.toString(),
-        paymentStatus: "Pending",
-        paidDate: Timestamp.now(),
-        id: paymentID.toString(),
-        note: controller.noteController.value.text,
-        role: "provider",
-        withdrawMethod: controller.selectedValue.value == 0
-            ? "bank"
-            : controller.selectedValue.value == 1
-            ? "flutterwave"
-            : controller.selectedValue.value == 2
-            ? "paypal"
-            : controller.selectedValue.value == 3
-            ? "razorpay"
-            : controller.selectedValue.value == 4
-            ? "stripe"
-            : "mycoolpay",
-        // The operator and number the admin pays to (APP-SPEC-92 §7).
-        myCoolPay: controller.selectedValue.value == 5 ? controller.withdrawMethodModel.value.myCoolPay?.toJson() : null,
-      );
-
-      print(withdrawHistory.vendorID);
-
-      await FireStoreUtils.withdrawWalletAmount(withdrawHistory: withdrawHistory).then((value) async {
-        await FireStoreUtils.updateWalletAmount(userId: controller.userId.value.toString(), amount: -double.parse(controller.amountController.value.text)).whenComplete(() async {
-          Get.back();
-          controller.getData();
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast("WithDraw request place successfully");
-          await FireStoreUtils.sendPayoutMail(amount: controller.amountController.value.text, payoutrequestid: paymentID.toString());
-        });
-      });
-    });
+    Object? failure;
+    try {
+      await FireStoreUtils.withdraw(withdrawHistory, onLate: done);
+    } catch (e) {
+      failure = e;
+    } finally {
+      controller.withdrawing.value = false;
+      ShowToastDialog.closeLoader();
+    }
+    if (failure is InsufficientBalanceException) {
+      ShowToastDialog.showToast("*withdraw is more then wallet balance");
+    } else if (failure != null) {
+      TransactionGuard.show(failure);
+    } else {
+      ShowToastDialog.showToast("WithDraw request place successfully");
+      await TransactionGuard.after(done);
+    }
   }
 }
 
@@ -556,7 +576,8 @@ class _BalanceHeroState extends State<_BalanceHero> {
                 hasError: asyncSnapshot.hasError,
                 error: Text("Error".tr, style: t.metricLg.withColor(Colors.white)),
                 builder: (_) {
-                  User userData = User.fromJson(asyncSnapshot.data!.data()!);
+                  final Map<String, dynamic>? stored = asyncSnapshot.data?.data();
+                  final User userData = stored == null ? User() : User.fromJson(stored);
                   controller.walletAmount.value = userData.walletAmount.toString();
                   return DsAnimatedCounter(
                     value: userData.walletAmount,

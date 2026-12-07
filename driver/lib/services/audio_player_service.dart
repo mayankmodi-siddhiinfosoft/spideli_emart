@@ -1,4 +1,5 @@
 import 'package:audioplayers/audioplayers.dart';
+import 'package:driver/utils/maintenance_mode.dart';
 import 'package:driver/utils/preferences.dart';
 
 class AudioPlayerService {
@@ -70,7 +71,11 @@ class AudioPlayerService {
     await _set(true);
   }
 
-  static Future<void> _set(bool isPlay) async {
+  /// The maintenance screen covers the app: nothing rings under it (F28).
+  static Future<void> silence() => _set(false);
+
+  static Future<void> _set(bool play) async {
+    final bool isPlay = play && !MaintenanceMode.on.value;
     _ringing = isPlay;
     try {
       final String url = Preferences.getString(Preferences.orderRingtone);

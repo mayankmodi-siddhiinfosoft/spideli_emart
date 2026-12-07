@@ -119,8 +119,7 @@ class SubscriptionPlanScreen extends StatelessWidget {
                                           onClick: () {
                                             if (controller.selectedSubscriptionPlan.value.id == subscriptionPlanModel.id) {
                                               if (controller.selectedSubscriptionPlan.value.type == 'free' || controller.selectedSubscriptionPlan.value.isCommissionPlan == true) {
-                                                controller.selectedPaymentMethod.value = 'free';
-                                                controller.setOrder();
+                                                controller.takeFreePlan();
                                               } else {
                                                 Get.to(const SelectPaymentScreen());
                                               }
@@ -290,7 +289,7 @@ class SubscriptionPlanWidget extends StatelessWidget {
             ),
             const DsGap(DsSpace.xl),
             selected
-                ? DsButton.primary(label: isCurrent ? "Renew" : "Active".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.check_rounded, color: Colors.white, expand: true, onPressed: onClick)
+                ? DsButton.primary(label: isCurrent ? "Renew" : "Active".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.check_rounded, color: Colors.white, expand: true, loading: controller.paying.value, onPressed: onClick)
                 : DsButton.secondary(label: isCurrent ? "Renew" : "Select Plan".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.arrow_forward_rounded, expand: true, onPressed: onClick),
           ],
         );

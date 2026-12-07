@@ -8,6 +8,8 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/controllers/cab_dashboard_controller.dart';
+import 'package:driver/controllers/home_controller.dart';
+import 'package:driver/controllers/owner_dashboard_controller.dart';
 import 'package:driver/controllers/parcel_dashboard_controller.dart';
 import 'package:driver/controllers/rental_dashboard_controller.dart';
 import 'package:driver/models/user_model.dart';
@@ -25,6 +27,7 @@ import 'package:location/location.dart';
 
 import '../themes/theme_controller.dart';
 import 'package:driver/utils/background_delivery.dart';
+import 'package:driver/utils/account_status.dart';
 
 /// The location stream and `users/{uid}` listener of every dashboard alive
 /// (the multi-service shell keeps all four in one IndexedStack). Logout and
@@ -40,6 +43,13 @@ class DriverSessions {
     if (Get.isRegistered<CabDashBoardController>()) await Get.find<CabDashBoardController>().stopSession();
     if (Get.isRegistered<ParcelDashboardController>()) await Get.find<ParcelDashboardController>().stopSession();
     if (Get.isRegistered<RentalDashboardController>()) await Get.find<RentalDashboardController>().stopSession();
+    if (Get.isRegistered<OwnerDashboardController>()) await Get.find<OwnerDashboardController>().stopSession();
+    if (Get.isRegistered<HomeController>()) await Get.find<HomeController>().stopSession();
+    // Their listeners write to `users/{uid}` too (spec F30).
+    DriverAssignmentWatcher.stop();
+    IncomingOfferService.stop();
+    // F33: who is verified or deleted is read again for the next account.
+    AccountStatus.reset();
     await DriverOnlineStatus.stop();
     try {
       await Location().enableBackgroundMode(enable: false);
@@ -52,6 +62,9 @@ class DriverSessions {
     if (Get.isRegistered<CabDashBoardController>()) Get.find<CabDashBoardController>().getUser();
     if (Get.isRegistered<ParcelDashboardController>()) Get.find<ParcelDashboardController>().getUser();
     if (Get.isRegistered<RentalDashboardController>()) Get.find<RentalDashboardController>().getUser();
+    if (Get.isRegistered<OwnerDashboardController>()) Get.find<OwnerDashboardController>().getUser();
+    if (Get.isRegistered<HomeController>()) Get.find<HomeController>().getDriver();
+    // The watchers start again from the dashboards' next snapshot.
   }
 
   /// `users/{uid}` is gone while the driver is still signed in (the account
@@ -110,9 +123,34 @@ class DriverSessions {
     }
   }
 
-  /// [message] (a translation key) is what the driver is told: the account
-  /// they deleted themselves says so.
-  static Future<void> endDeletedAccount({String message = "This account no longer exists. Please contact the administrator."}) async {
+  /// What a driver whose account was deleted by someone else is told.
+  static const String goneText = 'This account no longer exists.';
+
+  /// From a dashboard's `users/{uid}` listener: true when the profile is not
+  /// there (nothing to show). When the SERVER says so (never the phone's
+  /// copy), the session ends: a company deleted this driver while the app
+  /// was open (spec F30).
+  static bool endIfGone(DocumentSnapshot<Map<String, dynamic>> event) {
+    if (event.exists && event.data() != null) return false;
+    if (!event.metadata.isFromCache) unawaited(endDeletedAccount(message: goneText));
+    return true;
+  }
+
+  static bool _ending = false;
+
+  /// [message] (a translation key) is what the driver is told; null when they
+  /// deleted the account themselves and were told so.
+  static Future<void> endDeletedAccount({String? message = "This account no longer exists. Please contact the administrator."}) async {
+    if (_ending) return;
+    _ending = true;
+    try {
+      await _endDeletedAccount(message);
+    } finally {
+      _ending = false;
+    }
+  }
+
+  static Future<void> _endDeletedAccount(String? message) async {
     await stopAll();
     await NotificationService.onSignOut(clearStoredToken: false);
     DriverAssignmentWatcher.stop();
@@ -121,7 +159,7 @@ class DriverSessions {
     await DriverOnlineStatus.reset();
     await FirebaseAuth.instance.signOut();
     Get.offAll(const LoginScreen());
-    ShowToastDialog.showToast(message.tr);
+    if (message != null) ShowToastDialog.showToast(message.tr);
   }
 }
 
@@ -170,6 +208,7 @@ class DashBoardController extends GetxController {
     await _userSub?.cancel();
     _userSub = FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid).snapshots().listen(
       (event) {
+        if (DriverSessions.endIfGone(event)) return;
         if (event.exists) {
           userModel.value = UserModel.fromJson(event.data()!);
           Constant.userModel = UserModel.fromJson(event.data()!);

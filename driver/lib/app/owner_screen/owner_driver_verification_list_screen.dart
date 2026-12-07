@@ -11,6 +11,7 @@ import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'owner_driver_verification_screen.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// The company owner's drivers with the overall status of their documents
 /// ([DriverDocumentStatus.overall]: not submitted / pending / action
@@ -268,7 +269,7 @@ class _OwnerDriverVerificationListScreenState extends State<OwnerDriverVerificat
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(driver.fullName(), style: context.dsText.titleSm.w700),
+                      CompanyDriverName(driver: driver, maxLines: 2, style: context.dsText.titleSm.w700),
                       Text('${driver.countryCode ?? ''} ${driver.phoneNumber ?? ''}', style: context.dsText.bodySm),
                     ],
                   ),

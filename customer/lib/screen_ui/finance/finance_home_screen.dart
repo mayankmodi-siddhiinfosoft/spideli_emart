@@ -4,10 +4,12 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/fin_kit.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_actions_screen.dart';
 import 'package:customer/screen_ui/finance/finance_chat_screens.dart';
 import 'package:customer/screen_ui/finance/finance_dashboard_screen.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/insurance_screens.dart';
 import 'package:customer/screen_ui/finance/investment_screens.dart';
@@ -21,7 +23,6 @@ import 'package:customer/screen_ui/finance/wallet_screens.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
-import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
@@ -57,9 +58,9 @@ class FinanceHomeScreen extends StatelessWidget {
         builder: (context, sumSnap) {
           final s = sumSnap.data;
           return FinBody(children: [
-            // The green "Verified" badge (client point 111): the customer's
-            // own users/{uid} KYC, live, as on the app's Profile header.
-            Obx(() => FinGreeting(firstName: Constant.userModel?.firstName, verified: VerifiedSelf.customer.value)),
+            // The customer's own badge (client point 111, F33): their
+            // users/{uid} KYC, live, as on the app's Profile header.
+            Obx(() => FinGreeting(firstName: Constant.userModel?.firstName, mark: financeSelfMark())),
             const FinanceRestrictionNotice(),
             const _VerificationNotice(),
             // The admin's banners (F7): top, middle and bottom.
@@ -163,24 +164,34 @@ class _BalanceHero extends StatelessWidget {
         // The actions sit under the card, as round buttons on the page.
         final actions = StreamBuilder<WalletConfig?>(
             stream: _walletConfig,
-            builder: (context, cfg) {
+            builder: (context, cfg) => FinanceServiceStates(builder: (context, states) {
               final w = cfg.data;
               final String main = preferred?['currency']?.toString() ?? cur;
+              bool off(String module) => FinanceServiceSwitch.isOff(states, module);
               // Four actions: adding and withdrawing money when the wallet
-              // settings offer them, then saving and investing.
+              // settings offer them, then saving and investing. F36: one
+              // whose service the admin switched off is greyed with "Not
+              // available"; Add money, Send and Pay bills then say why
+              // instead of opening, Save and Invest open (what the customer
+              // has stays usable). Withdraw is never switched off.
               final actions = <FinAction>[
-                if (w?.deposit.enabled == true) FinAction(Icons.add_card_rounded, "Add money".tr, () => Get.to(() => WalletAddMoneyScreen(currency: main))),
-                FinAction(Icons.north_east_rounded, "Send".tr, () => Get.to(() => const TransfersScreen())),
-                FinAction(Icons.receipt_outlined, "Pay bills".tr, () => Get.to(() => const BillsScreen())),
+                if (w?.deposit.enabled == true)
+                  FinAction(Icons.add_card_rounded, "Add money".tr,
+                      FinanceServiceSwitch.newAction(states, FinanceModules.wallet, () => Get.to(() => WalletAddMoneyScreen(currency: main))),
+                      off: off(FinanceModules.wallet)),
+                FinAction(Icons.north_east_rounded, "Send".tr, FinanceServiceSwitch.newAction(states, FinanceModules.transfers, () => Get.to(() => const TransfersScreen())),
+                    off: off(FinanceModules.transfers)),
+                FinAction(Icons.receipt_outlined, "Pay bills".tr, FinanceServiceSwitch.newAction(states, FinanceModules.bills, () => Get.to(() => const BillsScreen())),
+                    off: off(FinanceModules.bills)),
                 if (w?.withdraw.enabled == true) FinAction(Icons.account_balance_outlined, "Withdraw".tr, () => Get.to(() => WalletWithdrawScreen(currency: main))),
-                FinAction(Icons.savings_outlined, "Save".tr, () => Get.to(() => const SavingsListScreen())),
-                FinAction(Icons.trending_up_rounded, "Invest".tr, () => Get.to(() => const InvestmentsScreen())),
+                FinAction(Icons.savings_outlined, "Save".tr, () => Get.to(() => const SavingsListScreen()), off: off(FinanceModules.savings)),
+                FinAction(Icons.trending_up_rounded, "Invest".tr, () => Get.to(() => const InvestmentsScreen()), off: off(FinanceModules.investments)),
               ];
               return FinActions(actions: [
                 if (failed) FinAction(Icons.refresh_rounded, "Retry".tr, FinanceService.retry),
                 ...actions.take(4),
               ]);
-            },
+            }),
           );
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [hero, const DsGap(DsSpace.lg), actions]);
       },

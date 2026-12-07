@@ -4,6 +4,8 @@ import 'package:driver/models/company_cash_model.dart';
 import 'package:driver/services/company_cash_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
+import 'package:driver/widget/account_mark_of.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -88,6 +90,14 @@ class _DriverCashSettlementScreenState extends State<DriverCashSettlementScreen>
 
               Get.back();
               ShowToastDialog.showLoader('Submitting settlement...'.tr);
+              // F33: read the company owner again first; a deleted account
+              // gets nothing (unknown: the server decides).
+              if (await stopIfDeletedNow(ownerId, say: (message) {
+                ShowToastDialog.closeLoader();
+                ShowToastDialog.showToast(message);
+              })) {
+                return;
+              }
               try {
                 final success = await CompanyCashService.submitSettlementRequest(
                   ownerId: ownerId,
@@ -102,7 +112,7 @@ class _DriverCashSettlementScreenState extends State<DriverCashSettlementScreen>
                 }
               } catch (e) {
                 ShowToastDialog.closeLoader();
-                ShowToastDialog.showToast('Error: $e');
+                TransactionGuard.show(e, refused: 'Error: $e');
               }
             },
             child: Text('Submit'.tr),

@@ -17,10 +17,11 @@ import 'package:customer/utils/finance_receipt_pdf.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
-import 'package:customer/utils/website_account_deletion.dart';
+import 'package:customer/utils/deleted_account.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Money transfers and bill payments for the customer app, written directly
 /// to Firestore (.claude/FINANCE-DIRECT-FIRESTORE.md sections 3.3 / 3.4).
@@ -31,7 +32,11 @@ import 'package:share_plus/share_plus.dart';
 /// admin pays them out (or refunds them). Each request's id is the request
 /// key of its intent, so a retried batch can never post twice.
 abstract final class FinanceTransferService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
   static String get _uid => FinanceService.uid;
 
   static Stream<List<Map<String, dynamic>>> _list(Query<Map<String, dynamic>> q) => q.snapshots().map((s) => s.docs.map((d) => {...d.data(), 'id': d.id}).toList());
@@ -56,7 +61,7 @@ abstract final class FinanceTransferService {
 
   static Future<void> deleteBeneficiary(String id) async {
     try {
-      await _db.collection('transfer_beneficiaries').doc(id).delete();
+      await _db.collection('transfer_beneficiaries').doc(id).delete().timeout(FinanceLedger.limit);
     } catch (e) {
       throw FinancePaymentService.mapError(e);
     }
@@ -82,14 +87,14 @@ abstract final class FinanceTransferService {
     try {
       if ((email ?? '').trim().isNotEmpty) {
         final typed = email!.trim();
-        final snap = await _db.collection('users').where('email', whereIn: {typed, typed.toLowerCase()}.toList()).limit(5).get();
+        final snap = await _db.collection('users').where('email', whereIn: {typed, typed.toLowerCase()}.toList()).limit(5).get().timeout(FinanceLedger.readLimit);
         // Never a profile the admin marked deleted (client point 84).
-        found.addAll(snap.docs.where((d) => !WebsiteAccountDeletion.isMarkedDeleted(d.data())).map((d) => (d.id, d.data())));
+        found.addAll(snap.docs.where((d) => !DeletedAccount.isMarked(d.data())).map((d) => (d.id, d.data())));
       } else if ((phone ?? '').trim().isNotEmpty) {
         final candidates = RecipientMatch.phoneCandidates(phone!);
         if (candidates.isEmpty) throw const FinanceException('recipient_not_found');
-        final snap = await _db.collection('users').where('phoneNumber', whereIn: candidates).limit(10).get();
-        final live = snap.docs.where((d) => !WebsiteAccountDeletion.isMarkedDeleted(d.data()));
+        final snap = await _db.collection('users').where('phoneNumber', whereIn: candidates).limit(10).get().timeout(FinanceLedger.readLimit);
+        final live = snap.docs.where((d) => !DeletedAccount.isMarked(d.data()));
         found.addAll(RecipientMatch.phoneMatches(live.map((d) => (d.id, d.data())).toList(), phone, countryCode: Constant.userModel?.countryCode));
       }
     } catch (e) {
@@ -119,7 +124,10 @@ abstract final class FinanceTransferService {
     if (funding.isWalletMoney) await FinancePaymentService.requireAllowed('transfers');
     final String regionId = await FinanceRegion.require();
     final String intent = 'transfer:${d.channel}:${d.recipientKey}:${d.currency}:${d.amount}:${funding.intentKey}';
-    final String id = FinanceRequestKeys.of(intent);
+    return FinanceRequestKeys.run(intent, (id) => _send(id, d, funding, regionId), charged: funding.isGateway);
+  }
+
+  static Future<Map<String, dynamic>> _send(String id, TransferDraft d, FinanceFunding funding, String regionId) async {
     final String tx = FinancePaymentService.txIdOf(id);
     final String guard = 'money_transfers/$id';
     // A gateway payment lands in the sender's wallet first (once), then pays
@@ -129,9 +137,11 @@ abstract final class FinanceTransferService {
     }
     final already = await FinancePaymentService.read(guard).catchError((_) => null);
     if (already != null && already['senderId'] == _uid) {
-      FinanceRequestKeys.done(intent);
       return {'status': d.internal ? 'succeeded' : 'processing', 'reference': already['reference'] ?? '', 'transferId': id};
     }
+    // F36: a new transfer, refused while transfers are switched off (a
+    // gateway payment already taken stays in the wallet: FinancePaymentService.recordCharged).
+    await FinanceRegion.requireOn(FinanceModules.transfers, regionId: regionId);
     // The wallet, or the pocket the sender chose (F17).
     final source = await FinancePaymentService.requireSource(funding, d.currency, d.total);
     final String walletId = source.id;
@@ -170,7 +180,6 @@ abstract final class FinanceTransferService {
       writes = FinanceRegion.stamp(TransferPlans.external(id: id, d: d, senderId: _uid, senderName: _senderName, funding: funding, senderWalletId: walletId, fundingSource: source.fundingSource, txId: tx), regionId);
       done = await FinancePaymentService.commit(writes, guard: guard, owner: 'senderId');
     }
-    FinanceRequestKeys.done(intent);
     final String reference = done?['reference']?.toString() ?? writes.first.data['reference']?.toString() ?? '';
     if (done == null) {
       if (d.saveBeneficiary) unawaited(_saveBeneficiary(d));
@@ -198,7 +207,7 @@ abstract final class FinanceTransferService {
     final t = await FinancePaymentService.read('money_transfers/$transferId');
     if (t == null || !TransferPlans.canRequestCancel(t, _uid)) throw const FinanceException('not_cancellable');
     try {
-      await _db.collection('money_transfers').doc(transferId).update(TransferPlans.cancelRequest());
+      await FinanceLedger.commit([FinanceWrite('money_transfers/$transferId', 'update', TransferPlans.cancelRequest())], db: _db);
     } catch (e) {
       throw FinancePaymentService.mapError(e);
     }
@@ -240,7 +249,7 @@ abstract final class FinanceTransferService {
     final String regionId = await FinanceRegion.require();
     final Map<String, dynamic>? data;
     try {
-      data = (await _db.collection('utility_billers').doc(billerId).get()).data();
+      data = (await _db.collection('utility_billers').doc(billerId).get().timeout(FinanceLedger.readLimit)).data();
     } catch (e) {
       throw FinancePaymentService.mapError(e);
     }
@@ -256,7 +265,7 @@ abstract final class FinanceTransferService {
 
   static Future<void> deleteSavedAccount(String id) async {
     try {
-      await _db.collection('utility_saved_accounts').doc(id).delete();
+      await _db.collection('utility_saved_accounts').doc(id).delete().timeout(FinanceLedger.limit);
     } catch (e) {
       throw FinancePaymentService.mapError(e);
     }
@@ -284,7 +293,11 @@ abstract final class FinanceTransferService {
     if (funding.isWalletMoney) await FinancePaymentService.requireAllowed('payments');
     final String regionId = await FinanceRegion.require();
     final String intent = 'bill:${b.id}:${d.account}:${d.package?.code ?? ''}:${d.amount}:${funding.intentKey}';
-    final String id = FinanceRequestKeys.of(intent);
+    return FinanceRequestKeys.run(intent, (id) => _payBill(id, d, funding, regionId), charged: funding.isGateway);
+  }
+
+  static Future<Map<String, dynamic>> _payBill(String id, BillDraft d, FinanceFunding funding, String regionId) async {
+    final b = d.biller;
     final String guard = 'utility_payment_requests/$id';
     // A gateway payment lands in the wallet first (once), then pays like the wallet.
     if (funding.isGateway) {
@@ -296,15 +309,15 @@ abstract final class FinanceTransferService {
     if (!b.offeredIn(regionId)) throw const FinanceException('biller_not_in_region');
     final already = await FinancePaymentService.read(guard).catchError((_) => null);
     if (already != null && already['userId'] == _uid) {
-      FinanceRequestKeys.done(intent);
       return {'status': 'processing', 'reference': already['reference'] ?? '', 'requestId': id};
     }
+    // F36: a new bill payment, refused while bills are switched off.
+    await FinanceRegion.requireOn(FinanceModules.bills, regionId: regionId);
     // The wallet, or the pocket the customer chose (F17).
     final source = await FinancePaymentService.requireSource(funding, b.currency, d.total);
     final writes = FinanceRegion.stamp(
         BillPlans.payment(id: id, uid: _uid, d: d, funding: funding, walletId: source.id, fundingSource: source.fundingSource, txId: FinancePaymentService.txIdOf(id)), regionId);
     final done = await FinancePaymentService.commit(writes, guard: guard);
-    FinanceRequestKeys.done(intent);
     if (done == null && d.saveAccount) unawaited(_saveAccount(d));
     return {'status': 'processing', 'reference': done?['reference'] ?? writes.first.data['reference'], 'requestId': id};
   }

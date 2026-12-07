@@ -1,6 +1,7 @@
 import 'dart:developer';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:vendor/utils/maintenance_mode.dart';
 import 'package:vendor/utils/preferences.dart';
 
 /// The looping in-app alert that sounds while a new order is waiting
@@ -57,7 +58,9 @@ class AudioPlayerService {
     await playSound(true);
   }
 
-  static Future<void> playSound(bool isPlay) async {
+  static Future<void> playSound(bool play) async {
+    // The maintenance screen covers the app: nothing rings under it (F28).
+    final bool isPlay = play && !MaintenanceMode.on.value;
     _ringing = isPlay;
     try {
       final String ringtone = Preferences.getString(Preferences.orderRingtone);

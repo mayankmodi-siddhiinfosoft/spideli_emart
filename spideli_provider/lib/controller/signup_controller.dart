@@ -94,7 +94,8 @@ class SignUpController extends GetxController {
     };
     if (user.id.isEmpty) return;
     try {
-      await FireStoreUtils.writeUserFields(user.id, data);
+      // Sign-up: the profile may not exist yet.
+      await FireStoreUtils.writeUserFields(user.id, data, create: true);
       if (selectedRegionId.value.isNotEmpty) user.regionId = selectedRegionId.value;
       if (companyName.isNotEmpty) user.companyName = companyName;
     } catch (e) {
@@ -140,7 +141,8 @@ class SignUpController extends GetxController {
       userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
       await writeRegistrationFields(userModel.value);
 
-      await FireStoreUtils.updateCurrentUser(userModel.value).then((value) async {
+      // Creates the profile of a Google, Apple or phone sign-up.
+      await FireStoreUtils.updateCurrentUser(userModel.value, create: true).then((value) async {
         if (auto_approve_provider == true) {
           if (value?.active == true) {
             value?.active = true;

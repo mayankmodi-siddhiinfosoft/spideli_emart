@@ -59,6 +59,9 @@ class WalletController extends GetxController {
   Rx<StripeSettingData> stripeSettingData = StripeSettingData().obs;
   Rx<FlutterWaveSettingData> flutterWaveSettingData = FlutterWaveSettingData().obs;
 
+  /// A withdrawal is being sent: no other one is.
+  final RxBool withdrawing = false.obs;
+
   /// MyCoolPay can be chosen for a withdrawal here (APP-SPEC-92 §7).
   RxBool myCoolPayWithdrawOffered = false.obs;
 

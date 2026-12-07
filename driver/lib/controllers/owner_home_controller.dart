@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/models/cab_order_model.dart';
 import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/models/rental_order_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/driver_document_status_service.dart';
+import 'package:driver/utils/account_removal.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/parcel_amounts.dart';
 import 'package:get/get.dart';
@@ -175,22 +175,20 @@ class OwnerHomeController extends GetxController {
 
   double get totalEarningsAllDrivers => driverList.fold(0.0, (total, driver) => total + (driverEarnings[driver.id] ?? 0));
 
-  Future<void> deleteDriver(String driverId) async {
-    ShowToastDialog.showLoader("Deleting driver...".tr);
-
-    await FireStoreUtils.deleteDriverId(driverId).then((isDeleted) async {
-      ShowToastDialog.closeLoader();
-
-      if (isDeleted) {
-        await FireStoreUtils.fireStore.collection(CollectionName.users).doc(driverId).delete();
-        ShowToastDialog.showToast("Driver account deleted successfully".tr);
-        getDriverList();
-      } else {
-        ShowToastDialog.showToast("Failed to delete driver. Please contact administrator.".tr);
-      }
-    }).catchError((error) {
-      ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("An error occurred while deleting driver: $error".tr);
-    });
+  /// Deletes one of the company's drivers (spec F30): the website checks what
+  /// is unfinished and deletes the account. The app deletes nothing itself.
+  Future<void> deleteDriver(UserModel driver) async {
+    final String uuid = (driver.id ?? '').trim();
+    // Without an account named, the website would take the company's own.
+    if (uuid.isEmpty || uuid == Constant.userModel?.id) {
+      ShowToastDialog.showToast(AccountRemovalFlow.tryAgainText.tr);
+      return;
+    }
+    await AccountRemovalFlow.staff(
+      uuid: uuid,
+      title: 'Delete Driver',
+      question: "Delete the driver account of @name? This cannot be undone. The history of their orders and payments is kept.".trParams({'name': driver.fullName().trim()}),
+      done: getDriverList,
+    );
   }
 }

@@ -208,41 +208,21 @@ class MyRentalBookingController extends GetxController {
   Future<void> cancelRentalRequest(RentalOrderModel order, {List<TaxModel>? taxList}) async {
     // Mandatory reason (APP-CONTRACT); guarded field update, not a full write.
     final reason = await CancelReasonSheet.show();
-    if (reason == null || order.id == null) return;
+    if (reason == null || order.id == null || isLoading.value) return;
     try {
       isLoading.value = true;
-      final error = await RentalBookingCancellation.cancel(order.id!, reason.toFields());
+      // The cancel and its refund in ONE transaction.
+      final error = await RentalBookingCancellation.cancel(
+        order.id!,
+        reason.toFields(),
+        refund: (stored) => RentalBookingCancellation.refundRow(stored, orderId: order.id!, amount: totalAmount.value, regionId: order.regionId, note: "Refund for cancelled booking".tr),
+      );
       if (error != null) {
         ShowToastDialog.showToast(error);
         return;
       }
 
       listenRentalOrders();
-
-      // Refund only what was actually paid (bookings are paid during the
-      // trip, so a cancellable booking is normally unpaid).
-      if (order.paymentStatus == true && order.paymentMethod?.toLowerCase() != "cod") {
-        double refundAmount = totalAmount.value;
-
-        WalletTransactionModel walletTransaction = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: refundAmount,
-          date: Timestamp.now(),
-          paymentMethod: PaymentGateway.wallet.name,
-          transactionUser: "customer",
-          userId: FireStoreUtils.getCurrentUid(),
-          isTopup: true,
-          // refund
-          orderId: order.id,
-          regionId: order.regionId,
-          note: "Refund for cancelled booking".tr,
-          paymentStatus: "success",
-          serviceType: Constant.parcelServiceType,
-        );
-
-        await FireStoreUtils.setWalletTransaction(walletTransaction);
-        await FireStoreUtils.updateUserWallet(amount: refundAmount.toString(), userId: FireStoreUtils.getCurrentUid());
-      }
       ShowToastDialog.showToast("Booking cancelled successfully".tr);
     } catch (e) {
       ShowToastDialog.showToast("Failed to cancel booking: $e".tr);

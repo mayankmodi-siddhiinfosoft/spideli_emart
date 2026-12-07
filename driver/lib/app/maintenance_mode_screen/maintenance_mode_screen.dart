@@ -1,11 +1,41 @@
 import 'package:driver/themes/ds/ds.dart';
+import 'package:driver/utils/maintenance_mode.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-/// Archetype L – status screen: a single centered, calm message with the
-/// maintenance illustration. No action: the app comes back on its own.
-class MaintenanceModeScreen extends StatelessWidget {
+/// Covers the whole app while the admin closed it ([MaintenanceGate], spec
+/// F28). It needs nothing that is loaded (user, region, section, remote
+/// images) and no `Provider`: whatever is missing, it shows.
+class MaintenanceModeScreen extends StatefulWidget {
   const MaintenanceModeScreen({super.key});
+
+  @override
+  State<MaintenanceModeScreen> createState() => _MaintenanceModeScreenState();
+}
+
+class _MaintenanceModeScreenState extends State<MaintenanceModeScreen> {
+  bool _checking = false;
+  bool _offline = false;
+
+  /// Reads the setting again: off, the app opens.
+  Future<void> _tryAgain() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _offline = false;
+    });
+    bool offline = false;
+    try {
+      await MaintenanceMode.check();
+    } catch (_) {
+      offline = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _offline = offline;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -16,56 +46,43 @@ class MaintenanceModeScreen extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: DsSpace.xl, vertical: DsSpace.xxxl),
-            child: DsResponsive(
-              maxWidth: 480,
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.xl, vertical: DsSpace.xxl),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
-                children: DsFadeSlideIn.stagger(
-                  [
-                    Container(
-                      padding: const EdgeInsets.all(DsSpace.xl),
-                      decoration: BoxDecoration(color: c.surfaceAlt, shape: BoxShape.circle),
-                      child: Image.asset(
-                        'assets/images/maintenance.png',
-                        height: 180,
-                        width: 180,
-                      ),
-                    ),
-                    const DsGap(DsSpace.xxl),
-                    Text(
-                      "We'll be back soon!".tr,
-                      textAlign: TextAlign.center,
-                      style: t.display,
-                    ),
-                    const DsGap(DsSpace.md),
-                    Text(
-                      "Sorry for the inconvenience but we're performing some maintenance at the moment. We'll be back online shortly!".tr,
-                      textAlign: TextAlign.center,
-                      style: t.bodyLg.copyWith(color: c.textSecondary),
-                    ),
-                    const DsGap(DsSpace.xxl),
-                    DsCard.tinted(
-                      tone: DsTone.info,
-                      child: Row(
-                        children: [
-                          const DsIconWell(icon: Icons.build_outlined, tone: DsTone.info, size: 40),
-                          const DsGap(DsSpace.md),
-                          Expanded(
-                            child: Text(
-                              "Maintenance in progress".tr,
-                              style: t.bodyStrong,
-                            ),
-                          ),
-                          DsSpinner(size: 18, color: c.info),
-                        ],
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Image.asset('assets/images/ic_logo.png', width: 76, height: 76, cacheWidth: 228, semanticLabel: 'spideli'),
+                  ),
+                  const SizedBox(height: DsSpace.xl),
+                  Image.asset('assets/images/maintenance.png', height: 180, cacheHeight: 540, excludeFromSemantics: true),
+                  const SizedBox(height: DsSpace.xl),
+                  Semantics(
+                    header: true,
+                    child: Text('We are improving Spideli'.tr, textAlign: TextAlign.center, style: t.headline.copyWith(color: c.textPrimary)),
+                  ),
+                  const SizedBox(height: DsSpace.md),
+                  Text(
+                    'The app is under maintenance. Please come back in a little while.'.tr,
+                    textAlign: TextAlign.center,
+                    style: t.bodyLg.copyWith(color: c.textSecondary),
+                  ),
+                  const SizedBox(height: DsSpace.xl),
+                  DsButton(label: 'Try again'.tr, onPressed: _tryAgain, loading: _checking),
+                  if (_offline) ...[
+                    const SizedBox(height: DsSpace.md),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        'No internet connection. Please check your connection and try again.'.tr,
+                        textAlign: TextAlign.center,
+                        style: t.body.copyWith(color: c.danger),
                       ),
                     ),
                   ],
-                  offset: const Offset(0, 20),
-                ),
+                ],
               ),
             ),
           ),

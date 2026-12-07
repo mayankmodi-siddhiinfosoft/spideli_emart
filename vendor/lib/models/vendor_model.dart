@@ -55,7 +55,7 @@ class VendorModel {
 
   /// This store's own withdrawable balance (`vendors/{id}.wallet_amount`).
   /// Read-only on this model: it is only ever changed by
-  /// [FireStoreUtils.adjustVendorWallet] inside a transaction, never written
+  /// [VendorWallets] inside a transaction, never written
   /// back from here, so a stale copy can't overwrite a credit.
   num? storeWalletAmount;
 
@@ -66,6 +66,28 @@ class VendorModel {
   /// store save or an order snapshot never overwrites or freezes the admin's
   /// value.
   bool? isDocumentVerify;
+
+  /// `vendors/{id}.ownerDeleted` (spec F30): the owner deleted their account,
+  /// so the store is closed and is not offered to be opened again. Written by
+  /// the server only: never written back by [toJson].
+  bool ownerDeleted = false;
+
+  /// The store's company logo (`vendors/{id}.logo`, an image address; client
+  /// point 46), chosen in Store information apart from the store's photos.
+  /// null when the store has none.
+  ///
+  /// Never written back by [toJson]: only Store information saves it
+  /// (`FireStoreUtils.updateVendor(withLogo: true)`, or with a new store), so
+  /// another screen's older copy of the store never puts an old logo back,
+  /// and an order's copy of the store never freezes it.
+  String? logo;
+
+  /// Whether the store has a logo.
+  bool get hasLogo => (logo ?? '').trim().isNotEmpty;
+
+  /// The picture that stands for the store in a small tile (the home header,
+  /// My Stores, the store picker): its logo, else its first photo.
+  String? get logoOrPhoto => hasLogo ? logo!.trim() : photo;
 
   VendorModel({
     this.author,
@@ -182,6 +204,8 @@ class VendorModel {
     // Older panel writes stored this as a string (toFixed()), so parse.
     storeWalletAmount = num.tryParse(json['wallet_amount']?.toString() ?? '') ?? 0;
     isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : null;
+    ownerDeleted = json['ownerDeleted'] == true || json['ownerDeleted'] == 'true';
+    logo = json['logo'] is String && (json['logo'] as String).trim().isNotEmpty ? (json['logo'] as String).trim() : null;
   }
 
   /// A latitude / longitude as stored by the apps (numbers) or the panels

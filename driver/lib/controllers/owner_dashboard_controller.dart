@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/controllers/dash_board_controller.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:driver/app/owner_screen/carrier_setup_screen.dart';
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
@@ -36,9 +41,15 @@ class OwnerDashboardController extends GetxController{
   DateTime? currentBackPressTime;
   RxBool canPopNow = false.obs;
 
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+
   Future<void> getUser() async {
-    FireStoreUtils.fireStore.collection(CollectionName.users).doc(FireStoreUtils.getCurrentUid()).snapshots().listen(
+    final String? uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    await _userSub?.cancel();
+    _userSub = FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid).snapshots().listen(
           (event) {
+        if (DriverSessions.endIfGone(event)) return;
         if (event.exists) {
           userModel.value = UserModel.fromJson(event.data()!);
           Constant.userModel = UserModel.fromJson(event.data()!);
@@ -47,6 +58,18 @@ class OwnerDashboardController extends GetxController{
         }
       },
     );
+  }
+
+  /// Stops the `users/{uid}` listener (`DriverSessions.stopAll`; also on close).
+  Future<void> stopSession() async {
+    await _userSub?.cancel();
+    _userSub = null;
+  }
+
+  @override
+  void onClose() {
+    _userSub?.cancel();
+    super.onClose();
   }
 
   /// Opened once per app launch: closing it leaves the owner on the

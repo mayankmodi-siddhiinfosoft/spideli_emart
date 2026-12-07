@@ -4,6 +4,7 @@ import 'package:spideliprovider/services/provider_verification_gate.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/assign_worker_controller.dart';
+import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
@@ -11,8 +12,12 @@ import 'package:spideliprovider/services/booking_notifier.dart';
 import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/utils/booking_response.dart';
+import 'package:spideliprovider/utils/booking_settlement.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -107,10 +112,10 @@ class AssignWorkerList extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    // Client point 111: the green badge after
-                                    // a verified worker's name.
-                                    VerifiedName(
-                                      verified: controller.verifiedBadgeOf(worker),
+                                    // Client point 111 / F33: green after a
+                                    // verified worker's name, grey otherwise.
+                                    AccountName(
+                                      mark: controller.markOf(worker),
                                       child: Text(
                                         worker.fullName().toString(),
                                         style: t.titleSm,
@@ -154,64 +159,28 @@ class AssignWorkerList extends StatelessWidget {
                 label: 'Assign'.tr,
                 icon: Icons.person_add_alt_1_rounded,
                 expand: true,
+                loading: controller.assigning,
                 onPressed: () async {
+                  if (controller.assigning) return;
                   if (controller.selectedWorkerRadioTile.value.isEmpty) {
                     ShowToastDialog.showToast('Please select worker.'.tr);
-                  } else {
+                    return;
+                  }
+                  controller.assigning = true;
+                  controller.update();
+                  try {
                     if (await ProviderVerificationGate.blocks()) return;
-                    ShowToastDialog.showLoader('Please wait...');
-                    final String previousWorkerId = controller.onProviderOrder.value.workerId ?? '';
-                    final String previousStatus = controller.onProviderOrder.value.status;
-                    final String newWorkerId = controller.selectedWorkerRadioTile.value.toString();
-                    final User? selected = controller.user.firstWhereOrNull((w) => w.id == newWorkerId);
-                    // Assignment and reassignment: the worker's documents are
-                    // validated again at this moment, inside the write's
-                    // transaction (live documents_verify record + required
-                    // types read from the server, never the flag alone).
-                    WorkerAssignmentRefusal? refusal;
-                    try {
-                      refusal = await WorkerVerificationService.assignWorker(
-                        order: controller.onProviderOrder.value,
-                        workerId: newWorkerId,
-                        assignedStatus: ORDER_STATUS_ASSIGNED,
-                      );
-                    } catch (e) {
-                      controller.onProviderOrder.value.workerId = previousWorkerId;
-                      controller.onProviderOrder.value.status = previousStatus;
-                      ShowToastDialog.closeLoader();
-                      ShowToastDialog.showToast('Could not assign the worker. Check your connection and try again.'.tr);
+                    // F33: a worker deleted meanwhile is never assigned.
+                    if (await AccountMarks.refuseDeleted(controller.selectedWorkerRadioTile.value, collection: AccountStatus.workers)) {
+                      controller.selectedWorkerRadioTile.value = '';
+                      controller.fcmToken.value = '';
+                      unawaited(controller.getData());
                       return;
                     }
-                    if (refusal != null) {
-                      controller.onProviderOrder.value.workerId = previousWorkerId;
-                      controller.onProviderOrder.value.status = previousStatus;
-                      ShowToastDialog.closeLoader();
-                      ShowToastDialog.showToast(WorkerVerificationRules.assignmentRefusalMessage(refusal).tr);
-                      await controller.getData();
-                      return;
-                    }
-                    // Manual assignment log (spec 10), append-only.
-                    if (previousWorkerId != newWorkerId) {
-                      await FireStoreUtils.logWorkerAssignment(
-                        orderId: controller.onProviderOrder.value.id,
-                        workerId: newWorkerId,
-                        workerName: selected?.fullName().trim() ?? '',
-                        previousWorkerId: previousWorkerId,
-                      );
-                    }
-                    // The new worker (worker_assigned), the previous one on a
-                    // reassignment (worker_unassigned) and the customer
-                    // (worker_assigned_customer); nothing when the same worker
-                    // was picked again. Never blocks the assignment.
-                    unawaited(BookingNotifier.notify(
-                      ProviderBookingAction.assignWorker,
-                      controller.onProviderOrder.value,
-                      previousWorkerId: previousWorkerId,
-                      workerToken: controller.fcmToken.value,
-                    ));
-
-                    Get.back();
-                    ShowToastDialog.closeLoader();
+                    await _assign(controller);
+                  } finally {
+                    controller.assigning = false;
+                    if (!controller.isClosed) controller.update();
                   }
                 },
               ),
@@ -219,4 +188,86 @@ class AssignWorkerList extends StatelessWidget {
           );
         });
   }
+
+  Future<void> _assign(AssignWorkerController controller) async {
+    final int mark = TransactionGuard.mark();
+    final OnProviderOrderModel order = controller.onProviderOrder.value;
+    final String previousWorkerId = order.workerId ?? '';
+    final String newWorkerId = controller.selectedWorkerRadioTile.value.toString();
+    final User? selected = controller.user.firstWhereOrNull((w) => w.id == newWorkerId);
+    final String token = controller.fcmToken.value;
+
+    Future<void> assigned() async {
+      // Also the model the list handed over.
+      order.workerId = newWorkerId;
+      order.status = ORDER_STATUS_ASSIGNED;
+      // The new worker (worker_assigned), the previous one on a reassignment
+      // (worker_unassigned) and the customer (worker_assigned_customer); nothing
+      // when the same worker was picked again. Never blocks the assignment.
+      unawaited(BookingNotifier.notify(
+        ProviderBookingAction.assignWorker,
+        order,
+        previousWorkerId: previousWorkerId,
+        workerToken: token,
+      ));
+      // Manual assignment log (spec 10), append-only.
+      if (previousWorkerId != newWorkerId) {
+        await TransactionGuard.after(() => FireStoreUtils.logWorkerAssignment(
+              orderId: order.id,
+              workerId: newWorkerId,
+              workerName: selected?.fullName().trim() ?? '',
+              previousWorkerId: previousWorkerId,
+            ));
+      }
+    }
+
+    ShowToastDialog.showLoader('Please wait...');
+    Object? failure;
+    try {
+      // Assignment and reassignment: the worker's documents are validated again
+      // at this moment, inside the write's transaction (live documents_verify
+      // record + required types read from the server, never the flag alone).
+      await TransactionGuard.requireOnline();
+      final types = await WorkerVerificationService.requiredTypesFromServer();
+      await TransactionGuard.run<void>(
+        () async {
+          final WorkerAssignmentRefusal? refusal = await WorkerVerificationService.assignWorker(orderId: order.id, workerId: newWorkerId, assignedStatus: ORDER_STATUS_ASSIGNED, types: types);
+          if (refusal != null) throw _AssignmentRefused(refusal);
+        },
+        scope: 'worker:${order.id}:$newWorkerId',
+        id: order.id,
+        label: 'Booking',
+        // The same worker picked again proves nothing by itself.
+        checks: [
+          previousWorkerId == newWorkerId
+              ? GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'status', values: const [ORDER_STATUS_ASSIGNED, ORDER_STATUS_ONGOING])
+              : GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'workerId', values: [newWorkerId]),
+        ],
+        precheck: false,
+        onLate: assigned,
+      );
+      await assigned();
+    } catch (e) {
+      failure = e;
+    } finally {
+      ShowToastDialog.closeLoader();
+    }
+    if (failure is BookingClosedException) {
+      ShowToastDialog.showToast(bookingClosedMessage(failure.status).tr);
+    } else if (failure is _AssignmentRefused) {
+      ShowToastDialog.showToast(WorkerVerificationRules.assignmentRefusalMessage(failure.refusal).tr);
+      await controller.getData();
+    } else if (failure != null) {
+      TransactionGuard.show(failure, refused: 'Could not assign the worker. Check your connection and try again.');
+    } else if (!TransactionGuard.leftSince(mark)) {
+      Get.back();
+    }
+  }
+}
+
+/// The worker may not be given the booking: nothing was written.
+class _AssignmentRefused implements Exception {
+  const _AssignmentRefused(this.refusal);
+
+  final WorkerAssignmentRefusal refusal;
 }

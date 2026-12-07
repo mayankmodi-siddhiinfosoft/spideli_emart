@@ -5,6 +5,38 @@ root) compiles. It is **not deployed**, and nothing in this repo can deploy it:
 `firebase.json` has no `firestore` section on purpose. It must be **merged with
 the rules that are live today** before anyone publishes it (section 5).
 
+**4 Dec 2026 changes:** Spideli Finance F32 (section 1.13): the creator modifies
+(`tontine_changes`, `termsVersion`, members invited again) or cancels a forming
+tontine; tests in `finance/rules-test/test/tontine_modify.test.js`.
+Spideli Finance F31 (section 1.12): a tontine's pot,
+duration and restart (`potAmount`, `durationCycles`, `previousTontineId`,
+`round`; cycles with `beneficiaryUserIds`; one payout per beneficiary;
+shared penalties), with its tests in `finance/rules-test/test/tontine_pot.test.js`.
+F30 account deletion (section 1.11): no client deletes a
+profile, a store, an order, a wallet row or a payout; the fields that say who
+owns an account are locked; `ownerDeleted` is the server's. Tests in
+`finance/rules-test/test/account_deletion.test.js`. **Publishing order: the
+profile and store deletes must go live ONLY WITH OR AFTER the app release that
+deletes through `POST /api/delete-user`** (older versions delete the profile
+themselves and would fail; section 1.11).
+
+**2 Dec 2026 changes:** Spideli Finance F23 (section 1.8): a tontine's late
+penalty (`penaltyAmount`, `penaltyGraceDays`, `tontine_penalties`, ledger type
+`tontine_penalty`) and several administrators (`adminIds` and the member's
+`role`, by the creator only), with their emulator tests in
+`finance/rules-test/test/tontine_penalty.test.js`.
+Spideli Finance F25 (section 1.9): Loan Centre loans are published by the panel
+without a group vote (`loan_offers`, `loan_fundings`, `loan_votes`), with their
+tests in `finance/rules-test/test/loan_centre.test.js`.
+Spideli Finance F29 (section 1.10): the automatic payment of a tontine contribution
+(`tontine_autopay`), with its tests in `finance/rules-test/test/tontine_autopay.test.js`.
+
+**File size (checked 4 Dec 2026).** Firestore takes at most 256 KB (262,144
+bytes) of rules text. The draft is about 286,500 bytes; it was already
+262,910 at the last commit, before F5, F23, F25, F29 and F30. Without its whole-line comments
+it is about 206,000 bytes (after F32): publish a copy with them stripped
+(`grep -v '^ *//' firestore.rules.draft`). The emulator does not check this.
+
 **1 Dec 2026 changes:** Spideli F5 event tickets (section 1.7): `events`,
 `event_categories`, `event_organizers` (public read of what is published,
 admin writes), `event_orders` / `event_tickets` (the buyer reads its own; no
@@ -58,9 +90,9 @@ the apps' `fromJson` defaults write them back that way.
 | `isDocumentVerify` (the green "Verified" badge of drivers, providers and store owners, client point 111) | may drop, never raise | the admin; a fleet owner on its own company drivers (its document review, `owner_verification_service`), true or false; a store owner / employee may only lower it on its staff; nobody else | never `true`, also when verification is off (the apps carry that in `isAutoVerify`) |
 | `isAutoVerify` | may drop, never raise | never raised by anyone | `true` only if that verification is switched off in `document_verification_settings` |
 | `kycLevel`, `kycStatus`, `financeRestriction` (the customer's badge reads `kycStatus` / `kycLevel`) | never | never (the admin only) | never |
-| `isOwner` | never raised | never raised | `true` only with role `driver` (company sign-up) |
+| `isOwner` | never changed: not raised, not dropped (F30) | never changed | `true` only with role `driver` (company sign-up) |
 | `ownerId`, `carrierId`, `employeePermissionId` | never changed | `employeePermissionId` by the store owner; `ownerId` / `carrierId` never (the admin links a company to its carrier, COMPANY-CARRIER-LINK.md) | must be empty |
-| `vendorID` | may point at a store it **authors** (`vendors/{id}.author == uid`) or be cleared | never | `''` or a store it authors |
+| `vendorID` | role `vendor` only: may point at a store it **authors** (`vendors/{id}.author == uid`), or be cleared once its store is gone. An employee or a delivery man never changes it, whatever store it authors (F30) | never | `''` or a store it authors |
 | `subscriptionPlanId`, `subscriptionExpiryDate`, `subscription_plan` | only to an existing, enabled plan of the right kind (`planFor == 'customer'` for customers, anything else for vendor / provider) with an expiry at most one plan period (+1 day) after now, or after the current expiry when renewing early; never-expiring plans (`expiryDay "-1"`) with a null expiry. Customers: the snapshot's `features` / `expiryDay` must equal the plan's | never | no plan |
 | `businessProfile` | unchanged, cleared, or (re)submitted as `status: 'pending'` without any review field | never | null or pending |
 | `accountType` | free (grants nothing without an approved `businessProfile`) | never | free |
@@ -72,8 +104,8 @@ the apps' `fromJson` defaults write them back that way.
   for a store it manages, a verified active fleet owner creates `driver`
   accounts with `ownerId == uid`; neither may create verified
   (`isDocumentVerify` or `isAutoVerify`), owner, planned, business or funded
-  accounts.
-- Delete: the account itself, a fleet owner its driver, an admin.
+  accounts, nor over the uid of a `providers_workers` document (F30).
+- Delete: an admin only (F30, section 1.11; the website's endpoint does it).
 - Read: any signed-in account (TODO, section 4).
 
 ### 1.2 `providers_workers/{uid}` (the worker app's own profile)
@@ -90,7 +122,8 @@ the apps' `fromJson` defaults write them back that way.
 | everything else (`online`, location, `g`, profile, reviews) | free | free | free (the customer's rating writes `reviewsCount` / `reviewsSum` increments only) |
 
 Create: a provider for its own worker (`providerId == uid`, never verified,
-no money), or an admin. Delete: the worker, its provider, an admin.
+no money, never over the uid of a `users` profile: F30), or an admin. Delete:
+an admin only (F30, section 1.11).
 
 ### 1.3 Other collections
 
@@ -99,20 +132,22 @@ no money), or an admin. Delete: the worker, its provider, an admin.
 | `settings/*` | public read (splash and sign-up read before login), **admin-only write**. No app writes settings (checked). |
 | `push_rate_limits/*` | no client access at all (server only). |
 | `order_pod/{orderId}` | `get`: the order's customer, its driver, its store (owner or employee), an admin; a missing document reads as missing for anyone signed in (listeners and transactions read it first). `list`: admin. create / update: the order's driver or store (`vendor_orders/{id}.driverID` / `vendorID`), the generating driver after a release, an admin. Delete: admin. |
-| `vendor_orders/{id}` | open to signed-in accounts (TODO), **except** `pod.status` may become `verified` only in the same write that marks `order_pod/{id}` verified (both apps' verification transactions do that), and the dispatch guards of 1.4. |
-| `rides/{id}` | read / create / delete signed-in (TODO); update open except the dispatch guards of 1.4. |
+| `vendor_orders/{id}` | open to signed-in accounts (TODO), **except** `pod.status` may become `verified` only in the same write that marks `order_pod/{id}` verified (both apps' verification transactions do that), and the dispatch guards of 1.4; delete admin only (F30). |
+| `rides/{id}` | read / create signed-in (TODO); delete admin only (F30); update open except the dispatch guards of 1.4. |
 | `rental_orders/{id}` | read signed-in; delete the admin only (no app deletes a rental order); create and update as `rides`, plus rental by the day and the create guard (1.5). |
-| `parcel_orders/{id}` | read / delete signed-in (TODO); create: `smsSent` absent, `smsOptOut` absent or `false`, `sendReceiverSms` bool, `smsCharge` number >= 0; update: the dispatch guards of 1.4, nobody but the admin changes `smsSent` / `smsOptOut`, and `sendReceiverSms`, `smsCharge`, `receiverName`, `receiverPhone`, `receiverCountryCode` change only by the order's author while it is `Quote Requested` (the quote payment). |
+| `parcel_orders/{id}` | read signed-in (TODO); delete admin only (F30); create: `smsSent` absent, `smsOptOut` absent or `false`, `sendReceiverSms` bool, `smsCharge` number >= 0; update: the dispatch guards of 1.4, nobody but the admin changes `smsSent` / `smsOptOut`, and `sendReceiverSms`, `smsCharge`, `receiverName`, `receiverPhone`, `receiverCountryCode` change only by the order's author while it is `Quote Requested` (the quote payment). |
 | `wallet/{rowId}` | rows created with their own `id`; customers read / list only their own rows (`where('user_id', '==', uid)`); paying accounts read all and may re-set a row in a retry (same `user_id`); delete admin only. |
 | `parcel_sms_outbox/{id}`, `sms_log/{id}` | **no client access** (server only; the admin through the wildcard). The outbox is retired (PARCEL-SMS-OUTBOX.md): no app writes it since 7 Oct. |
 | `provider_subscription_plans/{id}`, `provider_subscriptions/{id}`, `provider_subscription_payments/{id}`, `provider_subscription_checkouts/{psc_id}` | client point 114, section 1.6. |
 | `events/{id}`, `event_categories/{id}`, `event_organizers/{id}`, `event_orders/{id}`, `event_tickets/{id}`, `event_checkouts/{evc_id}`, `event_organizer_payouts/{id}` | Spideli F5 (event tickets), section 1.7. |
 | `subscription_plans/*` | public read, admin write. (`spideli_provider` `FireStoreUtils.setSubscriptionPlan` writes here but is never called.) |
 | `subscription_history/*` | create the buyer's own row; read signed-in (TODO). |
-| `vendors/{id}` | public read; create with `author == uid`; update keeps `author`; delete by the author. `isDocumentVerify` (the store's badge) is the admin's: a non-admin create may not set it `true` and a non-admin update must keep it (absent == `false`); no app write carries it. Plan / commission / wallet fields TODO. |
+| `vendors/{id}` | public read; create with `author == uid`; update keeps `author` and `ownerDeleted` (F30); delete admin only (F30). `isDocumentVerify` (the store's badge) is the admin's: a non-admin create may not set it `true` and a non-admin update must keep it (absent == `false`); no app write carries it. Plan / commission / wallet fields TODO. |
 | `documents_verify/{id}` | get: the holder, the worker's provider, the driver's fleet owner, the admin; list queries: admin only. Create / update: the holder, at most 12 entries and never an approved entry it did not already hold (same index and decision fields, or identical); the worker's provider (`type: "worker"`) and the fleet owner (`type: "driver"`) as reviewers, writing only `id` / `type` / `documents` with the stored type kept; the admin. The reviewer link reaches only its holder type (get and review: the provider a stored `worker` record, the fleet owner a `driver` or untyped one, or none yet), so a forged `providers_workers` / `users` link reads nothing. Delete: the holder or the admin. DOCUMENT-VERIFICATION-WORKER.md section 5. |
 | `delivery_carriers/{id}` | read signed-in; the linked company account (`users/{me}.carrierId`, or the fallback owner fields) may edit only its commercial fields and `regionPricing`, and in `regionPricing` only the entries of regions in the carrier's `regionIds`; create / delete admin. |
 | platform configuration (`sections`, `zone`, `regions`, `currencies`, `on_boarding`, `banner_items`, `tax`, vehicle / rental / parcel catalogues, `gift_cards`, `cashback`, coupons, `documents`, ...) | public read, admin write. `admin_products`, `dynamic_notification`, `email_templates`: signed-in read. |
+| `provider_orders/{id}`, `booked_table/{id}`, `payouts/{id}`, `driver_payouts/{id}` | signed-in read, create and update, as today; delete admin only (F30). |
+| `providers_services/{id}` | public read; signed-in write as today, except `ownerDeleted` and the delete of a service that carries it (F30). |
 | everything listed under "TODO" in the file | signed-in read and write, as today. |
 | any other path | **admin only** (the single wildcard). |
 
@@ -207,25 +242,172 @@ Decisions and limits:
   every price and commission (the request carries none).
 - Expression cost of the app's create: about 255 of 1000 (padding probe, `finance/rules-test/README.md`).
 
+### 1.8 Tontine late penalty and administrators (Spideli Finance F23)
+
+APP-SPEC-F23-TONTINE-PENALTY-ADMINS sections 3 to 6; tested by
+`finance/rules-test/test/tontine_penalty.test.js`. The admin's daily job (Admin SDK) records the
+penalties; the app only pays them.
+
 | Path | Read | Write |
 |---|---|---|
+| `tontines/{id}` `penaltyAmount`, `penaltyGraceDays` | as the tontine | at creation only. `penaltyAmount` an int >= 0 (absent = 0; a double, text or null is refused); above 0 only when `finance_settings/{regionId}_tontines.penalty.enabled`, at most `penalty.max[currency]` (missing = no limit; `0` is a limit of 0), with `penaltyGraceDays` equal to the region's `penalty.graceDays` (absent = 0). `penaltyGraceDays` an int 0..60. The settings document was read already (no extra read) |
+| `tontines/{id}` `adminIds` | | by `createdBy` only, `adminIds` (+ `updatedAt`) alone: exactly one uid added or removed, `createdBy` still in the list, that member's `tontine_members` document `active` before and its `role` `admin` / `member` after the batch; an added one is in `memberIds` |
+| `tontines/{id}` `createdBy`, `resumedAt`, `penaltiesClosedAt`; `tontine_cycles/{id}` `penaltyCheckedAt`, `penaltyOutcome`, `penaltyCount` | | the admin only (refused by the key lists of the creates and updates) |
+| `tontine_members/{tid}_{uid}` `role` | | by the tontine's `createdBy` only, `role` (+ `updatedAt`) alone, an `active` member other than themself, the value what `adminIds` says after the batch. An invitation carries the tontine's `penaltyAmount` / `penaltyGraceDays` (absent = 0) |
+| `tontine_penalties/{cycleId}_{uid}` | `userId`, `beneficiaryUserId`, the tontine's `adminIds` (one get of the tontine), the admin | update by `userId`, `owed` -> `paid`, exactly `status`, `txId`, `reference`, `paidAt` (server time), with its posting in the same request; create, delete, waive: the admin |
+| `ledger_transactions/{txId}` type `tontine_penalty` | its `userIds` | 2 lines, the member's own wallet (kind `wallet`, theirs, the currency; any id, an older wallet's too) -> `wallet_{beneficiary}_{currency}`, both the penalty's amount, `source {kind: 'tontine_penalties', id}`; for this type only, the spec's shape: no `funding`, `createdBy` `user:{uid}` (the usual shape passes too; every other type stays strict). Both accounts in the same batch. Never from a pocket or a gateway |
+
+Limits: the rules do not tell a penalty's `regionId` from the posting's; removing a member
+(`TontineWrites.removeMember`: `status: 'removed'`, `memberIds`, with F23 `adminIds` / `role`) has no rule in
+this draft, before F23 either: it is refused to clients and left to the admin; taking the role back from a
+member who is no longer `active` is the admin's too.
+
+### 1.9 Loan Centre loans without a vote (Spideli Finance F25)
+
+APP-SPEC-F25-LOAN-CENTRE-NO-VOTE section 4; tested by `finance/rules-test/test/loan_centre.test.js`.
+A Loan Centre loan (`fLoanCentre`): `visibility == 'public'`, or no `groupId` and `visibility` not `'group'`.
+
 | Path | Read | Write |
 |---|---|---|
 | `loan_offers/{loanId}` | public and `status == 'funding'`: every signed-in account (get, and the list `where visibility == 'public' and status == 'funding'`); another public one: get by the loan's borrower (one get of the loan), get and list by the admin; a group's copy: every signed-in account, as before (lists ask for `visibility == 'group'` or a `groupId`; an unfiltered list is the admin's) | a party to the loan (borrower, lender, voter, guarantor), as `LoanPlans.offerSync` writes it; never `publishedAt`, `approvedBy`, `approvedAt` (nor `borrowerId`). `visibility`, and `regionId` whenever it is written, are the loan's own. A group's copy, and a Loan Centre one before publication (loan `guarantor_pending`, `submitted`, `under_review`, `voting`, `rejected`, `cancelled`): the fields of `LoanPlans.offerCopy` and `regionId` (17); on a Loan Centre loan the copy's `status` is the loan's, never `funding`. A Loan Centre copy once published (any other loan status): an update only (a missing copy is not made again) of `status` (the loan's, never `funding`), `fundedAmount` (always the loan's), `updatedAt` (the request's time) and `regionId` (the loan's, only onto a copy without one); its terms are the panel's |
 | `loan_applications/{id}` | get as before (a funding Loan Centre loan is read by every signed-in account, to lend); list: the borrower, the guarantor, a voter, a lender (each by its own filter) and the admin, never the published loans by others (the whole documents name the borrower, the guarantor and the documents): the Loan Centre lists `loan_offers` | a supporting document is added by the borrower in `guarantor_pending` too (before: from `submitted`); `funding`, `approvedBy`, `approvedAt`, `publishedAt` by the admin only (no client update has these keys; `funding` only came from a vote). A vote is never counted nor closed on a Loan Centre loan; cancelling, the guarantor's answer, fundings, the agreement and repayments as before; group loans unchanged |
+| `loan_fundings` create, `loan_agreements` create | as before | Loan Centre: any account but `borrowerId` and `guarantor.userId`, no voters read; a group's loan: its `eligibleVoterIds`, as before. `status == 'funding'`, at most what is left (as before) |
+| `loan_votes` create | as before | refused on a Loan Centre loan |
+
+Limits: before publication a copy's terms are not compared with the loan's (a party could write a wrong `amount` on it):
+the panel must write the copy's terms from the loan, whole, when it publishes; lending reads the loan. A group's copy
+is not compared either. `loan_applications` of a funding Loan Centre loan still names its borrower to whoever reads it to lend.
+The guarantor's consent before publishing is checked by the panel (Admin SDK), not here.
+
+### 1.10 Automatic payment of a tontine contribution (Spideli Finance F29)
+
+APP-SPEC-F29-TONTINE-AUTOPAY sections 3 and 6; tested by `finance/rules-test/test/tontine_autopay.test.js`.
+The app records the authorization; the admin's daily job (Admin SDK) pays.
+
 | Path | Read | Write |
 |---|---|---|
+| `tontine_autopay/{tontineId}_{uid}` | get (missing too) and list (`where userId == uid`): the member only, not the tontine's administrators | create and change: an `active` `tontine_members` record in `memberIds` (not `restricted`), a `forming` or `active` tontine, not restricted for `tontines`, its amount, currency and region (an old tontine without one: one of the caller's regions offering Finance), `finance_settings/{regionId}_tontines.autopay.enabled`, `daysBefore` 0..`maxDaysBefore` (missing = 7, at most 30), the wallet or the member's own active pocket in that currency, `consentText` 1..2000, every change a new `consentAt`. Stop (`enabled: false`, `updatedAt`): the member, always. `last*`, `id`, `tontineId`, `userId`, `createdAt` never change; never deleted |
+| `tontine_contributions`, `tontine_payouts` | as before (missing reads as missing) | as before: create-only, `autopay` refused to a client |
+
+### 1.11 Account deletion (F30)
+
+APP-SPEC-F30-ACCOUNT-DELETION section 6; tested by `finance/rules-test/test/account_deletion.test.js`.
+The website's `POST /api/delete-user` (service account, rules do not apply) checks and deletes.
+
+| What | Client | Admin (claim or role) |
 |---|---|---|
+| `users/{uid}`, `providers_workers/{uid}` delete | nobody: not the account, not its company, store or provider | yes |
+| `vendors/{id}` delete (beyond section 6: deleting it and creating the same id again would change `author`, the owner of its staff) | nobody | yes |
+| `users` `role`, `isOwner`, `ownerId`, `vendorID` | never changed by the account or anyone else; kept: a store owner (role `vendor`) selecting a store it authors, sign-up, owners creating their staff | yes |
+| `users` document without a `role` (legacy stub) | keeps its `ownerId`, `isOwner` and somebody else's `vendorID`; takes no role while it has an `ownerId` or such a `vendorID` | yes |
+| `providers_workers.providerId`, `vendors.author` | never changed | yes |
+| creating staff over a worker's uid, or a worker over the uid of a `users` profile (an update of an existing profile was already guarded) | refused (the creator could then delete that account as its own) | yes |
+| `vendors.ownerDeleted`, `providers_services.ownerDeleted` | never set, changed or cleared (absent = `null` = `false`); a service that has it is not deleted | yes |
+| `vendor_orders`, `rides`, `parcel_orders`, `rental_orders`, `provider_orders`, `booked_table`, `event_*`, `wallet`, `payouts`, `driver_payouts` delete | nobody (no app deletes one, checked 4 Dec: section 3) | yes |
+| Finance records delete | already closed; kept: the user's own address book, saved bills and a `received` financing document | as before |
+| reading a missing profile (`users`, `providers_workers`, `vendors`) | reads as missing, as before (history lines of deleted people) | yes |
+
+`wallet_amount` is unchanged (known gap, section 4 item 1).
+
+**When to publish.**
+
+1. The deletes of `users`, `providers_workers` and `vendors`: **only with or
+   after the app release that uses `/api/delete-user`**. Every older version
+   deletes the profile (and the store) itself first: its "Delete account", the
+   company's "delete driver" and the provider's "delete worker" would fail with
+   `permission-denied`. Until the release is out, keep the earlier lines:
+   `allow delete: if signedIn() && (userId == uid() || fleetOwnerOf(resource.data) || isAdmin());`
+   (`users`), `(workerId == uid() || worksForMe(resource.data) || isAdmin())`
+   (`providers_workers`), `(txt(resource.data, 'author') == uid() || isAdmin())`
+   (`vendors`). Older versions still installed after that cannot delete accounts:
+   force the update first.
+2. Everything else here (ownership fields, `ownerDeleted`, orders, payouts) does
+   not depend on the release.
+3. Check the website and the store / provider panels first (not in this
+   repository): none may delete a store, an order or a payout, or clear an
+   owner's `vendorID`, from a Firebase client session.
+
+**Spec question 9.3 (may a client delete `users/{uid}` or change `role`, `ownerId`, `vendorID`?)**
+
+| | Live rules today | Draft before 4 Dec (never published) | Draft now |
+|---|---|---|---|
+| delete `users/{uid}` | yes: the live rules are open | the account itself; a company its driver | no |
+| delete `providers_workers/{uid}` | yes | the worker; its provider | no |
+| change `role`, `ownerId`, `providerId`, `author` | yes | no (except a legacy `users` document with no role, which could drop `ownerId`) | no |
+| change `isOwner` | yes | not raised, but the account could drop it | no |
+| change `vendorID` | yes | yes: any account could clear it, or point it at a store it created itself (a delivery man became independent) | only a store owner, among its own stores |
+| delete an order, a payout | yes | yes (`rental_orders`, `wallet`, `event_*`: no) | no |
+
+Found while checking, not changed: the Driver app creates a company driver with
+`isAutoVerify: true` while driver verification is off in the panel
+(`DocumentVerification.initialFlags`); the draft already refused a staff create
+with `isAutoVerify: true`. Decide before publishing: send `false` from the app,
+or allow it while that verification is off.
+
+Rules cannot close these; the server must: a worker's sign-in may also create a
+`users/{uid}` customer profile (the same Firebase account), so the endpoint
+should look at `providers_workers/{uid}` first; a sign-in whose profile does not
+exist yet can still be claimed as staff by a store, a company or a provider
+(rules cannot read Firebase Auth); a deleted account's ID token stays valid for
+up to an hour.
+
+### 1.12 Tontine pot, duration and restart (Spideli Finance F31)
+
+APP-SPEC-F31-TONTINE-POT-DURATION-RESTART sections 3 and 6; tested by
+`finance/rules-test/test/tontine_pot.test.js`. **A tontine without `potAmount` is
+checked exactly as before** (one cycle per member, `tontine_payouts/{cycleId}` of what
+was collected, `tontine_penalties/{cycleId}_{uid}`).
+
+| Path | Write |
 |---|---|
+| `tontines/{id}` `potAmount`, `durationCycles` | at creation only, both or neither: ints > 0 (a double, text or null refused), `contributionAmount * durationCycles == potAmount` (so the contribution is a whole `pot / duration`; 10,000 / 3 is refused), `membersLimit >= durationCycles`, `durationCycles <= finance_settings/{regionId}_tontines.pot.maxCycles` when it is a number, only when `pot.enabled`. Checked by the creator's admin membership written in the same batch (`fMemberSelfAdminOk`): one more call in the tontine's own rule made a refused create pass the 1000-expression limit |
+| `tontines/{id}` `previousTontineId`, `round` | at creation only, both or neither, only when `restart.enabled`: an existing tontine, not this one, `completed`, its `createdBy` the caller, the same `regionId`, `currency`, `type` (absent = group) and `sponsorId`; `round` an int, the old one's (absent = 1) + 1. **The new id is `{previousTontineId}_r{round}`**, `round` any number above the old one's (F32: after a cancelled restart the app takes the next free round). One restart per round id; that only one restart is not cancelled is the app's and the admin audit's. The old tontine is never written |
+| `tontines/{id}` start | as before, plus: with a pot, `memberIds.size() >= durationCycles`, cycles `{tid}_1` (collecting) and `{tid}_{durationCycles}` exist after the batch |
+| `tontine_cycles/{tid}_{k}` create (the start batch) | with a pot: `k <= durationCycles`; `beneficiaryUserIds` a list of 1..6 members of `memberIds`, no duplicate, size `floor(m k / d) - floor(m (k-1) / d)` (`m` = `memberIds.size()`, `d` = `durationCycles`), `beneficiaryUserId` its first, `expectedAmount = contributionAmount * m` (as before). Without a pot: no `beneficiaryUserIds` |
+| `tontine_cycles` update | `beneficiaryUserIds`, `beneficiaryUserId` never change (no branch lists them). `paid`: with `beneficiaryUserIds`, when every `tontine_payouts/{cycleId}_{uid}` of the list is `paid` after the batch (one read each, hence at most 6); without, as before |
+| `tontine_payouts/{cycleId}_{uid}` create | with a pot, only in the transaction that completes the cycle (cycle `collecting` -> `payout_pending`), `uid` = `beneficiaryUserId`, in the cycle's `beneficiaryUserIds`, `amount == potAmount`, the other fields as before; **that transaction must create every payout of the list** (the cycle's update reads each, `pending_approval` after the batch), or the pot would stay locked. Without a pot: only `{cycleId}`, as before |
+| `tontine_payouts` approve (`paid`) | unchanged rule for both forms: an admin not the beneficiary, the current cycle, the posting `tontine_{tid}` -> beneficiary's wallet of the payout's `amount` (= `potAmount`, never `collectedAmount`), F21's commission on it as the third line; the pot account never below 0 (`fPostingDeltaOk`). The cycle, the next cycle and the tontine (`currentCycle`, `completed` after cycle `durationCycles`) only with the cycle's last payout, and **the last payout must close the cycle in the same transaction** (`fLastPayoutClosesOk`; nothing else could) |
+| `tontine_penalties/{cycleId}_{uid}_{beneficiaryUid}` | the admin creates them; the member pays each as F23 (`fPenaltyPaidOk` reads the record, never its id) |
+| `tontine_members` invitation | carries `potAmount`, `durationCycles` (and `previousTontineId`, `round`) exactly when the tontine has them, equal to the tontine's: an invitation without them to a pot tontine is refused (spec 5.1.4) |
+| `financial_accounts/tontine_{tid}` read | every member and admin of the tontine (already so) |
+
+Limits (not provable here): that a member is in one cycle only across the
+plan (each cycle is its own write; the sizes add up to `m`, so a member twice
+means another is never paid; the admin's audit shows it); that the plan follows
+`payoutPosition`.
+A cycle has at most 6 beneficiaries, so `ceil(members / durationCycles) <= 6`
+(the app must refuse a larger plan; 18 / 12 and 30 / 6 pass). F32 will define
+changes before the first cycle; nothing of F31 changes after creation now.
+
+### 1.13 Modify or delete a tontine before its first cycle (Spideli Finance F32)
+
+APP-SPEC-F32-MODIFY-DELETE-TONTINE sections 3 and 6; tested by
+`finance/rules-test/test/tontine_modify.test.js`. Only `createdBy`, only while `forming`
+without `startedAt` (another administrator: refused).
+
+| Path | Write |
 |---|---|
 | `tontines/{id}` modify | only `name`, `description`, the terms (`contributionAmount`, `potAmount`, `durationCycles`, `frequency`, `startDate`, `payoutOrderMethod`, `penaltyAmount`, `rules`, `membersLimit`), `termsVersion`, `memberIds`, `updatedAt` (server time). Name / description only: `termsVersion` and `memberIds` unchanged. A term: `termsVersion` = (old, absent = 1) + 1 (int), `memberIds` = `[createdBy]` if the creator was in it, else `[]` (professional); `adminIds` = `[createdBy]` (F23 administrators are invited again as members). Each changed setting checked as at the creation: frequency, payout order, `minContribution`, `minMembers`..`maxMembers` and not below the members (`memberIds` before), the penalty only when `penaltyAmount` changes (offered and within the region's max; the grace days stay the tontine's own, never compared with the region's current ones), `pot.enabled` / `maxCycles` only when the pot or duration changes; a pot tontine keeps a pot (both fields), one without never gains one; `contributionAmount * durationCycles == potAmount` and `membersLimit >= durationCycles` always. Never changed: `currency`, `regionId`, `type`, `sponsorId`, `createdBy`, `potAccountId`, `commissionPercent`, `penaltyGraceDays`, `previousTontineId`, `round`, `status` (but cancel), `adminIds` with it |
+| `tontines/{id}` cancel | `status: 'cancelled'`, `cancelledAt` (server time), `cancelledBy` = caller, `cancelReason` absent or a string <= 500, `updatedAt`; its pot account `tontine_{id}` missing or balance 0. After it: **no update** of the tontine (F23 administrators included), of its members (accept, decline, invite, role, positions), and no start, so no cycle or contribution. **No client deletes a tontine** (no delete rule) |
+| `tontine_members` on a term change | by the creator, not its own, in the batch where `termsVersion` moves: `active`/`invited` -> `invited`, `reinvitedAt` (server time), `termsVersion` = the tontine's new one, out of `memberIds`, `role` `member` (an administrator too); only `status`, `role`, `reinvitedAt`, `termsVersion`, `tontineName`, the copied terms (`contributionAmount`, `currency`, `frequency`, `membersLimit`, `startDate`, `rules`, `payoutOrderMethod`, `commissionPercent`, `penaltyAmount`, `penaltyGraceDays`, `potAmount`, `durationCycles`, `previousTontineId`, `round`), `updatedAt`; each equal to the tontine's (absent where an invitation may omit it) |
+| `tontine_members` on cancel | by the creator, in the cancelling batch: `invited` -> `removed` (+ `removedAt`, `updatedAt`, server time) |
+| `tontine_members` accept | as before, and the invitation's `termsVersion` (absent = 1) equals the tontine's. A new invitation carries the tontine's `termsVersion` (absent when 1) |
+| `tontine_changes/{id}` | create only: `{id, tontineId, changedBy == uid, createdAt == request.time, termsChanged bool, changes (list 1..20)}` by the creator, the tontine `forming` and written in this batch (`updatedAt == request.time`), `termsChanged` == whether `termsVersion` moved. Read (get, and list `where tontineId == id`): the tontine's members and admins, and a person whose `tontine_members/{tid}_{uid}` is `invited`. Never updated or deleted |
+
+Limits: that every member is invited again on a term change, and that the
+`tontine_changes` record is written at all (no id to read), are the app's and
+the admin audit's; open invitations are not counted against `membersLimit`; the
+`changes` entries are not checked one by one. The member rule now picks its
+branch with ternaries: as `||` branches, a refused member write passed the
+1000-expression limit on the emulator.
+
 ---
 
 ## 2. What each app writes on its own profile (checked, so no flow breaks)
 
 | App | Own-document writes | Guarded keys it touches, and why it passes |
 |---|---|---|
-| customer | sign-up stub `{wallet_amount: 0}` then `updateUser` (`setKnownFields`, never `wallet_amount`); `fcmToken`; `savedPaymentMethods`; `accountType` + pending `businessProfile` (`business_account.dart`); plan purchase batch (`customer_plan_service.dart`); wallet debits / credits in transactions; its own `inProgressOrderID` (`arrayRemove` of an ended ride); delete | role `customer` and `active: true` at sign-up (auto-approved); plan matches the plan document; wallet is the known gap |
+| customer | sign-up stub `{wallet_amount: 0}` then `updateUser` (`setKnownFields`, never `wallet_amount`); `fcmToken`; `savedPaymentMethods`; `accountType` + pending `businessProfile` (`business_account.dart`); plan purchase batch (`customer_plan_service.dart`); wallet debits / credits in transactions; its own `inProgressOrderID` (`arrayRemove` of an ended ride); delete (before the F30 release only, here and below) | role `customer` and `active: true` at sign-up (auto-approved); plan matches the plan document; wallet is the known gap |
 | driver | `updateUser` (merge set of the model minus `wallet_amount`; after sign-up also minus `fcmToken`, `isActive`, `isDocumentVerify`, `orderRequestData`, `inProgressOrderID`, `ordercabRequestData`, `location`, `rotation`), location / rotation `update`, `isActive` toggle, `fcmToken`, section change, `_openWallet`, `orderRequestData` / `inProgressOrderID` arrayUnion / arrayRemove (accept, reject, housekeeping), company `zoneIds` / `companyAddress`, delete | `active` / `isDocumentVerify` / `isAutoVerify` / `isOwner` at sign-up follow the settings; write-backs carry unchanged values; `carrierId` is written back unchanged |
 | store | `updateUser` (`setKnownFields`, no wallet, no plan once it has a store; `isDocumentVerify` / `isAutoVerify` only on a new document), `vendorID` switch to an owned store (`StoreService.selectStore`), `regionId`, `fcmToken`, plan before the first store, delete | `vendorID` only to an authored store; plan check (`planFor != 'customer'`) |
 | provider | `updateCurrentUser` (`setKnownFields(user.toJson())`, includes `wallet_amount`, `active`, plan fields, `adminCommission`, `subscriptionTotalOrders`), `writeUserFields`, `fcmToken`, delete | `active` from `auto_approve_provider`; legacy `isActive` case allowed; plan check |
@@ -254,7 +436,7 @@ the website are **not** in this table (check them before merging, section 5).
 | `admin_products` |  |  | R |  |  | signed-in read, admin write |
 | `advertisements` | R |  | RWD |  |  | TODO open |
 | `banner_items` | R |  |  |  |  | config |
-| `booked_table` | RW |  | RW |  |  | TODO open |
+| `booked_table` | RW |  | RW |  |  | TODO open, no delete (1.11) |
 | `brands` | R |  | R |  |  | TODO open |
 | `car_make`, `car_model` |  | R |  |  |  | config |
 | `cashback` | R |  |  |  |  | config |
@@ -271,7 +453,7 @@ the website are **not** in this table (check them before merging, section 5).
 | `delivery_carriers` | R | RW |  |  |  | linked company: commercial fields + `regionPricing` |
 | `documents` |  | R | R | R | R | config |
 | `documents_verify` |  | RWt (own; fleet owner review) | RWt | RWt (own; workers' review) | RWt | 1.3 (client point 111) |
-| `driver_payouts` |  | RW |  |  |  | TODO open |
+| `driver_payouts` |  | RW |  |  |  | TODO open, no delete (1.11) |
 | `dynamic_notification` | R | R | R | R | R | signed-in read, admin write |
 | `email_templates` | R | R | R | R |  | signed-in read, admin write |
 | `favorite_item` | RWt |  | RD |  |  | TODO open |
@@ -287,13 +469,13 @@ the website are **not** in this table (check them before merging, section 5).
 | `parcel_coupons`, `parcel_weight` | R |  |  |  |  | config |
 | `parcel_orders` | RWt | RWt |  |  |  | 1.3 (SMS fields) + 1.4 |
 | `parcel_sms_outbox` |  |  |  |  |  | server only (retired; no app since 7 Oct) |
-| `payouts` |  |  | RW | RW |  | TODO open |
+| `payouts` |  |  | RW | RW |  | TODO open, no delete (1.11) |
 | `pickup_points` | R | R |  |  |  | config |
 | `popular_destinations`, `promos` | R |  |  |  |  | config |
 | `provider_categories` | R |  |  | R |  | config |
-| `provider_orders` | Rt |  |  | RWt | RWt | TODO open |
+| `provider_orders` | Rt |  |  | RWt | RWt | TODO open, no delete (1.11) |
 | `providers_coupons` | R |  |  | RWDt |  | TODO open |
-| `providers_services` | RWt |  |  | RWDt |  | TODO open |
+| `providers_services` | RWt |  |  | RWDt |  | TODO open except `ownerDeleted` (1.11) |
 | `providers_workers` | RW |  |  | RWD | RWDt | 1.2 |
 | `referral` | RW | R | RW | R | R | TODO open |
 | `regions` | R | R | R | R | R | config |
@@ -363,7 +545,8 @@ Server only: `push_rate_limits` (sendPush), `parcel_sms_outbox`, `sms_log`
    reads its workers' records one by one); an approved entry without
    `backImage` / `expireAt` may gain one; a forged reviewer link (a provider
    claiming a non-worker in `providers_workers`, a fleet owner a worker in
-   `users`) reads and reviews nothing but can still create an empty record
+   `users`; refused at creation since F30, so only an old one or one on a uid
+   without any profile) reads and reviews nothing but can still create an empty record
    of its type for an account with no record yet. The rules do not
    recompute `isDocumentVerify` from the documents.
 5. `subscriptionTotalOrders` (decremented by the provider / store apps, string
@@ -371,10 +554,11 @@ Server only: `push_rate_limits` (sendPush), `parcel_sms_outbox`, `sms_log`
    section) are not guarded on `users`.
 6. `vendors` plan / commission / wallet fields are as open as before (the
    driver app credits `vendors.wallet_amount`; the customer app's rating now
-   writes only `reviewsCount` / `reviewsSum` increments). Only `author` and
-   `isDocumentVerify` are guarded.
+   writes only `reviewsCount` / `reviewsSum` increments). Only `author`,
+   `isDocumentVerify` and `ownerDeleted` are guarded.
 7. Orders, chats, favourites, reviews, payouts, referral, catalogue
-   collections: signed-in read / write, as today (section "TODO" in the file).
+   collections: signed-in read / write, as today (section "TODO" in the file);
+   orders and payouts are never deleted by a client (1.11).
 8. A legacy `users` document with no `role` is treated as a sign-up on every
    write; if it holds a plan or an approved `businessProfile`, its saves fail
    until the panel sets the role.
@@ -506,6 +690,12 @@ emulator, no dependencies; its README). Client point 111 (the verified badge)
 is covered by `test/verified_badge_documents.test.js` (documents_verify,
 providers_workers.isDocumentVerify) and `test/verified_badge_accounts.test.js`
 (users isDocumentVerify / kycStatus / kycLevel, vendors.isDocumentVerify);
+Spideli F5 (event tickets) by `test/event_tickets.test.js`; F23 (tontine late
+penalty, several administrators) by `test/tontine_penalty.test.js`; F25 (Loan
+Centre loans without a vote) by `test/loan_centre.test.js`; F29 (automatic
+tontine contribution) by `test/tontine_autopay.test.js`; F30 (account deletion)
+by `test/account_deletion.test.js`; F31 (tontine pot, duration and restart) by
+`test/tontine_pot.test.js`; F32 (modify or delete a tontine) by `test/tontine_modify.test.js`.
 
 ### 6.2 By hand
 

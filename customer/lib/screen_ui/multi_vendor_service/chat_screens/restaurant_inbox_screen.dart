@@ -1,3 +1,4 @@
+import 'package:customer/utils/deleted_account.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/inbox_model.dart';
 import 'package:customer/models/user_model.dart';
@@ -36,21 +37,27 @@ class RestaurantInboxScreen extends StatelessWidget {
           // so the badge counts only this peer's messages.
           final String peerId = inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? (inboxModel.senderId ?? '') : (inboxModel.receiverId ?? '');
           return FutureBuilder<UserModel?>(
-            future: FireStoreUtils.getUserProfile(peerId),
+            future: FireStoreUtils.personOf(peerId),
             builder: (context, snapshot) {
-              if (!snapshot.hasData || snapshot.hasError || snapshot.connectionState == ConnectionState.waiting) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
                 return const _InboxRowSkeleton();
               } else {
+                // No profile: the account no longer exists (spec F30), its messages
+                // stay. Not read (offline, refused): unknown, the chat finds it.
                 UserModel? restaurant = snapshot.data;
+                final String peerName = restaurant?.fullName() ?? (snapshot.hasError ? '-' : DeletedAccount.label);
+                // The store's badge (F33): the owner's selected store, else the
+                // owner; black when the store or its owner is gone.
+                final Future<AccountMark> peerMark = ChatVerified.mark(chatType: Constant.userRoleVendor, receivedId: peerId, storeId: restaurant?.vendorID);
                 return DsFadeSlideIn(
                   index: index,
                   child: ChatInboxRow(
                     // The thread the chat screen opens and marks seen (ChatController.threadId).
                     threadId: inboxModel.orderId,
                     peerId: peerId,
-                    name: "${restaurant?.fullName()}",
+                    name: peerName,
                     // The store rule: the owner's selected store, else the owner.
-                    verifiedFuture: ChatVerified.lookup(chatType: Constant.userRoleVendor, receivedId: peerId, storeId: restaurant?.vendorID),
+                    markFuture: peerMark,
                     imageUrl: restaurant?.profilePictureURL,
                     time: Constant.timestampToDate(inboxModel.createdAt!),
                     subtitle: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",
@@ -63,15 +70,16 @@ class RestaurantInboxScreen extends StatelessWidget {
                       Get.to(
                         const ChatScreen(),
                         arguments: {
-                          "senderName": '${customer!.fullName()}',
-                          "senderId": customer.id,
-                          "senderProfileUrl": customer.profilePictureURL,
-                          "receivedName": restaurant!.fullName(),
-                          "receivedId": restaurant.id,
-                          "receivedProfileUrl": restaurant.profilePictureURL,
+                          "senderName": customer?.fullName() ?? Constant.userModel?.fullName(),
+                          "senderId": customer?.id ?? FireStoreUtils.getCurrentUid(),
+                          "senderProfileUrl": customer?.profilePictureURL,
+                          "receivedName": peerName,
+                          "receivedId": restaurant?.id ?? peerId,
+                          "receivedProfileUrl": restaurant?.profilePictureURL,
                           "orderId": inboxModel.orderId,
-                          "token": restaurant.fcmToken,
+                          "token": restaurant?.fcmToken,
                           "chatType": Constant.userRoleVendor,
+                          "receivedMark": await peerMark,
                         },
                       );
                     },

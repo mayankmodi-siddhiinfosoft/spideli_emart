@@ -33,9 +33,8 @@ class BookTableScreen extends StatelessWidget {
               icon: Icons.event_available_rounded,
               size: DsButtonSize.lg,
               expand: true,
-              onPressed: () async {
-                controller.orderBook();
-              },
+              loading: controller.isBooking.value,
+              onPressed: controller.orderBook,
             ),
           ),
           body: SingleChildScrollView(

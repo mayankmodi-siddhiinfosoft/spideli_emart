@@ -2,17 +2,20 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
-import 'package:customer/screen_ui/finance/lending_screens.dart' show runLoanStep;
-import 'package:customer/service/finance_group_service.dart' show FinancePeople;
+import 'package:customer/screen_ui/finance/lending_screens.dart' show borrowerTermsLines, runLoanStep;
+import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_lending_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_group_rules.dart';
 import 'package:customer/utils/finance_lending_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart' show Bidi;
@@ -32,14 +35,14 @@ class GuarantorRequestScreen extends StatefulWidget {
 
 class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
   late final Stream<Loan?> _loan = FinanceLendingService.loan(widget.loanId);
-  Future<({String borrowerName, String myName, String noteText})>? _note;
+  Future<({String borrowerName, String myName, String noteText, String chargeRule})>? _note;
   String? _noteFor;
 
-  /// The borrower's Finance KYC is approved: the green "Verified" badge after
-  /// their name (client point 111). The guarantor is shown the borrower's
-  /// name by design (the note names them), so the badge reveals nothing more;
-  /// one cached read of the same `users` document.
-  Future<bool>? _borrowerVerified;
+  /// The borrower's badge after their name (client point 111, F33: green,
+  /// grey, black when deleted). The guarantor is shown the borrower's name
+  /// by design (the note names them), so the badge reveals nothing more. A
+  /// deleted borrower: nothing to sign, only Decline.
+  Future<AccountMark>? _borrowerMark;
 
   final _name = TextEditingController();
   final _noteScroll = ScrollController();
@@ -81,6 +84,7 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
       final ok = await runLoanStep(
         () => FinanceLendingService.acceptGuarantor(loan.id, noteText: noteText, signatureName: _name.text, signaturePng: png),
         success: "You are now the guarantor of this loan.",
+        limit: FinanceUi.uploadLimit,
       );
       if (ok) Get.back();
     } finally {
@@ -129,129 +133,166 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
         if (_noteFor != loan.id) {
           _noteFor = loan.id;
           _note = FinanceLendingService.guarantorNote(loan);
-          _borrowerVerified = FinancePeople.verifiedOf(loan.borrowerId);
+          _borrowerMark = FinanceMarks.of(loan.borrowerId);
         }
-        return FutureBuilder<({String borrowerName, String myName, String noteText})>(
-          future: _note,
-          builder: (context, n) {
-            if (n.hasError) {
-              return only(FinState.error("Could not load the note.".tr, onRetry: () => setState(() {
-                    _note = FinanceLendingService.guarantorNote(loan);
-                  })));
-            }
-            if (!n.hasData) return only(FinState.loading(rows: 4));
-            final note = n.data!;
-            // A note short enough to fit is read as soon as it is shown.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _noteScroll.hasClients && _noteScroll.position.maxScrollExtent <= 0 && !_readToEnd) setState(() => _readToEnd = true);
-            });
-            final bool nameOk = GuarantorNote.nameMatches(_name.text, note.myName);
-            // Said only once what is typed can no longer become the name.
-            final String typed = GuarantorNote.normalized(_name.text);
-            final bool nameWrong = typed.isNotEmpty && !nameOk && !GuarantorNote.normalized(note.myName).startsWith(typed);
-            final bool canAccept = _readToEnd && nameOk && _pad.isNotEmpty && _agreed && !_sending;
-            final c = DsColors.of(context);
-            return FinScaffold(
-              title: "Guarantor request".tr,
-              bottomBar: DsStickyBar(
-                child: Row(
-                  children: [
-                    Expanded(child: DsButton.secondary(label: "Decline".tr, size: DsButtonSize.lg, expand: true, onPressed: _sending ? null : () => _decline(loan))),
-                    const DsGap(DsSpace.md),
-                    Expanded(child: DsButton.primary(label: "Accept".tr, size: DsButtonSize.lg, expand: true, onPressed: canAccept ? () => _accept(loan, note.noteText) : null)),
-                  ],
-                ),
-              ),
-              body: ListView(
-                padding: FinSpace.pagePadding,
-                // The page holds still while the signature is drawn.
-                physics: _drawing ? const NeverScrollableScrollPhysics() : null,
-                children: [
-                  FinSection(
-                    title: "The loan".tr,
-                    top: 0,
-                    divided: true,
+        return FutureBuilder<AccountMark>(
+          future: _borrowerMark,
+          builder: (context, borrower) => FutureBuilder<({String borrowerName, String myName, String noteText, String chargeRule})>(
+            future: _note,
+            builder: (context, n) {
+              // F33: the borrower's account was deleted: nobody to guarantee.
+              if (borrower.data == AccountMark.deleted) {
+                return only(FinState.empty(
+                  Icons.cancel_outlined,
+                  'This account was deleted'.tr,
+                  actionLabel: "Decline".tr,
+                  onAction: _sending ? null : () => _decline(loan),
+                ));
+              }
+              if (n.hasError) {
+                return only(FinState.error("Could not load the note.".tr, onRetry: () => setState(() {
+                      _note = FinanceLendingService.guarantorNote(loan);
+                      _borrowerMark = FinanceMarks.of(loan.borrowerId);
+                    })));
+              }
+              if (!n.hasData) return only(FinState.loading(rows: 4));
+              final note = n.data!;
+              // A note short enough to fit is read as soon as it is shown.
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _noteScroll.hasClients && _noteScroll.position.maxScrollExtent <= 0 && !_readToEnd) setState(() => _readToEnd = true);
+              });
+              final bool nameOk = GuarantorNote.nameMatches(_name.text, note.myName);
+              // Said only once what is typed can no longer become the name.
+              final String typed = GuarantorNote.normalized(_name.text);
+              final bool nameWrong = typed.isNotEmpty && !nameOk && !GuarantorNote.normalized(note.myName).startsWith(typed);
+              final bool canAccept = _readToEnd && nameOk && _pad.isNotEmpty && _agreed && !_sending;
+              final c = DsColors.of(context);
+              return FinScaffold(
+                title: "Guarantor request".tr,
+                bottomBar: DsStickyBar(
+                  child: Row(
                     children: [
-                      FutureBuilder<bool>(
-                        future: _borrowerVerified,
-                        builder: (context, kyc) => FinRow(
-                          "Borrower".tr,
-                          note.borrowerName.isEmpty ? '-' : note.borrowerName,
-                          trailing: kyc.data == true && note.borrowerName.isNotEmpty ? const VerifiedBadge(size: 14) : null,
-                        ),
-                      ),
-                      FinRow("Amount".tr, FinanceMoney.format(loan.amount, loan.currency), strong: true),
-                      FinRow("Currency".tr, loan.currency),
-                      FinRow("Duration".tr, FinanceUi.count(loan.durationMonths, "month", "months")),
-                      FinRow("Repayment frequency".tr, Frequency.label(loan.frequency).tr),
-                      FinRow("Purpose".tr, GroupLabels.purpose(loan.purpose).tr),
+                      Expanded(child: DsButton.secondary(label: "Decline".tr, size: DsButtonSize.lg, expand: true, onPressed: _sending ? null : () => _decline(loan))),
+                      const DsGap(DsSpace.md),
+                      Expanded(child: DsButton.primary(label: "Accept".tr, size: DsButtonSize.lg, expand: true, onPressed: canAccept ? () => _accept(loan, note.noteText) : null)),
                     ],
                   ),
-                  FinSection(
-                    title: "The note".tr,
-                    children: [
-                      Text(
-                        (_readToEnd ? "You have read the note." : "Read the note to the end before signing.").tr,
-                        style: DsTypography.caption.copyWith(color: _readToEnd ? c.successStrong : c.textSecondary),
-                      ),
-                      const DsGap(DsSpace.sm),
-                      Container(
-                        height: 220,
-                        decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: DsRadius.brMd),
-                        child: Scrollbar(
-                          controller: _noteScroll,
-                          thumbVisibility: true,
-                          child: SingleChildScrollView(
+                ),
+                body: ListView(
+                  padding: FinSpace.pagePadding,
+                  // The page holds still while the signature is drawn.
+                  physics: _drawing ? const NeverScrollableScrollPhysics() : null,
+                  children: [
+                    // F36: lending switched off in the loan's region: said before signing.
+                    FinanceServiceNotice(FinanceModules.lending, regionId: loan.regionId),
+                    FinSection(
+                      title: "The loan".tr,
+                      top: 0,
+                      divided: true,
+                      children: [
+                        FinRow(
+                          "Borrower".tr,
+                          note.borrowerName.isEmpty ? '-' : note.borrowerName,
+                          trailing: note.borrowerName.isEmpty ? null : financeBadge(borrower.data ?? AccountMark.none),
+                        ),
+                        FinRow("Amount".tr, FinanceMoney.format(loan.amount, loan.currency), strong: true),
+                        FinRow("Currency".tr, loan.currency),
+                        // F38: a loan with the borrower's terms has their rate,
+                        // its installments and the day of the last one, no period.
+                        if (loan.termsChosenByBorrower) ...[
+                          for (final (label, value) in borrowerTermsLines(loan)) FinRow(label, value),
+                          FinRow("Terms".tr, "Proposed by the borrower".tr),
+                        ] else ...[
+                          FinRow("Duration".tr, FinanceUi.count(loan.durationMonths, "month", "months")),
+                          FinRow("Repayment frequency".tr, Frequency.label(loan.frequency).tr),
+                        ],
+                        FinRow("Purpose".tr, GroupLabels.purpose(loan.purpose).tr),
+                      ],
+                    ),
+                    // F35: what the guarantor agrees to, said plainly before the note
+                    // (which carries the same words: they sign what they read).
+                    GuarantorChargeRuleBox(rule: note.chargeRule),
+                    FinSection(
+                      title: "The note".tr,
+                      children: [
+                        Text(
+                          (_readToEnd ? "You have read the note." : "Read the note to the end before signing.").tr,
+                          style: DsTypography.caption.copyWith(color: _readToEnd ? c.successStrong : c.textSecondary),
+                        ),
+                        const DsGap(DsSpace.sm),
+                        Container(
+                          height: 220,
+                          decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: DsRadius.brMd),
+                          child: Scrollbar(
                             controller: _noteScroll,
-                            padding: const EdgeInsets.all(DsSpace.md),
-                            // In the note's own direction: a French or English
-                            // note reads left to right in the Arabic app too.
-                            child: Text(
-                              note.noteText,
-                              textDirection: Bidi.detectRtlDirectionality(note.noteText) ? TextDirection.rtl : TextDirection.ltr,
-                              style: DsTypography.body.copyWith(color: c.textPrimary),
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              controller: _noteScroll,
+                              padding: const EdgeInsets.all(DsSpace.md),
+                              // In the note's own direction: a French or English
+                              // note reads left to right in the Arabic app too.
+                              child: Text(
+                                note.noteText,
+                                textDirection: Bidi.detectRtlDirectionality(note.noteText) ? TextDirection.rtl : TextDirection.ltr,
+                                style: DsTypography.body.copyWith(color: c.textPrimary),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  FinSection(
-                    title: "Sign".tr,
-                    children: [
-                      DsTextField(
-                        controller: _name,
-                        label: "Your full name".tr,
-                        hint: note.myName,
-                        textCapitalization: TextCapitalization.words,
-                        errorText: nameWrong ? "Type your full name exactly as it is on your account.".tr : null,
-                        onChanged: (_) => setState(() {}),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(child: Text("Your signature".tr, style: DsTypography.bodyStrong.copyWith(color: c.textPrimary))),
-                          if (_pad.isNotEmpty) DsButton.ghost(label: "Clear".tr, size: DsButtonSize.sm, onPressed: _pad.clear),
-                        ],
-                      ),
-                      const DsGap(DsSpace.sm),
-                      SignaturePad(controller: _pad, onDrawing: (d) => setState(() => _drawing = d)),
-                      const DsGap(DsSpace.md),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        value: _agreed,
-                        onChanged: _readToEnd ? (v) => setState(() => _agreed = v ?? false) : null,
-                        title: Text("I have read the note and I agree to be the guarantor".tr, style: DsTypography.body.copyWith(color: c.textPrimary)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
+                      ],
+                    ),
+                    FinSection(
+                      title: "Sign".tr,
+                      children: [
+                        DsTextField(
+                          controller: _name,
+                          label: "Your full name".tr,
+                          hint: note.myName,
+                          textCapitalization: TextCapitalization.words,
+                          errorText: nameWrong ? "Type your full name exactly as it is on your account.".tr : null,
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        Row(
+                          children: [
+                            Expanded(child: Text("Your signature".tr, style: DsTypography.bodyStrong.copyWith(color: c.textPrimary))),
+                            if (_pad.isNotEmpty) DsButton.ghost(label: "Clear".tr, size: DsButtonSize.sm, onPressed: _pad.clear),
+                          ],
+                        ),
+                        const DsGap(DsSpace.sm),
+                        SignaturePad(controller: _pad, onDrawing: (d) => setState(() => _drawing = d)),
+                        const DsGap(DsSpace.md),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          value: _agreed,
+                          onChanged: _readToEnd ? (v) => setState(() => _agreed = v ?? false) : null,
+                          title: Text("I have read the note and I agree to be the guarantor".tr, style: DsTypography.body.copyWith(color: c.textPrimary)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         );
       },
     );
+  }
+}
+
+/// The region's charge rule shown before the guarantor signs (F35): when
+/// Spideli takes a late instalment, with its late penalty, from their
+/// Finance wallet. Nothing without one.
+class GuarantorChargeRuleBox extends StatelessWidget {
+  final String rule;
+
+  const GuarantorChargeRuleBox({super.key, required this.rule});
+
+  @override
+  Widget build(BuildContext context) {
+    if (rule.trim().isEmpty) return const SizedBox.shrink();
+    return FinNotice(rule, title: "If the borrower does not pay".tr, tone: DsTone.warning);
   }
 }
 

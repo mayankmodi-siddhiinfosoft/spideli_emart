@@ -4,9 +4,8 @@ import 'package:customer/controllers/review_list_controller.dart';
 import 'package:customer/models/product_model.dart';
 import 'package:customer/models/rating_model.dart';
 import 'package:customer/models/review_attribute_model.dart';
-import 'package:customer/service/verified_lookup.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -200,10 +199,9 @@ class _ReviewCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FutureVerifiedName(
-                      future: VerifiedLookup.customerOf(ratingModel.customerId),
-                      child: Text(ratingModel.uname.toString(), style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
+                    // The reviewer's badge (F33): black once the account was
+                    // deleted; the name the review kept stays.
+                    ReviewerName(customerId: ratingModel.customerId, savedName: ratingModel.uname, style: t.titleSm),
                     if (ratingModel.createdAt != null) Text(Constant.timestampToDateTime(ratingModel.createdAt!), style: t.caption),
                   ],
                 ),
@@ -221,7 +219,7 @@ class _ReviewCard extends StatelessWidget {
                 } else {
                   if (snapshot.hasError) {
                     return const SizedBox.shrink();
-                  } else if (snapshot.data == null) {
+                  } else if (snapshot.data?.data() == null) {
                     return const SizedBox.shrink();
                   } else if (snapshot.data != null) {
                     ProductModel model = ProductModel.fromJson(snapshot.data!.data()!);
@@ -257,7 +255,7 @@ class _ReviewCard extends StatelessWidget {
                             } else {
                               if (snapshot.hasError) {
                                 return const Expanded(child: SizedBox.shrink());
-                              } else if (snapshot.data == null) {
+                              } else if (snapshot.data?.data() == null) {
                                 return const Expanded(child: SizedBox.shrink());
                               } else {
                                 ReviewAttributeModel model = ReviewAttributeModel.fromJson(snapshot.data!.data()!);

@@ -129,9 +129,8 @@ class RentalOrderDetailsController extends GetxController {
   Future<void> fetchCustomerDetails() async {
     if (order.value.authorID != null) {
       final user = await FireStoreUtils.getUserProfile(order.value.authorID!);
-      if (user != null) {
-        userData.value = user;
-      }
+      // The booking's saved copy when the account no longer exists.
+      userData.value = user ?? order.value.author ?? userData.value;
     }
   }
 }

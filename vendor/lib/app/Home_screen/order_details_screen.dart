@@ -10,6 +10,8 @@ import 'package:vendor/controller/order_details_controller.dart';
 import 'package:vendor/models/cart_product_model.dart';
 import 'package:vendor/models/order_model.dart';
 import 'package:vendor/models/user_model.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/pod_otp.dart';
 import 'package:vendor/utils/store_order_write.dart';
@@ -80,13 +82,19 @@ class OrderDetailsScreen extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  DsAvatar(imageUrl: controller.orderModel.value.author!.profilePictureURL.toString(), name: controller.orderModel.value.author!.fullName(), size: 48),
+                  DsAvatar(imageUrl: controller.orderModel.value.author?.profilePictureURL, name: controller.orderModel.value.author?.fullName(), size: 48),
                   DsGap.md,
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(controller.orderModel.value.author!.fullName().toString().tr, style: t.titleSm),
+                        // The customer's badge (F33): green, grey, or black when
+                        // the account was deleted (the order keeps its name).
+                        RecordName(
+                          id: order.authorID ?? order.author?.id,
+                          rule: PersonRule.customer,
+                          text: (mark) => Text(UserModel.nameOf(controller.orderModel.value.author, deleted: mark.isDeleted), style: t.titleSm),
+                        ),
                         const DsGap(DsSpace.xxs),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -245,32 +253,43 @@ class OrderDetailsScreen extends StatelessWidget {
           takeAway: order.takeAway == true,
           isPosOrder: order.isPosOrder == true,
         );
+        // The delivery man's badge (F33, documents rule): the account the
+        // order names, read from the server; no call to a deleted account.
+        final String driverId = (order.driverID ?? '').trim().isNotEmpty ? order.driverID!.trim() : (deliveryMan?.id ?? '');
         final Widget? driver = showDriver
-            ? DsCard(
-                child: Row(
-                  children: [
-                    DsAvatar(imageUrl: deliveryMan?.profilePictureURL ?? '', name: deliveryMan?.fullName(), size: 44, fallbackIcon: Icons.delivery_dining_rounded),
-                    DsGap.md,
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(deliveryMan?.fullName().trim() ?? '', style: t.bodyStrong),
-                          Text(deliveryMan?.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
-                        ],
+            ? PersonMark(
+                id: driverId,
+                rule: PersonRule.documents,
+                builder: (context, driverMark) => DsCard(
+                  child: Row(
+                    children: [
+                      DsAvatar(imageUrl: deliveryMan?.profilePictureURL ?? '', name: deliveryMan?.fullName(), size: 44, fallbackIcon: Icons.delivery_dining_rounded),
+                      DsGap.md,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AccountName(
+                              mark: driverMark,
+                              // No copy on the order and no profile: the account is gone.
+                              child: Text(driverMark.isDeleted ? UserModel.nameOf(deliveryMan, deleted: true) : deliveryMan?.fullName().trim() ?? '', style: t.bodyStrong),
+                            ),
+                            Text(deliveryMan?.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
+                          ],
+                        ),
                       ),
-                    ),
-                    if ((deliveryMan?.phoneNumber ?? '').trim().isNotEmpty)
-                      DsIconButton(
-                        semanticLabel: "Call".tr,
-                        variant: DsIconButtonVariant.brand,
-                        size: 48,
-                        onPressed: () {
-                          Constant.makePhoneCall(deliveryMan?.phoneNumber ?? '');
-                        },
-                        child: SvgPicture.asset("assets/icons/ic_phone_call.svg", width: 22, height: 22, colorFilter: ColorFilter.mode(c.brandStrong, BlendMode.srcIn)),
-                      ),
-                  ],
+                      if ((deliveryMan?.phoneNumber ?? '').trim().isNotEmpty && !driverMark.isDeleted)
+                        DsIconButton(
+                          semanticLabel: "Call".tr,
+                          variant: DsIconButtonVariant.brand,
+                          size: 48,
+                          onPressed: () {
+                            Constant.makePhoneCall(deliveryMan?.phoneNumber ?? '');
+                          },
+                          child: SvgPicture.asset("assets/icons/ic_phone_call.svg", width: 22, height: 22, colorFilter: ColorFilter.mode(c.brandStrong, BlendMode.srcIn)),
+                        ),
+                    ],
+                  ),
                 ),
               )
             : null;

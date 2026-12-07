@@ -6,6 +6,7 @@
 /// is missing before calling it.
 library;
 
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/verified_rules.dart';
 
 /// [s] as a left-to-right isolate (U+2066 ... U+2069): dates, amounts and
@@ -118,6 +119,11 @@ abstract final class KycStatus {
 
   /// Still in progress (only one open application per level).
   static bool isOpen(String? status) => status != approved && status != rejected;
+
+  /// F36: the reviewer asked for more ([additionalInfo]): the documents
+  /// asked for, and sending them back, stay open while KYC is switched off
+  /// (the security rules let them through too); anything else new is refused.
+  static bool reviewerAsked(String? status) => status == additionalInfo;
 }
 
 /// KYC requirements from `finance_settings/{regionId}_kyc` (server `parseKycConfig`).
@@ -284,12 +290,31 @@ abstract final class FinanceErrors {
     'withdrawal_not_allowed': 'This goal does not allow withdrawals before its target is reached.',
     'payout_self_approval': 'You cannot approve your own payout: another administrator, or Spideli, approves it.',
     'invitation_closed': 'This invitation is no longer open: the tontine is full or has started.',
+    // F36: refused, for an invitation that does not name the tontine's region.
+    'invitation_unavailable': 'This invitation cannot be accepted now: the tontine may be full or may have started, or tontines may be unavailable in its region.',
     'professional_tontine_company_only': 'Only a verified company can create a professional tontine.',
+    // F23: the late contribution penalty and the administrators of a tontine.
+    'penalty_unavailable': 'A late contribution penalty is not offered in this region.',
+    'penalty_above_max': 'This penalty is above the largest allowed.',
+    'penalty_paid': 'This penalty is already paid.',
+    'penalty_cancelled': 'This penalty was cancelled.',
+    // F35: the guarantor paid for the borrower, who pays them back.
+    'guarantor_debt_repaid': 'Your guarantor is already paid back.',
+    'guarantor_debt_owed': 'Pay your guarantor back first.',
+    // The guarantor's wallet is frozen or closed: it cannot be credited.
+    'guarantor_wallet_inactive': 'Your guarantor\'s wallet cannot receive money now. Contact support.',
+    'tontine_creator_only': 'Only the creator of the tontine can change its administrators.',
+    'tontine_creator_admin': 'The creator of the tontine always stays an administrator.',
+    'tontine_member_inactive': 'Only an active member can be an administrator.',
     'message_invalid': 'Write a message of 1 to 1000 characters.',
     'payment_not_completed': 'The payment was not completed.',
     'gateway_unavailable': 'This payment method cannot be used right now. Choose another one.',
-    'network': 'Could not reach Spideli Finance. Check your connection and try again.',
+    // F27: no answer (it may have gone through), or nothing was sent.
+    'network': TransactionGuard.unconfirmedMessage,
+    'offline': TransactionGuard.offlineMessage,
     'service_unavailable': 'This service is not available right now.',
+    // F36: the admin switched the module off in the region (with no words of their own).
+    'service_off': 'This service is not available at the moment.',
     'finance_region_unavailable': 'Spideli Finance is not available in this region.',
     'biller_not_in_region': 'This biller is not available in your region.',
     'rate_unavailable': 'No exchange rate is available for these currencies right now.',
@@ -316,6 +341,8 @@ abstract final class FinanceErrors {
     'recipient_not_found': 'We could not find a Spideli account with these details.',
     'recipient_invalid': 'The recipient\'s account could not be verified. Check the details.',
     'self_transfer': 'You cannot send money to yourself.',
+    // F33: the person's account was deleted (read again before sending or inviting).
+    'account_deleted': 'This account was deleted',
     'daily_limit_exceeded': 'This amount is above your limit for today.',
     'request_expired': 'This request expired. Please start again.',
     'biller_unavailable': 'The biller cannot be reached right now. Please try again later.',
@@ -371,17 +398,25 @@ abstract final class LedgerView {
   };
 
   /// A tontine payout reads "{name} #{cycle}" (F21).
+  /// A tontine penalty (F23) reads "{name} #{cycle}" too.
   /// A loan fee (F18) reads as its translated type.
   /// The insurer's share of a premium (F8) reads as its translated type.
   /// A move to or from a pocket (F17) reads as the pocket's name (the stored
   /// description is the admin's English).
+  /// F35: a guarantor's payment and a payment back read as [guarantorLine]
+  /// says (their stored descriptions are the admin's and the app's English).
   static String descriptionFor(Map<String, dynamic> tx) {
     if (tx['type'] == 'manual_adjustment' || loanChargeTypes.contains(tx['type']) || infoTypes.contains(tx['type'])) return '';
+    if (isGuarantorPayment(tx) || tx['type'] == 'guarantor_reimbursement') return '';
     if (internalTypes.contains(tx['type'])) return pocketNameOf(tx);
     final String d = (tx['description'] ?? '').toString();
+    // F23: "Tontine penalty: Family #3" reads "Family #3" under its translated type.
+    if (tx['type'] == 'tontine_penalty') return d.startsWith(_penaltyPrefix) ? d.substring(_penaltyPrefix.length).trim() : d;
     final int? cycle = tx['type'] == 'tontine_payout' ? tontinePayout(tx)?.cycle : null;
     return cycle == null || d.isEmpty ? d : '$d #$cycle';
   }
+
+  static const String _penaltyPrefix = 'Tontine penalty:';
 
   /// Postings in a user's history that move none of their money, shown for
   /// information, without a sign, so the list adds up to the balance: the
@@ -421,11 +456,52 @@ abstract final class LedgerView {
   }
 
   /// The amount an information row shows ([infoTypes]), else null.
-  static int? infoAmount(Map<String, dynamic> tx) {
-    if (!infoTypes.contains(tx['type'])) return null;
+  static int? infoAmount(Map<String, dynamic> tx) => infoTypes.contains(tx['type']) ? _firstAmount(tx) : null;
+
+  static int _firstAmount(Map<String, dynamic> tx) {
     final lines = (tx['lines'] as List?) ?? const [];
     final first = lines.isEmpty ? null : lines.first;
     return first is Map ? (first['amount'] as num?)?.toInt() ?? 0 : 0;
+  }
+
+  /// The amount a row shows for information from the viewer's side
+  /// ([signed]: what the posting moved of their money): [infoAmount], or
+  /// F35 a guarantor's payment seen by the borrower, which moved none of
+  /// their money (it is not counted against them). Else null.
+  static int? infoAmountFor(Map<String, dynamic> tx, int signed) => infoAmount(tx) ?? (isGuarantorPayment(tx) && signed == 0 ? _firstAmount(tx) : null);
+
+  /// Why an information row moved none of the viewer's money, for its
+  /// details ([infoNote], F35 a guarantor's payment seen by the borrower).
+  static String? infoNoteFor(Map<String, dynamic> tx, int signed) =>
+      infoNote(tx['type']?.toString()) ?? (isGuarantorPayment(tx) && signed == 0 ? "Paid from your guarantor's Finance wallet: not from yours." : null);
+
+  /// F35: a late instalment the admin took from the guarantor's Finance
+  /// wallet (a `loan_repayment` whose source is the debt it makes,
+  /// `loan_guarantor_debts`).
+  static bool isGuarantorPayment(Map<String, dynamic> tx) {
+    final Object? source = tx['source'];
+    return tx['type'] == 'loan_repayment' && source is Map && source['kind'] == 'loan_guarantor_debts';
+  }
+
+  /// F35, from the side of the viewer [uid] ([signed]: what the posting moved
+  /// of their money): a guarantor's payment of a late instalment ("Guarantee
+  /// paid for {borrower}" for the guarantor; "Paid by your guarantor" for
+  /// the borrower, for information) and the borrower paying their guarantor
+  /// back ("Paid back to {guarantor}" / "Paid back by {borrower}"). [named]
+  /// and [unnamed] are translation keys (@name: the other person, [otherUid];
+  /// [unnamed] while no name can be shown). Null for any other posting.
+  static ({String named, String unnamed, String otherUid, bool info})? guarantorLine(Map<String, dynamic> tx, int signed, String uid) {
+    final bool payment = isGuarantorPayment(tx);
+    if (!payment && tx['type'] != 'guarantor_reimbursement') return null;
+    final String other = ((tx['userIds'] as List?) ?? const []).map((e) => '${e ?? ''}').firstWhere((e) => e.isNotEmpty && e != uid, orElse: () => '');
+    if (payment) {
+      if (signed < 0) return (named: 'Guarantee paid for @name', unnamed: 'Guarantee paid', otherUid: other, info: false);
+      if (signed == 0) return (named: 'Paid by your guarantor', unnamed: 'Paid by your guarantor', otherUid: '', info: true);
+      return null;
+    }
+    if (signed < 0) return (named: 'Paid back to @name', unnamed: 'Paid back to your guarantor', otherUid: other, info: false);
+    if (signed > 0) return (named: 'Paid back by @name', unnamed: 'Paid back by the borrower', otherUid: other, info: false);
+    return null;
   }
 
   /// A payout with Spideli's commission as its third line (F21 tontine
@@ -471,6 +547,8 @@ abstract final class LedgerView {
         'savings_withdrawal' => 'Savings withdrawal',
         'tontine_contribution' => 'Tontine contribution',
         'tontine_payout' => 'Tontine payout',
+        // F23: money out of the late member's wallet, into the beneficiary's.
+        'tontine_penalty' => 'Tontine penalty',
         'loan_funding' => 'Loan funding',
         'loan_disbursement' => 'Loan disbursement',
         'loan_repayment' => 'Loan repayment',
@@ -480,6 +558,8 @@ abstract final class LedgerView {
         'loan_insurance_brokerage' => 'Loan insurance brokerage',
         'loan_interest_commission' => 'Spideli commission on interest',
         'loan_late_fee_share' => 'Spideli share of late fees',
+        // F35: the borrower pays back the guarantor who paid for them.
+        'guarantor_reimbursement' => 'Guarantor reimbursement',
         // F8: Spideli's commission on an investment, and the insurer's share
         // of an insurance premium set aside (Spideli keeps its brokerage).
         'investment_commission' => 'Spideli commission',
@@ -651,15 +731,17 @@ abstract final class FinanceStatement {
   static List<StatementRow> rows(List<Map<String, dynamic>> transactions, Map<String, String> accountSides, DateTime? Function(dynamic) toDate) {
     final out = transactions.map((t) {
       final lines = ((t['lines'] as List?) ?? const []).whereType<Map>().map((l) => Map<String, dynamic>.from(l)).toList();
+      final int signed = LedgerView.signedAmount(lines, accountSides);
       return StatementRow(
         at: toDate(t['createdAt']),
         reference: t['reference']?.toString() ?? '',
         type: t['type']?.toString() ?? '',
         status: t['status']?.toString() ?? '',
-        signedAmount: LedgerView.signedAmount(lines, accountSides),
+        signedAmount: signed,
         currency: t['currency']?.toString() ?? '',
         // F17: a move between the wallet and a pocket prints its amount without a sign.
-        infoAmount: LedgerView.infoAmount(t) ?? LedgerView.internalAmount(t),
+        // F35: so does a guarantor's payment on the borrower's statement.
+        infoAmount: LedgerView.infoAmountFor(t, signed) ?? LedgerView.internalAmount(t),
       );
     }).toList();
     out.sort((a, b) => (a.at ?? DateTime(0)).compareTo(b.at ?? DateTime(0)));

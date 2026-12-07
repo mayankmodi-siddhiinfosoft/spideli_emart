@@ -7,6 +7,7 @@ import 'package:vendor/controller/my_stores_controller.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/address_format.dart';
+import 'package:vendor/widget/store_tile_image.dart';
 import 'package:vendor/widget/store_verified_name.dart';
 
 /// The store picker in the home header (app-spec-multiple-stores: "Switch
@@ -46,7 +47,8 @@ class CurrentStoreCard extends StatelessWidget {
         children: [
           (storePhoto ?? '').isEmpty
               ? const DsIconWell(icon: Icons.storefront_rounded, size: 48)
-              : DsImage(url: storePhoto!, width: 48, height: 48, radius: DsRadius.md, errorIcon: Icons.storefront_rounded),
+              // A logo is shown whole on white, a photo fills the tile.
+              : StoreTileImage(url: storePhoto, logo: store?.hasLogo == true, size: 48),
           DsGap.md,
           Expanded(
             child: Column(
@@ -122,7 +124,9 @@ class _StorePickerSheet extends StatelessWidget {
                       key: const ValueKey('stores'),
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        // A store whose owner deleted their account is not opened again.
                         for (int i = 0; i < controller.stores.length; i++)
+                          if (!controller.stores[i].ownerDeleted)
                           Builder(
                             builder: (context) {
                               final VendorModel store = controller.stores[i];
@@ -146,7 +150,7 @@ class _StorePickerSheet extends StatelessWidget {
                                           },
                                     child: Row(
                                       children: [
-                                        DsImage(url: store.photo ?? '', width: 44, height: 44, radius: DsRadius.sm, errorIcon: Icons.storefront_rounded),
+                                        StoreTileImage.of(store, size: 44, radius: DsRadius.sm),
                                         DsGap.md,
                                         Expanded(
                                           child: Column(

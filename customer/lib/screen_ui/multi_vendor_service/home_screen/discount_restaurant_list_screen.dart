@@ -108,11 +108,11 @@ class _OfferVoucherCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StoreVerifiedBuilder(
+                      StoreMarkBuilder(
                         vendor: vendorModel,
-                        builder: (context, verified) => VerifiedRichName(
+                        builder: (context, mark) => MarkedRichName(
                           name: vendorModel.title.toString(),
-                          verified: verified,
+                          mark: mark,
                           textAlign: TextAlign.start,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,

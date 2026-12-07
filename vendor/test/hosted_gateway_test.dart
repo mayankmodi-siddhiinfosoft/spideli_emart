@@ -20,6 +20,8 @@ import 'package:vendor/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/utils/preferences.dart';
 import 'package:vendor/utils/region_service.dart';
+import 'package:vendor/utils/store_money.dart';
+import 'package:vendor/utils/transaction_guard.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// The hosted gateways (MyCoolPay, MyPVIT, Sebpay Cameroon and Guinea) in the
@@ -30,6 +32,9 @@ class _Backend implements HostedPaymentBackend {
   final List<({String id, bool abandon})> asked = [];
   HostedPaymentException? refuse;
   List<HostedPaymentState> answers = [HostedPaymentState.pending];
+
+  /// The server does not answer.
+  bool silent = false;
 
   @override
   Future<HostedPaymentStart> start(Map<String, dynamic> request) async {
@@ -45,21 +50,31 @@ class _Backend implements HostedPaymentBackend {
   @override
   Future<HostedPaymentState> status(String paymentId, {bool abandon = false}) async {
     asked.add((id: paymentId, abandon: abandon));
+    if (silent) throw const HostedPaymentException('gateway_unreachable');
     return answers.length > 1 ? answers.removeAt(0) : answers.first;
   }
 }
 
-/// The plan checkout with its success step counted instead of run: placeOrder
+/// The plan checkout with its success step counted instead of run: recordPaid
 /// writes the plan to the store (Firestore), which a test has not. Built
 /// directly, so onInit (Firestore too) never runs.
 class _PlanCheckout extends SubscriptionController {
   int placed = 0;
 
   @override
-  Future<void> placeOrder() async {
+  Future<void> recordPaid(StorePlanPurchase purchase, {bool pageCloses = false}) async {
     placed++;
   }
 }
+
+StorePlanPurchase _purchase(SubscriptionController c, String amount) => StorePlanPurchase.of(
+  user: c.userModel.value,
+  plan: c.selectedSubscriptionPlan.value,
+  section: c.selectedSectionModel.value,
+  method: c.selectedPaymentMethod.value,
+  amount: num.parse(amount),
+  userId: 'u',
+);
 
 void main() {
   final regions = [
@@ -305,6 +320,32 @@ void main() {
       expect(backend.asked.last.abandon, isTrue);
     });
 
+    testWidgets('F27: leaving while the server cannot be asked is not a cancellation: pending', (tester) async {
+      await app(tester);
+      backend.silent = true;
+      final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen)).leave();
+      await tester.pumpAndSettle();
+      expect(await result, HostedPaymentState.pending);
+    });
+
+    testWidgets('F27: a page that could not load offers "Try again"; leaving it still asks the server', (tester) async {
+      await app(tester);
+      final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final state = tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen));
+      state.loadError(url: 'https://checkout.example/PAY1', code: -2);
+      await tester.pump();
+      expect(find.byType(ConnectionLostPanel), findsOneWidget);
+      backend.answers = [HostedPaymentState.paid];
+      await state.leave();
+      await tester.pumpAndSettle();
+      expect(await result, HostedPaymentState.paid);
+    });
+
     testWidgets('leaving while nothing was paid is a cancellation', (tester) async {
       await app(tester);
       final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
@@ -378,7 +419,7 @@ void main() {
       controller.selectedPaymentMethod.value = HostedGateways.sebpayCm;
       controller.selectedSubscriptionPlan.value.name = 'Gold';
       controller.userModel.value = UserModel(firstName: 'Awa', lastName: 'Ngono', phoneNumber: '677000000', email: 'awa@example.com');
-      final Future<void> pending = controller.hostedGatewayPayment(amount: '15000.0');
+      final Future<void> pending = controller.hostedGatewayPayment(amount: '15000.0', purchase: _purchase(controller, '15000.0'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       await pending;
@@ -405,7 +446,7 @@ void main() {
       RegionService.storeRegionId = 'in';
       final SubscriptionController controller = SubscriptionController();
       controller.selectedPaymentMethod.value = HostedGateways.myCoolPay;
-      await controller.hostedGatewayPayment(amount: '15000');
+      await controller.hostedGatewayPayment(amount: '15000', purchase: _purchase(controller, '15000'));
       expect(backend.started, isEmpty);
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('MyCoolPay cannot take payments in this currency. Choose another payment method.'), findsOneWidget);
@@ -455,7 +496,7 @@ void main() {
         await app(tester);
         backend.answers = [HostedPaymentState.pending, HostedPaymentState.paid];
         final _PlanCheckout c = plan();
-        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0');
+        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0', purchase: _purchase(c, '15000.0'));
         await opened(tester, c);
         await tester.pump(const Duration(seconds: 5));
         expect(find.byType(HostedGatewayScreen), findsOneWidget, reason: 'the first answer was pending');
@@ -473,7 +514,7 @@ void main() {
           await app(tester);
           backend.answers = [s];
           final _PlanCheckout c = plan();
-          final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0');
+          final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0', purchase: _purchase(c, '15000.0'));
           await opened(tester, c);
           await tester.pump(const Duration(seconds: 5));
           await closed(tester, paying, c, placed: 0, toast: find.text(HostedGatewayCheckout.outcomeMessage(s, 'Pay1234567890abcdefg')!));
@@ -484,7 +525,7 @@ void main() {
       testWidgets('leaving the page: cancelled, no plan', (tester) async {
         await app(tester);
         final _PlanCheckout c = plan();
-        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0');
+        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0', purchase: _purchase(c, '15000.0'));
         await opened(tester, c);
         await tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen)).leave();
         await closed(tester, paying, c, placed: 0, toast: find.text('Payment cancelled'.tr));
@@ -495,7 +536,7 @@ void main() {
       testWidgets('no word from the server after coming back: pending, no plan', (tester) async {
         await app(tester);
         final _PlanCheckout c = plan();
-        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0');
+        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0', purchase: _purchase(c, '15000.0'));
         await opened(tester, c);
         tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen)).cameBack();
         for (int i = 0; i < 46; i++) {
@@ -509,7 +550,7 @@ void main() {
         await app(tester);
         backend.refuse = const HostedPaymentException('gateway_refused');
         final _PlanCheckout c = plan();
-        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0');
+        final Future<void> paying = c.hostedGatewayPayment(amount: '15000.0', purchase: _purchase(c, '15000.0'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 150));
         await paying;
@@ -528,7 +569,7 @@ void main() {
         await app(tester);
         RegionService.storeRegionId = 'in';
         final _PlanCheckout c = plan();
-        await c.hostedGatewayPayment(amount: '15000');
+        await c.hostedGatewayPayment(amount: '15000', purchase: _purchase(c, '15000'));
         expect(backend.started, isEmpty);
         expect(c.placed, 0);
         await tester.pump(const Duration(seconds: 3));

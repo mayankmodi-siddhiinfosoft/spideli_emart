@@ -6,6 +6,7 @@ import 'package:spideliworker/services/firebase_helper.dart';
 import 'package:spideliworker/services/task_job_service.dart';
 import 'package:spideliworker/utils/booking_amount.dart';
 import 'package:spideliworker/utils/task_job_rules.dart';
+import 'package:spideliworker/utils/transaction_guard.dart';
 
 /// What completing a job credits the provider, and what the worker does to its
 /// tasks (client points 87 and 88).
@@ -47,13 +48,16 @@ void main() {
   setUp(() async {
     db = FakeFirebaseFirestore();
     FireStoreUtils.firestore = db;
+    TransactionGuard.reset();
+    TransactionGuard.db = () => db;
+    TransactionGuard.uid = () => 'w1';
     await db.collection('users').doc('p1').set({'id': 'p1', 'wallet_amount': 1000, 'bankDetails': 'kept'});
   });
 
   test('an hourly job: both commissions off the credit, once, wherever it is completed', () async {
     final order = await seed(booking());
-    await FireStoreUtils.creditCompletedBooking(order);
-    await FireStoreUtils.creditCompletedBooking(order);
+    await FireStoreUtils.completeBooking(order);
+    await FireStoreUtils.completeBooking(order);
     expect(await balance(), closeTo(1000 + 220 - 20 - 10, 0.001));
     final commission = (await db.collection('wallet').doc('pscommission_b1').get()).data()!;
     expect(commission['amount'], 10);
@@ -64,12 +68,12 @@ void main() {
 
   test('the provider app having credited first, the worker pays nothing', () async {
     final order = await seed(booking(extra: const {'providerCredited': true}));
-    await FireStoreUtils.creditCompletedBooking(order);
+    await FireStoreUtils.completeBooking(order);
     expect(await balance(), 1000);
   });
 
   test('a fixed-price job was credited at Accept', () async {
-    await FireStoreUtils.creditCompletedBooking(await seed(booking(unit: 'Fixed')));
+    await FireStoreUtils.completeBooking(await seed(booking(unit: 'Fixed')));
     expect(await balance(), 1000);
   });
 
@@ -82,14 +86,14 @@ void main() {
         {'amount': 60, 'description': 'Paint', 'addedAt': at, 'paid': false},
       ],
     }));
-    await FireStoreUtils.creditCompletedBooking(order);
-    await FireStoreUtils.creditCompletedBooking(order);
+    await FireStoreUtils.completeBooking(order);
+    await FireStoreUtils.completeBooking(order);
     expect(await balance(), 1040);
     expect((await db.collection('provider_orders').doc('b1').get()).data()!['extraChargesCredited'], 40);
   });
 
   test('cash: the commissions, no credit', () async {
-    await FireStoreUtils.creditCompletedBooking(await seed(booking(method: 'cod')));
+    await FireStoreUtils.completeBooking(await seed(booking(method: 'cod')));
     expect(await balance(), closeTo(1000 - 20 - 10, 0.001));
   });
 
@@ -104,18 +108,18 @@ void main() {
     final Map<String, dynamic> data = booking()
       ..remove('productServiceCommissionType')
       ..remove('productServiceCommissionValue');
-    await FireStoreUtils.creditCompletedBooking(await seed(data));
+    await FireStoreUtils.completeBooking(await seed(data));
     expect(await balance(), closeTo(1000 + 220 - 20, 0.001));
   });
 
   test('a panel took it: not again', () async {
-    await FireStoreUtils.creditCompletedBooking(await seed(booking(extra: const {'productServiceCommission': 7.0})));
+    await FireStoreUtils.completeBooking(await seed(booking(extra: const {'productServiceCommission': 7.0})));
     expect(await balance(), closeTo(1000 + 220 - 20, 0.001));
     expect((await db.collection('provider_orders').doc('b1').get()).data()!['productServiceCommission'], 7);
   });
 
   test('hourly, a fixed commission is once, whatever its hours', () async {
-    await FireStoreUtils.creditCompletedBooking(await seed(booking(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0})));
+    await FireStoreUtils.completeBooking(await seed(booking(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0})));
     expect(await balance(), closeTo(1000 + 220 - 20 - 15, 0.001));
   });
 
@@ -139,8 +143,8 @@ void main() {
 
     test('hourly: the service and its paid tasks, with the commission on each, once', () async {
       final OnProviderOrderModel order = await seedJob(job());
-      await FireStoreUtils.creditCompletedBooking(order);
-      await FireStoreUtils.creditCompletedBooking(order);
+      await FireStoreUtils.completeBooking(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 220 - 20 - 10 + 300 - 15, 0.001));
       final stored = (await db.collection('provider_orders').doc('b1').get()).data()!;
       expect(stored[TaskJob.tasksCredited], isTrue);
@@ -149,18 +153,18 @@ void main() {
     });
 
     test('fixed price: the service was credited at Accept, the tasks now', () async {
-      await FireStoreUtils.creditCompletedBooking(await seedJob(job(unit: 'Fixed', extra: const {'providerCredited': true, 'productServiceCommission': 10.0})));
+      await FireStoreUtils.completeBooking(await seedJob(job(unit: 'Fixed', extra: const {'providerCredited': true, 'productServiceCommission': 10.0})));
       expect(await balance(), closeTo(1000 + 300 - 15, 0.001));
     });
 
     test('the provider app having credited the tasks: nothing twice', () async {
-      await FireStoreUtils.creditCompletedBooking(await seedJob(job(extra: const {'providerCredited': true, TaskJob.tasksCredited: true})));
+      await FireStoreUtils.completeBooking(await seedJob(job(extra: const {'providerCredited': true, TaskJob.tasksCredited: true})));
       expect(await balance(), 1000);
     });
 
     test('a task paid in cash stays with the provider, the commission is still on it', () async {
       const BookingTask wallsInCash = BookingTask(id: 'a', title: 'Walls', price: 100, status: BookingTask.done, paid: true, paidMethod: 'cod');
-      await FireStoreUtils.creditCompletedBooking(await seedJob(job(unit: 'Fixed', extra: const {'providerCredited': true, 'productServiceCommission': 10.0}), [wallsInCash, doors]));
+      await FireStoreUtils.completeBooking(await seedJob(job(unit: 'Fixed', extra: const {'providerCredited': true, 'productServiceCommission': 10.0}), [wallsInCash, doors]));
       expect(await balance(), closeTo(1000 + 200 - 15, 0.001));
     });
 

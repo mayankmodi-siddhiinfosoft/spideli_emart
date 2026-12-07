@@ -7,7 +7,7 @@ import 'package:customer/screen_ui/multi_vendor_service/chat_screens/widgets/cha
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/network_image_widget.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -52,8 +52,8 @@ class ChatScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      VerifiedName(
-                        verified: controller.receivedVerified.value,
+                      AccountName(
+                        mark: controller.receivedMark.value,
                         child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
                       ),
                       Text(orderLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption.tabular),
@@ -67,29 +67,33 @@ class ChatScreen extends StatelessWidget {
             maxContentWidth: DsLayout.contentMax,
             scrollController: controller.scrollController.value,
             textController: controller.messageController.value,
-            composer: ChatComposer(
-              controller: controller.messageController.value,
-              hint: 'Type message here....'.tr,
-              attachIcon: SvgPicture.asset("assets/icons/ic_picture_one.svg", width: 22, height: 22, colorFilter: ColorFilter.mode(c.brandStrong, BlendMode.srcIn)),
-              sendIcon: SvgPicture.asset("assets/icons/ic_send.svg", width: 20, height: 20, colorFilter: ColorFilter.mode(c.onBrand, BlendMode.srcIn)),
-              onAttach: () {
-                onCameraClick(context, controller);
-              },
-              // sendMessage scrolls the thread to the newest message itself
-              // (and only when the list is still attached).
-              onSend: () {
-                if (controller.messageController.value.text.isNotEmpty) {
-                  controller.sendMessage(controller.messageController.value.text, null, '', 'text', controller);
-                  controller.messageController.value.clear();
-                }
-              },
-              onSubmitted: (value) async {
-                if (controller.messageController.value.text.isNotEmpty) {
-                  controller.sendMessage(controller.messageController.value.text, null, '', 'text', controller);
-                  controller.messageController.value.clear();
-                }
-              },
-            ),
+            // The other side's account was deleted (F33): the thread stays
+            // readable, nothing more can be sent.
+            composer: controller.receivedMark.value.isDeleted
+                ? ChatClosedNote(text: 'This account was deleted'.tr)
+                : ChatComposer(
+                    controller: controller.messageController.value,
+                    hint: 'Type message here....'.tr,
+                    attachIcon: SvgPicture.asset("assets/icons/ic_picture_one.svg", width: 22, height: 22, colorFilter: ColorFilter.mode(c.brandStrong, BlendMode.srcIn)),
+                    sendIcon: SvgPicture.asset("assets/icons/ic_send.svg", width: 20, height: 20, colorFilter: ColorFilter.mode(c.onBrand, BlendMode.srcIn)),
+                    onAttach: () {
+                      onCameraClick(context, controller);
+                    },
+                    // sendMessage scrolls the thread to the newest message itself
+                    // (and only when the list is still attached).
+                    onSend: () {
+                      if (controller.messageController.value.text.isNotEmpty) {
+                        controller.sendMessage(controller.messageController.value.text, null, '', 'text', controller);
+                        controller.messageController.value.clear();
+                      }
+                    },
+                    onSubmitted: (value) async {
+                      if (controller.messageController.value.text.isNotEmpty) {
+                        controller.sendMessage(controller.messageController.value.text, null, '', 'text', controller);
+                        controller.messageController.value.clear();
+                      }
+                    },
+                  ),
             messages: GestureDetector(
               onTap: () {
                 FocusScope.of(context).unfocus();

@@ -37,8 +37,16 @@ abstract final class FinanceRestriction {
       reason: '${raw['reason'] ?? ''}'.trim(),
       since: _date(raw['since'], toDate),
       scopes: scopes.isEmpty ? const [all] : scopes,
+      source: '${raw['source'] ?? ''}'.trim(),
+      loanId: '${raw['loanId'] ?? ''}'.trim(),
     );
   }
+
+  /// F35: the source of the restriction the admin's job sets when a
+  /// guarantor paid a late instalment for the user (`loanId` names the loan,
+  /// whose `loan_guarantor_debts` document says what is owed). The borrower
+  /// removes it by paying every guarantor back.
+  static const String guarantorPaid = 'guarantor_paid';
 
   /// True when [userDoc]'s restriction covers [scope] ('loans', 'tontines'
   /// or any module name): a restriction on 'all' covers every scope. The
@@ -63,7 +71,18 @@ class FinanceRestrictionInfo {
   /// Lower-case scopes, never empty ('all' when the admin listed none).
   final List<String> scopes;
 
-  const FinanceRestrictionInfo({required this.reason, required this.since, required this.scopes});
+  /// What set it ('' for the admin's own decision): F35
+  /// [FinanceRestriction.guarantorPaid] when a guarantor paid for the user.
+  final String source;
+
+  /// The loan a [FinanceRestriction.guarantorPaid] restriction names, else ''.
+  final String loanId;
+
+  const FinanceRestrictionInfo({required this.reason, required this.since, required this.scopes, this.source = '', this.loanId = ''});
+
+  /// Set because a guarantor paid for the user (F35): it lasts until they
+  /// pay their guarantors back.
+  bool get isGuarantorPaid => source == FinanceRestriction.guarantorPaid;
 
   /// Every Spideli Finance service is blocked.
   bool get isTotal => scopes.contains(FinanceRestriction.all);

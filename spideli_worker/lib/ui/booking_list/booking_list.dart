@@ -10,6 +10,8 @@ import 'package:spideliworker/ui/booking_list/booking_details_screen.dart';
 import 'package:spideliworker/ui/booking_list/job_actions.dart';
 import 'package:spideliworker/ui/booking_list/orders_export_sheet.dart';
 import 'package:spideliworker/ui/documents/verification_notice_banner.dart';
+import 'package:spideliworker/utils/account_marks.dart';
+import 'package:spideliworker/utils/account_status.dart';
 import 'package:spideliworker/utils/booking_amount.dart';
 import 'package:spideliworker/services/task_job_service.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
@@ -229,7 +231,7 @@ class _JobList extends StatelessWidget {
   }
 
   Widget _stream(DarkThemeProvider themeChange) {
-    Query<Map<String, dynamic>> query = FireStoreUtils.firestore.collection(PROVIDER_ORDER).where("workerId", isEqualTo: MyAppState.currentUser!.id.toString());
+    Query<Map<String, dynamic>> query = FireStoreUtils.firestore.collection(PROVIDER_ORDER).where("workerId", isEqualTo: MyAppState.currentUser?.id ?? '');
     query = statuses.length == 1 ? query.where("status", isEqualTo: statuses.first) : query.where("status", whereIn: statuses);
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: query.orderBy("createdAt", descending: true).snapshots(),
@@ -317,8 +319,11 @@ class _JobCard extends StatelessWidget {
 
   /// Label left, value right — the same row the booking detail uses, so both
   /// surfaces align identically.
-  Widget _row(BuildContext context, IconData icon, String label, String value, {bool divider = true}) {
+  /// [mark]: the value is a person's name, followed by their badge (F33);
+  /// with no saved name and a deleted account, "Deleted account".
+  Widget _row(BuildContext context, IconData icon, String label, String value, {bool divider = true, Future<AccountMark>? mark}) {
     final c = context.dsColors;
+    final t = context.dsText;
     return Column(
       children: [
         if (divider) Divider(height: 1, color: c.divider, indent: DsSpace.huge),
@@ -326,6 +331,27 @@ class _JobCard extends StatelessWidget {
           icon: icon,
           label: label.tr,
           value: value,
+          valueWidget: mark == null
+              ? null
+              : FutureBuilder<AccountMark>(
+                  future: mark,
+                  builder: (context, snapshot) {
+                    final AccountMark m = snapshot.data ?? AccountMark.none;
+                    return Flexible(
+                      child: AccountName(
+                        mark: m,
+                        size: 14,
+                        child: Text(
+                          AccountMarks.nameOr(value, m),
+                          textAlign: TextAlign.end,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.bodyStrong.tabular.copyWith(color: c.textPrimary),
+                        ),
+                      ),
+                    );
+                  },
+                ),
           padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
         ),
       ],
@@ -459,7 +485,8 @@ class _JobCard extends StatelessWidget {
                   DateFormat('dd-MMM-yyyy hh:mm a')
                       .format(order.newScheduleDateTime == null ? order.scheduleDateTime!.toDate() : order.newScheduleDateTime!.toDate()),
                   divider: fullAddress.isNotEmpty),
-              _row(context, Icons.person_outline, "Customer", order.author.fullName().toString()),
+              // F33: the customer's badge (KYC rule), black once deleted.
+              _row(context, Icons.person_outline, "Customer", order.author.fullName().toString(), mark: AccountMarks.customer(order.customerId)),
               if (order.hasTasks) _row(context, Icons.checklist_rounded, "Tasks", "@done of @count done".trParams({'done': '${order.tasksDone}', 'count': '${order.tasksCount}'})),
               if (order.provider.priceUnit == "Hourly" && order.startTime != null)
                 _row(context, Icons.play_circle_outline, "Start Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.startTime!.toDate())),
@@ -467,7 +494,7 @@ class _JobCard extends StatelessWidget {
                 _row(context, Icons.stop_circle_outlined, "End Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.endTime!.toDate())),
               if (order.payment_method.isNotEmpty && order.status != ORDER_STATUS_COMPLETED)
                 _row(context, Icons.payments_outlined, "Payment Type", order.payment_method.toString()),
-              _actions(context),
+              JobBusy(orderId: order.id, child: _actions(context)),
             ],
           ),
         )

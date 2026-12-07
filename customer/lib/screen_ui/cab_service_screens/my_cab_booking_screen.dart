@@ -210,8 +210,7 @@ class MyCabBookingScreen extends StatelessWidget {
                     onPressed: () async {
                       // The price this payment is worked out from stays the ride's price.
                       // A payment still being recorded: this tap does nothing.
-                      if (controller.paying.value) return;
-                      controller.startPayment();
+                      if (controller.paying.value || !controller.startPayment()) return;
                       if (controller.selectedPaymentMethod.value.isEmpty) {
                         ShowToastDialog.showToast("Please select a payment method".tr);
                       } else {

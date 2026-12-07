@@ -224,3 +224,53 @@ abstract final class FinanceRegionRules {
     return a == b;
   }
 }
+
+/// F36 (APP-SPEC-F36-SERVICES-ON-OFF): whether the admin switched a module
+/// off in a region, from its `finance_settings/{regionId}_{module}` document.
+/// Off ONLY when `enabled` is the boolean `false`, exactly as the security
+/// rules read it (`get('enabled', true) != false`): a missing field, any
+/// other value or no document at all is on. Off closes the module to NEW
+/// use; what is already running carries on and history stays visible.
+class FinanceServiceState {
+  /// The admin switched the module off.
+  final bool off;
+
+  /// The admin's own words (`disabledMessage`), shown as written and never
+  /// translated; null: the standard text.
+  final String? message;
+
+  const FinanceServiceState._(this.off, this.message);
+
+  /// Switched off, with the admin's [message] (null: the standard text).
+  const FinanceServiceState.switchedOff([this.message]) : off = true;
+
+  /// Open to new use.
+  static const FinanceServiceState on = FinanceServiceState._(false, null);
+
+  /// The longest `disabledMessage` shown (the admin panel's limit).
+  static const int messageMax = 300;
+
+  /// The state of a module from its settings document [settings] (null:
+  /// none, which is on).
+  static FinanceServiceState of(Map<String, dynamic>? settings) =>
+      settings != null && settings['enabled'] == false ? FinanceServiceState.switchedOff(messageOf(settings['disabledMessage'])) : on;
+
+  /// The admin's text [raw] as shown: trimmed, at most [messageMax]
+  /// characters (never half a character); null when blank or not text.
+  static String? messageOf(Object? raw) {
+    if (raw is! String) return null;
+    final String text = raw.trim();
+    if (text.isEmpty) return null;
+    final List<int> runes = text.runes.toList();
+    return runes.length <= messageMax ? text : String.fromCharCodes(runes.take(messageMax)).trimRight();
+  }
+
+  @override
+  bool operator ==(Object other) => other is FinanceServiceState && other.off == off && other.message == message;
+
+  @override
+  int get hashCode => Object.hash(off, message);
+
+  @override
+  String toString() => off ? 'FinanceServiceState.off(${message ?? 'standard'})' : 'FinanceServiceState.on';
+}

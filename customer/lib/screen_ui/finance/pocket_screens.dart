@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show TransactionList, activeWallets;
 import 'package:customer/screen_ui/finance/transfer_screens.dart' show financeDirectRun, paymentFormPadding;
+import 'package:customer/service/finance_group_service.dart' show FinanceTontineAutopay;
 import 'package:customer/service/finance_pocket_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/finance_group_rules.dart' show TontineAutopay;
 import 'package:customer/utils/finance_pocket_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -70,6 +74,8 @@ class _WalletPocketsSectionState extends State<WalletPocketsSection> {
   }
 
   Future<void> _create() async {
+    // F36: a new pocket, refused while the wallet is switched off.
+    if (!await FinanceUi.serviceOn(FinanceModules.wallet) || !mounted) return;
     await Get.to<bool>(() => const PocketCreateScreen());
     _reload();
   }
@@ -270,14 +276,26 @@ class _PocketScreenState extends State<PocketScreen> {
       .catchError((Object _) => PocketsConfig.off);
 
   Future<void> _move(WalletPocket p, PocketDirection d, PocketsConfig cfg) async {
+    // F36: money INTO a pocket, refused while the wallet is switched off in
+    // the pocket's region; out of it never is.
+    if (d == PocketDirection.toPocket && (!await FinanceUi.serviceOn(FinanceModules.wallet, regionId: p.regionId) || !mounted)) return;
     await Get.to<bool>(() => PocketMoveScreen(pocket: p, direction: d, config: cfg));
   }
 
   Future<void> _close(WalletPocket p) async {
     final String name = p.name.isEmpty ? "Pocket".tr : p.name;
+    // F29: the automatic tontine payments it makes, which closing stops.
+    List<TontineAutopay> autopays = const [];
+    if (!await financeDirectRun(() async => autopays = await FinanceTontineAutopay.paidFromPocket(p.id), read: true) || !mounted) return;
+    final warnings = [
+      if (p.balance > 0) "What it holds goes back to your wallet.".tr,
+      if (autopays.isNotEmpty)
+        "This pocket pays your contribution automatically to: @tontines. Closing it stops this automatic payment."
+            .trParams({'tontines': autopays.map((a) => a.tontineName.isEmpty ? "Tontine".tr : a.tontineName).join(', ')}),
+    ];
     final ok = await finConfirm(
       title: "Close this pocket?".tr,
-      message: p.balance > 0 ? "What it holds goes back to your wallet.".tr : null,
+      message: warnings.isEmpty ? null : warnings.join('\n\n'),
       lines: [("Pocket".tr, name), if (p.balance > 0) ("Back to your wallet".tr, FinanceMoney.format(p.balance, p.currency))],
       confirmLabel: "Close the pocket".tr,
       cancelLabel: "Not now".tr,

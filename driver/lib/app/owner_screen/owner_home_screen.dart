@@ -15,6 +15,9 @@ import 'package:driver/utils/document_verification.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'driver_order_list.dart';
+import 'package:driver/utils/account_status.dart';
+import 'package:driver/utils/driver_verified_badge.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Fleet owner dashboard – archetype E/G hybrid: an earnings hero, a KPI grid
 /// and the fleet roster with live online status.
@@ -209,7 +212,7 @@ class OwnerHomeScreen extends StatelessWidget {
                                                 );
                                               },
                                               onDelete: () {
-                                                controller.deleteDriver(controller.driverList[index].id.toString());
+                                                controller.deleteDriver(controller.driverList[index]);
                                               },
                                               onViewOrders: () {
                                                 final UserModel driverModel = controller.driverList[index];
@@ -288,6 +291,11 @@ class _DriverRow extends StatelessWidget {
           statusTone: isActive ? DsTone.success : DsTone.neutral,
         ),
         title: driverModel.fullName(),
+        titleBadge: AccountMarkOf(
+          id: driverModel.id,
+          kind: AccountKind.documents,
+          builder: (context, server) => AccountBadge(mark: DriverVerifiedBadge.listed(driverModel, server), size: 14),
+        ),
         subtitle: '${driverModel.countryCode ?? ''} ${driverModel.phoneNumber ?? ''}',
         trailing: Row(
           mainAxisSize: MainAxisSize.min,

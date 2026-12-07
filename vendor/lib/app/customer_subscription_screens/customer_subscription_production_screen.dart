@@ -7,6 +7,8 @@ import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_subscription_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/schedule_picker.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/customer_subscription_service.dart';
 
 /// Daily production list for Customer Subscriptions: what to prepare and
@@ -308,9 +310,18 @@ class CustomerSubscriptionProductionScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      waiting ? "Loading...".tr : (name.isEmpty ? "Unknown customer".tr : name),
-                      style: waiting ? t.bodyStrong.withColor(c.textMuted) : t.label.withColor(c.textPrimary),
+                    // The subscriber's badge (F33): green, grey, or black when the
+                    // account was deleted.
+                    PersonMark(
+                      id: sub.customerId,
+                      rule: PersonRule.customer,
+                      builder: (context, mark) => AccountName(
+                        mark: waiting ? AccountMark.none : mark,
+                        child: Text(
+                          waiting ? "Loading...".tr : (name.isNotEmpty ? name : (mark.isDeleted ? "Deleted account".tr : "Unknown customer".tr)),
+                          style: waiting ? t.bodyStrong.withColor(c.textMuted) : t.label.withColor(c.textPrimary),
+                        ),
+                      ),
                     ),
                     if (showPlan && (sub.plan?.title ?? '').isNotEmpty) _line(Icons.card_membership, sub.plan!.title!, secondary),
                     if (phone.isNotEmpty) _line(Icons.phone_outlined, phone, secondary),

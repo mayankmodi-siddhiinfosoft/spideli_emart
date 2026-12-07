@@ -24,7 +24,7 @@ class MobileLoginScreen extends StatelessWidget {
         final isoCode = controller.countryISOCodeController.value.text;
 
         return AuthScaffold(
-          eyebrow: "Mobile login",
+          eyebrow: "Mobile login".tr,
           title: "Use your mobile number to Log in easily and securely.".tr,
           icon: Icons.smartphone_rounded,
           leading: DsBackButton(

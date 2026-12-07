@@ -21,7 +21,6 @@ import 'package:customer/utils/network_image_widget.dart';
 import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
 import 'package:customer/widget/place_picker/selected_location_model.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:geocoding/geocoding.dart';
@@ -544,7 +543,7 @@ class OfferView extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
-                                StoreVerifiedName(
+                                StoreAccountName(
                                   vendor: vendorModel,
                                   size: 14,
                                   onDark: true,
@@ -741,7 +740,7 @@ class _StoryTag extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StoreVerifiedName(
+                      StoreAccountName(
                         vendor: vendorModel,
                         size: 14,
                         onDark: true,

@@ -152,13 +152,15 @@ class OrderController extends GetxController {
 
   /// Reorder: the past order line carries the price that was charged (maybe
   /// wholesale), so retail prices and tiers are refreshed from the product.
-  Future<void> addToCart({required CartProductModel cartProductModel, VendorModel? vendor}) async {
+  /// False when the item could not be added (said here).
+  Future<bool> addToCart({required CartProductModel cartProductModel, VendorModel? vendor}) async {
     final CartProductModel? line = await WholesalePricing.reorderLine(cartProductModel, vendor: vendor);
     if (line == null) {
       ShowToastDialog.showToast("This item can't be reordered right now. Please add it from the store.".tr);
-      return;
+      return false;
     }
     await cartProvider.addToCart(Get.context!, line, line.quantity!);
     update();
+    return true;
   }
 }

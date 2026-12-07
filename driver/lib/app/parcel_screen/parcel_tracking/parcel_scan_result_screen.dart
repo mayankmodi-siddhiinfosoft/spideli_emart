@@ -7,6 +7,8 @@ import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/services/parcel_tracking_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -26,7 +28,10 @@ class ParcelScanResultScreen extends StatefulWidget {
 class _ParcelScanResultScreenState extends State<ParcelScanResultScreen> {
   late ParcelOrderModel _order = widget.order;
 
+  bool _sending = false;
+
   Future<void> _apply(String status, bool isDark) async {
+    if (_sending) return;
     Map<String, dynamic>? proof;
     final isFinal = ParcelTrackingService.isDriverFinalStep(_order, status);
     if (status == ParcelTrackingStatus.delivered) {
@@ -45,15 +50,19 @@ class _ParcelScanResultScreenState extends State<ParcelScanResultScreen> {
       ));
       if (ok != true) return;
     }
+    if (_sending) return;
+    _sending = true;
     ShowToastDialog.showLoader("Please wait".tr);
     try {
-      final updated = await ParcelTrackingService.recordStatus(_order, status, deliveryProof: proof);
+      final result = await ParcelTrackingService.recordStatus(_order, status, deliveryProof: proof);
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("${'Status updated:'.tr} ${status.tr}");
-      if (mounted) setState(() => _order = updated);
+      ShowToastDialog.showToast(result.sent ? "${'Status updated:'.tr} ${status.tr}" : FireStoreUtils.queuedMessage.tr);
+      if (mounted) setState(() => _order = result.order);
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast(e is String ? e.tr : "Something went wrong".tr);
+      TransactionGuard.show(e, refused: e is String ? e : "Something went wrong");
+    } finally {
+      _sending = false;
     }
   }
 

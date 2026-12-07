@@ -5,6 +5,7 @@ library;
 
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/driver_document_status.dart';
+import 'package:driver/utils/account_status.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/verified_rules.dart';
 
@@ -26,4 +27,15 @@ abstract final class DriverVerifiedBadge {
     if (overall != null && DriverDocumentStatus.isCompanyDriver(user)) return overall == DocumentOverallStatus.verified;
     return DocumentVerification.showsVerified(user);
   }
+
+  /// The badge after the driver's own name (F33): green when [of], grey when
+  /// not, nothing while the profile is not loaded yet (no id).
+  static AccountMark mark(UserModel? user, {DocumentOverallStatus? overall}) {
+    if (user == null || (user.id ?? '').trim().isEmpty) return AccountMark.none;
+    return AccountMark.flag(of(user, overall: overall));
+  }
+
+  /// A driver of a company list, already read: [mark], black when the
+  /// server says the account is deleted ([server], from AccountStatus).
+  static AccountMark listed(UserModel driver, AccountMark server) => server.isDeleted ? AccountMark.deleted : mark(driver);
 }

@@ -1,9 +1,7 @@
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/wallet_controller.dart';
-import 'package:driver/payment/create_razor_pay_order_model.dart';
 import 'package:driver/payment/hosted_gateway/hosted_gateways.dart';
-import 'package:driver/payment/rozorpay_conroller.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -125,6 +123,7 @@ class PaymentListScreen extends StatelessWidget {
                 icon: Icons.add_card_rounded,
                 size: DsButtonSize.lg,
                 expand: true,
+                loading: controller.payingTopUp.value,
                 onPressed: () async {
                   if (controller.topUpAmountController.value.text.trim().isEmpty) {
                     ShowToastDialog.showToast("Please enter amount".tr);
@@ -136,41 +135,7 @@ class PaymentListScreen extends StatelessWidget {
                     );
                   } else {
                     if (double.parse(controller.topUpAmountController.value.text) >= double.parse(Constant.minimumAmountToDeposit.toString())) {
-                      if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
-                        controller.stripeMakePayment(amount: controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
-                        controller.paypalPaymentSheet(controller.topUpAmountController.value.text, context);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
-                        controller.payStackPayment(controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
-                        controller.mercadoPagoMakePayment(context: context, amount: controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
-                        controller.flutterWaveInitiatePayment(context: context, amount: controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
-                        controller.payFastPayment(context: context, amount: controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
-                        controller.midtransMakePayment(context: context, amount: controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
-                        controller.orangeMakePayment(context: context, amount: controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
-                        controller.xenditPayment(context, controller.topUpAmountController.value.text);
-                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                        RazorPayController()
-                            .createOrderRazorPay(amount: double.parse(controller.topUpAmountController.value.text), razorpayModel: controller.razorPayModel.value)
-                            .then((value) {
-                          if (value == null) {
-                            Get.back();
-                            ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                          } else {
-                            CreateRazorPayOrderModel result = value;
-                            controller.openCheckout(amount: controller.topUpAmountController.value.text, orderId: result.id);
-                          }
-                        });
-                      } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
-                        controller.hostedGatewayPayment(amount: controller.topUpAmountController.value.text);
-                      } else {
-                        ShowToastDialog.showToast("Please select payment method".tr);
-                      }
+                      await controller.payTopUp(context, controller.topUpAmountController.value.text);
                     } else {
                       ShowToastDialog.showToast("${'Please Enter minimum amount of'.tr} ${Constant.amountShow(amount: Constant.minimumAmountToDeposit)}".tr);
                     }

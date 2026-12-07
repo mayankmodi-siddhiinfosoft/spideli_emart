@@ -11,7 +11,7 @@ import 'package:spideliprovider/services/helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/worker/worker_document_review_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/widgets/geoflutterfire/src/geoflutterfire.dart';
 import 'package:spideliprovider/widgets/geoflutterfire/src/models/point.dart';
 import 'package:flutter/material.dart';
@@ -65,12 +65,12 @@ class AddOrUpdateWorkerScreen extends StatelessWidget {
                               ring: true,
                             ),
                             const DsGap(DsSpace.md),
-                            // Client point 111: the worker's name with the
-                            // green badge when verified.
+                            // Client point 111 / F33: the worker's name with
+                            // its badge (green, grey or black).
                             Text.rich(
                               TextSpan(children: [
                                 TextSpan(text: controller.user.value.fullName()),
-                                if (controller.verified.value) VerifiedBadge.span(size: 18),
+                                AccountBadge.span(controller.mark.value, size: 18),
                               ]),
                               textAlign: TextAlign.center,
                               style: t.title,
@@ -293,6 +293,11 @@ class AddOrUpdateWorkerScreen extends StatelessWidget {
         try {
           await FireStoreUtils.firebaseUpdateWorker(user);
           ShowToastDialog.closeLoader();
+          Get.back(result: true);
+        } on WorkerGoneException {
+          // Deleted meanwhile (spec F30): the list shows what is there.
+          ShowToastDialog.closeLoader();
+          ShowToastDialog.showToast(WorkerGoneException.text.tr);
           Get.back(result: true);
         } catch (e) {
           // A failed write used to leave the loader up with no explanation.

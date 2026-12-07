@@ -24,4 +24,19 @@ class BrandsModel {
     data['is_publish'] = isPublish;
     return data;
   }
+
+  /// Whether this brand is one of [section]'s. A brand is made for one
+  /// section in the admin (`brands/{id}.sectionId`), so Fashion's brands
+  /// never show in Electronics (client point 43). A brand that names no
+  /// section belongs to none.
+  bool isOf(String? section) {
+    final String wanted = (section ?? '').trim();
+    return wanted.isNotEmpty && (sectionId ?? '').trim() == wanted;
+  }
+
+  /// The brands of [section] among [brands], in the same order.
+  static List<BrandsModel> ofSection(Iterable<BrandsModel> brands, String? section) => [
+        for (final b in brands)
+          if (b.isOf(section)) b,
+      ];
 }

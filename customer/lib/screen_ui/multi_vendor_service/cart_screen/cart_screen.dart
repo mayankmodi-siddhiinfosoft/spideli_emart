@@ -17,7 +17,9 @@ import '../../../models/currency_model.dart';
 import '../../../models/user_model.dart';
 import '../../../service/fire_store_utils.dart';
 import '../../../themes/show_toast_dialog.dart';
+import '../../../utils/gateway_request.dart';
 import '../../../utils/product_delivery_charge.dart';
+import '../../../utils/transaction_guard.dart';
 import '../../../utils/wholesale_pricing.dart';
 import '../../../widget/checkout_add_more_card.dart';
 import '../../../widget/line_addons_view.dart';
@@ -686,7 +688,8 @@ class CartScreen extends StatelessWidget {
                             constraints: const BoxConstraints(maxWidth: 160),
                             child: _PayNowButton(
                               ready: paymentMethod != '',
-                              onPressed: () async {
+                              loading: controller.isOrderPlaced.value,
+                              onPressed: () => controller.oneTap(() async {
                                 if (controller.deliveryType.value == "schedule") {
                                   bool isOpen = controller.isSelectedDateRestaurantOpen(selectedDateTime: controller.scheduleDateTime.value);
                                   if (isOpen == false) {
@@ -704,46 +707,46 @@ class CartScreen extends StatelessWidget {
                                 }
                                 // Delivery / TakeAway allowed for every product, business-only
                                 // and minimum-quantity rules - before any payment starts.
-                                if (controller.isOrderPlaced.value == false && !await controller.validateCartBeforePayment()) {
+                                if (!await GatewayRequest.online()) return;
+                                if (!await controller.validateCartBeforePayment()) {
+                                  return;
+                                }
+                                await TransactionGuard.after(controller.getCashback);
+                                final String method = controller.selectedPaymentMethod.value;
+                                if (method != '' && method != PaymentGateway.cod.name && method != PaymentGateway.wallet.name && !await controller.prepareOrder()) {
                                   return;
                                 }
                                 if (!context.mounted) return;
-                                if (controller.isOrderPlaced.value == false) {
-                                  controller.isOrderPlaced.value = true;
-                                  await controller.getCashback();
-                                  if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
-                                    controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
-                                    controller.paypalPaymentSheet(controller.totalAmount.value.toString(), context);
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
-                                    controller.payStackPayment(controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
-                                    controller.mercadoPagoMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
-                                    controller.flutterWaveInitiatePayment(context: context, amount: controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
-                                    controller.payFastPayment(context: context, amount: controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.cod.name) {
-                                    controller.placeOrder();
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-                                    controller.placeOrder();
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
-                                    controller.midtransMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
-                                    controller.orangeMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
-                                    controller.xenditPayment(context, controller.totalAmount.value.toString());
-                                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                                    controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
-                                  } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
-                                    await controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
-                                  } else {
-                                    controller.isOrderPlaced.value = false;
-                                    ShowToastDialog.showToast("Please select payment method".tr);
-                                  }
-                                  controller.isOrderPlaced.value = false;
+                                if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
+                                  await controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
+                                  await controller.paypalPaymentSheet(controller.totalAmount.value.toString(), context);
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
+                                  await controller.payStackPayment(controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
+                                  await controller.mercadoPagoMakePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
+                                  await controller.flutterWaveInitiatePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
+                                  await controller.payFastPayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.cod.name) {
+                                  await controller.placeOrder();
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
+                                  await controller.placeOrder();
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
+                                  await controller.midtransMakePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
+                                  await controller.orangeMakePayment(context: context, amount: controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
+                                  await controller.xenditPayment(context, controller.totalAmount.value.toString());
+                                } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
+                                  await controller.razorpayMakePayment(amount: controller.totalAmount.value.toString());
+                                } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                                  await controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
+                                } else {
+                                  ShowToastDialog.showToast("Please select payment method".tr);
                                 }
-                              },
+                              }),
                             ),
                           ),
                         ],
@@ -1239,13 +1242,14 @@ class _TipsDialog extends StatelessWidget {
 /// but always tappable, so the "select payment method" toast still fires.
 class _PayNowButton extends StatelessWidget {
   final bool ready;
+  final bool loading;
   final Future<void> Function() onPressed;
-  const _PayNowButton({required this.ready, required this.onPressed});
+  const _PayNowButton({required this.ready, required this.loading, required this.onPressed});
 
   @override
   Widget build(BuildContext context) {
     return ready
-        ? DsButton.primary(label: "Pay Now".tr, size: DsButtonSize.lg, onPressed: onPressed)
-        : DsButton.secondary(label: "Pay Now".tr, size: DsButtonSize.lg, onPressed: onPressed);
+        ? DsButton.primary(label: "Pay Now".tr, size: DsButtonSize.lg, loading: loading, onPressed: onPressed)
+        : DsButton.secondary(label: "Pay Now".tr, size: DsButtonSize.lg, loading: loading, onPressed: onPressed);
   }
 }

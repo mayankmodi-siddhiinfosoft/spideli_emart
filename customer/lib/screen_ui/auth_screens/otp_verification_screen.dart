@@ -20,7 +20,7 @@ class OtpVerificationScreen extends StatelessWidget {
         final phone = "${controller.countryCode} ${controller.maskPhoneNumber(controller.phoneNumber.value)}";
 
         return AuthScaffold(
-          eyebrow: "Verification",
+          eyebrow: "Verification".tr,
           title: "${"Enter the OTP sent to your mobile".tr} $phone",
           icon: Icons.sms_outlined,
           leading: DsBackButton(

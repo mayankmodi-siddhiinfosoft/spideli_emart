@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/card_screens.dart';
 import 'package:customer/screen_ui/finance/coach_screens.dart';
@@ -6,6 +8,7 @@ import 'package:customer/screen_ui/finance/fin_kit.dart';
 import 'package:customer/screen_ui/finance/finance_home_screen.dart';
 import 'package:customer/screen_ui/finance/finance_profile_tab.dart';
 import 'package:customer/screen_ui/finance/finance_region_gate.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/insurance_screens.dart';
 import 'package:customer/screen_ui/finance/intelligence_screens.dart';
 import 'package:customer/screen_ui/finance/investment_screens.dart';
@@ -14,8 +17,10 @@ import 'package:customer/screen_ui/finance/savings_screens.dart';
 import 'package:customer/screen_ui/finance/tontine_screens.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
+import 'package:customer/service/finance_wallet_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
@@ -74,6 +79,8 @@ class _FinanceDashboardScreenState extends State<FinanceDashboardScreen> {
   void initState() {
     super.initState();
     FinanceRegion.retain();
+    FinancePaymentService.tellCharged();
+    unawaited(FinanceWalletService.recoverCharged());
   }
 
   /// Resolves the region again (the customer may have chosen a location).
@@ -209,38 +216,42 @@ class _FinanceNavBar extends StatelessWidget {
 class FinanceServicesTab extends StatelessWidget {
   const FinanceServicesTab({super.key});
 
-  static final List<(String, FinAccent, List<(IconData, String, String, Widget Function())>)> _groups = [
+  // Each with its module (F36: greyed with "Not available" while the admin
+  // has switched it off, and opened as usual: what the customer has stays
+  // usable, with the notice at the top). The AI assistant has no module of
+  // its own: its coach is intelligence, greyed inside.
+  static final List<(String, FinAccent, List<(IconData, String, String, String?, Widget Function())>)> _groups = [
     (
       "Pay and send",
       FinAccent.pay,
       [
-        (Icons.north_east_rounded, "Money transfer", "To a Spideli user, Mobile Money, Wave or a bank", () => const TransfersScreen()),
-        (Icons.receipt_outlined, "Payment", "Electricity, water, TV, internet, taxes and more", () => const BillsScreen()),
-        (Icons.credit_card_outlined, "Virtual card", "Create cards for online payments and manage them", () => const CardsScreen()),
+        (Icons.north_east_rounded, "Money transfer", "To a Spideli user, Mobile Money, Wave or a bank", FinanceModules.transfers, () => const TransfersScreen()),
+        (Icons.receipt_outlined, "Payment", "Electricity, water, TV, internet, taxes and more", FinanceModules.bills, () => const BillsScreen()),
+        (Icons.credit_card_outlined, "Virtual card", "Create cards for online payments and manage them", FinanceModules.cards, () => const CardsScreen()),
       ]
     ),
     (
       "Save and invest",
       FinAccent.save,
       [
-        (Icons.savings_outlined, "Collective savings", "Save towards a goal, alone or with others", () => const SavingsListScreen()),
-        (Icons.groups_2_outlined, "Tontine", "Save in a group and take turns receiving the pot", () => const TontineListScreen()),
-        (Icons.trending_up_rounded, "Investment", "Funds, projects to back and the markets", () => const InvestmentsScreen()),
+        (Icons.savings_outlined, "Collective savings", "Save towards a goal, alone or with others", FinanceModules.savings, () => const SavingsListScreen()),
+        (Icons.groups_2_outlined, "Tontine", "Save in a group and take turns receiving the pot", FinanceModules.tontines, () => const TontineListScreen()),
+        (Icons.trending_up_rounded, "Investment", "Funds, projects to back and the markets", FinanceModules.investments, () => const InvestmentsScreen()),
       ]
     ),
     (
       "Borrow and protect",
       FinAccent.borrow,
       [
-        (Icons.handshake_outlined, "Loan", "Borrow from your groups, with your credit score", () => const LoansScreen()),
-        (Icons.health_and_safety_outlined, "Online insurance", "Buy cover and follow your claims", () => const InsuranceScreen()),
+        (Icons.handshake_outlined, "Loan", "Borrow from your groups, with your credit score", FinanceModules.lending, () => const LoansScreen()),
+        (Icons.health_and_safety_outlined, "Online insurance", "Buy cover and follow your claims", FinanceModules.insurance, () => const InsuranceScreen()),
       ]
     ),
     (
       "Get help",
       FinAccent.help,
       [
-        (Icons.auto_awesome_outlined, "AI assistant", "Your financial coach and simulators", () => const AiAssistantScreen()),
+        (Icons.auto_awesome_outlined, "AI assistant", "Your financial coach and simulators", null, () => const AiAssistantScreen()),
       ]
     ),
   ];
@@ -254,12 +265,19 @@ class FinanceServicesTab extends StatelessWidget {
         Text("What would you like to do?".tr, style: DsTypography.headline.copyWith(color: DsColors.of(context).textPrimary)),
         const DsGap(DsSpace.xxs),
         Text("Every Spideli Finance service, by what it helps you do.".tr, style: DsTypography.body.copyWith(color: DsColors.of(context).textSecondary)),
-        for (final (name, accent, items) in _groups)
-          FinServiceGroup(
-            title: name.tr,
-            accent: accent,
-            services: [for (final (icon, title, subtitle, page) in items) FinService(icon, title.tr, subtitle.tr, () => Get.to(page))],
-          ),
+        FinanceServiceStates(
+          builder: (context, states) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final (name, accent, items) in _groups)
+              FinServiceGroup(
+                title: name.tr,
+                accent: accent,
+                services: [
+                  for (final (icon, title, subtitle, module, page) in items)
+                    FinService(icon, title.tr, subtitle.tr, () => Get.to(page), off: module != null && FinanceServiceSwitch.isOff(states, module)),
+                ],
+              ),
+          ]),
+        ),
       ]),
     );
   }
@@ -294,15 +312,20 @@ class FinanceInsightsTab extends StatelessWidget {
               FinState.empty(Icons.insights_outlined, "Your cash flow appears here once you use Spideli Finance services.".tr)
             else
               FinanceCashFlow(summary: s),
-            FinServiceGroup(
-              title: "Plan and understand".tr,
-              accent: FinAccent.help,
-              services: [
-                FinService(Icons.auto_awesome_outlined, "AI assistant".tr, "Ask the coach, try the simulators".tr, () => Get.to(() => const AiAssistantScreen())),
-                FinService(Icons.query_stats_rounded, "Markets".tr, "Indicators, exchange rates, stocks, bonds, IPOs and news".tr,
-                    () => Get.to(() => const IntelligenceScreen(view: IntelligenceView.markets))),
-                FinService(Icons.picture_as_pdf_outlined, "Account statement".tr, "PDF of your transactions for a period".tr, () => shareFinanceStatement(context)),
-              ],
+            // F36: the markets are intelligence: greyed while it is off, and
+            // the tap says why instead of opening.
+            FinanceServiceStates(
+              builder: (context, states) => FinServiceGroup(
+                title: "Plan and understand".tr,
+                accent: FinAccent.help,
+                services: [
+                  FinService(Icons.auto_awesome_outlined, "AI assistant".tr, "Ask the coach, try the simulators".tr, () => Get.to(() => const AiAssistantScreen())),
+                  FinService(Icons.query_stats_rounded, "Markets".tr, "Indicators, exchange rates, stocks, bonds, IPOs and news".tr,
+                      FinanceServiceSwitch.newAction(states, FinanceModules.intelligence, () => Get.to(() => const IntelligenceScreen(view: IntelligenceView.markets))),
+                      off: FinanceServiceSwitch.isOff(states, FinanceModules.intelligence)),
+                  FinService(Icons.picture_as_pdf_outlined, "Account statement".tr, "PDF of your transactions for a period".tr, () => shareFinanceStatement(context)),
+                ],
+              ),
             ),
           ]);
         },

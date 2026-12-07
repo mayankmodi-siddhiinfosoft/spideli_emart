@@ -1,11 +1,15 @@
 import 'dart:convert';
+import 'dart:developer';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The hosted gateways called from the app, like the app's other gateways:
 /// the keys come from their `settings/*` document (written by the admin
@@ -26,7 +30,7 @@ import 'package:http/http.dart' as http;
 ///
 /// A payment is paid only when the provider says so for that payment and at
 /// least its amount, in its currency; anything else is not paid.
-class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBackend {
+class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBackend, HostedPaymentMemory {
   DirectHostedPaymentBackend({http.Client? client, Map<String, dynamic> Function(String prefsKey, String? regionId)? settingsOf, String Function()? newId})
       : _client = client ?? http.Client(),
         _settingsOf = settingsOf ?? RegionService.gatewaySettings,
@@ -36,17 +40,26 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
   final Map<String, dynamic> Function(String prefsKey, String? regionId) _settingsOf;
   final String Function() _newId;
 
-  /// The payments this app opened, by payment id.
+  /// The payments this app opened, by payment id: kept on the device until
+  /// their result has reached the checkout, so that a purchase whose result is
+  /// not known is asked about, never paid a second time (spec F27).
   final Map<String, _Opened> _opened = {};
+
+  static const String storeKey = 'hostedPayments';
+
+  /// A payment older than this is left to support.
+  static const Duration keepFor = Duration(hours: 24);
+
+  /// How long an opened page, or a request on the customer's phone, can still
+  /// be paid: a retry goes on with it instead of opening another one.
+  static const Duration pageLife = Duration(minutes: 30);
+  static const Duration payinLife = Duration(minutes: 10);
 
   /// MyPVIT's secret key, per account, until it runs out.
   static final Map<String, ({String secret, DateTime until})> _pvitSecrets = {};
 
   /// PI-SPI's access token, per client, until it runs out.
   static final Map<String, ({String token, DateTime until})> _pispiTokens = {};
-
-  /// When each PI-SPI request this app sent stops being payable.
-  final Map<String, DateTime> _pispiDeadlines = {};
 
   static const Duration _timeout = Duration(seconds: 20);
   static const String _liveSebpay = 'https://newapi.sebpay.africa/api/v1';
@@ -57,6 +70,82 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
     const String chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     final math.Random r = math.Random.secure();
     return List.generate(20, (_) => chars[r.nextInt(chars.length)]).join();
+  }
+
+  Future<HostedGatewaySettings> _settingsFor(HostedGateway g, String? regionId) async => HostedGatewaySettings.fromJson(_settingsOf(g.prefsKey, regionId));
+
+  // ------------------------------------------------------------ the open payments
+
+  Future<void>? _loading;
+
+  /// What an earlier run of the app left. Their settings (the keys) are read
+  /// again, never kept with them.
+  Future<void> _load() => _loading ??= () async {
+        try {
+          final stored = jsonDecode((await SharedPreferences.getInstance()).getString(storeKey) ?? '[]');
+          if (stored is! List) return;
+          for (final v in stored) {
+            final _Opened? p = _Opened.fromJson(v);
+            if (p != null && !_old(p)) _opened.putIfAbsent(p.id, () => p);
+          }
+        } catch (e) {
+          log('hosted payments not loaded: ${e.runtimeType}');
+        }
+      }();
+
+  static bool _old(_Opened p) => TransactionGuard.now().difference(p.at) > keepFor;
+
+  Future<void> _save() async {
+    _opened.removeWhere((_, p) => _old(p));
+    try {
+      final String text = jsonEncode([for (final p in _opened.values) p.toJson()]);
+      await (await SharedPreferences.getInstance()).setString(storeKey, text);
+    } catch (e) {
+      log('hosted payments not saved: ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _remember(_Opened p) {
+    _opened[p.id] = p;
+    return _save();
+  }
+
+  Future<void> _forget(String id) async {
+    if (_opened.remove(id) != null) await _save();
+  }
+
+  /// One wanted payment of the user: what a retry of it has in common.
+  static String _intentOf(Map<String, dynamic> request, HostedGateway g, int amount, String currency, [String who = '']) {
+    final Object? purpose = request['purpose'];
+    return [
+      TransactionGuard.uid(),
+      g.method,
+      request['regionId'] ?? '',
+      amount,
+      currency,
+      if (purpose is Map) ...[purpose['kind'] ?? '', purpose['refId'] ?? ''],
+      who,
+    ].join('|');
+  }
+
+  Future<_Opened?> _earlier(String intent) async {
+    await _load();
+    return _opened.values.where((p) => p.intent == intent && !_old(p)).lastOrNull;
+  }
+
+  @override
+  void ended(String paymentId, HostedPaymentState state) {
+    final _Opened? p = _opened[paymentId];
+    if (p == null || state == HostedPaymentState.pending) return;
+    if (state != HostedPaymentState.cancelled) {
+      _opened.remove(paymentId);
+    } else if (p.payin) {
+      // The request may still be on the customer's phone.
+      return;
+    } else {
+      p.left = true;
+    }
+    _save();
   }
 
   /// The checks every payment passes before a provider is called.
@@ -87,18 +176,59 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
   @override
   Future<HostedPaymentStart> start(Map<String, dynamic> request) async {
     final r = _prepare(request);
-    final String id = _newId();
+    // PI-SPI has no page: the customer's alias (startPayin).
+    if (r.g.method == HostedGateways.pispi) throw const HostedPaymentException('bad_gateway');
     final String returnUrl = returnUrlOf(r.s, r.g);
+    final String intent = _intentOf(request, r.g, r.amount, r.currency);
 
-    final ({String ref, String url}) opened = switch (r.g.method) {
-      HostedGateways.myCoolPay => await _myCoolPayStart(r.s, id, r.amount, r.currency, r.reason, r.lang, r.customer),
-      HostedGateways.myPvit => await _pvitStart(r.s, id, r.amount),
-      // PI-SPI has no page: the customer's alias (startPayin).
-      HostedGateways.pispi => throw const HostedPaymentException('bad_gateway'),
-      _ => await _sebpayStart(r.s, r.g, id, r.amount, r.currency, returnUrl, r.customer),
-    };
-    _opened[id] = _Opened(r.g, r.s, opened.ref, r.amount, r.currency, id);
-    return HostedPaymentStart(paymentId: id, checkoutUrl: opened.url, returnUrl: returnUrl);
+    // The same purchase, opened before and its result not known.
+    String? id;
+    final _Opened? earlier = await _earlier(intent);
+    if (earlier != null && earlier.url.isEmpty) {
+      // Its answer was lost, no page was shown: sent again under the same id.
+      id = earlier.id;
+    } else if (earlier != null) {
+      HostedPaymentState? s;
+      try {
+        s = await status(earlier.id);
+      } on HostedPaymentException {
+        // Not known: never paid again before it is, while its page can still be
+        // paid. One the customer left unpaid had its answer.
+        if (!earlier.left && TransactionGuard.now().difference(earlier.at) < pageLife) rethrow;
+      }
+      if (s == HostedPaymentState.paid) return HostedPaymentStart(paymentId: earlier.id, checkoutUrl: earlier.url, returnUrl: returnUrl, paid: true);
+      if (s == HostedPaymentState.pending && !earlier.left && TransactionGuard.now().difference(earlier.at) < pageLife) {
+        return HostedPaymentStart(paymentId: earlier.id, checkoutUrl: earlier.url, returnUrl: returnUrl);
+      }
+      await _forget(earlier.id);
+    }
+
+    bool again = id != null;
+    while (true) {
+      final String ref = id ?? _newId();
+      final _Opened p = _Opened(r.g, r.s, '', r.amount, r.currency, ref, intent: intent, regionId: request['regionId']?.toString());
+      // Known before it is sent: a lost answer is followed under the same id.
+      await _remember(p);
+      try {
+        final ({String ref, String url}) opened = switch (r.g.method) {
+          HostedGateways.myCoolPay => await _myCoolPayStart(r.s, ref, r.amount, r.currency, r.reason, r.lang, r.customer),
+          HostedGateways.myPvit => await _pvitStart(r.s, ref, r.amount),
+          _ => await _sebpayStart(r.s, r.g, ref, r.amount, r.currency, returnUrl, r.customer),
+        };
+        p.ref = opened.ref;
+        p.url = opened.url;
+        await _save();
+        return HostedPaymentStart(paymentId: ref, checkoutUrl: opened.url, returnUrl: returnUrl);
+      } on HostedPaymentException catch (e) {
+        if (e.reason == 'gateway_unreachable') rethrow;
+        await _forget(ref);
+        // The id of a lost answer, refused (used already): its page was never
+        // shown, so a new one takes its place.
+        if (!again || e.reason != 'gateway_refused') rethrow;
+        again = false;
+        id = null;
+      }
+    }
   }
 
   @override
@@ -114,13 +244,20 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
   @override
   Future<HostedPayinStart> startPayin(Map<String, dynamic> request) async {
     final r = _prepare(request);
-    if (r.g.method == HostedGateways.pispi) return _pispiStart(r.s, r.amount, r.reason, r.customer);
+    if (r.g.method == HostedGateways.pispi) return _pispiStart(request, r.s, r.amount, r.reason, r.customer);
     if (r.g.method != HostedGateways.myCoolPay) throw const HostedPaymentException('bad_gateway');
     // Direct mobile money takes XAF only (#92).
     if (r.currency != 'XAF') throw const HostedPaymentException('bad_currency');
     final String? phone = cameroonPhone(r.customer['phone']?.toString());
     if (phone == null) throw const HostedPaymentException('bad_phone');
-    final String id = _newId();
+    final String intent = _intentOf(request, r.g, r.amount, r.currency, phone);
+    final _Opened? earlier = await _earlier(intent);
+    if (earlier != null) {
+      final HostedPayinStart? going = await _goOn(earlier);
+      if (going != null) return going;
+    }
+    // One whose answer was lost is asked again under its own id.
+    final String id = earlier != null && earlier.lost && _opened.containsKey(earlier.id) ? earlier.id : _newId();
     final Map<String, dynamic> body = {
       'transaction_amount': r.amount,
       'transaction_currency': r.currency,
@@ -131,32 +268,89 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
       if ((r.customer['name'] ?? '').toString().isNotEmpty) 'customer_name': r.customer['name'].toString(),
       if ((r.customer['email'] ?? '').toString().isNotEmpty) 'customer_email': r.customer['email'].toString(),
     };
-    final json = await _send(() => _client.post(Uri.parse('${_mcpBase(r.s)}/payin'), headers: _json, body: jsonEncode(body)));
+    final Uri url = Uri.parse('${_mcpBase(r.s)}/payin');
+    // Known before it is sent: a request whose answer was lost may be on the
+    // customer's phone, so it is followed like any other.
+    final _Opened p = _Opened(r.g, r.s, id, r.amount, r.currency, id, intent: intent, regionId: request['regionId']?.toString(), payin: true);
+    p.lost = true;
+    await _remember(p);
+    final json = await _sendQuiet(() => _client.post(url, headers: _json, body: jsonEncode(body)));
+    if (json.notSent) {
+      await _forget(id);
+      throw const HostedPaymentException('gateway_unreachable');
+    }
     final String ref = '${json.body?['transaction_ref'] ?? ''}';
     final String action = '${json.body?['action'] ?? ''}'.toUpperCase();
+    if (json.unclear) return HostedPayinStart(paymentId: id, action: p.action);
     if (!json.ok || json.body?['status'] != 'success' || ref.isEmpty || (action != 'PENDING' && action != 'REQUIRE_OTP')) {
+      await _forget(id);
       throw HostedPaymentException('gateway_refused', _message(json.body));
     }
-    _opened[id] = _Opened(r.g, r.s, ref, r.amount, r.currency, id);
-    return HostedPayinStart(paymentId: id, action: action, ussd: json.body?['ussd']?.toString());
+    p
+      ..lost = false
+      ..ref = ref
+      ..action = action
+      ..ussd = json.body?['ussd']?.toString();
+    await _save();
+    return HostedPayinStart(paymentId: id, action: action, ussd: p.ussd);
+  }
+
+  /// An earlier request of the same purchase that can still be paid (or was):
+  /// the customer goes on with it, no second one is sent. Null when it is over.
+  Future<HostedPayinStart?> _goOn(_Opened p) async {
+    HostedPaymentState? s;
+    try {
+      s = await status(p.id);
+    } on HostedPaymentException {
+      // Not known.
+    }
+    final bool fresh = TransactionGuard.now().difference(p.at) < payinLife;
+    final DateTime? until = p.until;
+    final bool over = until != null && TransactionGuard.now().isAfter(until.add(const Duration(seconds: 30)));
+    final bool open = switch (s) {
+      HostedPaymentState.paid => true,
+      HostedPaymentState.pending => fresh && !over,
+      // MyCoolPay may not know our id of a request it never answered.
+      null => !p.lost || fresh,
+      _ => false,
+    };
+    if (open) return HostedPayinStart(paymentId: p.id, action: p.action, ussd: p.ussd);
+    if (s != null) await _forget(p.id);
+    return null;
   }
 
   @override
   Future<HostedPayinStart> authorizePayin(String paymentId, String code) async {
-    final _Opened? p = _opened[paymentId];
-    if (p == null) throw const HostedPaymentException('payment_not_found');
+    final _Opened p = await _known(paymentId);
     final String c = code.trim();
     if (c.isEmpty) throw const HostedPaymentException('bad_code');
     final json = await _send(() => _client.post(Uri.parse('${_mcpBase(p.settings)}/payin/authorize'), headers: _json, body: jsonEncode({'transaction_ref': p.ref, 'code': c})));
     final String action = '${json.body?['action'] ?? ''}'.toUpperCase();
     if (!json.ok || json.body?['status'] != 'success' || action != 'PENDING') throw HostedPaymentException('gateway_refused', _message(json.body));
-    return HostedPayinStart(paymentId: paymentId, action: action, ussd: json.body?['ussd']?.toString());
+    p
+      ..action = action
+      ..ussd = json.body?['ussd']?.toString();
+    await _save();
+    return HostedPayinStart(paymentId: paymentId, action: action, ussd: p.ussd);
+  }
+
+  /// An open payment, with its gateway's settings.
+  Future<_Opened> _known(String paymentId) async {
+    await _load();
+    final _Opened? p = _opened[paymentId];
+    if (p == null) throw const HostedPaymentException('payment_not_found');
+    if (p.isLoaded) return p;
+    try {
+      p.settings = await _settingsFor(p.gateway, p.regionId);
+    } catch (e) {
+      throw HostedPaymentException('gateway_unreachable', '${e.runtimeType}');
+    }
+    return p;
   }
 
   @override
   Future<HostedPaymentState> status(String paymentId, {bool abandon = false}) async {
-    final _Opened? p = _opened[paymentId];
-    if (p == null) throw const HostedPaymentException('payment_not_found');
+    final _Opened p = await _known(paymentId);
     if (p.settled != null) return p.settled!;
     final ({HostedPaymentState state, num? amount, String? currency}) r = switch (p.gateway.method) {
       HostedGateways.myCoolPay => await _myCoolPayStatus(p),
@@ -170,7 +364,10 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
       if (r.amount == null || r.amount! + 1e-9 < p.amount) state = HostedPaymentState.mismatch;
       if (r.currency != null && r.currency!.toUpperCase() != p.currency) state = HostedPaymentState.mismatch;
     }
-    if (state == HostedPaymentState.paid || state == HostedPaymentState.mismatch) p.settled = state;
+    if (state == HostedPaymentState.paid || state == HostedPaymentState.mismatch) {
+      p.settled = state;
+      await _save();
+    }
     return state;
   }
 
@@ -485,7 +682,7 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
   /// A payment request (#92, e-commerce category 521) to the customer's
   /// alias: `ENVOYE` waits for them to accept in their bank app; `REJETE` at
   /// once is a wrong alias (BE23) or a request id used twice (DU03).
-  Future<HostedPayinStart> _pispiStart(HostedGatewaySettings s, int amount, String reason, Map<String, dynamic> customer) async {
+  Future<HostedPayinStart> _pispiStart(Map<String, dynamic> request, HostedGatewaySettings s, int amount, String reason, Map<String, dynamic> customer) async {
     final String? alias = pispiAlias(customer['alias']?.toString());
     if (alias == null) throw const HostedPaymentException('bad_alias');
     final HostedGateway g = HostedGateways.of(HostedGateways.pispi)!;
@@ -495,6 +692,12 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
     }
 
     await _pispi(s);
+    final String intent = _intentOf(request, g, amount, g.currency, alias);
+    final _Opened? earlier = await _earlier(intent);
+    if (earlier != null) {
+      final HostedPayinStart? going = await _goOn(earlier);
+      if (going != null) return going;
+    }
     final String id = _newId();
     final DateTime deadline = DateTime.now().toUtc().add(pispiDeadline);
     final Map<String, dynamic> body = {
@@ -512,8 +715,7 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
     // was lost (timeout, dropped connection, unreadable reply) can still be
     // accepted in the bank app, so it is followed like any other, never sent
     // again under another id.
-    _opened[id] = _Opened(g, s, id, amount, g.currency, id);
-    _pispiDeadlines[id] = deadline;
+    await _remember(_Opened(g, s, id, amount, g.currency, id, intent: intent, regionId: request['regionId']?.toString(), payin: true, until: deadline));
     _Json json = await send(body);
     // A token refused before its time: the request was not taken, so it is
     // sent once more, under the same id, with a new token.
@@ -522,12 +724,12 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
     final String why = '${json.body?['statutRaison'] ?? json.body?['codeRaison'] ?? json.body?['raison'] ?? ''}'.toUpperCase();
     // ENVOYE, or no clear answer (unreachable, a server error, a reply that
     // is not a refusal): followed by its status.
-    if (statut == 'ENVOYE' || json.status == 0 || json.status >= 500 || (json.ok && statut != 'REJETE')) {
+    if (statut == 'ENVOYE' || (json.status == 0 && !json.notSent) || json.status >= 500 || (json.ok && statut != 'REJETE')) {
       return HostedPayinStart(paymentId: id, action: 'PENDING');
     }
     // A clear refusal: nothing to follow.
-    _opened.remove(id);
-    _pispiDeadlines.remove(id);
+    await _forget(id);
+    if (json.notSent) throw const HostedPaymentException('gateway_unreachable');
     if (statut == 'REJETE' && why == 'BE23') throw const HostedPaymentException('alias_not_found');
     throw HostedPaymentException('gateway_refused', why.isNotEmpty ? why : _message(json.body));
   }
@@ -546,7 +748,7 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
     if (json.status == 404) {
       // Never created (the request was lost on its way) once its deadline is
       // well past; before, it may still be on its way.
-      final DateTime? until = _pispiDeadlines[p.id];
+      final DateTime? until = p.until;
       final bool over = until != null && DateTime.now().toUtc().isAfter(until.add(const Duration(seconds: 30)));
       return (state: over ? HostedPaymentState.failed : HostedPaymentState.pending, amount: null, currency: null);
     }
@@ -576,16 +778,22 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
     } on HostedPaymentException {
       rethrow;
     } catch (e) {
-      throw HostedPaymentException('gateway_unreachable', '$e');
+      throw HostedPaymentException('gateway_unreachable', _neverLeft(e) ? _notSent : '${e.runtimeType}');
     }
   }
+
+  static const String _notSent = 'not_sent';
+
+  /// No connection was made: the request never left the phone.
+  static bool _neverLeft(Object e) =>
+      e is SocketException && const ['Failed host lookup', 'Connection failed', 'Connection refused'].any(e.message.startsWith);
 
   /// [_send] that never throws: unreachable reads as status 0.
   Future<_Json> _sendQuiet(Future<http.Response> Function() call) async {
     try {
       return await _send(call);
-    } on HostedPaymentException {
-      return _Json(0, null);
+    } on HostedPaymentException catch (e) {
+      return _Json(0, null, notSent: e.detail == _notSent);
     }
   }
 
@@ -596,23 +804,107 @@ class DirectHostedPaymentBackend implements HostedPaymentBackend, HostedPayinBac
 
 class _Opened {
   final HostedGateway gateway;
-  final HostedGatewaySettings settings;
-  final String ref;
+
+  /// The gateway's settings (the keys): never kept on the device.
+  HostedGatewaySettings? _settings;
+  String ref;
   final int amount;
   final String currency;
 
   /// The app's own reference (`app_transaction_ref`).
   final String id;
+
+  /// The wanted payment it is an attempt of.
+  final String intent;
+  final String? regionId;
+
+  /// Direct mobile money or PI-SPI: a request on the customer's phone, no page.
+  final bool payin;
+
+  /// When a PI-SPI request stops being payable.
+  final DateTime? until;
+  final DateTime at;
+
+  /// The checkout page; empty until the gateway answered.
+  String url = '';
+  String action = 'PENDING';
+  String? ussd;
+
+  /// The answer to the request never came.
+  bool lost = false;
+
+  /// The customer left its page unpaid.
+  bool left = false;
   HostedPaymentState? settled;
 
-  _Opened(this.gateway, this.settings, this.ref, this.amount, this.currency, this.id);
+  _Opened(this.gateway, this._settings, this.ref, this.amount, this.currency, this.id, {required this.intent, this.regionId, this.payin = false, this.until, DateTime? at})
+      : at = at ?? TransactionGuard.now();
+
+  bool get isLoaded => _settings != null;
+
+  HostedGatewaySettings get settings => _settings!;
+
+  set settings(HostedGatewaySettings s) => _settings = s;
+
+  Map<String, dynamic> toJson() => {
+        'gateway': gateway.method,
+        'id': id,
+        'ref': ref,
+        'amount': amount,
+        'currency': currency,
+        'intent': intent,
+        'regionId': ?regionId,
+        'at': at.millisecondsSinceEpoch,
+        'until': ?until?.millisecondsSinceEpoch,
+        if (payin) 'payin': true,
+        if (url.isNotEmpty) 'url': url,
+        'action': action,
+        'ussd': ?ussd,
+        if (lost) 'lost': true,
+        if (left) 'left': true,
+        'settled': ?settled?.name,
+      };
+
+  static _Opened? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final HostedGateway? g = HostedGateways.of(v['gateway']?.toString());
+    final Object? at = v['at'];
+    final Object? until = v['until'];
+    final Object? amount = v['amount'];
+    if (g == null || v['id'] is! String || at is! int || amount is! int) return null;
+    return _Opened(
+      g,
+      null,
+      '${v['ref'] ?? ''}',
+      amount,
+      '${v['currency'] ?? ''}',
+      v['id'] as String,
+      intent: '${v['intent'] ?? ''}',
+      regionId: v['regionId']?.toString(),
+      payin: v['payin'] == true,
+      until: until is int ? DateTime.fromMillisecondsSinceEpoch(until, isUtc: true) : null,
+      at: DateTime.fromMillisecondsSinceEpoch(at),
+    )
+      ..url = '${v['url'] ?? ''}'
+      ..action = '${v['action'] ?? 'PENDING'}'
+      ..ussd = v['ussd']?.toString()
+      ..lost = v['lost'] == true
+      ..left = v['left'] == true
+      ..settled = v['settled'] == null ? null : HostedPaymentState.of(v['settled']);
+  }
 }
 
 class _Json {
   final int status;
   final Map<String, dynamic>? body;
 
-  _Json(this.status, this.body);
+  /// The request never left the phone.
+  final bool notSent;
+
+  _Json(this.status, this.body, {this.notSent = false});
 
   bool get ok => status >= 200 && status < 300;
+
+  /// No answer that says whether the request was taken.
+  bool get unclear => !notSent && (status == 0 || body == null || (status >= 500 && body?['status'] != 'error')) && !(status >= 400 && status < 500);
 }

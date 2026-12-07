@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_service.dart';
+import 'package:spideliprovider/payment/payment_page.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -41,13 +43,11 @@ class HostedGatewayScreen extends StatefulWidget {
   State<HostedGatewayScreen> createState() => HostedGatewayScreenState();
 }
 
-class HostedGatewayScreenState extends State<HostedGatewayScreen> {
-  WebViewController? _web;
+class HostedGatewayScreenState extends State<HostedGatewayScreen> with PaymentPage<HostedGatewayScreen> {
   Timer? _timer;
-  bool _loading = true;
   bool _returned = false;
   bool _asking = false;
-  bool _done = false;
+  bool _leaving = false;
 
   /// Runs out [HostedGatewayScreen.confirmFor] after the payer came back.
   Timer? _confirmDeadline;
@@ -55,28 +55,20 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.showWebView) {
-      _web = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(const Color(0x00000000))
-        ..setNavigationDelegate(
-          NavigationDelegate(
-            onNavigationRequest: (request) => onNavigation(request.url),
-            onPageFinished: (_) {
-              if (mounted) setState(() => _loading = false);
-            },
-          ),
-        )
-        ..loadRequest(Uri.parse(widget.start.checkoutUrl));
-    } else {
-      _loading = false;
-    }
+    openPage();
     _schedule(widget.pollEvery);
   }
+
+  @override
+  bool get webView => widget.showWebView;
+
+  @override
+  Future<void> loadPage(WebViewController web) => web.loadRequest(Uri.parse(widget.start.checkoutUrl));
 
   /// What the page may open. The gateway's return page means the payer
   /// is done: the app stops there and asks the server. A link to another app
   /// (a mobile money app, a phone call) opens outside the WebView.
+  @override
   NavigationDecision onNavigation(String url) {
     final String back = widget.start.returnUrl;
     if (back.isNotEmpty && url.startsWith(back)) {
@@ -93,12 +85,12 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
 
   /// The payer is back from the gateway's page: confirm with the server, faster.
   void cameBack() {
-    if (_returned || _done) return;
+    if (_returned || closed) return;
     setState(() => _returned = true);
     _schedule(widget.confirmEvery);
     _confirmDeadline = Timer(widget.confirmFor, () async {
       // One last word, then: not confirmed (the reference is kept for support).
-      await ask();
+      await ask(limit: PaymentPage.askLimit);
       _finish(HostedPaymentState.pending);
     });
     ask();
@@ -110,46 +102,41 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
   }
 
   /// Asks the server once; closes the screen when the payment is settled.
-  Future<void> ask({bool abandon = false}) async {
-    if (_done || (_asking && !abandon)) return;
+  /// Null when the server did not answer.
+  Future<HostedPaymentState?> ask({bool abandon = false, Duration limit = TransactionGuard.gatewayLimit}) async {
+    if (closed || (_asking && !abandon)) return null;
     _asking = true;
     try {
-      final HostedPaymentState s = await HostedGatewayService.backend.status(widget.start.paymentId, abandon: abandon);
-      if (s.isSettled) {
-        _finish(s);
-        return;
-      }
+      final HostedPaymentState s = await HostedGatewayService.backend.status(widget.start.paymentId, abandon: abandon).timeout(limit);
+      if (s.isSettled) _finish(s);
+      return s;
     } catch (_) {
       // The server did not answer this time: ask again on the next tick.
+      return null;
     } finally {
       _asking = false;
     }
   }
 
   void _finish(HostedPaymentState s) {
-    if (_done) return;
-    _done = true;
     _timer?.cancel();
     _confirmDeadline?.cancel();
-    if (!mounted) return;
-    // The payment may settle while "Cancel payment?" is open: that question
-    // goes too, and this screen closes with the result.
-    final NavigatorState navigator = Navigator.of(context);
-    final ModalRoute<dynamic>? route = ModalRoute.of(context);
-    if (route != null && !route.isCurrent) navigator.popUntil((r) => r == route);
-    navigator.pop<HostedPaymentState>(s);
+    closePage<HostedPaymentState>(s);
   }
 
   /// Leaving: one last word from the server (the payment may have gone
-  /// through meanwhile), else the payment counts as cancelled.
+  /// through meanwhile). Without it, or once the provider's page was finished,
+  /// the payment is not known to be unpaid: pending. Else it is cancelled.
   Future<void> leave() async {
+    if (_leaving || closed || !mounted) return;
     _timer?.cancel();
-    await ask(abandon: true);
-    _finish(HostedPaymentState.cancelled);
+    setState(() => _leaving = true);
+    final HostedPaymentState? s = await ask(abandon: true, limit: PaymentPage.askLimit);
+    _finish(s == null || _returned ? HostedPaymentState.pending : HostedPaymentState.cancelled);
   }
 
   Future<void> _confirmLeave() async {
-    if (_done) return;
+    if (closed || _leaving) return;
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -206,8 +193,7 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
         ),
         body: Stack(
           children: [
-            if (_web != null && !_returned) WebViewWidget(controller: _web!),
-            if (_loading && !_returned) const Center(child: CircularProgressIndicator()),
+            if (!_returned) pageView(context),
             if (_returned)
               Center(
                 child: Padding(
@@ -222,6 +208,7 @@ class HostedGatewayScreenState extends State<HostedGatewayScreen> {
                   ),
                 ),
               ),
+            if (_leaving) const Positioned.fill(child: ColoredBox(color: Color(0x33000000), child: Center(child: CircularProgressIndicator()))),
           ],
         ),
       ),

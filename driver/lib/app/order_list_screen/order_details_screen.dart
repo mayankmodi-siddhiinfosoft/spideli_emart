@@ -19,6 +19,7 @@ import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype J (detail) — receipt. A tinted summary header with the order id
 /// and status, the route below it, then the item manifest and a bill card
@@ -110,11 +111,13 @@ class OrderDetailsScreen extends StatelessWidget {
           DsRouteStop(
             kind: DsStopKind.pickup,
             label: "${controller.orderModel.value.vendor!.title}",
+            labelBadge: RecordBadge(id: controller.orderModel.value.vendorID, kind: AccountKind.store, size: 14),
             address: AddressFormat.clean(controller.orderModel.value.vendor?.location),
           ),
           DsRouteStop(
             kind: DsStopKind.drop,
             label: AddressFormat.join([controller.orderModel.value.address?.addressAs, controller.orderModel.value.author?.fullName()], separator: ' · '),
+            labelBadge: RecordBadge(id: controller.orderModel.value.authorID, size: 14),
             address: controller.orderModel.value.address?.getFullAddress() ?? '',
           ),
         ],

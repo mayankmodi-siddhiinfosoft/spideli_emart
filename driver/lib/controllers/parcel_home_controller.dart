@@ -12,6 +12,7 @@ import 'package:driver/services/parcel_tracking_service.dart';
 import 'package:flutter/material.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/parcel_amounts.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:get/get.dart';
 
 class ParcelHomeController extends GetxController {
@@ -33,11 +34,38 @@ class ParcelHomeController extends GetxController {
     _listenOnGoingParcels();
     // Earnings of a completion interrupted earlier (creditPending): finish them.
     ParcelTrackingService.resumePendingCredits();
+    NetworkMonitor.offline.addListener(_onNetwork);
+    // A completion without an answer turned out not done (or done): what it left is finished.
+    TransactionGuard.settled['parcel:complete:'] = (_, _) => unawaited(_onNetwork());
     super.onInit();
+  }
+
+  bool _resumed = false;
+  bool _resuming = false;
+
+  /// Completes the deliveries this driver confirmed without signal or without
+  /// an answer: when the connection is back, when a delivery has just been
+  /// sent, and when the home opens.
+  Future<void> _onNetwork() async {
+    if (NetworkMonitor.offline.value || _delivering || _resuming) return;
+    _resuming = true;
+    try {
+      // Their own queued status reaches the server first.
+      if (!await FireStoreUtils.queuedWritesSent()) {
+        FireStoreUtils.whenQueueSent(_onNetwork);
+        return;
+      }
+      await ParcelTrackingService.resumeCompletions(parcelOrdersList.toList());
+      await ParcelTrackingService.resumePendingCredits();
+    } finally {
+      _resuming = false;
+    }
   }
 
   @override
   void onClose() {
+    NetworkMonitor.offline.removeListener(_onNetwork);
+    TransactionGuard.settled.remove('parcel:complete:');
     _ongoingSub?.cancel();
     _userSub?.cancel();
     _ownerSub?.cancel();
@@ -53,6 +81,11 @@ class ParcelHomeController extends GetxController {
       (value) {
         parcelOrdersList.value = value;
         update();
+        // Deliveries confirmed without signal before the app was closed.
+        if (!_resumed) {
+          _resumed = true;
+          _onNetwork();
+        }
       },
       onError: (Object e) => log("ParcelHomeController ongoing parcels failed: $e"),
     );
@@ -101,9 +134,15 @@ class ParcelHomeController extends GetxController {
     }
     isLoading.value = false;
     update();
+    unawaited(_onNetwork());
   }
 
+  /// True while a pickup or a delivery is sent: a second tap does nothing.
+  bool _delivering = false;
+
   Future<void> pickupParcel(ParcelOrderModel parcelBookingData) async {
+    if (_delivering) return;
+    _delivering = true;
     ShowToastDialog.showLoader("Please wait".tr);
     String? error;
     try {
@@ -111,9 +150,10 @@ class ParcelHomeController extends GetxController {
       error = await ParcelTrackingService.onLegacyPickup(parcelBookingData);
     } catch (e) {
       debugPrint('ParcelHomeController.pickupParcel $e');
-      error = "Something went wrong. Please try again.";
+      error = TransactionGuard.messageOf(e) ?? "Something went wrong. Please try again.";
     } finally {
       ShowToastDialog.closeLoader();
+      _delivering = false;
     }
     if (error != null) {
       ShowToastDialog.showToast(error.tr);
@@ -126,6 +166,7 @@ class ParcelHomeController extends GetxController {
   /// (receiver code or photo); for pickup-point delivery the last step is the hand-over at that point.
   /// Parcels created before the contract complete exactly as before (plus a `Delivered` tracking event).
   Future<void> completeParcel(ParcelOrderModel listOrder, {BuildContext? context, bool isDark = false}) async {
+    if (_delivering) return;
     // The list may be stale (e.g. the parcel was completed or cancelled from another screen): re-read and
     // refuse cancelled / returned / already completed parcels, or steps that must be scanned.
     ParcelOrderModel parcelBookingData;
@@ -162,17 +203,25 @@ class ParcelHomeController extends GetxController {
       proof = await showParcelProofSheet(context, parcelBookingData, isDark: isDark);
       if (proof == null) return;
     }
+    if (_delivering) return;
+    _delivering = true;
     ShowToastDialog.showLoader("Please wait".tr);
-    String? error;
+    Object? failure;
+    bool sent = true;
     try {
-      await ParcelTrackingService.onLegacyDeliver(parcelBookingData, deliveryProof: proof);
+      sent = await ParcelTrackingService.onLegacyDeliver(parcelBookingData, deliveryProof: proof);
     } catch (e) {
       debugPrint('ParcelHomeController.completeParcel $e');
-      error = e is String ? e : "Something went wrong. Please try again.";
+      failure = e;
     } finally {
       ShowToastDialog.closeLoader();
+      _delivering = false;
     }
-    if (error != null) ShowToastDialog.showToast(error.tr);
+    if (failure != null) {
+      TransactionGuard.show(failure, refused: failure is String ? failure : null);
+    } else if (!sent) {
+      ShowToastDialog.showToast(FireStoreUtils.queuedMessage.tr);
+    }
     await getParcelList();
   }
 

@@ -8,6 +8,7 @@ import 'package:driver/themes/theme_controller.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype C (live trip step, no map) — "collect the goods". A gradient
 /// pickup hero, the item manifest to check against, the drop-off stop, and
@@ -68,6 +69,7 @@ class PickupOrderScreen extends StatelessWidget {
                           // `author` / `address` (a hand assignment), and the
                           // screen never showed its "Picked Order" slider.
                           label: "${'Deliver to the'.tr} · ${controller.orderModel.value.author?.fullName() ?? ''}",
+                          labelBadge: RecordBadge(id: controller.orderModel.value.authorID, size: 14),
                           address: controller.orderModel.value.address?.getFullAddress() ?? '',
                         ),
                       ],
@@ -90,8 +92,13 @@ class PickupOrderScreen extends StatelessWidget {
                           ShowToastDialog.showLoader("Please wait".tr);
                           final String? previousStatus = controller.orderModel.value.status;
                           controller.orderModel.value.status = Constant.orderInTransit;
-                          final bool? saved = await FireStoreUtils.setOrder(controller.orderModel.value);
+                          // Without signal it waits on the phone: the status
+                          // alone, never the whole order from this copy.
+                          bool? saved = true;
+                          final bool sent = await FireStoreUtils.sendOrQueue(FireStoreUtils.updateVendorOrderFields(
+                              controller.orderModel.value.id!, {'status': Constant.orderInTransit}).then((value) => saved = value));
                           ShowToastDialog.closeLoader();
+                          if (!sent) ShowToastDialog.showToast(FireStoreUtils.queuedMessage.tr);
                           // A refused write used to close this screen as if it
                           // had worked, and the order stayed where it was.
                           if (saved != true) {

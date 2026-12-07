@@ -22,6 +22,10 @@ class ProviderServiceModel {
   String? price;
   String? disPrice = "0";
   bool? publish;
+
+  /// Its owner deleted their account (spec F30, set by the server): not
+  /// published again. Read only, never written back.
+  bool ownerDeleted;
   String? startTime;
   String? endTime;
   String? priceUnit;
@@ -58,6 +62,7 @@ class ProviderServiceModel {
     DeliveryCharge,
     this.photos = const [],
     this.publish = true,
+    this.ownerDeleted = false,
     this.startTime,
     this.endTime,
     this.priceUnit,
@@ -100,7 +105,8 @@ class ProviderServiceModel {
       reviewsCount: parsedJson['reviewsCount'] ?? 0,
       reviewsSum: parsedJson['reviewsSum'] ?? 0,
       title: parsedJson['title'] ?? '',
-      publish: parsedJson['publish'] ?? true,
+      publish: parsedJson['ownerDeleted'] == true ? false : parsedJson['publish'] ?? true,
+      ownerDeleted: parsedJson['ownerDeleted'] == true,
       startTime: parsedJson['startTime'],
       endTime: parsedJson['endTime'],
       priceUnit: parsedJson['priceUnit'],

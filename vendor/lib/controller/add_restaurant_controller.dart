@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:dropdown_search/dropdown_search.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -48,6 +49,11 @@ class AddRestaurantController extends GetxController {
   final Rxn<LatLng> selectedLocation = Rxn<LatLng>();
 
   RxList images = <dynamic>[].obs;
+
+  /// The store's company logo as the form holds it (client point 46): the
+  /// address of the saved one, a picture just chosen ([XFile]) that is
+  /// uploaded with the next save, or null for none.
+  final Rxn<Object> logo = Rxn<Object>();
 
   RxList<VendorCategoryModel> vendorCategoryList = <VendorCategoryModel>[].obs;
   RxList<ZoneModel> zoneList = <ZoneModel>[].obs;
@@ -162,6 +168,7 @@ class AddRestaurantController extends GetxController {
             for (var element in vendorModel.value.photos ?? []) {
               images.add(element);
             }
+            loadLogo(vendorModel.value);
 
             for (var element in zoneList) {
               if (element.id == vendorModel.value.zoneId) {
@@ -336,11 +343,35 @@ class AddRestaurantController extends GetxController {
           vendorModel.value = VendorModel();
           vendorModel.value.createdAt = Timestamp.now();
         }
-        for (int i = 0; i < images.length; i++) {
-          if (images[i].runtimeType == XFile) {
-            String url = await Constant.uploadUserImageToFireStorage(File(images[i].path), "profileImage/${FireStoreUtils.getCurrentUid()}", File(images[i].path).path.split('/').last);
-            images.removeAt(i);
-            images.insert(i, url);
+        // A photo that cannot be uploaded stops the save with a message: the
+        // loader used to stay up for good. Those already uploaded keep their
+        // address, so trying again does not upload them twice.
+        try {
+          for (int i = 0; i < images.length; i++) {
+            if (images[i] is XFile) {
+              final String url = await uploadPhoto(images[i] as XFile);
+              images.removeAt(i);
+              images.insert(i, url);
+            }
+          }
+        } catch (e) {
+          log('AddRestaurantController.saveDetails photo upload: $e');
+          ShowToastDialog.closeLoader();
+          ShowToastDialog.showToast("The photos could not be uploaded. Check your connection and try again.".tr);
+          return;
+        }
+        // Client point 46: a logo just chosen is uploaded beside the photos.
+        // If it cannot be, nothing is saved, so the store is never left
+        // saying it has a logo that is not there.
+        final Object? chosenLogo = logo.value;
+        if (chosenLogo is XFile) {
+          try {
+            logo.value = await uploadLogo(chosenLogo);
+          } catch (e) {
+            log('AddRestaurantController.saveDetails logo upload: $e');
+            ShowToastDialog.closeLoader();
+            ShowToastDialog.showToast("The logo could not be uploaded. Check your connection and try again.".tr);
+            return;
           }
         }
 
@@ -366,6 +397,7 @@ class AddRestaurantController extends GetxController {
         // moved store's old position there.
         vendorModel.value.setPosition(address: addressController.value.text, latitude: selectedLocation.value!.latitude, longitude: selectedLocation.value!.longitude);
         vendorModel.value.photos = images;
+        vendorModel.value.logo = StoreLogo.address(logo.value);
         vendorModel.value.sectionId = selectedSectionModel.value.id;
         if (images.isNotEmpty) {
           vendorModel.value.photo = images.first;
@@ -396,7 +428,8 @@ class AddRestaurantController extends GetxController {
         }
 
         if (!isNewStore && Constant.userModel!.vendorID!.isNotEmpty) {
-          await FireStoreUtils.updateVendor(vendorModel.value).then((value) {
+          // withLogo: this is the screen where the logo is chosen.
+          await FireStoreUtils.updateVendor(vendorModel.value, withLogo: true).then((value) {
             ShowToastDialog.closeLoader();
             ShowToastDialog.showToast("Store details save successfully".tr);
           });
@@ -523,5 +556,87 @@ class AddRestaurantController extends GetxController {
     } on PlatformException catch (e) {
       ShowToastDialog.showToast("${"Failed to Pick :".tr} \n $e");
     }
+  }
+
+  /// Chooses the store's logo from the camera or the gallery (client point
+  /// 46). Like a photo it is only shown until the form is saved, which
+  /// uploads it.
+  Future<void> pickLogo({required ImageSource source}) async {
+    try {
+      // A logo is shown small: this is plenty, and it loads fast in a list.
+      final XFile? image = await _imagePicker.pickImage(source: source, maxWidth: StoreLogo.maxSide, maxHeight: StoreLogo.maxSide);
+      if (image == null) return;
+      logo.value = image;
+      Get.back();
+    } on PlatformException catch (e) {
+      ShowToastDialog.showToast("${"Failed to Pick :".tr} \n $e");
+    }
+  }
+
+  /// Puts [store]'s saved logo on the form, as it opens.
+  void loadLogo(VendorModel store) => logo.value = store.hasLogo ? store.logo : null;
+
+  /// Takes the logo off the form; the store loses it with the next save.
+  void removeLogo() => logo.value = null;
+
+  /// Uploads a chosen logo and answers its address. Replaceable in tests.
+  Future<String> Function(XFile picked) uploadLogo = StoreLogo.upload;
+
+  /// Uploads a chosen photo and answers its address. Replaceable in tests.
+  Future<String> Function(XFile picked) uploadPhoto = StoreLogo.uploadPhoto;
+}
+
+/// The store's company logo (client point 46): the small rules of the form.
+class StoreLogo {
+  StoreLogo._();
+
+  /// The longest side a chosen logo is uploaded with, in pixels.
+  static const double maxSide = 1024;
+
+  /// The saved address the form holds, or null when it holds none (or a
+  /// picture that is not uploaded yet).
+  static String? address(Object? held) {
+    if (held is! String) return null;
+    final String url = held.trim();
+    return url.isEmpty ? null : url;
+  }
+
+  /// How long an upload may take before the form says it failed. Left to
+  /// itself, Firebase keeps trying for ten minutes with no connection.
+  static const Duration uploadLimit = Duration(minutes: 2);
+
+  /// The name a chosen logo is stored under: its own file name, marked as a
+  /// logo (it never replaces one of the store's photos) and with the moment
+  /// it is uploaded ([at]). An owner's stores share one folder, and Android
+  /// names a pick after the gallery file: without the moment, two stores
+  /// whose logos were picked from files of the same name would share one
+  /// stored picture, the second replacing the first.
+  static String fileName(String path, {DateTime? at}) => 'logo_${photoName(path, at: at)}';
+
+  /// The name a chosen store photo is stored under: its own file name, after
+  /// the moment it is uploaded ([at]), for the same reason as [fileName].
+  static String photoName(String path, {DateTime? at}) {
+    final String name = path.split('/').last.trim();
+    return '${(at ?? DateTime.now()).microsecondsSinceEpoch}_${name.isEmpty ? 'image' : name}';
+  }
+
+  /// Uploads [picked], a logo, beside the owner's store photos and answers
+  /// its address. After [uploadLimit] it fails (a `TimeoutException`) and the
+  /// upload is stopped, so nothing goes on behind the form's message.
+  static Future<String> upload(XFile picked) => _upload(picked, fileName(picked.path));
+
+  /// Uploads [picked], a store photo, as [upload] does a logo.
+  static Future<String> uploadPhoto(XFile picked) => _upload(picked, photoName(picked.path));
+
+  static Future<String> _upload(XFile picked, String name) async {
+    final Reference place = FirebaseStorage.instance.ref().child('profileImage/${FireStoreUtils.getCurrentUid()}/$name');
+    final UploadTask task = place.putFile(File(picked.path));
+    try {
+      await task.timeout(uploadLimit);
+    } on TimeoutException {
+      unawaited(task.cancel().then<void>((_) {}, onError: (Object _) {}));
+      rethrow;
+    }
+    return place.getDownloadURL();
   }
 }

@@ -109,7 +109,12 @@ class ChangeSectionController extends GetxController {
     user.vehicleDetails = newVehicleDetails;
 
     // First save all user fields via normal updateUser
-    await FireStoreUtils.updateUser(user);
+    // False also when the profile no longer exists: nothing else is written.
+    if (!await FireStoreUtils.updateUser(user)) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
+      return;
+    }
 
     // Then overwrite sectionNames and vehicleDetails directly
     // updateUser uses set(merge:true) which merges nested map keys
@@ -119,10 +124,11 @@ class ChangeSectionController extends GetxController {
         .collection(CollectionName.users)
         .doc(user.id);
 
-    await docRef.set({
-      'sectionNames': newSectionNames,
-      'vehicleDetails': newVehicleDetails ?? FieldValue.delete(),
-    }, SetOptions(mergeFields: ['sectionNames', 'vehicleDetails']));
+    // An `update`: it never re-creates a deleted profile (spec F30).
+    await docRef.update({
+      FieldPath(const ['sectionNames']): newSectionNames,
+      FieldPath(const ['vehicleDetails']): newVehicleDetails ?? FieldValue.delete(),
+    });
 
     // Update local cache
     Constant.userModel = user;

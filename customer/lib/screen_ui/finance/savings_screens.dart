@@ -1,14 +1,21 @@
+import 'dart:async';
+
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_chat_screens.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
+import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_chat_service.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_group_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -43,23 +50,8 @@ String inviteRefusal(FinanceException e) {
 }
 
 /// [FinanceUi.run] for invitations: a refusal names the address concerned.
-Future<bool> runInvite(Future<void> Function() action, {required String success}) async {
-  ShowToastDialog.showLoader("Please wait...".tr);
-  try {
-    await action();
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(success.tr);
-    return true;
-  } on FinanceException catch (e) {
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(inviteRefusal(e));
-    return false;
-  } catch (_) {
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(FinanceErrors.messageKey(null).tr);
-    return false;
-  }
-}
+Future<bool> runInvite(Future<void> Function() action, {required String success}) =>
+    FinanceUi.run(action, success: success, refusal: (e) => e is FinanceException ? inviteRefusal(e) : FinanceErrors.messageKey(null));
 
 /// Form sections: room above the first label; every field brings its own
 /// bottom spacing.
@@ -94,11 +86,14 @@ class SavingsListScreen extends StatelessWidget {
                     icon: Icons.add_rounded,
                     size: DsButtonSize.lg,
                     expand: true,
-                    onPressed: () => Get.to(() => SavingsGoalFormScreen(config: cfg!)),
+                    // F36: a new goal, refused while savings are switched off.
+                    onPressed: () => FinanceServiceSwitch.openNew(FinanceModules.savings, () => SavingsGoalFormScreen(config: cfg!)),
                   ),
                 ),
           body: FinBody(
             children: [
+              // F36: switched off: the goals stay (contributions, withdrawals), no new one.
+              const FinanceServiceNotice(FinanceModules.savings),
               if (placeholder != null) placeholder else ...const [_SavingsHero(), _GoalInvitations(), _GoalList()],
             ],
           ),
@@ -212,6 +207,8 @@ class _GoalInvitations extends StatelessWidget {
   /// Joining is a commitment to a shared goal: its terms first.
   Future<void> _join(SavingsGoal g) async {
     final String cur = g.currency;
+    // F36: joining, refused while savings are switched off in the goal's region.
+    if (!await FinanceUi.serviceOn(FinanceModules.savings, regionId: g.regionId)) return;
     final ok = await finConfirm(
       title: "Join this savings goal?".tr,
       message: "You will see the goal's progress and can add money to it. Its members see your contributions.".tr,
@@ -704,6 +701,12 @@ class _GoalBody extends StatelessWidget {
     final int? needed = SavingsProjection.neededMonthly(goal, now);
     final bool showNeeded = needed != null && goal.remaining > 0;
     final bool canEdit = goal.isActive && isOwner && config != null;
+    // F33: the badges of the members and contributors, read together once
+    // ([FinanceMarks] keeps them for the rows below).
+    if (goal.isGroup) {
+      final String me = FinanceService.uid;
+      unawaited(FinanceMarks.batch([...goal.memberIds, for (final x in list ?? const <Map<String, dynamic>>[]) (x['userId'] ?? '').toString()].where((id) => id != me)));
+    }
 
     return FinBody(
       children: [
@@ -846,6 +849,7 @@ class _GoalBody extends StatelessWidget {
     await FinancePaySheet.show(
       context,
       title: "${"Add money to".tr} ${g.name}",
+      intent: 'savings.contribute:${g.id}:$amount',
       amount: amount,
       currency: g.currency,
       methods: methods,
@@ -960,9 +964,10 @@ class _GoalBody extends StatelessWidget {
     final int amount = FinanceSummary.intOf(x['amount']);
     final String reference = (x['reference'] ?? '').toString();
     final String userId = x['userId']?.toString() ?? '';
-    Widget tile(String? name) {
+    Widget tile(String? name, [AccountMark mark = AccountMark.none]) {
+      final String who = _who(userId, name);
       final String subtitle = [
-        if (goal.isGroup) _who(userId, name),
+        if (goal.isGroup) who,
         if (reference.isNotEmpty) ltrRef(reference),
       ].join(' · ');
       return FinListTile(
@@ -970,6 +975,7 @@ class _GoalBody extends StatelessWidget {
         iconTone: status == 'succeeded' ? DsTone.success : (status == 'failed' ? DsTone.danger : DsTone.neutral),
         title: FinanceUi.date(x['createdAt']),
         subtitle: subtitle.isEmpty ? null : subtitle,
+        subtitleBadge: goal.isGroup ? (who, mark) : null,
         amount: FinanceMoney.signed(amount, x['currency']?.toString() ?? goal.currency),
         // Money in once received; a failed or refunded one is shown muted.
         amountColor: switch (status) {
@@ -983,7 +989,8 @@ class _GoalBody extends StatelessWidget {
     }
 
     if (!goal.isGroup || userId.isEmpty || userId == FinanceService.uid) return tile(null);
-    return FinancePersonName(uid: userId, builder: (context, name, _) => tile(name));
+    // The goal keeps no names: a deleted member's is gone (F33).
+    return FinancePersonName(uid: userId, builder: (context, name, mark) => tile(financeNameOf(name, mark, ''), mark));
   }
 
   Widget _withdrawal(BuildContext context, Map<String, dynamic> w) {
@@ -1104,13 +1111,15 @@ class _GoalMembers extends StatelessWidget {
           if (goal.memberIds.contains(uid))
             FinancePersonName(
               uid: uid,
-              builder: (context, name, verified) => FinListTile(
+              builder: (context, name, mark) => FinListTile(
                 icon: uid == goal.ownerId ? Icons.star_outline_rounded : Icons.person_outline_rounded,
                 iconTone: uid == me ? DsTone.brand : DsTone.neutral,
-                title: uid == me ? "You".tr : (name == null || name.isEmpty ? "Member".tr : name),
-                titleVerified: uid != me && verified && (name ?? '').isNotEmpty,
+                // The goal keeps no names: a deleted member's is gone (F33).
+                title: uid == me ? "You".tr : financeNameOf(name, mark, "Member".tr),
+                titleMark: uid == me ? AccountMark.none : mark,
                 subtitle: uid == goal.ownerId ? "Goal owner".tr : null,
-                trailing: uid == me
+                // No conversation with a deleted account (F33).
+                trailing: uid == me || mark.isDeleted
                     ? null
                     : DsButton.ghost(
                         label: "Message".tr,

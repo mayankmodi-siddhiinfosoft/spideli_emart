@@ -8,6 +8,8 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/utils/args.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/send_notification.dart';
@@ -51,6 +53,11 @@ class ChatController extends GetxController {
   RxString sectionType = "".obs;
   Rx<User?> receiverUser = User().obs;
 
+  /// F33: the badge after the other person's name (a customer: KYC rule; a
+  /// worker: its flag). Black: the account was deleted, and no message can
+  /// be sent. None for the admin, while loading or offline.
+  Rx<AccountMark> receiverMark = AccountMark.none.obs;
+
   Future<void> getArgument() async {
     dynamic argumentData = Get.arguments;
     if (argumentData != null) {
@@ -73,6 +80,8 @@ class ChatController extends GetxController {
         // recipient's FCM token actually resolves. An empty id would be a
         // `doc("")` lookup, which throws.
         receiverUser.value = await FireStoreUtils.getChatUser(receivedId.value) ?? receiverUser.value;
+        final AccountMark mark = await AccountMarks.chatPartner(receivedId.value, found: receiverUser.value);
+        if (!isClosed) receiverMark.value = mark;
       }
     }
     setSeen();
@@ -93,6 +102,11 @@ class ChatController extends GetxController {
     // refuses an empty document path).
     if (orderId.value.isEmpty || receivedId.value.isEmpty) {
       ShowToastDialog.showToast("This conversation could not be opened. Open it again from the booking.".tr);
+      return;
+    }
+    // F33: nobody to write to.
+    if (receiverMark.value.isDeleted) {
+      ShowToastDialog.showToast('This account was deleted'.tr);
       return;
     }
     List<String> senderReceiverId = [receivedId.value, senderId.value];

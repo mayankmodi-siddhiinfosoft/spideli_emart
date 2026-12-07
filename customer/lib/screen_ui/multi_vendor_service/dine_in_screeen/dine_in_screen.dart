@@ -339,7 +339,7 @@ class _NewArrivalRail extends StatelessWidget {
                           ),
                         ),
                         const DsGap(DsSpace.sm),
-                        StoreVerifiedName(
+                        StoreAccountName(
                           vendor: vendorModel,
                           onDark: true,
                           child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white)),

@@ -34,7 +34,7 @@ class StoreSelectorController extends GetxController {
   static Future<bool> openIfNeeded(UserModel user) async {
     if (user.role == Constant.userRoleEmployee || (user.id ?? '').isEmpty) return false;
     try {
-      final List<VendorModel> stores = await StoreService.getOwnerStores(user.id!);
+      final List<VendorModel> stores = (await StoreService.getOwnerStores(user.id!)).where((s) => !s.ownerDeleted).toList();
       if (stores.length < 2) return false;
       Constant.userModel = user;
       Get.offAll(() => const StoreSelectorScreen(), arguments: {'stores': stores, 'lastStoreId': user.vendorID});

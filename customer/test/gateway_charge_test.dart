@@ -24,6 +24,7 @@ import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_scr
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/gateway_charge.dart';
+import 'package:customer/utils/gateway_purchase.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:flutter/material.dart';
@@ -386,7 +387,7 @@ void main() {
 
     testWidgets('a plan bought from a store charges the price in the store\'s currency', (tester) async {
       await app(tester);
-      final GatewayCheckoutController plan = GatewayCheckoutController(amount: '15000', regionId: 'yde', currency: 'XAF', description: 'Plan', onPaid: (_) async {});
+      final GatewayCheckoutController plan = GatewayCheckoutController(amount: '15000', regionId: 'yde', currency: 'XAF', description: 'Plan', purchase: GatewayPurchase(scope: 'plan:p', writes: (_, _) async => const []));
       _gateways(plan);
       plan.selectedPaymentMethod.value = PaymentGateway.stripe.name;
       await run(tester, () => plan.pay(tester.element(find.byType(Scaffold))));

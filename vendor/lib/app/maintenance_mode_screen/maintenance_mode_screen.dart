@@ -1,60 +1,88 @@
+import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/maintenance_mode.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:vendor/themes/ds/ds.dart';
 
-/// Maintenance status page: a warm, centered illustration with a status pill
-/// and the message. No actions (the app is intentionally unavailable).
-class MaintenanceModeScreen extends StatelessWidget {
+/// Covers the whole app while the admin closed it ([MaintenanceGate], spec
+/// F28). It needs nothing that is loaded (user, region, section, remote
+/// images) and no `Provider`: whatever is missing, it shows.
+class MaintenanceModeScreen extends StatefulWidget {
   const MaintenanceModeScreen({super.key});
+
+  @override
+  State<MaintenanceModeScreen> createState() => _MaintenanceModeScreenState();
+}
+
+class _MaintenanceModeScreenState extends State<MaintenanceModeScreen> {
+  bool _checking = false;
+  bool _offline = false;
+
+  /// Reads the setting again: off, the app opens.
+  Future<void> _tryAgain() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _offline = false;
+    });
+    bool offline = false;
+    try {
+      await MaintenanceMode.check();
+    } catch (_) {
+      offline = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _offline = offline;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.dsColors;
     final t = context.dsText;
-    final tone = c.tone(DsTone.warning);
     return Scaffold(
       backgroundColor: c.background,
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [c.background, tone.soft]),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: DsSpace.xxl, vertical: DsSpace.xxxl),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: DsFadeSlideIn.stagger([
-                    Container(
-                      width: 240,
-                      height: 240,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(colors: [tone.soft, tone.soft.withValues(alpha: 0)], stops: const [0.62, 1]),
-                      ),
-                      child: Image.asset('assets/images/maintenance.png', height: 200, width: 200),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: DsSpace.lg),
-                      child: DsStatusChip(label: "Maintenance".tr, tone: DsTone.warning, pulse: true),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: DsSpace.lg),
-                      child: Semantics(header: true, child: Text("We'll be back soon!".tr, textAlign: TextAlign.center, style: t.display)),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: DsSpace.md),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.xl, vertical: DsSpace.xxl),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Image.asset('assets/images/ic_logo.png', width: 76, height: 76, cacheWidth: 228, semanticLabel: 'spideli'),
+                  ),
+                  const SizedBox(height: DsSpace.xl),
+                  Image.asset('assets/images/maintenance.png', height: 180, cacheHeight: 540, excludeFromSemantics: true),
+                  const SizedBox(height: DsSpace.xl),
+                  Semantics(
+                    header: true,
+                    child: Text('We are improving Spideli'.tr, textAlign: TextAlign.center, style: t.headline.copyWith(color: c.textPrimary)),
+                  ),
+                  const SizedBox(height: DsSpace.md),
+                  Text(
+                    'The app is under maintenance. Please come back in a little while.'.tr,
+                    textAlign: TextAlign.center,
+                    style: t.bodyLg.copyWith(color: c.textSecondary),
+                  ),
+                  const SizedBox(height: DsSpace.xl),
+                  DsButton(label: 'Try again'.tr, onPressed: _tryAgain, loading: _checking),
+                  if (_offline) ...[
+                    const SizedBox(height: DsSpace.md),
+                    Semantics(
+                      liveRegion: true,
                       child: Text(
-                        "Sorry for the inconvenience but we're performing some maintenance at the moment. We'll be back online shortly!".tr,
+                        'No internet connection. Please check your connection and try again.'.tr,
                         textAlign: TextAlign.center,
-                        style: t.bodyLg.copyWith(color: c.textSecondary),
+                        style: t.body.copyWith(color: c.danger),
                       ),
                     ),
-                  ]),
-                ),
+                  ],
+                ],
               ),
             ),
           ),

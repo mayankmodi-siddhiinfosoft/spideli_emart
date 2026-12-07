@@ -1,10 +1,6 @@
-import 'dart:async';
-
 import 'package:spideliprovider/widgets/cancellation_block.dart';
-import 'package:spideliprovider/widgets/cancel_reason_sheet.dart';
 import 'package:spideliprovider/services/provider_verification_gate.dart';
 import 'package:bottom_picker/bottom_picker.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/booking_details_controller.dart';
@@ -15,22 +11,18 @@ import 'package:spideliprovider/model/tax_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/region_service.dart';
-import 'package:spideliprovider/services/booking_notifier.dart';
-import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/assign_worker_list.dart';
+import 'package:spideliprovider/ui/booking_list/booking_actions.dart';
 import 'package:spideliprovider/ui/booking_list/task_job_section.dart';
-import 'package:spideliprovider/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliprovider/ui/chat_screen/chat_screen.dart';
 import 'package:spideliprovider/utils/booking_receipt_pdf.dart';
-import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/utils/task_job_rules.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/widgets/common_ui.dart';
 import 'package:spideliprovider/widgets/order_ui.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:get/get.dart';
@@ -134,7 +126,7 @@ class BookingDetailsScreen extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (actions != null) DsStickyBar(child: actions),
+                            if (actions != null) DsStickyBar(child: BookingBusy(orderId: onProviderOrder.id, child: actions)),
                           ],
                         );
                       })
@@ -352,11 +344,12 @@ class BookingDetailsScreen extends StatelessWidget {
                                 Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    // Client point 111: the green badge after
-                                    // a verified worker's name (fresh read).
+                                    // Client point 111 / F33: green after a
+                                    // verified worker's name (fresh read),
+                                    // grey otherwise.
                                     Expanded(
-                                      child: VerifiedName(
-                                        verified: VerifiedRules.worker(flag: controller.worker.value.isDocumentVerify),
+                                      child: AccountName(
+                                        mark: AccountMarks.workerRule(known: true, flag: controller.worker.value.isDocumentVerify),
                                         child: Text(
                                           controller.worker.value.fullName().toString(),
                                           style: t.titleSm,
@@ -398,6 +391,35 @@ class BookingDetailsScreen extends StatelessWidget {
                   ],
                 );
               });
+            } else if (snapshot.connectionState == ConnectionState.done) {
+              // F33: no worker record: the name saved at the assignment with
+              // the black badge, once the server says the account is gone.
+              return FutureBuilder<AccountMark>(
+                future: AccountMarks.worker(onProviderOrder.workerId),
+                builder: (context, gone) {
+                  if (gone.data != AccountMark.deleted) return const SizedBox();
+                  final String name = AccountMarks.nameOr(onProviderOrder.savedWorkerName, AccountMark.deleted);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DsSectionHeader(title: 'About Worker'.tr, icon: Icons.engineering_outlined),
+                      DsCard(
+                        padding: const EdgeInsets.all(DsSpace.md),
+                        child: Row(
+                          children: [
+                            DsAvatar(imageUrl: placeholderImage, name: name, size: 56),
+                            const DsGap(DsSpace.md),
+                            Expanded(
+                              child: AccountName(mark: AccountMark.deleted, child: Text(name, style: t.titleSm)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      DsGap.lg,
+                    ],
+                  );
+                },
+              );
             } else {
               return Container();
             }
@@ -410,14 +432,23 @@ class BookingDetailsScreen extends StatelessWidget {
   // ---------------------------------------------------------------------------
 
   Widget _customerSection(BuildContext context, OnProviderOrderModel onProviderOrder, DarkThemeProvider themeChange) {
-    final t = context.dsText;
-    final c = context.dsColors;
-
     final bool canContact =
         onProviderOrder.status == ORDER_STATUS_ACCEPTED || onProviderOrder.status == ORDER_STATUS_ONGOING || onProviderOrder.status == ORDER_STATUS_ASSIGNED;
     final bool canChat = (isSubscriptionModelApplied == false && selectedSectionModel?.adminCommision?.enable == false) ||
         ((isSubscriptionModelApplied == true || selectedSectionModel?.adminCommision?.enable == true) && MyAppState.currentUser?.subscriptionPlan?.features?.chat == true);
 
+    // F33: the customer's badge (KYC rule); a deleted customer keeps the
+    // saved name, black, and cannot be called or chatted with.
+    return FutureBuilder<AccountMark>(
+      future: AccountMarks.customer(onProviderOrder.customerId),
+      builder: (context, snapshot) => _customerCard(context, onProviderOrder, snapshot.data ?? AccountMark.none, canContact: canContact, canChat: canChat),
+    );
+  }
+
+  Widget _customerCard(BuildContext context, OnProviderOrderModel onProviderOrder, AccountMark mark, {required bool canContact, required bool canChat}) {
+    final t = context.dsText;
+    final c = context.dsColors;
+    final String name = AccountMarks.nameOr(onProviderOrder.author.fullName(), mark);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -450,7 +481,7 @@ class BookingDetailsScreen extends StatelessWidget {
                 children: [
                   DsAvatar(
                     imageUrl: onProviderOrder.author.profilePictureURL != "" ? onProviderOrder.author.profilePictureURL.toString() : placeholderImage,
-                    name: onProviderOrder.author.fullName().toString(),
+                    name: name,
                     size: 56,
                   ),
                   const DsGap(DsSpace.md),
@@ -458,9 +489,12 @@ class BookingDetailsScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          onProviderOrder.author.fullName().toString(),
-                          style: t.titleSm,
+                        AccountName(
+                          mark: mark,
+                          child: Text(
+                            name,
+                            style: t.titleSm,
+                          ),
                         ),
                         if ((onProviderOrder.address?.getFullAddress() ?? '').isNotEmpty) ...[
                           const DsGap(DsSpace.xs),
@@ -484,7 +518,7 @@ class BookingDetailsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              if (canContact) ...[
+              if (canContact && !mark.isDeleted) ...[
                 const DsGap(DsSpace.md),
                 Row(
                   children: [
@@ -665,7 +699,17 @@ class BookingDetailsScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(child: Text(controller.ratingService[index].uname.toString(), style: t.titleSm)),
+                        // F33: the reviewer's badge (KYC rule), black once
+                        // deleted; the saved name stays.
+                        Expanded(
+                          child: FutureBuilder<AccountMark>(
+                            future: AccountMarks.customer(controller.ratingService[index].customerId),
+                            builder: (context, snapshot) {
+                              final AccountMark mark = snapshot.data ?? AccountMark.none;
+                              return AccountName(mark: mark, child: Text(AccountMarks.nameOr(controller.ratingService[index].uname, mark), style: t.titleSm));
+                            },
+                          ),
+                        ),
                         Text(
                           DateFormat('dd MMM').format(controller.ratingService[index].createdAt!.toDate()),
                           style: t.caption,
@@ -918,7 +962,7 @@ class BookingDetailsScreen extends StatelessWidget {
   }
 
   // ---------------------------------------------------------------------------
-  // Actions — every condition and handler is the original one, verbatim.
+  // Actions — every condition is the original one; the handlers are BookingActions.
   // ---------------------------------------------------------------------------
 
   Widget? _actionsFor({
@@ -971,45 +1015,7 @@ class BookingDetailsScreen extends StatelessWidget {
             child: DsButton.dangerTonal(
               label: 'Decline'.tr,
               expand: true,
-              onPressed: () async {
-                // A reason is mandatory; backing out changes nothing (no
-                // status, refund or notification).
-                final reason = await CancelReasonSheet.show(title: "Why are you declining this booking?".tr);
-                if (reason == null) return;
-                ShowToastDialog.showLoader('Please wait...');
-                // Only while the booking is still "Order Placed": a customer
-                // who cancelled while the sheet was open keeps their status
-                // and reason, and is not refunded twice.
-                final String? foundStatus;
-                try {
-                  foundStatus = await FireStoreUtils.updatePlacedBooking(onProviderOrder.id, {
-                    'status': ORDER_STATUS_REJECTED,
-                    ...reason.toFields(action: 'rejected', byName: MyAppState.currentUser?.fullName()),
-                  });
-                } catch (e) {
-                  ShowToastDialog.closeLoader();
-                  ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-                  return;
-                }
-                if (foundStatus != null) {
-                  ShowToastDialog.closeLoader();
-                  ShowToastDialog.showToast(bookingNoLongerPendingMessage(foundStatus).tr);
-                  return;
-                }
-                onProviderOrder.status = ORDER_STATUS_REJECTED;
-
-                // The write is done: the push never blocks or undoes it.
-                unawaited(BookingNotifier.notify(ProviderBookingAction.reject, onProviderOrder));
-
-                if (onProviderOrder.provider.priceUnit == "Fixed") {
-                  if (onProviderOrder.payment_method.toLowerCase() != 'cod') {
-                    FireStoreUtils.topUpWalletAmount(userId: onProviderOrder.author.id, amount: total.toDouble()).then((value) {
-                      FireStoreUtils.updateWalletAmount(userId: onProviderOrder.author.id, amount: total.toDouble());
-                    });
-                  }
-                }
-                ShowToastDialog.closeLoader();
-              },
+              onPressed: () => BookingActions.decline(onProviderOrder, total: total.toDouble()),
             ),
           ),
         ],
@@ -1021,27 +1027,7 @@ class BookingDetailsScreen extends StatelessWidget {
         label: 'On Going'.tr,
         icon: Icons.play_arrow_rounded,
         expand: true,
-        onPressed: () async {
-          if (onProviderOrder.newScheduleDateTime!.toDate().isBefore(Timestamp.now().toDate())) {
-            if (await ProviderVerificationGate.blocks()) return;
-            ShowToastDialog.showLoader('Please wait...');
-            onProviderOrder.status = ORDER_STATUS_ONGOING;
-            if (onProviderOrder.provider.priceUnit == "Hourly") {
-              onProviderOrder.startTime = Timestamp.now();
-            }
-            await FireStoreUtils.updateOrder(onProviderOrder);
-            // The write is done: the push never blocks or undoes it.
-            unawaited(BookingNotifier.notify(ProviderBookingAction.start, onProviderOrder));
-
-            ShowToastDialog.closeLoader();
-          } else {
-            Get.showSnackbar(
-              GetSnackBar(
-                  message: ('${"You can start booking on".tr} ${DateFormat("EEE dd MMMM , hh:mm a").format(onProviderOrder.newScheduleDateTime!.toDate())}.'),
-                  duration: 5.seconds),
-            );
-          }
-        },
+        onPressed: () => BookingActions.start(onProviderOrder),
       );
     }
 
@@ -1053,34 +1039,13 @@ class BookingDetailsScreen extends StatelessWidget {
               label: 'Stop Time'.tr,
               icon: Icons.timer_off_outlined,
               expand: true,
-              onPressed: () async {
-                ShowToastDialog.showLoader('Please wait...');
-                if (onProviderOrder.provider.priceUnit == "Hourly") {
-                  onProviderOrder.endTime = Timestamp.now();
-                  onProviderOrder.paymentStatus = false;
-                  int minutes = onProviderOrder.endTime!.toDate().difference(onProviderOrder.startTime!.toDate()).inMinutes;
-                  onProviderOrder.quantity = minutes > 60 ? double.parse(durationToString(minutes)) : double.parse(durationToString(60));
-                }
-                await FireStoreUtils.updateOrder(onProviderOrder);
-                // The write is done: the push never blocks or undoes it.
-                unawaited(BookingNotifier.notify(ProviderBookingAction.stopTime, onProviderOrder));
-                ShowToastDialog.closeLoader();
-              },
+              onPressed: () => BookingActions.stopTime(onProviderOrder),
             )
           : DsButton.primary(
               label: 'Complete'.tr,
               icon: Icons.check_circle_outline_rounded,
               expand: true,
-              onPressed: () async {
-                final String? taskProblem = TaskJob.completionProblem(onProviderOrder.stored);
-                if (taskProblem != null) {
-                  ShowToastDialog.showToast(taskProblem.tr);
-                } else if ((onProviderOrder.extraPaymentStatus == false || (onProviderOrder.paymentStatus == false && onProviderOrder.payment_method != "cod"))) {
-                  ShowToastDialog.showToast('Payment is pending.'.tr);
-                } else {
-                  completePickUp(onProviderOrder);
-                }
-              },
+              onPressed: () => BookingActions.complete(context, onProviderOrder, payReferral: true),
             );
 
       return Row(
@@ -1111,14 +1076,7 @@ class BookingDetailsScreen extends StatelessWidget {
             child: DsButton.primary(
               label: 'Assign to Myself'.tr,
               expand: true,
-              onPressed: () async {
-                if (await ProviderVerificationGate.blocks()) return;
-                ShowToastDialog.showLoader('Please wait...');
-                onProviderOrder.status = ORDER_STATUS_ASSIGNED;
-                await FireStoreUtils.updateOrder(onProviderOrder);
-                unawaited(BookingNotifier.notify(ProviderBookingAction.assignSelf, onProviderOrder));
-                ShowToastDialog.closeLoader();
-              },
+              onPressed: () => BookingActions.assignSelf(onProviderOrder),
             ),
           ),
           const DsGap(DsSpace.md),
@@ -1190,77 +1148,10 @@ class BookingDetailsScreen extends StatelessWidget {
         );
       }),
       primaryLabel: 'Accept'.tr,
-      onPrimary: () async {
+      onPrimary: () {
         Navigator.of(context).pop();
-        ShowToastDialog.showLoader('Please wait...');
-        final Timestamp newScheduleDateTime = Timestamp.fromDate(controller.selectedDateTime.value);
-        // Only while the booking is still "Order Placed": a booking the
-        // customer cancelled (and was refunded for) while this dialog was open
-        // is never flipped back to accepted, and the provider is not paid.
-        final String? foundStatus;
-        try {
-          foundStatus = await FireStoreUtils.updatePlacedBooking(onProviderOrder.id, {
-            'status': ORDER_STATUS_ACCEPTED,
-            'newScheduleDateTime': newScheduleDateTime,
-          });
-        } catch (e) {
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-          return;
-        }
-        if (foundStatus != null) {
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast(bookingNoLongerPendingMessage(foundStatus).tr);
-          return;
-        }
-        onProviderOrder.status = ORDER_STATUS_ACCEPTED;
-        onProviderOrder.newScheduleDateTime = newScheduleDateTime;
-        await FireStoreUtils.providerWalletSet(onProviderOrder, onProviderOrder.provider.priceUnit == "Fixed" ? true : false);
-        String subscriptionTotalOrders = (int.parse(MyAppState.currentUser?.subscriptionTotalOrders ?? '1') - 1).toString();
-        if ((isSubscriptionModelApplied == true || selectedSectionModel?.adminCommision?.enable == true) && MyAppState.currentUser!.subscriptionPlan != null) {
-          if (MyAppState.currentUser?.subscriptionTotalOrders != '-1' && MyAppState.currentUser?.subscriptionTotalOrders != null) {
-            await FireStoreUtils.getProviderServices().then((value) async {
-              for (var element in value) {
-                element.subscriptionTotalOrders = subscriptionTotalOrders;
-                await FireStoreUtils.firebaseAddOrUpdateProvider(element);
-              }
-            });
-            MyAppState.currentUser?.subscriptionTotalOrders = subscriptionTotalOrders;
-            await FireStoreUtils.updateCurrentUser(MyAppState.currentUser!);
-          }
-        }
-        // The write is done: the push never blocks or undoes it.
-        unawaited(BookingNotifier.notify(ProviderBookingAction.accept, onProviderOrder));
-        ShowToastDialog.closeLoader();
+        BookingActions.accept(onProviderOrder, controller.selectedDateTime.value);
       },
     );
-  }
-
-  completePickUp(OnProviderOrderModel onProviderOrder) async {
-    final isComplete = await Navigator.of(Get.context!).push(
-      MaterialPageRoute(
-        builder: (context) => VerifyOtpScreen(otp: onProviderOrder.otp),
-      ),
-    );
-    if (isComplete != null) {
-      if (isComplete == true) {
-        ShowToastDialog.showLoader('Please wait...');
-        onProviderOrder.status = ORDER_STATUS_COMPLETED;
-
-        await FireStoreUtils.creditCompletedBooking(onProviderOrder);
-
-        await FireStoreUtils.getFirestOrderOrNOt(onProviderOrder).then((value) async {
-          if (value == true) {
-            await FireStoreUtils.updateReferralAmount(onProviderOrder);
-          }
-        });
-
-        await FireStoreUtils.updateOrder(onProviderOrder);
-        // The write is done: the push never blocks or undoes it.
-        unawaited(BookingNotifier.notify(ProviderBookingAction.complete, onProviderOrder));
-
-        ShowToastDialog.closeLoader();
-      }
-    }
   }
 }

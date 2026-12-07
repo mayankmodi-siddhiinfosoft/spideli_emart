@@ -13,7 +13,9 @@ import '../utils/product_paging.dart';
 import '../utils/wholesale_pricing.dart';
 import 'food_home_controller.dart';
 import 'home_e_commerce_controller.dart';
+import '../service/account_marks.dart';
 import '../service/cart_provider.dart';
+import '../utils/account_status.dart';
 import '../service/fire_store_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -84,6 +86,7 @@ class RestaurantDetailsController extends GetxController {
     }
     animateSlider();
     statusCheck();
+    unawaited(_readStoreMark());
 
     await getProduct();
 
@@ -222,7 +225,20 @@ class RestaurantDetailsController extends GetxController {
 
   RxBool isOpen = false.obs;
 
+  /// The store's badge (F33): black when its owner deleted the account,
+  /// which also keeps it closed and hides its favourite button.
+  final Rx<AccountMark> storeMark = AccountMark.none.obs;
+
+  Future<void> _readStoreMark() async {
+    final AccountMark mark = await AccountMarks.store(vendorModel.value);
+    if (isClosed) return;
+    storeMark.value = mark;
+    if (mark.isDeleted) isOpen.value = false;
+  }
+
   void statusCheck() {
+    // Its owner deleted their account (spec F30, F33): it takes no order any more.
+    if (vendorModel.value.ownerDeleted || storeMark.value.isDeleted) return;
     final now = DateTime.now();
     var day = DateFormat('EEEE', 'en_US').format(now);
     var date = DateFormat('dd-MM-yyyy').format(now);

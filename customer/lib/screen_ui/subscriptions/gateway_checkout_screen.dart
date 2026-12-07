@@ -5,6 +5,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/gateway_purchase.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -18,7 +19,7 @@ class GatewayCheckoutScreen extends StatelessWidget {
   final String amount;
   final CurrencyModel? currency;
   final String? regionId;
-  final Future<void> Function(String paymentMethod) onPaid;
+  final GatewayPurchase purchase;
 
   /// What the wallet row / gateway reference calls this payment. Defaults to
   /// [title]; a caller passes it when the panels have fixed a wording (the
@@ -30,12 +31,12 @@ class GatewayCheckoutScreen extends StatelessWidget {
   /// ahead, a message refuses it (see [GatewayCheckoutController.preCharge]).
   final Future<String?> Function()? preCharge;
 
-  const GatewayCheckoutScreen({super.key, required this.title, required this.amount, required this.currency, required this.regionId, required this.onPaid, this.note, this.preCharge});
+  const GatewayCheckoutScreen({super.key, required this.title, required this.amount, required this.currency, required this.regionId, required this.purchase, this.note, this.preCharge});
 
   @override
   Widget build(BuildContext context) {
     return GetX<GatewayCheckoutController>(
-      init: GatewayCheckoutController(amount: amount, regionId: regionId, description: note ?? title, onPaid: onPaid, preCharge: preCharge, currency: currency?.code),
+      init: GatewayCheckoutController(amount: amount, regionId: regionId, description: note ?? title, purchase: purchase, preCharge: preCharge, currency: currency?.code),
       global: false,
       builder: (controller) {
         final c = context.dsColors;

@@ -3,19 +3,25 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart' show financeNameOf;
+import 'package:customer/screen_ui/finance/finance_chat_screens.dart' show FinancePersonName;
 import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/finance/pocket_screens.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
 import 'package:customer/screen_ui/finance/wallet_screens.dart';
 import 'package:customer/service/finance_group_service.dart';
+import 'package:customer/service/finance_lending_service.dart' show FinanceLendingService;
 import 'package:customer/service/finance_pocket_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/finance_group_rules.dart' show TontineAutopayRules;
+import 'package:customer/utils/finance_lending_rules.dart' show Loan;
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_wallet_rules.dart';
@@ -109,6 +115,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       showBack: !widget.asTab,
       body: FinBody(
         children: [
+          // F36: the wallet switched off: adding money, converting, moving to
+          // a pocket or from the main wallet are refused; the rest stays.
+          const FinanceServiceNotice(FinanceModules.wallet),
           StreamBuilder<FinanceSummary?>(
             stream: FinanceService.summary(),
             builder: (context, summary) => StreamBuilder<WalletConfig?>(
@@ -154,15 +163,28 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                           ),
                   );
                   // The actions under the card, as round buttons on the page.
-                  final actions = FinActions(actions: [
+                  // F36: one whose service the admin switched off is greyed
+                  // with "Not available" and says why instead of opening;
+                  // Withdraw and the statement never are.
+                  final actions = FinanceServiceStates(
+                    builder: (context, states) => FinActions(actions: [
                       if (failed) FinAction(Icons.refresh_rounded, "Retry".tr, FinanceService.retry),
-                      if (cfg?.deposit.enabled == true) FinAction(Icons.add_rounded, "Add money".tr, () => Get.to(() => WalletAddMoneyScreen(currency: shown))),
+                      if (cfg?.deposit.enabled == true)
+                        FinAction(Icons.add_rounded, "Add money".tr,
+                            FinanceServiceSwitch.newAction(states, FinanceModules.wallet, () => Get.to(() => WalletAddMoneyScreen(currency: shown))),
+                            off: FinanceServiceSwitch.isOff(states, FinanceModules.wallet)),
                       if (cfg?.withdraw.enabled == true) FinAction(Icons.south_rounded, "Withdraw".tr, () => Get.to(() => WalletWithdrawScreen(currency: shown))),
-                      FinAction(Icons.north_east_rounded, "Send".tr, () => Get.to(() => const TransfersScreen())),
-                      if (cfg?.convert.enabled == true) FinAction(Icons.currency_exchange_rounded, "Convert".tr, () => Get.to(() => WalletConvertScreen(from: shown))),
-                      FinAction(Icons.receipt_outlined, "Pay bills".tr, () => Get.to(() => const BillsScreen())),
+                      FinAction(Icons.north_east_rounded, "Send".tr, FinanceServiceSwitch.newAction(states, FinanceModules.transfers, () => Get.to(() => const TransfersScreen())),
+                          off: FinanceServiceSwitch.isOff(states, FinanceModules.transfers)),
+                      if (cfg?.convert.enabled == true)
+                        FinAction(Icons.currency_exchange_rounded, "Convert".tr,
+                            FinanceServiceSwitch.newAction(states, FinanceModules.wallet, () => Get.to(() => WalletConvertScreen(from: shown))),
+                            off: FinanceServiceSwitch.isOff(states, FinanceModules.wallet)),
+                      FinAction(Icons.receipt_outlined, "Pay bills".tr, FinanceServiceSwitch.newAction(states, FinanceModules.bills, () => Get.to(() => const BillsScreen())),
+                          off: FinanceServiceSwitch.isOff(states, FinanceModules.bills)),
                       FinAction(Icons.picture_as_pdf_outlined, "Statement".tr, () => shareFinanceStatement(context)),
-                    ]);
+                    ]),
+                  );
                   return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [hero, const DsGap(DsSpace.lg), actions]);
                 },
               ),
@@ -284,6 +306,9 @@ class _TransactionListState extends State<TransactionList> {
 
   /// The user's pockets' names by account id (F17), for "From {pocket}".
   Map<String, String> _pockets = {};
+
+  /// The contributions shown that the daily job paid (F29), by id.
+  Set<String> _automatic = {};
   bool _loading = true;
   bool _error = false;
   bool _more = true;
@@ -362,6 +387,7 @@ class _TransactionListState extends State<TransactionList> {
       if (res[2] is Map) _pockets = Map<String, String>.from(res[2] as Map);
       final page = res[1] as QuerySnapshot<Map<String, dynamic>>;
       _docs.addAll(page.docs);
+      unawaited(_findAutomatic());
       _more = page.docs.length == widget.limit;
     } catch (_) {
       if (generation != _generation) return;
@@ -370,6 +396,23 @@ class _TransactionListState extends State<TransactionList> {
     if (!mounted) return;
     setState(() => _loading = false);
     _searchFurther();
+  }
+
+  /// Which of the tontine contributions loaded are automatic (F29): the
+  /// posting itself may not say so, the contribution does.
+  Future<void> _findAutomatic() async {
+    final ids = {for (final d in _docs) TontineAutopayRules.contributionIdOf(d.data() ?? const {})}..remove('');
+    if (ids.isEmpty) return;
+    final found = await FinanceTontineAutopay.automatic(ids);
+    if (mounted && found.any((id) => !_automatic.contains(id))) setState(() => _automatic = {..._automatic, ...found});
+  }
+
+  /// What [t] says to the customer; "Automatic contribution: Family" for a
+  /// contribution the daily job paid (F29).
+  String _descriptionOf(Map<String, dynamic> t) {
+    final String? tontine = TontineAutopayRules.automaticName(t, known: _automatic.contains(TontineAutopayRules.contributionIdOf(t)));
+    if (tontine == null) return LedgerView.descriptionFor(t);
+    return TontineAutopayRules.historyTitle.trParams({'tontine': tontine.isEmpty ? "Tontine".tr : tontine});
   }
 
   /// A search with few matches in what is loaded looks a little further back.
@@ -386,7 +429,7 @@ class _TransactionListState extends State<TransactionList> {
     if (widget.accountId != null && !((t['accountIds'] as List?)?.contains(widget.accountId) ?? false)) return false;
     final q = widget.query.trim().toLowerCase();
     if (q.isEmpty) return true;
-    return [t['reference'], LedgerView.descriptionFor(t), LedgerView.typeLabel(t['type']?.toString()).tr].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+    return [t['reference'], _descriptionOf(t), LedgerView.typeLabel(t['type']?.toString()).tr].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
   }
 
   static String _dayLabel(DateTime d) {
@@ -486,12 +529,35 @@ class _TransactionListState extends State<TransactionList> {
     // One account's history (F17, a pocket) signs for that account alone:
     // the user's standard wallet must not count next to it.
     final int signed = LedgerView.signedAmount(lines, _sides, uid: widget.accountId == null ? FinanceService.uid : null);
+    // F35: a guarantor's payment or a payment back, worded from the user's
+    // side with the other person's name; its type follows.
+    final guarantor = _guarantorLine(t, signed);
+    if (guarantor != null) {
+      return GuarantorLedgerTitle(line: guarantor, loanId: _loanIdOf(t), builder: (context, title) => _tile(context, t, signed, title: title, typed: true));
+    }
+    final String description = _descriptionOf(t);
+    return _tile(context, t, signed, title: description.isNotEmpty ? description : LedgerView.typeLabel(t['type']?.toString()).tr, typed: description.isNotEmpty);
+  }
+
+  /// F35: a guarantor's payment or a payment back, from the user's side;
+  /// null for any other posting (and in one account's own history, F17).
+  ({String named, String unnamed, String otherUid, bool info})? _guarantorLine(Map<String, dynamic> t, int signed) =>
+      widget.accountId == null ? LedgerView.guarantorLine(t, signed, FinanceService.uid) : null;
+
+  /// The loan a guarantor's payment or a payment back is for (its debt's id).
+  static String _loanIdOf(Map<String, dynamic> t) {
+    final Object? source = t['source'];
+    return source is Map ? '${source['id'] ?? ''}' : '';
+  }
+
+  /// A history row titled [title]; [typed]: its type follows in the subtitle.
+  Widget _tile(BuildContext context, Map<String, dynamic> t, int signed, {required String title, required bool typed}) {
     final String currency = t['currency']?.toString() ?? '';
     final bool reversed = t['status'] == 'reversed';
-    final String description = LedgerView.descriptionFor(t);
     // The insurer's share of a premium (F8) or a loan fee (F18): for
     // information, not the user's money (already out of the pay-out or share).
-    final int? info = LedgerView.infoAmount(t);
+    // F35: so is a guarantor's payment, for the borrower.
+    final int? info = LedgerView.infoAmountFor(t, signed);
     // F17: a move between the wallet and a pocket keeps the money the
     // user's (no sign), except in one account's own history.
     final int? move = widget.accountId == null ? LedgerView.internalAmount(t) : null;
@@ -518,9 +584,9 @@ class _TransactionListState extends State<TransactionList> {
       ),
       icon: signed >= 0 ? Icons.south_west_rounded : Icons.north_east_rounded,
       iconTone: signed >= 0 ? DsTone.success : DsTone.neutral,
-      title: description.isNotEmpty ? description : LedgerView.typeLabel(t['type']?.toString()).tr,
+      title: title,
       subtitle: [
-        if (description.isNotEmpty) LedgerView.typeLabel(t['type']?.toString()).tr,
+        if (typed) LedgerView.typeLabel(t['type']?.toString()).tr,
         if (LedgerView.commissionSplit(t) case final split? when split.commission > 0)
           "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, currency)}),
         if (paidFrom != null) "From @pocket".trParams({'pocket': paidFrom}),
@@ -578,6 +644,8 @@ class _TransactionListState extends State<TransactionList> {
     final int? move = widget.accountId == null ? LedgerView.internalAmount(t) : null;
     final String? paidFrom = _paidFrom(t);
     final String? paidInto = _paidInto(t);
+    final int? info = LedgerView.infoAmountFor(t, signed);
+    final guarantor = _guarantorLine(t, signed);
     finSheet(
       title: LedgerView.typeLabel(t['type']?.toString()).tr,
       child: Builder(
@@ -586,20 +654,22 @@ class _TransactionListState extends State<TransactionList> {
           children: [
             Row(children: [
               Expanded(
-                  child: LedgerView.infoAmount(t) != null
-                      ? Text(FinanceMoney.format(LedgerView.infoAmount(t)!, currency), style: FinText.amount.copyWith(color: DsColors.of(context).textMuted))
+                  child: info != null
+                      ? Text(FinanceMoney.format(info, currency), style: FinText.amount.copyWith(color: DsColors.of(context).textMuted))
                       : move != null
                           ? Text(FinanceMoney.format(move, currency), style: FinText.amount.copyWith(color: DsColors.of(context).textPrimary))
                           : Text(FinanceMoney.signed(signed, currency), style: FinText.amount.copyWith(color: finAmountColor(context, signed)))),
               FinStatusChip(status: reversed ? 'reversed' : 'posted', label: (reversed ? "Reversed" : "Completed").tr, icon: true),
             ]),
-            if (LedgerView.infoNote(t['type']?.toString()) case final note?) ...[
+            if (LedgerView.infoNoteFor(t, signed) case final note?) ...[
               const DsGap(DsSpace.xs),
               Text(note.tr, style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary)),
             ],
             const DsGap(DsSpace.md),
-            if (LedgerView.descriptionFor(t).isNotEmpty)
-              FinRow((LedgerView.internalTypes.contains(t['type']) ? "Pocket" : "Description").tr, LedgerView.descriptionFor(t)),
+            // F35: "Guarantee paid for Awa", "Paid back to Binta"...
+            if (guarantor != null) GuarantorLedgerTitle(line: guarantor, loanId: _loanIdOf(t), builder: (context, title) => FinRow("Description".tr, title)),
+            if (_descriptionOf(t).isNotEmpty)
+              FinRow((LedgerView.internalTypes.contains(t['type']) ? "Pocket" : "Description").tr, _descriptionOf(t)),
             FinRow("Type".tr, LedgerView.typeLabel(t['type']?.toString()).tr),
             if (paidFrom != null) FinRow("Paid from".tr, paidFrom),
             if (paidInto != null) FinRow("To".tr, paidInto),
@@ -630,6 +700,49 @@ class _TransactionListState extends State<TransactionList> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The words of a guarantor's payment or of a payment back in the history
+/// (F35, [LedgerView.guarantorLine]) with the other person's name: the one
+/// the loan [loanId] keeps (its borrower's, or the one its guarantor signed
+/// with), else the one they have now (F33: "Deleted account" only when
+/// deleted); the words without a name while none can be shown.
+class GuarantorLedgerTitle extends StatelessWidget {
+  final ({String named, String unnamed, String otherUid, bool info}) line;
+
+  /// The loan the posting is for ('' when unknown: the person's name only).
+  final String loanId;
+  final Widget Function(BuildContext context, String title) builder;
+
+  const GuarantorLedgerTitle({super.key, required this.line, this.loanId = '', required this.builder});
+
+  /// The name [loan] keeps for the other person, else ''.
+  String _keptName(Loan? loan) {
+    if (loan == null) return '';
+    if (line.otherUid == loan.borrowerId) return loan.borrowerName;
+    if (line.otherUid == loan.guarantorUserId) return '${loan.guarantor?['signatureName'] ?? ''}'.trim();
+    return '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (line.otherUid.isEmpty || !line.named.contains('@name')) return builder(context, line.unnamed.tr);
+    Widget person() => FinancePersonName(
+          uid: line.otherUid,
+          builder: (context, name, mark) {
+            final String shown = financeNameOf(name, mark, '');
+            return builder(context, shown.isEmpty ? line.unnamed.tr : line.named.trParams({'name': shown}));
+          },
+        );
+    if (loanId.isEmpty) return person();
+    return FutureBuilder<Loan?>(
+      future: FinanceLendingService.keptLoan(loanId),
+      builder: (context, snap) {
+        final String kept = _keptName(snap.data);
+        return kept.isEmpty ? person() : builder(context, line.named.trParams({'name': kept}));
+      },
     );
   }
 }

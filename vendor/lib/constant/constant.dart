@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -22,14 +21,12 @@ import 'package:vendor/models/advertisement_model.dart';
 import 'package:vendor/models/coupon_model.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/models/employee_role_model.dart';
-import 'package:vendor/models/language_model.dart';
 import 'package:vendor/models/mail_setting.dart';
 import 'package:vendor/models/permission_model.dart';
 import 'package:vendor/models/tax_model.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/zone_model.dart';
 import 'package:vendor/themes/app_them_data.dart';
-import 'package:vendor/utils/preferences.dart';
 import 'package:vendor/utils/scheduled_order.dart';
 import 'package:vendor/widget/permission_dialog.dart';
 import 'package:video_player/video_player.dart';
@@ -385,12 +382,6 @@ class Constant {
   static String timestampToDateChat(Timestamp timestamp) {
     DateTime dateTime = timestamp.toDate();
     return DateFormat('dd/MM/yyyy').format(dateTime);
-  }
-
-  static LanguageModel getLanguage() {
-    final String user = Preferences.getString(Preferences.languageCodeKey);
-    Map<String, dynamic> userMap = jsonDecode(user);
-    return LanguageModel.fromJson(userMap);
   }
 
   static Future<void> checkPermission({required BuildContext context, required Function() onTap}) async {

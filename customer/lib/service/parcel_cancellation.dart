@@ -1,24 +1,26 @@
-import 'dart:developer';
-
+import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/parcel_order_model.dart';
+import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/parcel_shipping_service.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
+import 'package:customer/utils/cancel_once.dart';
 import 'package:customer/utils/parcel_receipt_pdf.dart' show ParcelAmounts;
 import 'package:get/get.dart';
 
 /// What [ParcelCancellation.cancel] did: [error] is a message for the
-/// customer (null on success); [before] is the order as it was read inside the
-/// transaction, just before it was cancelled (what any refund is computed on).
+/// customer (null on success, '' when there is nothing to say); [before] is
+/// the order as it was read inside the transaction, just before it was
+/// cancelled, null when an earlier attempt had cancelled it.
 class ParcelCancelResult {
   final String? error;
   final ParcelOrderModel? before;
 
   const ParcelCancelResult.failed(String this.error) : before = null;
 
-  const ParcelCancelResult.done(ParcelOrderModel this.before) : error = null;
+  const ParcelCancelResult.done(this.before) : error = null;
 
   bool get ok => error == null;
 }
@@ -85,31 +87,65 @@ class ParcelCancellation {
     return "A driver has already accepted this parcel".tr;
   }
 
+  /// The refund of [order] as a wallet row, null when nothing is given back.
+  static WalletTransactionModel? refundRow(ParcelOrderModel order, String orderId) {
+    final double refund = refundAmount(order);
+    if (refund <= 0) return null;
+    return WalletTransactionModel(
+      id: CancelOnce.refundId(orderId),
+      amount: refund,
+      date: Timestamp.now(),
+      paymentMethod: 'wallet',
+      transactionUser: "customer",
+      userId: FireStoreUtils.getCurrentUid(),
+      isTopup: true,
+      // refund
+      orderId: orderId,
+      regionId: order.regionId,
+      note: "Refund for cancelled parcel order",
+      paymentStatus: "success",
+      serviceType: Constant.parcelServiceType,
+    );
+  }
+
   /// Cancels order [orderId] with the reason [reasonFields] (from
-  /// `CancelReasonResult.toFields`). Never throws.
+  /// `CancelReasonResult.toFields`) and refunds it ([refundRow], worked out on
+  /// the order just before the cancel), in ONE transaction (spec F27). Never
+  /// throws, always ends.
   static Future<ParcelCancelResult> cancel(String orderId, Map<String, dynamic> reasonFields) async {
     final ref = FireStoreUtils.fireStore.collection(CollectionName.parcelOrders).doc(orderId);
-    try {
-      return await FireStoreUtils.fireStore.runTransaction<ParcelCancelResult>((tx) async {
+    ParcelOrderModel? before;
+    String? credited;
+    final String? error = await CancelOnce.run(
+      ref.path,
+      failed: "Something went wrong. Please try again.",
+      (tx, readRow) async {
+        credited = null;
         final snap = await tx.get(ref);
         final data = snap.data();
-        if (data == null) return ParcelCancelResult.failed("Booking not found".tr);
-        final ParcelOrderModel before = ParcelOrderModel.fromJson(data);
-        if (!canCancel(before.status, before.parcelStatus)) return ParcelCancelResult.failed(refusal(before.status, before.parcelStatus));
+        if (data == null) throw CancelRefused("Booking not found".tr);
+        final ParcelOrderModel order = ParcelOrderModel.fromJson(data);
+        before = order;
+        if (CancelOnce.isDone(data, Constant.orderCancelled)) return;
+        if (!canCancel(order.status, order.parcelStatus)) throw CancelRefused(refusal(order.status, order.parcelStatus));
+        final WalletTransactionModel? row = refundRow(order, orderId);
+        if (row != null) {
+          if (!await FireStoreUtils.applyRefundTx(tx, row, row.amount ?? 0, row.userId ?? '', readRow: readRow)) return;
+          credited = row.userId;
+        }
         tx.update(ref, {
           'status': Constant.orderCancelled,
           // No driver accepted it yet: the one the dispatch was only offering
           // it to comes off the order.
-          ...BookingStatusTabs.offeredDriverCleared(before.status),
+          ...BookingStatusTabs.offeredDriverCleared(order.status),
           ...reasonFields,
           // Tracked parcels also get the `Cancelled` tracking event.
-          if (before.isTrackable) ...ParcelShippingService.appendFields(ParcelShippingService.event(ParcelShipping.cancelled)),
+          if (order.isTrackable) ...ParcelShippingService.appendFields(ParcelShippingService.event(ParcelShipping.cancelled)),
         });
-        return ParcelCancelResult.done(before);
-      });
-    } catch (e) {
-      log('ParcelCancellation failed: $e');
-      return ParcelCancelResult.failed("Something went wrong. Please try again.".tr);
-    }
+      },
+    );
+    if (error != null) return ParcelCancelResult.failed(error);
+    if (credited != null) await CancelOnce.walletChanged(credited!);
+    return ParcelCancelResult.done(before);
   }
 }

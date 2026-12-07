@@ -1,7 +1,11 @@
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Preferences {
   static const languageKey = "languageKey";
+
+  /// The last `settings/languages` read (DefaultLanguage), never a choice.
+  static const languageSettingsKey = "languageSettings";
   static const themeKey = "themeKey";
   static const isFinishOnBoardingKey = "isFinishOnBoardingKey";
   static const isClickOnNotification = "isClickOnNotification";
@@ -36,8 +40,12 @@ class Preferences {
     await pref.setString(key, value);
   }
 
+  /// Sign-out. The language stays: it belongs to the phone, and one chosen in
+  /// the app wins until another is chosen (spec F26). So does a transaction still
+  /// pending (spec F27).
   static Future<void> clearSharPreference() async {
-    await pref.clear();
+    final Set<String> cleared = pref.getKeys().difference(const {languageKey, languageSettingsKey, ...TransactionGuard.keptKeys});
+    await Future.wait([for (final String key in cleared) pref.remove(key)]);
   }
 
   static bool getBoolean(String key) {

@@ -8,8 +8,8 @@ import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/export_bookings_sheet.dart';
 import 'package:spideliprovider/ui/chat_screen/unread_chat_badge.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -249,9 +249,10 @@ class _DrawerHeader extends StatelessWidget {
             ring: true,
           ),
           const DsGap(DsSpace.md),
-          // Client point 111: the green badge after the provider's own name.
-          VerifiedName(
-            verified: VerifiedRules.documents(user.isDocumentVerify),
+          // Client point 111 / F33: green or grey after the provider's own
+          // name; nothing until the profile is read.
+          AccountName(
+            mark: AccountMarks.own(user),
             size: 18,
             onDark: true,
             child: Text(

@@ -10,7 +10,7 @@ import 'package:spideliprovider/services/worker_verification_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/worker/worker_verification_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 
 /// The provider reviews one of ITS workers' documents: each required document
 /// (admin `documents` types `worker`, enabled) with its images (full screen
@@ -61,7 +61,7 @@ class WorkerDocumentReviewScreen extends StatelessWidget {
           // flag and the status shown on this screen both say verified).
           appBar: DsAppBar(
             subtitle: subtitle,
-            titleWidget: _ReviewTitle(title: title, subtitle: subtitle, verified: controller.verifiedBadge),
+            titleWidget: _ReviewTitle(title: title, subtitle: subtitle, mark: controller.badge),
           ),
           maxContentWidth: DsLayout.contentMax,
           body: body,
@@ -183,14 +183,15 @@ class WorkerDocumentReviewScreen extends StatelessWidget {
   }
 }
 
-/// The review screen's app bar title: the worker's name with the green badge
-/// when verified, and the status under it (as [DsAppBar] draws a text title).
+/// The review screen's app bar title: the worker's name with its badge
+/// (green or grey, F33), and the status under it (as [DsAppBar] draws a text
+/// title).
 class _ReviewTitle extends StatelessWidget {
   final String title;
   final String? subtitle;
-  final bool verified;
+  final AccountMark mark;
 
-  const _ReviewTitle({required this.title, required this.subtitle, required this.verified});
+  const _ReviewTitle({required this.title, required this.subtitle, required this.mark});
 
   @override
   Widget build(BuildContext context) {
@@ -199,8 +200,8 @@ class _ReviewTitle extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        VerifiedName(
-          verified: verified,
+        AccountName(
+          mark: mark,
           size: 18,
           child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: DsTypography.title.copyWith(color: c.textPrimary)),
         ),

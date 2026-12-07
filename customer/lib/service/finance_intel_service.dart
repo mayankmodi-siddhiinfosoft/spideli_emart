@@ -8,6 +8,7 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_intel_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Economic intelligence, markets, investor matching and the AI coach for
 /// the customer app (.claude/FINANCE-APP-CONTRACT.md section 17,
@@ -19,7 +20,11 @@ import 'package:customer/utils/finance_region_rules.dart';
 /// `opportunity_interests/{opportunityId}_{uid}`. The coach runs on a
 /// server (no AI key in the app) and is turned off until one exists.
 abstract final class FinanceIntelService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
   static String get _uid => FinanceService.uid;
   static DateTime? Function(dynamic) get _toDate => FinanceGroupService.toDate;
 
@@ -29,6 +34,13 @@ abstract final class FinanceIntelService {
     final raw = await FinanceRegion.settings(FinanceModules.intelligence);
     return IntelligenceConfig.parse(raw, regionCurrency: FinanceRegion.currency);
   }
+
+  /// F36: the whole service is closed while the admin has switched
+  /// intelligence off in the customer's region (`service_off`): no profile,
+  /// interest, watch or coach question is sent. Taking back what the
+  /// customer gave never is refused: an interest already shared, a watched
+  /// security, the coach's consent, its history.
+  static Future<void> requireOn() => FinanceRegion.requireOn(FinanceModules.intelligence);
 
   // ── Indicators and exchange rates ──────────────────────────────────────
 
@@ -98,6 +110,7 @@ abstract final class FinanceIntelService {
         final String uid = _signedIn();
         final String? problem = IntelPlans.profileProblem(config, currency: currency, minTicket: minTicket, maxTicket: maxTicket);
         if (problem != null) throw FinanceException(problem);
+        await requireOn();
         await _commit(IntelPlans.investorProfile(
           uid,
           config,
@@ -126,10 +139,13 @@ abstract final class FinanceIntelService {
   }
 
   /// Tells the project owner the user is interested (their name and email
-  /// go with it), or hides the opportunity. No money moves.
+  /// go with it), or hides the opportunity. No money moves. F36: sharing an
+  /// interest is refused while intelligence is switched off; withdrawing
+  /// one (the name and email are removed) or hiding the opportunity never is.
   static Future<void> respond(String opportunityId, bool interested, {String message = ''}) => _guard(() async {
         final String uid = _signedIn();
-        final snap = await _db.collection('investment_opportunities').doc(opportunityId).get();
+        if (interested) await requireOn();
+        final snap = await _db.collection('investment_opportunities').doc(opportunityId).get().timeout(FinanceLedger.readLimit);
         final o = snap.data() == null ? null : Opportunity.fromMap({...snap.data()!, 'id': snap.id}, _toDate);
         if (o == null || !o.isOpen(DateTime.now())) throw const FinanceException('opportunity_closed');
         final user = Constant.userModel;
@@ -200,9 +216,11 @@ abstract final class FinanceIntelService {
   /// Adds [securityId] to the user's watchlist ([watch]) or removes it.
   static Future<void> setWatched(String securityId, bool watch) => _guard(() async {
         final String uid = _signedIn();
-        final current = MarketPlans.watchlist((await _db.collection('investor_watchlists').doc(uid).get()).data());
+        final current = MarketPlans.watchlist((await _db.collection('investor_watchlists').doc(uid).get().timeout(FinanceLedger.readLimit)).data());
         final String? problem = MarketPlans.watchProblem(current, securityId, watch);
         if (problem != null) throw FinanceException(problem);
+        // Taking a security off the watchlist never is refused.
+        if (watch) await requireOn();
         await _commit(MarketPlans.save(uid, MarketPlans.toggled(current, securityId, watch)));
       });
 
@@ -210,7 +228,10 @@ abstract final class FinanceIntelService {
 
   static Stream<CoachConsent?> consent() => _db.collection('coach_consents').doc(_uid).snapshots().map((s) => CoachConsent.fromMap(s.data()));
 
-  static Future<void> acceptConsent(int version, bool shareSummary) => FinanceService.call('coachAcceptConsent', {'version': version, 'shareSummary': shareSummary});
+  static Future<void> acceptConsent(int version, bool shareSummary) async {
+    await requireOn();
+    await FinanceService.call('coachAcceptConsent', {'version': version, 'shareSummary': shareSummary});
+  }
 
   static Future<void> setShareSummary(bool shareSummary) => FinanceService.call('coachUpdateConsent', {'shareSummary': shareSummary});
 
@@ -235,6 +256,7 @@ abstract final class FinanceIntelService {
 
   /// Sends [text]; the server stores the question and the answer. Returns the session id.
   static Future<String> send({String? sessionId, required String topic, required String text}) async {
+    await requireOn();
     final r = await FinanceService.call('coachSendMessage', {'sessionId': ?sessionId, 'topic': topic, 'text': text});
     return (r['sessionId'] ?? sessionId).toString();
   }
@@ -254,12 +276,9 @@ String _signedIn() {
   return uid;
 }
 
-/// [writes] in one batch.
-Future<void> _commit(List<FinanceWrite> writes) async {
-  final batch = FirebaseFirestore.instance.batch();
-  FinanceLedger.apply(batch, writes);
-  await batch.commit();
-}
+/// [writes] all or nothing, online only: never a batch, which would be
+/// queued offline and sent later (F27).
+Future<void> _commit(List<FinanceWrite> writes) => FinanceLedger.commit(writes, db: FinanceIntelService._db);
 
 /// [action], with a refusal of the security rules as
 /// `FinanceException('permission_denied')`.

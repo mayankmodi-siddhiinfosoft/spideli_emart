@@ -14,6 +14,7 @@ import 'package:driver/widget/place_picker/selected_location_model.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as latlong;
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Parcel search (archetype H form + J results): a route/date query card on top,
 /// then the matching bookings as acceptable job cards.
@@ -283,12 +284,14 @@ class _ParcelResultCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    DsAvatar(imageUrl: order.author!.profilePictureURL.toString(), name: order.author!.fullName(), size: 48),
+                    DsAvatar(imageUrl: order.author?.profilePictureURL ?? '', name: order.author?.fullName() ?? '', size: 48),
                     const DsGap(DsSpace.md),
                     Expanded(
-                      child: Text(
-                        order.author!.fullName(),
+                      child: RecordName(
+                        id: order.authorID,
+                        name: order.author?.fullName() ?? '',
                         textAlign: TextAlign.start,
+                        maxLines: 2,
                         style: t.titleSm.w700,
                       ),
                     ),

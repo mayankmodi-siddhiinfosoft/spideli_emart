@@ -4,7 +4,6 @@ import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/utils/verified_rules.dart';
 import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -43,6 +42,9 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
         final l = context.dsLayout;
         final order = controller.onProviderOrder.value;
         final String status = order?.status ?? '';
+        // The worker's and provider's badges (F33); black hides call and chat.
+        final Future<AccountMark> workerMark = controller.workerMark;
+        final Future<AccountMark> providerMark = controller.providerMark;
 
         return DsScaffold(
           appBar: DsAppBar(
@@ -188,7 +190,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                         children: [
                                           DsAvatar(
                                             imageUrl: controller.worker.value?.profilePictureURL ?? '',
-                                            name: controller.worker.value?.fullName(),
+                                            name: controller.workerName,
                                             size: 56,
                                             ring: true,
                                           ),
@@ -197,10 +199,9 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                             child: Column(
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
-                                                ServiceVerified.nameText(
-                                                  controller.worker.value?.fullName() ?? '',
-                                                  verified: VerifiedRules.documents(controller.worker.value?.isDocumentVerify),
-                                                  style: t.titleSm,
+                                                MarkBuilder(
+                                                  future: workerMark,
+                                                  builder: (context, mark) => ServiceVerified.nameText(controller.workerName, mark: mark, style: t.titleSm),
                                                 ),
                                                 const DsGap(DsSpace.xs),
                                                 Row(
@@ -250,49 +251,55 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                       controller.onProviderOrder.value?.status == Constant.orderAccepted ||
                                               controller.onProviderOrder.value?.status == Constant.orderOngoing ||
                                               controller.onProviderOrder.value?.status == Constant.orderAssigned
-                                          ? Padding(
-                                            padding: const EdgeInsets.only(top: DsSpace.md),
-                                            child: Row(
-                                              children: [
-                                                Expanded(
-                                                  child: DsButton.secondary(
-                                                    label: 'Call'.tr,
-                                                    icon: Icons.call_rounded,
-                                                    onPressed: () async {
-                                                      Constant.makePhoneCall(controller.worker.value!.phoneNumber.toString());
-                                                    },
-                                                  ),
-                                                ),
-                                                const DsGap(DsSpace.md),
-                                                Expanded(
-                                                  child: DsButton.primary(
-                                                    label: 'Chat'.tr,
-                                                    icon: Icons.chat_bubble_outline_rounded,
-                                                    onPressed: () async {
-                                                      ShowToastDialog.showLoader("Please wait...".tr);
-                                                      ShowToastDialog.closeLoader();
+                                          ? MarkBuilder(
+                                              future: workerMark,
+                                              // No call or chat with a deleted account (F33).
+                                              builder: (context, mark) => mark.isDeleted
+                                                  ? const SizedBox()
+                                                  : Padding(
+                                                  padding: const EdgeInsets.only(top: DsSpace.md),
+                                                  child: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: DsButton.secondary(
+                                                          label: 'Call'.tr,
+                                                          icon: Icons.call_rounded,
+                                                          onPressed: () async {
+                                                            Constant.makePhoneCall(controller.worker.value?.phoneNumber ?? '');
+                                                          },
+                                                        ),
+                                                      ),
+                                                      const DsGap(DsSpace.md),
+                                                      Expanded(
+                                                        child: DsButton.primary(
+                                                          label: 'Chat'.tr,
+                                                          icon: Icons.chat_bubble_outline_rounded,
+                                                          onPressed: () async {
+                                                            ShowToastDialog.showLoader("Please wait...".tr);
+                                                            ShowToastDialog.closeLoader();
 
-                                                      Get.to(
-                                                        const ChatScreen(),
-                                                        arguments: {
-                                                          "senderName": Constant.userModel?.fullName(),
-                                                          "receivedName": "${controller.worker.value?.firstName ?? ''} ${controller.worker.value?.lastName ?? ''}",
-                                                          "orderId": controller.onProviderOrder.value?.id,
-                                                          "receivedId": controller.worker.value?.id,
-                                                          "senderId": Constant.userModel?.id,
-                                                          "senderProfileUrl": Constant.userModel?.profilePictureURL,
-                                                          "receivedProfileUrl": controller.worker.value?.profilePictureURL,
-                                                          "token": controller.worker.value?.fcmToken,
-                                                          "chatType": Constant.userRoleWorker,
-                                                          "receivedVerified": controller.worker.value?.isDocumentVerify == true,
-                                                        },
-                                                      );
-                                                    },
+                                                            Get.to(
+                                                              const ChatScreen(),
+                                                              arguments: {
+                                                                "senderName": Constant.userModel?.fullName(),
+                                                                "receivedName": "${controller.worker.value?.firstName ?? ''} ${controller.worker.value?.lastName ?? ''}",
+                                                                "orderId": controller.onProviderOrder.value?.id,
+                                                                "receivedId": controller.worker.value?.id,
+                                                                "senderId": Constant.userModel?.id,
+                                                                "senderProfileUrl": Constant.userModel?.profilePictureURL,
+                                                                "receivedProfileUrl": controller.worker.value?.profilePictureURL,
+                                                                "token": controller.worker.value?.fcmToken,
+                                                                "chatType": Constant.userRoleWorker,
+                                                                "receivedMark": await workerMark,
+                                                              },
+                                                            );
+                                                          },
+                                                        ),
+                                                      ),
+                                                    ],
                                                   ),
                                                 ),
-                                              ],
-                                            ),
-                                          )
+                                            )
                                           : SizedBox(),
                                     ],
                                   ),
@@ -312,7 +319,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                 children: [
                                   DsAvatar(
                                     imageUrl: controller.providerUser.value?.profilePictureURL ?? '',
-                                    name: controller.providerUser.value?.fullName(),
+                                    name: controller.providerName,
                                     size: 56,
                                     ring: true,
                                   ),
@@ -321,10 +328,9 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        ServiceVerified.nameText(
-                                          controller.providerUser.value?.fullName() ?? '',
-                                          verified: VerifiedRules.documents(controller.providerUser.value?.isDocumentVerify),
-                                          style: t.titleSm,
+                                        MarkBuilder(
+                                          future: providerMark,
+                                          builder: (context, mark) => ServiceVerified.nameText(controller.providerName, mark: mark, style: t.titleSm),
                                         ),
                                         const DsGap(DsSpace.xs),
                                         Text(controller.providerUser.value?.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
@@ -365,56 +371,62 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                               controller.onProviderOrder.value?.status == Constant.orderAccepted ||
                                       controller.onProviderOrder.value?.status == Constant.orderOngoing ||
                                       controller.onProviderOrder.value?.status == Constant.orderAssigned
-                                  ? Padding(
-                                    padding: const EdgeInsets.only(top: DsSpace.md),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: DsButton.secondary(
-                                            label: 'Call'.tr,
-                                            icon: Icons.call_rounded,
-                                            onPressed: () async {
-                                              Constant.makePhoneCall(controller.providerUser.value!.phoneNumber.toString());
-                                            },
+                                  ? MarkBuilder(
+                                      future: providerMark,
+                                      // No call or chat with a deleted account (F33).
+                                      builder: (context, mark) => mark.isDeleted
+                                          ? const SizedBox()
+                                          : Padding(
+                                          padding: const EdgeInsets.only(top: DsSpace.md),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: DsButton.secondary(
+                                                  label: 'Call'.tr,
+                                                  icon: Icons.call_rounded,
+                                                  onPressed: () async {
+                                                    Constant.makePhoneCall(controller.providerUser.value?.phoneNumber ?? controller.onProviderOrder.value?.provider.phoneNumber ?? '');
+                                                  },
+                                                ),
+                                              ),
+                                              if ((Constant.isSubscriptionModelApplied == false && Constant.sectionConstantModel?.adminCommision?.isEnabled == false) ||
+                                                  ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) &&
+                                                      controller.onProviderOrder.value?.provider.subscriptionPlan?.features?.chat == true))
+                                                const DsGap(DsSpace.md),
+                                              if ((Constant.isSubscriptionModelApplied == false && Constant.sectionConstantModel?.adminCommision?.isEnabled == false) ||
+                                                  ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) &&
+                                                      controller.onProviderOrder.value?.provider.subscriptionPlan?.features?.chat == true))
+                                                Expanded(
+                                                  child: DsButton.primary(
+                                                    label: 'Chat'.tr,
+                                                    icon: Icons.chat_bubble_outline_rounded,
+                                                    onPressed: () async {
+                                                      ShowToastDialog.showLoader("Please wait...".tr);
+
+                                                      ShowToastDialog.closeLoader();
+
+                                                      Get.to(
+                                                        const ChatScreen(),
+                                                        arguments: {
+                                                          "senderName": Constant.userModel?.fullName(),
+                                                          "receivedName": "${controller.providerUser.value?.firstName ?? ''} ${controller.providerUser.value?.lastName ?? ''}",
+                                                          "orderId": controller.onProviderOrder.value?.id,
+                                                          "receivedId": controller.providerUser.value?.id,
+                                                          "senderId": Constant.userModel?.id,
+                                                          "senderProfileUrl": Constant.userModel?.profilePictureURL,
+                                                          "receivedProfileUrl": controller.providerUser.value?.profilePictureURL,
+                                                          "token": controller.providerUser.value?.fcmToken,
+                                                          "chatType": Constant.userRoleProvider,
+                                                          "receivedMark": await providerMark,
+                                                        },
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
-                                        if ((Constant.isSubscriptionModelApplied == false && Constant.sectionConstantModel?.adminCommision?.isEnabled == false) ||
-                                            ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) &&
-                                                controller.onProviderOrder.value?.provider.subscriptionPlan?.features?.chat == true))
-                                          const DsGap(DsSpace.md),
-                                        if ((Constant.isSubscriptionModelApplied == false && Constant.sectionConstantModel?.adminCommision?.isEnabled == false) ||
-                                            ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) &&
-                                                controller.onProviderOrder.value?.provider.subscriptionPlan?.features?.chat == true))
-                                          Expanded(
-                                            child: DsButton.primary(
-                                              label: 'Chat'.tr,
-                                              icon: Icons.chat_bubble_outline_rounded,
-                                              onPressed: () async {
-                                                ShowToastDialog.showLoader("Please wait...".tr);
-
-                                                ShowToastDialog.closeLoader();
-
-                                                Get.to(
-                                                  const ChatScreen(),
-                                                  arguments: {
-                                                    "senderName": Constant.userModel?.fullName(),
-                                                    "receivedName": "${controller.providerUser.value?.firstName ?? ''} ${controller.providerUser.value?.lastName ?? ''}",
-                                                    "orderId": controller.onProviderOrder.value?.id,
-                                                    "receivedId": controller.providerUser.value?.id,
-                                                    "senderId": Constant.userModel?.id,
-                                                    "senderProfileUrl": Constant.userModel?.profilePictureURL,
-                                                    "receivedProfileUrl": controller.providerUser.value?.profilePictureURL,
-                                                    "token": controller.providerUser.value?.fcmToken,
-                                                    "chatType": Constant.userRoleProvider,
-                                                    "receivedVerified": controller.providerUser.value?.isDocumentVerify == true,
-                                                  },
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  )
+                                    )
                                   : SizedBox(),
                             ],
                           ),

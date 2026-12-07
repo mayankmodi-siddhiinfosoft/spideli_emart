@@ -1,48 +1,88 @@
-import 'package:customer/controllers/theme_controller.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/maintenance_mode.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:provider/provider.dart';
 
-class MaintenanceModeScreen extends StatelessWidget {
+/// Covers the whole app while the admin closed it ([MaintenanceGate], spec
+/// F28). It needs nothing that is loaded (user, region, section, remote
+/// images) and no `Provider`: whatever is missing, it shows.
+class MaintenanceModeScreen extends StatefulWidget {
   const MaintenanceModeScreen({super.key});
 
   @override
+  State<MaintenanceModeScreen> createState() => _MaintenanceModeScreenState();
+}
+
+class _MaintenanceModeScreenState extends State<MaintenanceModeScreen> {
+  bool _checking = false;
+  bool _offline = false;
+
+  /// Reads the setting again: off, the app opens.
+  Future<void> _tryAgain() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _offline = false;
+    });
+    bool offline = false;
+    try {
+      await MaintenanceMode.check();
+    } catch (_) {
+      offline = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _offline = offline;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    // Keeps the screen rebuilding on theme change (unchanged behaviour).
-    Provider.of<ThemeController>(context);
     final c = context.dsColors;
     final t = context.dsText;
-    final warn = c.tone(DsTone.warning);
-
     return Scaffold(
       backgroundColor: c.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(horizontal: context.dsLayout.gutter, vertical: DsSpace.xxxl),
-            child: DsResponsive(
-              maxWidth: 520,
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.xl, vertical: DsSpace.xxl),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: DsFadeSlideIn.stagger([
-                  Container(
-                    padding: const EdgeInsets.all(DsSpace.xxl),
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: warn.soft),
-                    child: Image.asset('assets/images/maintenance.png', height: 160, width: 160),
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Image.asset('assets/images/ic_logo.png', width: 76, height: 76, cacheWidth: 228, semanticLabel: 'spideli'),
                   ),
-                  const DsGap(DsSpace.xxl),
-                  DsBadge(label: "Scheduled maintenance".tr, tone: DsTone.warning, icon: Icons.build_rounded),
-                  const DsGap(DsSpace.md),
-                  Text("We'll be back soon!".tr, textAlign: TextAlign.center, style: t.display.withColor(c.textPrimary)),
-                  const DsGap(DsSpace.md),
+                  const SizedBox(height: DsSpace.xl),
+                  Image.asset('assets/images/maintenance.png', height: 180, cacheHeight: 540, excludeFromSemantics: true),
+                  const SizedBox(height: DsSpace.xl),
+                  Semantics(
+                    header: true,
+                    child: Text('We are improving Spideli'.tr, textAlign: TextAlign.center, style: t.headline.copyWith(color: c.textPrimary)),
+                  ),
+                  const SizedBox(height: DsSpace.md),
                   Text(
-                    "Sorry for the inconvenience but we're performing some maintenance at the moment. We'll be back online shortly!".tr,
+                    'The app is under maintenance. Please come back in a little while.'.tr,
                     textAlign: TextAlign.center,
-                    style: t.bodyLg.withColor(c.textSecondary),
+                    style: t.bodyLg.copyWith(color: c.textSecondary),
                   ),
-                ]),
+                  const SizedBox(height: DsSpace.xl),
+                  DsButton(label: 'Try again'.tr, onPressed: _tryAgain, loading: _checking),
+                  if (_offline) ...[
+                    const SizedBox(height: DsSpace.md),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        'No internet connection. Please check your connection and try again.'.tr,
+                        textAlign: TextAlign.center,
+                        style: t.body.copyWith(color: c.danger),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),

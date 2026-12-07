@@ -1,10 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/service/finance_direct.dart';
+import 'package:customer/service/finance_group_service.dart' show FinanceRequestKeys;
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_card_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Virtual cards for the customer app (.claude/FINANCE-APP-CONTRACT.md
 /// section 14, .claude/FINANCE-DIRECT-FIRESTORE.md section 3.5). Reads the
@@ -12,7 +16,11 @@ import 'package:customer/utils/finance_region_rules.dart';
 /// a request written to Firestore (checked by the security rules) that the
 /// admin completes with the issuer. Nothing secret is read or written.
 abstract final class FinanceCardService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
   static String get _uid => FinanceService.uid;
 
   /// The cards settings of [regionId] (a card's own region), else of the
@@ -77,9 +85,12 @@ abstract final class FinanceCardService {
     final String path = 'virtual_cards/$requestKey';
     final done = await FinanceDirect.existing(path);
     if (done != null) return {'status': 'succeeded', 'reference': done['reference'] ?? ''};
+    // F36: a new card, refused while cards are switched off (a creation fee
+    // paid by a gateway goes to the wallet first: FinanceDirect.payPlatform).
+    Future<void> gate() => FinanceRegion.requireOn(FinanceModules.cards, regionId: regionId);
     final List<VirtualCard> mine;
     try {
-      mine = (await _db.collection('virtual_cards').where('userId', isEqualTo: _uid).get()).docs.map((d) => VirtualCard.fromMap({...d.data(), 'id': d.id})).toList();
+      mine = (await _db.collection('virtual_cards').where('userId', isEqualTo: _uid).get().timeout(FinanceLedger.readLimit)).docs.map((d) => VirtualCard.fromMap({...d.data(), 'id': d.id})).toList();
     } on FirebaseException catch (e) {
       throw e.code == 'permission-denied' ? const FinanceException('permission_denied') : e;
     }
@@ -98,6 +109,7 @@ abstract final class FinanceCardService {
           reference: FinanceLedger.newReference(),
         );
     if (fee <= 0) {
+      await gate();
       await FinanceDirect.commit(FinanceRegion.stamp(writes(null), regionId));
       return {'status': 'succeeded'};
     }
@@ -112,6 +124,8 @@ abstract final class FinanceCardService {
       existing: () => FinanceDirect.existing(path),
       writes: writes,
       regionId: regionId,
+      txId: FinancePaymentService.txIdOf(requestKey),
+      gate: gate,
     );
   }
 
@@ -137,6 +151,9 @@ abstract final class FinanceCardService {
       sourceId: requestKey,
       description: 'Card top-up',
       regionId: regionId,
+      txId: FinancePaymentService.txIdOf(requestKey),
+      // F36: funding a card, refused while cards are switched off in its region.
+      gate: () => FinanceRegion.requireOn(FinanceModules.cards, regionId: regionId),
       existing: () => FinanceDirect.existing(path),
       writes: (posting) => CardWrites.fund(
         requestId: requestKey,
@@ -156,7 +173,7 @@ abstract final class FinanceCardService {
   static Future<int> _available(VirtualCard card) async {
     final QuerySnapshot<Map<String, dynamic>> open;
     try {
-      open = await _db.collection('card_funding_requests').where('userId', isEqualTo: _uid).where('cardId', isEqualTo: card.id).get();
+      open = await _db.collection('card_funding_requests').where('userId', isEqualTo: _uid).where('cardId', isEqualTo: card.id).get().timeout(FinanceLedger.readLimit);
     } on FirebaseException catch (e) {
       throw e.code == 'permission-denied' ? const FinanceException('permission_denied') : e;
     }
@@ -193,7 +210,7 @@ abstract final class FinanceCardService {
     if (q == null) throw const FinanceException('recipient_not_found');
     final QuerySnapshot<Map<String, dynamic>> found;
     try {
-      found = await _db.collection('users').where(q.$1, whereIn: q.$2).limit(2).get();
+      found = await _db.collection('users').where(q.$1, whereIn: q.$2).limit(2).get().timeout(FinanceLedger.readLimit);
     } on FirebaseException catch (e) {
       throw e.code == 'permission-denied' ? const FinanceException('permission_denied') : e;
     }
@@ -272,20 +289,31 @@ abstract final class FinanceCardService {
     final card = await _card(cardId, (c) => CardActions.canRenew(c, cfg, DateTime.now()));
     final int fee = cfg.feeFor(cfg.renewalFee, card.currency);
     if (fee <= 0) {
-      await FinanceDirect.commit(CardWrites.renew(cardId: cardId, fee: 0));
+      // No money moves, and nothing it writes proves this request alone.
+      try {
+        await FinanceDirect.commit(CardWrites.renew(cardId: cardId, fee: 0));
+      } catch (_) {
+        if (await requested().catchError((Object _) => null) == null) rethrow;
+      }
       return {'status': 'succeeded'};
     }
-    return FinanceDirect.payPlatform(
-      funding: funding,
-      type: 'card_fee',
-      currency: card.currency,
-      amount: fee,
-      sourceKind: 'virtual_cards',
-      sourceId: cardId,
-      description: 'Card renewal fee',
-      regionId: await _regionOf(card),
-      existing: requested,
-      writes: (posting) => CardWrites.renew(cardId: cardId, fee: fee, feePosting: posting, paidWith: funding.recordMap),
+    return FinanceRequestKeys.run(
+      'card.renew:$cardId',
+      (key) async => FinanceDirect.payPlatform(
+        funding: funding,
+        type: 'card_fee',
+        currency: card.currency,
+        amount: fee,
+        sourceKind: 'virtual_cards',
+        sourceId: cardId,
+        description: 'Card renewal fee',
+        regionId: await _regionOf(card),
+        txId: FinancePaymentService.txIdOf(key),
+        existing: requested,
+        writes: (posting) => CardWrites.renew(cardId: cardId, fee: fee, feePosting: posting, paidWith: funding.recordMap),
+      ),
+      checks: (key) => [GuardCheck(path, field: 'renewalTxId', values: [FinancePaymentService.txIdOf(key)])],
+      charged: funding.isGateway,
     );
   }
 

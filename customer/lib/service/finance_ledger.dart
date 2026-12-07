@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/utils/transaction_guard.dart';
 
 /// How a money movement is funded: the user's Spideli Finance wallet, a
 /// payment a gateway has just taken (Stripe, PayPal, Flutterwave, Orange
@@ -77,8 +79,8 @@ class FinanceFunding {
 class FinanceWrite {
   final String path;
 
-  /// `create` (set of a new document), `update` (fields of an existing one)
-  /// or `merge` (set with merge).
+  /// `create` (set of a new document), `update` (fields of an existing one),
+  /// `merge` (set with merge) or `delete`.
   final String op;
   final Map<String, dynamic> data;
 
@@ -229,9 +231,15 @@ abstract final class FinanceLedger {
     return FinancePosting(id, ref, writes);
   }
 
-  /// Adds [writes] to [batch].
-  /// [apply] inside a transaction: the writes reach the server together or
-  /// not at all, and are never queued offline (see [FinanceLedger.commit]).
+  /// How long a Finance step may wait for the server (spec F27).
+  static const Duration limit = TransactionGuard.firestoreLimit;
+
+  /// How long one read before a step may take: on a connection that lets
+  /// nothing through, a read without a limit never ends.
+  static const Duration readLimit = Duration(seconds: 10);
+
+  /// Adds [writes] to the transaction [t]: they reach the server together
+  /// or not at all, and are never queued offline (see [commit]).
   static void applyTx(Transaction t, Iterable<FinanceWrite> writes, {FirebaseFirestore? db}) {
     final store = db ?? FirebaseFirestore.instance;
     for (final w in writes) {
@@ -241,24 +249,35 @@ abstract final class FinanceLedger {
           t.set(ref, w.data);
         case 'update':
           t.update(ref, w.data);
+        case 'delete':
+          t.delete(ref);
         default:
           t.set(ref, w.data, SetOptions(merge: true));
       }
     }
   }
 
+  /// Runs [body] as a transaction that ends within [limit], whatever the
+  /// connection does (the SDK's own time limit does not bound the commit).
+  static Future<T> transaction<T>(Future<T> Function(Transaction t) body, {FirebaseFirestore? db, int maxAttempts = 3}) {
+    final store = db ?? FirebaseFirestore.instance;
+    final clock = Stopwatch()..start();
+    return store.runTransaction<T>((t) async {
+      // An attempt that starts after the caller was told writes nothing.
+      if (clock.elapsed >= limit) throw TimeoutException('finance transaction', limit);
+      return body(t);
+    }, timeout: limit, maxAttempts: maxAttempts).timeout(limit);
+  }
+
   /// Commits [writes] all or nothing, ONLINE ONLY. A batch would be queued
   /// by Firestore when the device is offline and sent later, after the app
   /// had said the payment failed (money moved behind the customer's back);
-  /// a transaction is never queued: it reaches the server within [timeout]
+  /// a transaction is never queued: it reaches the server within [limit]
   /// or fails. An attempt that may have reached the server is settled by the
   /// caller's retry, which reads the request back (never paid twice).
-  static Future<void> commit(Iterable<FinanceWrite> writes, {FirebaseFirestore? db, Duration timeout = const Duration(seconds: 30)}) {
-    final store = db ?? FirebaseFirestore.instance;
+  static Future<void> commit(Iterable<FinanceWrite> writes, {FirebaseFirestore? db}) {
     final list = writes.toList();
-    return store
-        .runTransaction<void>((t) async => applyTx(t, list, db: store), timeout: timeout, maxAttempts: 1)
-        .timeout(timeout + const Duration(seconds: 10));
+    return transaction<void>((t) async => applyTx(t, list, db: db), db: db, maxAttempts: 1);
   }
 
   static void apply(WriteBatch batch, Iterable<FinanceWrite> writes, {FirebaseFirestore? db}) {
@@ -270,10 +289,34 @@ abstract final class FinanceLedger {
           batch.set(ref, w.data);
         case 'update':
           batch.update(ref, w.data);
+        case 'delete':
+          batch.delete(ref);
         default:
           batch.set(ref, w.data, SetOptions(merge: true));
       }
     }
+  }
+
+  /// [writes] of one posting as the guard keeps them on the device (F27):
+  /// the balances as increments, everything else as it is.
+  static List<GuardWrite> guardWrites(List<FinanceWrite> writes) {
+    final deltas = <String, int>{};
+    for (final w in writes) {
+      if (!w.path.startsWith('ledger_transactions/')) continue;
+      for (final l in w.data['lines'] as List) {
+        final String account = 'financial_accounts/${(l as Map)['accountId']}';
+        deltas[account] = (deltas[account] ?? 0) + (l['direction'] == 'debit' ? -(l['amount'] as int) : l['amount'] as int);
+      }
+    }
+    return [
+      for (final w in writes)
+        if (w.op == 'update' && w.path.startsWith('financial_accounts/'))
+          GuardWrite.update(w.path, {...w.data}..remove('balance'), increments: {'balance': deltas[w.path]!})
+        else if (w.op == 'update')
+          GuardWrite.update(w.path, w.data)
+        else
+          GuardWrite.set(w.path, w.data),
+    ];
   }
 
   /// The user's wallet in [currency]: an older active wallet of the user in
@@ -282,7 +325,7 @@ abstract final class FinanceLedger {
   static Future<({String id, bool exists, int balance})> wallet(String uid, String currency, {FirebaseFirestore? db}) async {
     final store = db ?? FirebaseFirestore.instance;
     final String standard = walletId(uid, currency);
-    final own = await store.collection('financial_accounts').where('userId', isEqualTo: uid).get();
+    final own = await store.collection('financial_accounts').where('userId', isEqualTo: uid).get().timeout(readLimit);
     QueryDocumentSnapshot<Map<String, dynamic>>? found;
     for (final d in own.docs) {
       final m = d.data();
@@ -297,5 +340,5 @@ abstract final class FinanceLedger {
   }
 
   /// Whether the account [id] exists.
-  static Future<bool> exists(String id, {FirebaseFirestore? db}) async => (await (db ?? FirebaseFirestore.instance).doc('financial_accounts/$id').get()).exists;
+  static Future<bool> exists(String id, {FirebaseFirestore? db}) async => (await (db ?? FirebaseFirestore.instance).doc('financial_accounts/$id').get().timeout(readLimit)).exists;
 }

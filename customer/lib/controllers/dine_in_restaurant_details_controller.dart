@@ -13,6 +13,7 @@ import 'package:intl/intl.dart';
 import '../service/push_message.dart';
 import '../service/send_notification.dart';
 import '../themes/show_toast_dialog.dart';
+import '../utils/transaction_guard.dart';
 
 class DineInRestaurantDetailsController extends GetxController {
   Rx<TextEditingController> searchEditingController = TextEditingController().obs;
@@ -70,56 +71,83 @@ class DineInRestaurantDetailsController extends GetxController {
     super.onInit();
   }
 
-  Future<void> orderBook() async {
-    ShowToastDialog.showLoader("Please wait...".tr);
+  /// A booking is being sent: the button waits.
+  RxBool isBooking = false.obs;
 
-    DateTime dt = selectedDate.value.toDate();
-    String hour = DateFormat("kk:mm").format(DateFormat('hh:mm a').parse((Intl.getCurrentLocale() == "en_US") ? selectedTimeSlot.value : selectedTimeSlot.value.toLowerCase()));
-    dt = DateTime(dt.year, dt.month, dt.day, int.parse(hour.split(":")[0]), int.parse(hour.split(":")[1]), dt.second, dt.millisecond, dt.microsecond);
-    Timestamp selectedDateTime = Timestamp.fromDate(dt);
-    if (selectedDateTime.toDate().isBefore(DateTime.now())) {
+  Future<void> orderBook() async {
+    if (isBooking.value) return;
+    isBooking.value = true;
+    ShowToastDialog.showLoader("Please wait...".tr);
+    Object? error;
+    String? refusal;
+    final int mark = TransactionGuard.mark();
+    try {
+      DateTime dt = selectedDate.value.toDate();
+      String hour = DateFormat("kk:mm").format(DateFormat('hh:mm a').parse((Intl.getCurrentLocale() == "en_US") ? selectedTimeSlot.value : selectedTimeSlot.value.toLowerCase()));
+      dt = DateTime(dt.year, dt.month, dt.day, int.parse(hour.split(":")[0]), int.parse(hour.split(":")[1]), dt.second, dt.millisecond, dt.microsecond);
+      Timestamp selectedDateTime = Timestamp.fromDate(dt);
+      if (selectedDateTime.toDate().isBefore(DateTime.now())) {
+        refusal = 'Please select a future time for your Dine-In request.';
+      } else {
+        // One booking per store, day and time, whatever the number of attempts.
+        final String scope = 'dinein:${vendorModel.value.id}:${dt.year}-${dt.month}-${dt.day} $hour';
+        DineInBookingModel dineInBookingModel = DineInBookingModel(
+          id: AttemptIds.of(scope, Constant.getUuid),
+          author: Constant.userModel,
+          authorID: FireStoreUtils.getCurrentUid(),
+          createdAt: Timestamp.now(),
+          date: selectedDate.value,
+          status: Constant.orderPlaced,
+          vendor: vendorModel.value,
+          specialRequest: additionRequestController.value.text.isEmpty ? "" : additionRequestController.value.text,
+          vendorID: vendorModel.value.id,
+          guestEmail: Constant.userModel!.email,
+          guestFirstName: Constant.userModel!.firstName,
+          guestLastName: Constant.userModel!.lastName,
+          guestPhone: Constant.userModel!.phoneNumber,
+          occasion: selectedOccasion.value,
+          discount: selectedTimeDiscount.value,
+          discountType: selectedTimeDiscountType.value,
+          totalGuest: noOfQuantity.value.toString(),
+          firstVisit: firstVisit.value,
+        );
+        Future<void> push() async {
+          // The store owner's own token (users/{vendor.author}), which the store
+          // app keeps current; the copy on the vendor document is only refreshed
+          // when the store edits its profile, so it is just the fallback.
+          final String ownerId = (vendorModel.value.author ?? '').trim();
+          final String ownerToken = ownerId.isEmpty ? '' : ((await FireStoreUtils.getUserProfile(ownerId))?.fcmToken ?? '');
+          await SendNotification.sendFcmMessage(
+            Constant.dineInPlaced,
+            PushPayload.isUsableToken(ownerToken) ? ownerToken : (vendorModel.value.fcmToken ?? ''),
+            {'orderId': dineInBookingModel.id},
+            recipient: PushRecipient.store,
+          );
+        }
+
+        await FireStoreUtils.saveOnline([FireStoreUtils.bookedOrderWrite(dineInBookingModel)], scope: scope, id: dineInBookingModel.id.toString(), label: 'Booking', onLate: push);
+        await TransactionGuard.after(push);
+      }
+    } catch (e) {
+      error = e;
+    } finally {
+      isBooking.value = false;
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast('Please select a future time for your Dine-In request.'.tr);
+    }
+    if (error != null) {
+      TransactionGuard.show(error);
       return;
-    } else {
-      DineInBookingModel dineInBookingModel = DineInBookingModel(
-        id: Constant.getUuid(),
-        author: Constant.userModel,
-        authorID: FireStoreUtils.getCurrentUid(),
-        createdAt: Timestamp.now(),
-        date: selectedDate.value,
-        status: Constant.orderPlaced,
-        vendor: vendorModel.value,
-        specialRequest: additionRequestController.value.text.isEmpty ? "" : additionRequestController.value.text,
-        vendorID: vendorModel.value.id,
-        guestEmail: Constant.userModel!.email,
-        guestFirstName: Constant.userModel!.firstName,
-        guestLastName: Constant.userModel!.lastName,
-        guestPhone: Constant.userModel!.phoneNumber,
-        occasion: selectedOccasion.value,
-        discount: selectedTimeDiscount.value,
-        discountType: selectedTimeDiscountType.value,
-        totalGuest: noOfQuantity.value.toString(),
-        firstVisit: firstVisit.value,
-      );
-      await FireStoreUtils.setBookedOrder(dineInBookingModel);
-      // The store owner's own token (users/{vendor.author}), which the store
-      // app keeps current; the copy on the vendor document is only refreshed
-      // when the store edits its profile, so it is just the fallback.
-      final String ownerId = (vendorModel.value.author ?? '').trim();
-      final String ownerToken = ownerId.isEmpty ? '' : ((await FireStoreUtils.getUserProfile(ownerId))?.fcmToken ?? '');
-      await SendNotification.sendFcmMessage(
-        Constant.dineInPlaced,
-        PushPayload.isUsableToken(ownerToken) ? ownerToken : (vendorModel.value.fcmToken ?? ''),
-        {'orderId': dineInBookingModel.id},
-        recipient: PushRecipient.store,
-      );
-      ShowToastDialog.closeLoader();
+    }
+    if (refusal != null) {
+      ShowToastDialog.showToast(refusal.tr);
+      return;
+    }
+    if (!TransactionGuard.leftSince(mark)) {
       selectedDate.value = Timestamp.now();
       Get.back();
       Get.to(const DineInBookingScreen());
-      ShowToastDialog.showToast('Dine-In Request submitted successfully.'.tr);
     }
+    ShowToastDialog.showToast('Dine-In Request submitted successfully.'.tr);
   }
 
   void getRecord() {
@@ -260,6 +288,8 @@ class DineInRestaurantDetailsController extends GetxController {
   RxBool isOpen = false.obs;
 
   void statusCheck() {
+    // Its owner deleted their account (spec F30): it takes no order any more.
+    if (vendorModel.value.ownerDeleted) return;
     final now = DateTime.now();
     var day = DateFormat('EEEE', 'en_US').format(now);
     var date = DateFormat('dd-MM-yyyy').format(now);

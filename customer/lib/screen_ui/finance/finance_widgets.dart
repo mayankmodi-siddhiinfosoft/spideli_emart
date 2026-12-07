@@ -1,9 +1,12 @@
+import 'dart:async' show TimeoutException;
 import 'dart:developer' show log;
 import 'dart:math' as math;
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/kyc_screen.dart';
 import 'package:customer/screen_ui/subscriptions/saved_payment_methods_screen.dart';
+import 'package:customer/service/finance_group_service.dart' show FinanceRequestKeys;
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_pocket_service.dart';
@@ -16,6 +19,7 @@ import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
@@ -434,7 +438,14 @@ Future<int?> askAmount(BuildContext context, {required String title, required St
 ///
 /// "Try again" after a failed [submit] sends the SAME payment again: a
 /// gateway is never charged twice; the module's deterministic request id
-/// keeps a retried batch from posting twice.
+/// keeps a retried batch from posting twice. [intent]: the request's
+/// (FinanceRequestKeys), or its first parts: no gateway is opened while one
+/// of them waits for its answer (F27).
+///
+/// [gate] (F36): checked once the customer confirmed, before a gateway or
+/// the website opens (`gateway` true) — the service may have been switched
+/// off while the sheet was open; a refusal says the admin's words and
+/// nothing is charged. A payment from the wallet is checked by [submit].
 abstract final class FinancePaySheet {
   static Future<void> show(
     BuildContext context, {
@@ -448,23 +459,28 @@ abstract final class FinancePaySheet {
     String? doneMessage,
     Future<void> Function(String gateway)? website,
     bool pockets = false,
+    String? intent,
+    Future<void> Function(bool gateway)? gate,
   }) async {
-    // One payment step at a time: a second tap while it opens does nothing.
-    if (_busy) return;
-    _busy = true;
+    // One payment step at a time: a second tap while it opens does nothing
+    // (but Back during its spinner leaves it, and it ends by itself, F27).
+    if (_step != null && !TransactionGuard.leftSince(_stepMark)) return;
+    final Object step = _step = Object();
+    final int mark = _stepMark = TransactionGuard.mark();
+    FinanceException.tellGuard();
     FinanceCheckout? checkout;
     try {
       // What the sheet offers, read together.
       ShowToastDialog.showLoader("Please wait...".tr);
       final Future<List<SavedPaymentMethod>> savedF =
-          payout ? SavedPaymentMethods.load().catchError((_) => <SavedPaymentMethod>[]) : Future.value(const <SavedPaymentMethod>[]);
+          payout ? SavedPaymentMethods.load().timeout(_readLimit).catchError((_) => <SavedPaymentMethod>[]) : Future.value(const <SavedPaymentMethod>[]);
       final Future<int?> balanceF = !payout && methods.contains('wallet') ? _balance(currency) : Future<int?>.value();
       // F17: the customer's pockets in this currency, for a module that can be paid from one.
       final Future<List<WalletPocket>> pocketsF = pockets && !payout && methods.contains('wallet')
-          ? FinancePocketService.payable(currency).catchError((_) => const <WalletPocket>[])
+          ? FinancePocketService.payable(currency).timeout(_readLimit).catchError((_) => const <WalletPocket>[])
           : Future.value(const <WalletPocket>[]);
       final Future<FinanceCheckout?> checkoutF =
-          !payout && FinanceGateways.wantsGateways(methods) ? FinanceCheckout.open(website: website != null) : Future<FinanceCheckout?>.value();
+          !payout && FinanceGateways.wantsGateways(methods) ? _openCheckout(website: website != null) : Future<FinanceCheckout?>.value();
       final saved = await savedF;
       final int? balance = await balanceF;
       final List<WalletPocket> payers = await pocketsF;
@@ -475,15 +491,30 @@ abstract final class FinancePaySheet {
           ? _payoutOptions(methods, saved)
           : _payOptions(methods, amount, currency, balance, checkout?.enabled ?? const {},
               website: website != null, regionCurrency: FinanceRegion.currency, pockets: payers);
-      await _show(context, title: title, amount: amount, currency: currency, methods: methods, options: options, checkout: checkout, submit: submit, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage, website: website);
+      await _show(context, title: title, amount: amount, currency: currency, methods: methods, options: options, checkout: checkout, submit: submit, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage, website: website, intent: intent, gate: gate);
     } finally {
-      ShowToastDialog.closeLoader();
       checkout?.close();
-      _busy = false;
+      if (_step == step) {
+        _step = null;
+        if (!TransactionGuard.leftSince(mark)) ShowToastDialog.closeLoader();
+      }
     }
   }
 
-  static bool _busy = false;
+  /// The payment step under way, and when it started.
+  static Object? _step;
+  static int _stepMark = 0;
+
+  static const Duration _readLimit = Duration(seconds: 15);
+
+  /// The gateways' settings, or none when they take too long to read.
+  static Future<FinanceCheckout?> _openCheckout({required bool website}) async {
+    try {
+      return await FinanceCheckout.open(website: website).timeout(_readLimit);
+    } on TimeoutException {
+      return null;
+    }
+  }
 
   /// The wallet balance in [currency] (0 without a wallet), or null when it cannot be read.
   static Future<int?> _balance(String currency) async {
@@ -597,6 +628,8 @@ abstract final class FinancePaySheet {
     String? doneTitle,
     String? doneMessage,
     Future<void> Function(String gateway)? website,
+    String? intent,
+    Future<void> Function(bool gateway)? gate,
   }) async {
     int? selected = _defaultChoice(options);
     final bool manage = payout && methods.any((m) => m != 'wallet');
@@ -704,52 +737,146 @@ abstract final class FinancePaySheet {
       // the reason in a sheet, with "Try again".
       while (true) {
         try {
+          if (gate != null) {
+            // F36: the wallet still open to top-ups (switched off meanwhile?).
+            ShowToastDialog.showLoader("Please wait...".tr);
+            try {
+              await gate(true);
+            } finally {
+              ShowToastDialog.closeLoader();
+            }
+          }
           await website(option.gateway!);
           return;
         } catch (e) {
-          if (!await _failed(_message(FinancePaymentService.mapError(e)), payout: false) || !context.mounted) return;
+          if (TransactionGuard.failureOf(e) == TransactionFailure.busy) return;
+          final FinanceException why = FinancePaymentService.mapError(e);
+          // F36: switched off: said once, nothing to try again.
+          if (FinanceUi.sayServiceOff(why)) return;
+          if (!await _failed(_message(why), payout: false, unconfirmed: why.reason == 'network') || !context.mounted) return;
         }
       }
     }
     // The gateway takes the money first; a failed or cancelled checkout
-    // charged nothing, so trying again runs it again.
+    // charged nothing, so trying again runs it again. What recording its
+    // payment needs is read before it opens: never offline (F27).
     FinancePayment? payment = option.payment;
+    ({String regionId, String walletId, bool walletExists})? before;
     while (payment == null) {
       try {
         if (!context.mounted || checkout == null) throw const FinanceException('gateway_unavailable');
+        ShowToastDialog.showLoader("Please wait...".tr);
+        try {
+          // F36: the service (and the wallet a payment goes through) still on.
+          if (gate != null) await gate(true);
+          before = await FinancePaymentService.beforeCharge(currency);
+          await FinanceRequestKeys.requireSettled(intent);
+        } finally {
+          ShowToastDialog.closeLoader();
+        }
+        if (!context.mounted) return;
         payment = FinancePayment.of(await checkout.pay(context, gateway: option.gateway!, amount: amount, currency: currency));
       } catch (e) {
-        if (!await _failed(_message(FinancePaymentService.mapError(e)), payout: false)) return;
+        final FinanceException why = FinancePaymentService.mapError(e);
+        // The request that waited went through meanwhile: nothing left to pay.
+        if (why.reason == 'already_done') return ShowToastDialog.showToast(_message(why));
+        // F36: switched off before anything was charged: said once.
+        if (FinanceUi.sayServiceOff(why)) return;
+        if (!await _failed(_message(why), payout: false, unconfirmed: why.reason == 'network', settles: false)) return;
       }
     }
-    // Then the operation; a retry sends the same payment (never a new charge).
+    // Only a gateway takes money before the step (never the wallet or a pocket).
+    final FinancePayment paid = payment;
+    final bool charged = !payout && paid.isGateway;
+    final String? receipt = charged ? paid.receiptId : null;
+    if (receipt != null) FinancePaymentService.onScreen.add(receipt);
+    try {
+      await _submit(paid, before,
+          charged: charged, amount: amount, currency: currency, submit: submit, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage, plain: website != null);
+    } finally {
+      FinancePaymentService.onScreen.remove(receipt);
+    }
+  }
+
+  /// The operation; a retry sends the same payment (never a new charge),
+  /// which is kept on the device until it is recorded, with the same request
+  /// key while the sheet is open.
+  static Future<void> _submit(
+    FinancePayment paid,
+    ({String regionId, String walletId, bool walletExists})? before, {
+    required bool charged,
+    required int amount,
+    required String currency,
+    required Future<Map<String, dynamic>> Function(FinancePayment payment) submit,
+    required bool payout,
+    required String? doneTitle,
+    required String? doneMessage,
+    required bool plain,
+  }) async {
+    final keys = <String, String>{};
+    Future<Map<String, dynamic>> send() => FinanceRequestKeys.holding(keys, () => submit(paid));
     while (true) {
+      final int mark = TransactionGuard.mark();
       ShowToastDialog.showLoader("Please wait...".tr);
       try {
-        final reply = await submit(payment);
+        final reply = charged && before != null
+            ? await FinancePaymentService.recordCharged(
+                funding: paid.funding, amount: amount, currency: currency, before: before, submit: send, plain: plain)
+            : await send();
+        // Left during the spinner (Back ended it): no page opens over another.
+        if (TransactionGuard.leftSince(mark)) return _sayDone(reply, payout: payout, doneTitle: doneTitle);
         ShowToastDialog.closeLoader();
         await _result(reply, amount: amount, currency: currency, payout: payout, doneTitle: doneTitle, doneMessage: doneMessage);
         return;
       } catch (raw) {
-        ShowToastDialog.closeLoader();
+        final bool left = TransactionGuard.leftSince(mark);
         // A Firestore or connection failure says what it was: a lost
         // connection is "not confirmed" (Try again settles it), never a
         // general "Something went wrong" (client point 98).
         final FinanceException e = FinancePaymentService.mapError(raw);
-        // Only a gateway takes money before the step (never the wallet or a pocket).
-        final bool charged = !payout && payment.isGateway;
         // The code only (no amounts or ids): what a support log needs.
-        debugPrint('finance: ${payment.method} step failed: ${raw is FirebaseException ? raw.code : (raw is FinanceException ? raw.reason : raw.runtimeType)}');
-        if (charged) log('finance: ${payment.method} payment ${payment.reference} not recorded yet: ${e.reason}');
+        debugPrint('finance: ${paid.method} step failed: ${raw is FirebaseException ? raw.code : (raw is FinanceException ? raw.reason : raw.runtimeType)}');
+        if (charged) log('finance: ${paid.method} payment ${paid.reference} not recorded yet: ${e.reason}');
+        if (left) {
+          if (!FinanceUi.sayServiceOff(e)) TransactionGuard.show(raw, refused: _message(e));
+          return;
+        }
+        ShowToastDialog.closeLoader();
+        // A second tap: the first one goes on.
+        if (!charged && TransactionGuard.failureOf(raw) == TransactionFailure.busy) return;
+        // F36: the service was switched off (nothing was charged here): said once.
+        if (!charged && FinanceUi.sayServiceOff(e)) return;
+        final String message = raw is UnconfirmedException && raw.paid ? TransactionGuard.paidMessage.tr : _message(e);
         final bool unconfirmed = e.reason == 'network';
-        if (!await _failed(_message(e), payout: payout, charged: charged ? payment : null, amount: amount, currency: currency, unconfirmed: unconfirmed)) return;
+        if (!await _failed(message, payout: payout, charged: charged ? paid : null, amount: amount, currency: currency, unconfirmed: unconfirmed)) return;
       }
     }
+  }
+
+  /// What a finished operation says, in a toast, to someone who left during
+  /// the spinner: the text, and whether it is shown as written (never
+  /// through `.tr`). F36: a payment kept in the wallet (its service was
+  /// switched off meanwhile) says so in the admin's words, never "Money
+  /// sent" for an operation that did not happen.
+  @visibleForTesting
+  static (String, bool) doneWords(Map<String, dynamic> reply, {required bool payout, String? doneTitle}) {
+    final bool kept = reply['kept'] == true;
+    final String why = kept ? (reply['instructions'] ?? '').toString().trim() : '';
+    if (why.isNotEmpty) return (why, true);
+    return ((kept ? null : doneTitle) ?? (payout ? "Request sent" : "Payment received").tr, false);
+  }
+
+  static void _sayDone(Map<String, dynamic> reply, {required bool payout, String? doneTitle}) {
+    final (String text, bool written) = doneWords(reply, payout: payout, doneTitle: doneTitle);
+    written ? FinanceUi.say(text) : ShowToastDialog.showToast(text);
   }
 
   /// The translated message of a failure, with the gateway's own words when it gave some.
   static String _message(Object e) {
     if (e is! FinanceException) return FinancePayErrors.messageKey(null).tr;
+    // F36: the admin's words exactly as written, else the standard text.
+    final String? off = e.serviceOffText;
+    if (off != null) return off;
     final String own = (e.details['message'] ?? '').toString().trim();
     final String message = FinancePayErrors.messageKey(e.reason).tr;
     return own.isEmpty ? message : '$message ($own)';
@@ -763,8 +890,10 @@ abstract final class FinancePaySheet {
     final String instructions = reply['instructions']?.toString() ?? '';
     final bool received = !payout && FinancePayReply.succeeded(reply);
     final bool processing = !payout && FinancePayReply.processing(reply);
+    // F36: the payment went to the wallet instead (its service was switched off).
+    final bool kept = reply['kept'] == true;
     await finSheet(
-      title: received && doneTitle != null ? doneTitle : (payout ? "Request sent" : (received || processing ? "Payment received" : "Payment started")).tr,
+      title: received && doneTitle != null && !kept ? doneTitle : (payout ? "Request sent" : (received || processing ? "Payment received" : "Payment started")).tr,
       child: _finAccent(
         Builder(
           builder: (context) {
@@ -792,7 +921,7 @@ abstract final class FinancePaySheet {
                 Text(
                   instructions.isNotEmpty
                       ? instructions
-                      : received && doneMessage != null
+                      : received && doneMessage != null && !kept
                       ? doneMessage
                       : (payout
                               ? "The money is sent once your request is processed. You can follow it here."
@@ -823,8 +952,10 @@ abstract final class FinancePaySheet {
   /// gateway already took the money, the operation is not recorded yet -
   /// say so, and confirm before leaving without it.
   /// [unconfirmed]: the connection failed, so whether the operation reached
-  /// Spideli Finance is unknown - never say it failed; Try again settles it.
-  static Future<bool> _failed(String message, {required bool payout, FinancePayment? charged, int amount = 0, String currency = '', bool unconfirmed = false}) async {
+  /// Spideli Finance is unknown - never say it failed; Try again settles it
+  /// (not a gateway's own checkout, which would be a new one: [settles]).
+  static Future<bool> _failed(String message,
+      {required bool payout, FinancePayment? charged, int amount = 0, String currency = '', bool unconfirmed = false, bool settles = true}) async {
     while (true) {
       final bool? again = await finSheet<bool>(
         title: (charged != null
@@ -848,7 +979,7 @@ abstract final class FinancePaySheet {
                     const DsGap(DsSpace.md),
                     Expanded(child: Text(message, style: DsTypography.body.copyWith(color: c.textPrimary))),
                   ]),
-                  if (unconfirmed && charged == null) ...[
+                  if (unconfirmed && settles && charged == null) ...[
                     const DsGap(DsSpace.md),
                     DsInlineAlert(
                       tone: DsTone.info,
@@ -880,7 +1011,8 @@ abstract final class FinancePaySheet {
       // Leaving a taken payment unrecorded: only on purpose, with its reference.
       final bool leave = await finConfirm(
         title: "Leave without finishing?".tr,
-        message: "Keep this reference: contact support with it to have the payment recorded or refunded.".tr,
+        // It is kept on the device and goes to the wallet by itself (F27).
+        message: TransactionGuard.paidMessage.tr,
         lines: [("Payment reference".tr, ltrRef(charged.reference)), (FinanceGateways.label(charged.method), FinanceMoney.format(amount, currency))],
         confirmLabel: "Leave".tr,
         cancelLabel: "Try again".tr,

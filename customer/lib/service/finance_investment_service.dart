@@ -1,23 +1,28 @@
-import 'dart:developer' show log;
-
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_direct.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_investment_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Investments for the customer app (.claude/FINANCE-APP-CONTRACT.md
 /// section 12, .claude/FINANCE-DIRECT-FIRESTORE.md section 3.9). Reads what
 /// Spideli published; orders are written to Firestore (checked by the
 /// security rules) and executed by Spideli at the fund's next unit price.
 abstract final class FinanceInvestmentService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
   static String get _uid => FinanceService.uid;
   static DateTime? Function(dynamic) get _toDate => FinanceGroupService.toDate;
 
@@ -125,6 +130,9 @@ abstract final class FinanceInvestmentService {
       sourceId: requestKey,
       description: 'Investment: ${now.name}',
       regionId: regionId,
+      txId: FinancePaymentService.txIdOf(requestKey),
+      // F36: a new subscription, refused while investments are switched off.
+      gate: () => FinanceRegion.requireOn(FinanceModules.investments, regionId: regionId),
       existing: () => FinanceDirect.existing(path),
       writes: (posting) => InvestmentWrites.subscribe(
         id: requestKey,
@@ -141,11 +149,7 @@ abstract final class FinanceInvestmentService {
     );
     // The commission's own posting; a retry of the step (same key) or the
     // order screen posts it if this one did not go through.
-    try {
-      await settleSubscriptionCommission(requestKey);
-    } catch (e) {
-      log('finance: subscription $requestKey commission not posted yet (${e.runtimeType})');
-    }
+    await TransactionGuard.after(() => settleSubscriptionCommission(requestKey));
     return reply;
   }
 

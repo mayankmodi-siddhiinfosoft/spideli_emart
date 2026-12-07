@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:multi_select_flutter/multi_select_flutter.dart';
 import 'package:vendor/app/add_restaurant_screen/qr_code_screen.dart';
 import 'package:vendor/app/add_restaurant_screen/widgets/form_media_widgets.dart';
+import 'package:vendor/app/add_restaurant_screen/widgets/store_logo_field.dart';
 import 'package:vendor/app/add_restaurant_screen/widgets/store_location_preview.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
@@ -17,11 +18,11 @@ import 'package:vendor/models/region_model.dart';
 import 'package:vendor/models/vendor_category_model.dart';
 import 'package:vendor/models/zone_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/widget/osm_map/map_picker_page.dart';
 import 'package:vendor/widget/store_verified_name.dart';
-import 'package:vendor/widget/verified_badge.dart';
 
 class AddRestaurantScreen extends StatelessWidget {
   const AddRestaurantScreen({super.key});
@@ -75,6 +76,18 @@ class AddRestaurantScreen extends StatelessWidget {
                         children: DsFadeSlideIn.stagger([
                           _StoreProgressCard(controller: controller),
                           const DsGap(DsSpace.lg),
+                          // ── Logo (client point 46) ──────────────────────
+                          DsFormSection(
+                            title: "Store logo".tr,
+                            icon: Icons.branding_watermark_outlined,
+                            children: [
+                              StoreLogoField(
+                                logo: controller.logo.value,
+                                onChoose: () => buildBottomSheet(context, controller, logo: true),
+                                onRemove: controller.removeLogo,
+                              ),
+                            ],
+                          ),
                           // ── Photos ──────────────────────────────────────
                           DsFormSection(
                             title: "Store photos".tr,
@@ -635,7 +648,9 @@ class AddRestaurantScreen extends StatelessWidget {
     );
   }
 
-  Future buildBottomSheet(BuildContext context, AddRestaurantController controller) {
+  /// The camera / gallery choice: for one more store photo, or with [logo]
+  /// for the store's logo (client point 46).
+  Future buildBottomSheet(BuildContext context, AddRestaurantController controller, {bool logo = false}) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -643,8 +658,8 @@ class AddRestaurantScreen extends StatelessWidget {
         return StatefulBuilder(
           builder: (context, setState) {
             return MediaSourceSheet(
-              onCamera: () => controller.pickFile(source: ImageSource.camera),
-              onGallery: () => controller.pickFile(source: ImageSource.gallery),
+              onCamera: () => logo ? controller.pickLogo(source: ImageSource.camera) : controller.pickFile(source: ImageSource.camera),
+              onGallery: () => logo ? controller.pickLogo(source: ImageSource.gallery) : controller.pickFile(source: ImageSource.gallery),
             );
           },
         );
@@ -744,8 +759,9 @@ class _PickedLocationCard extends StatelessWidget {
   }
 }
 
-/// Hero summary: cover photo, live store name, section badge and an animated
-/// completion meter derived from what is already filled in (display only).
+/// Hero summary: the store's logo (else its cover photo), live store name,
+/// section badge and an animated completion meter derived from what is
+/// already filled in (display only).
 class _StoreProgressCard extends StatelessWidget {
   final AddRestaurantController controller;
   const _StoreProgressCard({required this.controller});
@@ -787,9 +803,19 @@ class _StoreProgressCard extends StatelessWidget {
                       height: 64,
                       decoration: BoxDecoration(borderRadius: DsRadius.brMd, gradient: DsGradients.brand(context), boxShadow: DsShadows.sm(context)),
                       clipBehavior: Clip.antiAlias,
+                      // Client point 46: the company's logo stands here, on
+                      // the store's own page. Shown whole, on white as the
+                      // customer sees it; without one, the first photo as
+                      // before.
                       child: AnimatedSwitcher(
                         duration: DsMotion.of(context, DsMotion.base),
-                        child: controller.images.isNotEmpty
+                        child: controller.logo.value != null
+                            ? ColoredBox(
+                                key: ValueKey<Object?>(controller.logo.value),
+                                color: Colors.white,
+                                child: FormPickedImage(source: controller.logo.value, width: 64, height: 64, fit: BoxFit.contain),
+                              )
+                            : controller.images.isNotEmpty
                             ? FormPickedImage(key: ValueKey(controller.images.first), source: controller.images.first, width: 64, height: 64)
                             : const Icon(Icons.storefront_rounded, color: Colors.white, size: 30),
                       ),
@@ -799,13 +825,13 @@ class _StoreProgressCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // The green badge after the store's name (client
-                          // point 111): never on a store being added or a
+                          // The store's badge (green, grey or black: client
+                          // point 111, F33): never on a store being added or a
                           // placeholder title.
                           StoreVerifiedBuilder(
                             store: controller.isNewStore || name.isEmpty ? null : controller.vendorModel.value,
-                            builder: (context, verified) => VerifiedName(
-                              verified: verified,
+                            builder: (context, mark) => AccountName(
+                              mark: mark,
                               size: 18,
                               child: Text(
                                 name.isEmpty ? (controller.isNewStore ? "Add Store".tr : "Store Details".tr) : name,

@@ -15,7 +15,7 @@ class ForgotPasswordScreen extends StatelessWidget {
       init: ForgotPasswordController(),
       builder: (controller) {
         return AuthScaffold(
-          eyebrow: "Password reset",
+          eyebrow: "Password reset".tr,
           title: "Enter your registered email to receive a reset link.".tr,
           icon: Icons.mark_email_read_outlined,
           showBack: true,

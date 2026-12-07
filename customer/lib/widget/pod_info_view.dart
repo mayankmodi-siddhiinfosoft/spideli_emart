@@ -1,7 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/order_pod.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -31,12 +31,13 @@ class PodInfoBlock extends StatelessWidget {
   final bool takeAway;
   final EdgeInsetsGeometry padding;
 
-  /// The delivery man is a verified driver: the green badge right after his
-  /// name (client point 111). The "OTP Verified" row above is about the
-  /// delivery code, not the person, and stays as it is.
-  final bool deliveredByVerified;
+  /// The delivery man's badge right after his name (client point 111, F33:
+  /// green, grey, or black when his account was deleted, which also hides
+  /// the call button). The "OTP Verified" row above is about the delivery
+  /// code, not the person, and stays as it is.
+  final AccountMark deliveredByMark;
 
-  const PodInfoBlock({super.key, required this.pod, this.takeAway = false, this.padding = EdgeInsets.zero, this.deliveredByVerified = false});
+  const PodInfoBlock({super.key, required this.pod, this.takeAway = false, this.padding = EdgeInsets.zero, this.deliveredByMark = AccountMark.none});
 
   @override
   Widget build(BuildContext context) {
@@ -101,15 +102,15 @@ class PodInfoBlock extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        VerifiedName(
-                          verified: deliveredByVerified,
+                        AccountName(
+                          mark: deliveredByMark,
                           child: Text(deliveredBy.name ?? 'Delivery partner'.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
                         ),
                         if (deliveredBy.phone != null) Text(deliveredBy.phone!, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.tabular),
                       ],
                     ),
                   ),
-                  if (deliveredBy.phone != null)
+                  if (deliveredBy.phone != null && !deliveredByMark.isDeleted)
                     DsIconButton(
                       icon: Icons.call_outlined,
                       semanticLabel: 'Call Now'.tr,

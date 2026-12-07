@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/widgets/chat_widgets.dart';
+import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_chat_service.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_chat_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -33,22 +37,28 @@ String _dayLabel(DateTime d, DateTime now) {
 }
 
 /// The name of the Spideli account [uid], looked up once ([FinancePeople],
-/// cached for the session); null while unknown. [verified]: the account's
-/// Finance KYC is approved (the green badge after the name, client point
-/// 111); false while unknown.
+/// cached for the session); null while unknown or when the account is gone.
+/// [mark]: the badge after the name (client point 111, F33: green verified,
+/// grey not verified, black deleted; [AccountMark.none] while unknown and
+/// for the user themself).
 class FinancePersonName extends StatelessWidget {
   final String uid;
-  final Widget Function(BuildContext context, String? name, bool verified) builder;
+  final Widget Function(BuildContext context, String? name, AccountMark mark) builder;
 
   const FinancePersonName({super.key, required this.uid, required this.builder});
 
   @override
   Widget build(BuildContext context) {
-    final FinancePerson? known = FinancePeople.cachedPerson(uid);
-    if (known != null) return builder(context, known.name, known.verified);
-    return FutureBuilder<FinancePerson?>(
-      future: FinancePeople.byId(uid),
-      builder: (context, snap) => builder(context, snap.data?.name, snap.data?.verified ?? false),
+    return FinanceMarkOf(
+      uid: uid,
+      builder: (context, mark) {
+        final FinancePerson? known = FinancePeople.cachedPerson(uid);
+        if (known != null) return builder(context, known.name, mark);
+        return FutureBuilder<FinancePerson?>(
+          future: FinancePeople.byId(uid),
+          builder: (context, snap) => builder(context, snap.data?.name, mark),
+        );
+      },
     );
   }
 }
@@ -80,6 +90,9 @@ class _FinanceChatsScreenState extends State<FinanceChatsScreen> {
           }
           if (!snap.hasData) return FinBody(children: [FinState.loading(rows: 4)]);
           final entries = snap.data!;
+          // F33: the badges of the people of the direct conversations, read together once.
+          final String me = FinanceService.uid;
+          unawaited(FinanceMarks.batch([for (final e in entries) if (e.tontine == null) e.chat?.otherOf(me) ?? '']));
           if (entries.isEmpty) {
             return FinBody(children: [
               FinState.empty(
@@ -113,17 +126,21 @@ class _ChatRow extends StatelessWidget {
     final String other = chat?.otherOf(me) ?? '';
     return FinancePersonName(
       uid: other,
-      builder: (context, name, verified) => _row(
-        context,
-        title: name ?? "Member".tr,
-        titleVerified: verified,
-        group: false,
-        open: () => Get.to(() => FinanceChatScreen(target: FinanceChatTarget.direct(me, other, name ?? "Member".tr))),
-      ),
+      builder: (context, name, mark) {
+        // The conversation keeps no name: a deleted account's is gone.
+        final String title = financeNameOf(name, mark, "Member".tr);
+        return _row(
+          context,
+          title: title,
+          titleMark: mark,
+          group: false,
+          open: () => Get.to(() => FinanceChatScreen(target: FinanceChatTarget.direct(me, other, title))),
+        );
+      },
     );
   }
 
-  Widget _row(BuildContext context, {required String title, bool titleVerified = false, required bool group, required VoidCallback open}) {
+  Widget _row(BuildContext context, {required String title, AccountMark titleMark = AccountMark.none, required bool group, required VoidCallback open}) {
     final c = DsColors.of(context);
     final chat = entry.chat;
     final String me = FinanceService.uid;
@@ -133,7 +150,7 @@ class _ChatRow extends StatelessWidget {
           icon: group ? Icons.groups_2_outlined : Icons.person_outline_rounded,
           iconTone: unread ? DsTone.brand : DsTone.neutral,
           title: title,
-          titleVerified: titleVerified,
+          titleMark: titleMark,
           subtitle: subtitle,
           onTap: open,
           trailing: Column(
@@ -174,10 +191,11 @@ class _FinanceChatScreenState extends State<FinanceChatScreen> {
   late Stream<FinanceChat?> _chat = FinanceChatService.chat(widget.target.chatId);
   Stream<List<Map<String, dynamic>>>? _messages;
 
-  /// A direct conversation: the other member's Finance KYC is approved (the
-  /// green badge after their name in the title), read once.
-  late final Future<bool>? _otherVerified =
-      widget.target.isGroup ? null : FinancePeople.verifiedOf(widget.target.memberIds.where((id) => id != FinanceService.uid).firstOrNull);
+  /// A direct conversation: the other member's badge after their name in
+  /// the title (green, grey, or black when their account was deleted: the
+  /// box to write is then hidden), read once.
+  late final Future<AccountMark>? _otherMark =
+      widget.target.isGroup ? null : FinanceMarks.of(widget.target.memberIds.where((id) => id != FinanceService.uid).firstOrNull);
   final TextEditingController _text = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
@@ -232,7 +250,7 @@ class _FinanceChatScreenState extends State<FinanceChatScreen> {
     final target = widget.target;
     return FinScaffold(
       title: target.title,
-      titleTrailing: _otherVerified == null ? null : FutureVerifiedBadge(future: _otherVerified, size: 18),
+      titleTrailing: _otherMark == null ? null : FutureAccountBadge(future: _otherMark, size: 18),
       subtitle: target.isGroup ? "Tontine group".tr : null,
       body: StreamBuilder<FinanceChat?>(
         stream: _chat,
@@ -248,11 +266,15 @@ class _FinanceChatScreenState extends State<FinanceChatScreen> {
             _messages ??= FinanceChatService.messages(target.chatId);
             WidgetsBinding.instance.addPostFrameCallback((_) => _read(chat));
           }
-          return ChatThreadLayout(
-            scrollController: _scroll,
-            textController: _text,
-            messages: chat == null ? _empty(context) : _list(context),
-            composer: _composer(context, known: chat != null),
+          return FutureBuilder<AccountMark>(
+            future: _otherMark,
+            builder: (context, other) => ChatThreadLayout(
+              scrollController: _scroll,
+              textController: _text,
+              messages: chat == null ? _empty(context) : _list(context),
+              // F33: nobody to write to any more; the messages stay readable.
+              composer: other.data == AccountMark.deleted ? _deletedNotice(context) : _composer(context, known: chat != null),
+            ),
           );
         },
       ),
@@ -314,6 +336,15 @@ class _FinanceChatScreenState extends State<FinanceChatScreen> {
       },
     );
   }
+
+  Widget _deletedNotice(BuildContext context) => DsStickyBar(
+        key: const ValueKey('chat-account-deleted'),
+        child: Text(
+          'This account was deleted'.tr,
+          textAlign: TextAlign.center,
+          style: DsTypography.body.copyWith(color: DsColors.of(context).textSecondary),
+        ),
+      );
 
   Widget _composer(BuildContext context, {required bool known}) {
     final c = DsColors.of(context);

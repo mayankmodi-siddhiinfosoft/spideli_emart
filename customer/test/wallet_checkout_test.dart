@@ -1,5 +1,6 @@
 import 'package:customer/lang/app_ar.dart';
 import 'package:customer/lang/app_en.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/wallet_checkout.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -130,8 +131,22 @@ void main() {
     });
   });
 
+  test('only a refusal says that no money was taken', () {
+    for (final outcome in WalletPayOutcome.values) {
+      expect(WalletCheckout.failureMessage(outcome).contains('No money was taken'), outcome == WalletPayOutcome.failed, reason: outcome.name);
+    }
+    expect(WalletCheckout.failureMessage(WalletPayOutcome.busy), '', reason: 'a second tap says nothing');
+  });
+
+  test('an unanswered commit is not a failure; a slow step after the payment does not hold it', () async {
+    expect(await WalletCheckout.pay(commit: () async => throw const UnconfirmedException()), WalletPayOutcome.unconfirmed);
+    expect(await WalletCheckout.pay(commit: () async => throw const OfflineException()), WalletPayOutcome.offline);
+    expect(await WalletCheckout.pay(commit: () async => throw const TransactionBusyException()), WalletPayOutcome.busy);
+    expect(WalletCheckout.afterLimit, lessThanOrEqualTo(const Duration(seconds: 15)));
+  });
+
   test('every failure message is translated', () {
-    for (final outcome in [WalletPayOutcome.insufficient, WalletPayOutcome.failed]) {
+    for (final outcome in [WalletPayOutcome.insufficient, WalletPayOutcome.failed, WalletPayOutcome.offline, WalletPayOutcome.unconfirmed]) {
       final String key = WalletCheckout.failureMessage(outcome);
       expect((enUS[key] ?? '').trim(), isNotEmpty, reason: key);
       expect((arAR[key] ?? '').trim(), isNotEmpty, reason: key);

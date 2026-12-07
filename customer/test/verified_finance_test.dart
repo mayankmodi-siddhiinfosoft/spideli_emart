@@ -7,8 +7,8 @@ import 'package:customer/screen_ui/finance/fin_kit.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,9 +128,14 @@ void main() {
       expect(db.reads, isEmpty);
     });
 
-    test('an account that does not exist: no badge, and it is not cached', () async {
+    test('an account that does not exist: no badge, remembered for the session (F33: a deleted account is not read on every rebuild)', () async {
       expect(await FinancePeople.verifiedOf('ghost'), isFalse);
       expect(FinancePeople.cachedPerson('ghost'), isNull);
+      expect(identical(FinancePeople.byId('ghost'), FinancePeople.byId('ghost')), isTrue, reason: 'a rebuilt row gets the same Future');
+      expect(await FinancePeople.byId('ghost'), isNull);
+      expect(db.reads, ['users']);
+      // A new session reads it again.
+      FinancePeople.reset();
       await real.collection('users').doc('ghost').set({'firstName': 'Ghost', 'kycStatus': 'approved'});
       expect(await FinancePeople.verifiedOf('ghost'), isTrue);
       expect(db.reads, ['users', 'users']);
@@ -247,7 +252,7 @@ void main() {
             FinListTile(
               icon: Icons.person_outline_rounded,
               title: title,
-              titleVerified: verified,
+              titleMark: verified ? AccountMark.verified : AccountMark.none,
               subtitle: 'Member · joined 18 Nov 2026',
               amount: '-1 250 000 XAF',
               status: 'completed',
@@ -267,7 +272,7 @@ void main() {
       await pump(tester, tile(verified: true));
       expect(badge, findsOneWidget);
       final Icon icon = tester.widget<Icon>(find.byIcon(Icons.verified));
-      expect(icon.color, VerifiedBadge.color);
+      expect(icon.color, AccountBadge.green);
       expect(icon.size, 14);
       expect(tester.getTopLeft(badge).dx, greaterThan(tester.getTopLeft(find.text(name)).dx));
       expect(tester.takeException(), isNull);
@@ -295,32 +300,32 @@ void main() {
     }
 
     testWidgets('FinHeader: the badge after "To <name>" only when verified', (tester) async {
-      await pump(tester, FinBody(children: [FinHeader(title: '10 150 XAF', subtitle: 'To $name', subtitleVerified: false, icon: Icons.north_east_rounded)]));
+      await pump(tester, FinBody(children: [FinHeader(title: '10 150 XAF', subtitle: 'To $name', icon: Icons.north_east_rounded)]));
       expect(badge, findsNothing);
       expect(find.text('To $name'), findsOneWidget);
-      await pump(tester, FinBody(children: [FinHeader(title: '10 150 XAF', subtitle: 'To $longName', subtitleVerified: true, icon: Icons.north_east_rounded)]), scale: 1.3);
+      await pump(tester, FinBody(children: [FinHeader(title: '10 150 XAF', subtitle: 'To $longName', subtitleMark: AccountMark.verified, icon: Icons.north_east_rounded)]), scale: 1.3);
       expect(badge, findsOneWidget);
       expect(tester.widget<Icon>(find.byIcon(Icons.verified)).size, 14);
       expect(find.textContaining(longName, findRichText: true), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await pump(tester, FinBody(children: [FinHeader(title: '10 150 XAF', subtitle: 'To $longName', subtitleVerified: true)]), scale: 1.3, dir: TextDirection.rtl);
+      await pump(tester, FinBody(children: [FinHeader(title: '10 150 XAF', subtitle: 'To $longName', subtitleMark: AccountMark.verified)]), scale: 1.3, dir: TextDirection.rtl);
       expect(badge, findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('FinGreeting: the badge after the first name, never without one', (tester) async {
       final DateTime evening = DateTime(2026, 11, 18, 20);
-      await pump(tester, FinBody(children: [FinGreeting(firstName: 'Awa', now: evening, verified: true)]));
+      await pump(tester, FinBody(children: [FinGreeting(firstName: 'Awa', now: evening, mark: AccountMark.verified)]));
       expect(badge, findsOneWidget);
       expect(tester.widget<Icon>(find.byIcon(Icons.verified)).size, 20);
       expect(find.textContaining('Good evening, Awa', findRichText: true), findsOneWidget);
       await pump(tester, FinBody(children: [FinGreeting(firstName: 'Awa', now: evening)]));
       expect(badge, findsNothing);
       expect(find.text('Good evening, Awa'), findsOneWidget);
-      await pump(tester, FinBody(children: [FinGreeting(firstName: '  ', now: evening, verified: true)]));
+      await pump(tester, FinBody(children: [FinGreeting(firstName: '  ', now: evening, mark: AccountMark.verified)]));
       expect(badge, findsNothing);
       expect(find.text('Good evening'), findsOneWidget);
-      await pump(tester, FinBody(children: [FinGreeting(firstName: longName, now: evening, verified: true)]), scale: 1.3, dir: TextDirection.rtl);
+      await pump(tester, FinBody(children: [FinGreeting(firstName: longName, now: evening, mark: AccountMark.verified)]), scale: 1.3, dir: TextDirection.rtl);
       expect(badge, findsOneWidget);
       expect(tester.takeException(), isNull);
       // The two-line ellipsis never takes the badge with it: laid out, on screen.
@@ -344,7 +349,7 @@ void main() {
       testWidgets('FinScaffold: titleTrailing follows a long title, inside the app bar (${dir.name})', (tester) async {
         await pump(
           tester,
-          const FinScaffold(title: longName, subtitle: 'Tontine group', titleTrailing: VerifiedBadge(size: 18), body: SizedBox()),
+          const FinScaffold(title: longName, subtitle: 'Tontine group', titleTrailing: AccountBadge(mark: AccountMark.verified, size: 18), body: SizedBox()),
           scale: 1.3,
           dir: dir,
           scaffold: false,
@@ -365,7 +370,7 @@ void main() {
       });
     }
 
-    testWidgets('finConfirm: the badge on the lines named in verifiedLabels only', (tester) async {
+    testWidgets('finConfirm: the badge on the lines named in marks only', (tester) async {
       bool? answer;
       await pump(
         tester,
@@ -375,7 +380,7 @@ void main() {
               onPressed: () async => answer = await finConfirm(
                 title: 'Join this tontine?',
                 lines: [('Amount per member, per cycle', '10 000 XAF'), ('Invited by', name)],
-                verifiedLabels: {'Invited by'},
+                marks: {'Invited by': AccountMark.verified},
                 confirmLabel: 'Join',
               ),
               child: const Text('open'),

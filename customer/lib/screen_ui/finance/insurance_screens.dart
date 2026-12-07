@@ -3,14 +3,18 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_insurance_service.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_insurance_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules, FinanceRegionRules;
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:get/get.dart';
@@ -332,6 +336,8 @@ class _InsuranceScreenState extends State<InsuranceScreen> {
               ? _page(st.placeholder(Icons.health_and_safety_outlined, "Insurance is not available yet.".tr) ?? FinState.loading())
               : FinBody(
                   children: [
+                    // F36: switched off: policies, premiums and claims stay, no new quote or policy.
+                    const FinanceServiceNotice(FinanceModules.insurance),
                     DsSegmentedTabs(
                       scrollable: true,
                       segments: [DsSegment("My policies".tr), DsSegment("Quotes".tr), DsSegment("Claims".tr), DsSegment("Insurance offers".tr)],
@@ -540,7 +546,8 @@ class InsuranceProductScreen extends StatelessWidget {
                       icon: Icons.request_quote_outlined,
                       size: DsButtonSize.lg,
                       expand: true,
-                      onPressed: () => Get.to(() => QuoteRequestScreen(product: p, config: config)),
+                      // F36: a new quote, refused while insurance is switched off.
+                      onPressed: () => FinanceServiceSwitch.openNew(FinanceModules.insurance, () => QuoteRequestScreen(product: p, config: config)),
                     ),
                   ),
             body: _whenLoaded(snap, () => refresh(() {})) ?? _body(context, p!),
@@ -660,6 +667,8 @@ class _QuoteRequestScreenState extends State<QuoteRequestScreen> {
         0,
         const {},
         (key) => FinanceInsuranceService.requestQuote(product: p, answers: Map.of(_answers), frequency: _frequency, coverStart: _start, requestKey: key),
+        checks: (key) => [GuardCheck('insurance_quotes/$key')],
+        label: 'Request',
       );
     }, success: "Quote requested");
     if (ok && id != null) Get.off(() => QuoteScreen(quoteId: id!, config: widget.config));
@@ -790,9 +799,15 @@ class _QuoteScreenState extends State<QuoteScreen> {
   }
 
   Future<void> _accept(Map<String, dynamic> q, int amount, String cur) async {
+    // F36: a new policy, refused while insurance is switched off in the quote's region.
+    final String? region = FinanceRegionRules.regionOf(q, null);
+    if (!await FinanceUi.serviceOn(FinanceModules.insurance, regionId: region) || !mounted) return;
     await FinancePaySheet.show(
       context,
+      // A gateway payment goes to the wallet first: the wallet must be on too.
+      gate: (gateway) => FinanceRegion.requireOn(FinanceModules.insurance, regionId: region, viaWallet: gateway),
       title: "${"First premium".tr} · ${q['productName'] ?? ''}",
+      intent: 'insurance.accept:${widget.quoteId}',
       amount: amount,
       currency: cur,
       methods: widget.config.paymentMethods,
@@ -1022,6 +1037,7 @@ class PolicyScreen extends StatelessWidget {
     await FinancePaySheet.show(
       context,
       title: "Renewal".tr,
+      intent: 'insurance.renew:$policyId',
       amount: renewalPremium,
       currency: cur,
       methods: config.paymentMethods,
@@ -1035,6 +1051,7 @@ class PolicyScreen extends StatelessWidget {
     await FinancePaySheet.show(
       context,
       title: "Premium".tr,
+      intent: 'insurance.premium:$premiumId',
       amount: amount,
       currency: cur,
       methods: config.paymentMethods,
@@ -1349,22 +1366,24 @@ class _ClaimFormScreenState extends State<ClaimFormScreen> {
     // One claim per policy, incident day and amount, kept across retries (a
     // lost answer after it was written must not declare it twice).
     String? id;
+    final String intent = FinanceRequestKeys.intentOf('insurance.claim', '${widget.policy['id']}:${day.year}-${day.month}-${day.day}', amount, const {});
     final ok = await FinanceUi.run(() async {
-      id = await FinanceRequestKeys.send(
-        'insurance.claim',
-        '${widget.policy['id']}:${day.year}-${day.month}-${day.day}',
-        amount,
-        const {},
+      // Its photos first, then the claim, which has its own time limit.
+      final documents = await FinanceInsuranceService.uploadClaimFiles(FinanceRequestKeys.of(intent), List.of(_files));
+      id = await FinanceRequestKeys.run(
+        intent,
         (key) => FinanceInsuranceService.submitClaim(
           policy: widget.policy,
           incidentDate: day,
           description: _description.text.trim(),
           amountClaimed: amount,
-          files: List.of(_files),
+          documents: documents,
           requestKey: key,
         ),
+        checks: (key) => [GuardCheck('insurance_claims/$key')],
+        label: 'Request',
       );
-    }, success: "Claim sent");
+    }, success: "Claim sent", limit: FinanceUi.uploadLimit);
     if (ok && id != null) Get.off(() => ClaimScreen(claimId: id!, config: widget.config));
   }
 
@@ -1470,17 +1489,21 @@ class _ClaimScreenState extends State<ClaimScreen> {
 
   Future<void> _respond() async {
     if (_message.text.trim().isEmpty && _files.isEmpty) return ShowToastDialog.showToast("Add a message or a photo.".tr);
+    final String intent = FinanceRequestKeys.intentOf('insurance.claimRespond', widget.claimId, 0, const {});
     final ok = await FinanceUi.run(
-      () => FinanceRequestKeys.send(
-        'insurance.claimRespond',
-        widget.claimId,
-        0,
-        const {},
-        (key) => FinanceInsuranceService.respondToClaim(widget.claimId, _message.text.trim(), List.of(_files), key),
-      ),
+      () async {
+        final documents = await FinanceInsuranceService.uploadAnswerFiles(widget.claimId, List.of(_files), FinanceRequestKeys.of(intent));
+        await FinanceRequestKeys.run<void>(
+          intent,
+          (key) => FinanceInsuranceService.respondToClaim(widget.claimId, _message.text.trim(), documents, key),
+          checks: (key) => [GuardCheck('insurance_claims/${widget.claimId}/events/$key')],
+          label: 'Request',
+        );
+      },
       success: "Information sent",
+      limit: FinanceUi.uploadLimit,
     );
-    if (ok) {
+    if (ok && mounted) {
       setState(() {
         _message.clear();
         _files.clear();

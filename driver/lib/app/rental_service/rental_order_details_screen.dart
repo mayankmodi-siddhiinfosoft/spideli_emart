@@ -14,6 +14,7 @@ import 'package:driver/app/widgets/order_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../controllers/rental_order_details_controller.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype J (detail) – booking header, customer, vehicle, rental details
 /// and the fare breakdown, each as its own card.
@@ -175,44 +176,56 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(controller.userData.value?.fullName() ?? '', style: t.title),
+                    RecordName(
+                      id: controller.order.value.authorID,
+                      name: controller.userData.value?.fullName() ?? '',
+                      maxLines: 2,
+                      size: 18,
+                      style: t.title,
+                    ),
                     Text(controller.userData.value?.email ?? '', style: t.bodySm),
                     Text(controller.userData.value?.phoneNumber ?? '', style: t.bodyStrong.tabular),
                   ],
                 ),
               ),
-              const DsGap(DsSpace.sm),
-              DsIconButton(
-                icon: Icons.forum_outlined,
-                semanticLabel: "Chat with customer".tr,
-                variant: DsIconButtonVariant.brand,
-                onPressed: () async {
-                  ShowToastDialog.showLoader("Please wait".tr);
+              UnlessDeleted(
+                // F33: no chat with a deleted customer.
+                id: controller.order.value.authorID,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: DsSpace.sm),
+                  child: DsIconButton(
+                    icon: Icons.forum_outlined,
+                    semanticLabel: "Chat with customer".tr,
+                    variant: DsIconButtonVariant.brand,
+                    onPressed: () async {
+                      ShowToastDialog.showLoader("Please wait".tr);
 
-                  UserModel? customer = await FireStoreUtils.getUserProfile(controller.order.value.authorID.toString());
-                  UserModel? driver = await FireStoreUtils.getUserProfile(controller.order.value.driverId.toString());
+                      UserModel? customer = await FireStoreUtils.getUserProfile(controller.order.value.authorID.toString());
+                      UserModel? driver = await FireStoreUtils.getUserProfile(controller.order.value.driverId.toString());
 
-                  ShowToastDialog.closeLoader();
+                      ShowToastDialog.closeLoader();
 
-                  // Client point 6: passing nulls through only moved the dead
-                  // end into the chat screen; say why here instead.
-                  if (customer == null || driver == null) {
-                    ShowToastDialog.showToast("This conversation could not be opened. Open it again from the order.".tr);
-                    return;
-                  }
+                      // Client point 6: passing nulls through only moved the dead
+                      // end into the chat screen; say why here instead.
+                      if (customer == null || driver == null) {
+                        ShowToastDialog.showToast("This conversation could not be opened. Open it again from the order.".tr);
+                        return;
+                      }
 
-                  Get.to(const ChatScreen(), arguments: {
-                    "senderName": driver.fullName(),
-                    "receivedName": customer.fullName(),
-                    "orderId": controller.order.value.id,
-                    "senderId": driver.id,
-                    "receivedId": customer.id,
-                    "receivedProfileUrl": customer.profilePictureURL ?? "",
-                    "senderProfileUrl": driver.profilePictureURL ?? "",
-                    "token": customer.fcmToken,
-                    "chatType": Constant.userRoleDriver,
-                  });
-                },
+                      Get.to(const ChatScreen(), arguments: {
+                        "senderName": driver.fullName(),
+                        "receivedName": customer.fullName(),
+                        "orderId": controller.order.value.id,
+                        "senderId": driver.id,
+                        "receivedId": customer.id,
+                        "receivedProfileUrl": customer.profilePictureURL ?? "",
+                        "senderProfileUrl": driver.profilePictureURL ?? "",
+                        "token": customer.fcmToken,
+                        "chatType": Constant.userRoleDriver,
+                      });
+                    },
+                  ),
+                ),
               ),
               // Visibility(
               //   visible: controller.order.value?.status == Constant.orderCompleted ? true : false,

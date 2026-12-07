@@ -3,23 +3,25 @@ import 'dart:async';
 
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
-import 'package:customer/screen_ui/finance/finance_chat_screens.dart' show FinancePersonName;
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
-import 'package:customer/service/finance_group_service.dart' show FinancePeople;
+import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_transfer_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -57,19 +59,8 @@ FinTrack? paymentTrack(String status) {
 
 /// Runs [action] behind the loader; a refusal becomes its translated
 /// message (the reasons the app raises itself included, [FinancePayErrors]).
-Future<bool> financeDirectRun(Future<void> Function() action, {String? success}) async {
-  ShowToastDialog.showLoader("Please wait...".tr);
-  try {
-    await action();
-    ShowToastDialog.closeLoader();
-    if (success != null) ShowToastDialog.showToast(success.tr);
-    return true;
-  } catch (e) {
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(FinancePayErrors.messageKey(e is FinanceException ? e.reason : null).tr);
-    return false;
-  }
-}
+Future<bool> financeDirectRun(Future<void> Function() action, {String? success, bool read = false}) =>
+    FinanceUi.run(action, success: success, read: read, refusal: (e) => FinancePayErrors.messageKey(e is FinanceException ? e.reason : FinancePaymentService.mapError(e).reason));
 
 /// The confirmation step: the figures the app computed from the admin's
 /// settings, then the identity check (above the threshold) and the payment
@@ -86,14 +77,14 @@ class PaymentConfirmCard extends StatefulWidget {
   final Future<void> Function() onCancel;
   final VoidCallback? onRestart;
 
-  /// The lines whose label is here name a verified person: the green
-  /// "Verified" badge follows the value (client point 111).
-  final Set<String> verifiedLabels;
+  /// The lines whose label is a key here name a person: their badge follows
+  /// the value (client point 111, F33).
+  final Map<String, AccountMark> marks;
 
   const PaymentConfirmCard({
     super.key,
     required this.lines,
-    this.verifiedLabels = const {},
+    this.marks = const {},
     required this.total,
     required this.currency,
     required this.expiresAt,
@@ -150,7 +141,7 @@ class _PaymentConfirmCardState extends State<PaymentConfirmCard> {
         FinSection(
           title: "Check before you confirm".tr,
           children: [
-            for (final (l, v) in w.lines) FinRow(l, v, trailing: w.verifiedLabels.contains(l) ? const VerifiedBadge(size: 14) : null),
+            for (final (l, v) in w.lines) FinRow(l, v, trailing: financeBadge(w.marks[l] ?? AccountMark.none)),
             Divider(height: DsSpace.lg, color: c.divider),
             FinRow("Total to pay".tr, FinanceMoney.format(w.total, w.currency), strong: true),
             if (w.expiresAt != null && !expired)
@@ -257,6 +248,8 @@ class TransfersScreen extends StatelessWidget {
           title: "Money transfer".tr,
           body: FinBody(children: [
             const FinanceRestrictionNotice(scope: 'transfers'),
+            // F36: switched off: the history stays, a new transfer is refused.
+            const FinanceServiceNotice(FinanceModules.transfers),
             if (placeholder != null || cfg == null)
               placeholder ?? FinState.loading()
             else ...[
@@ -273,7 +266,7 @@ class TransfersScreen extends StatelessWidget {
                       title: TransferChannel.label(c.key).tr,
                       subtitle: c.delay.isEmpty ? null : c.delay,
                       chevron: true,
-                      onTap: () => Get.to(() => TransferFormScreen(config: cfg, channel: c.key)),
+                      onTap: () => FinanceServiceSwitch.openNew(FinanceModules.transfers, () => TransferFormScreen(config: cfg, channel: c.key)),
                     ),
                 ],
               ),
@@ -328,7 +321,7 @@ class _Beneficiaries extends StatelessWidget {
                   if ((b['detail'] ?? '').toString().isNotEmpty) ltr(b['detail'].toString()),
                 ].join(' · '),
                 trailing: DsIconButton(icon: Icons.close_rounded, semanticLabel: "Remove".tr, onPressed: () => _remove(b)),
-                onTap: () => Get.to(() => TransferFormScreen(config: config, channel: b['channel'].toString(), beneficiary: b)),
+                onTap: () => FinanceServiceSwitch.openNew(FinanceModules.transfers, () => TransferFormScreen(config: config, channel: b['channel'].toString(), beneficiary: b)),
               ),
           ],
         );
@@ -391,6 +384,8 @@ class _HistoryState extends State<_History> {
         if (all.isEmpty) return FinState.empty(Icons.receipt_long_outlined, "You have not sent or received money yet.".tr);
         final uid = FinanceService.uid;
         final shown = all.where((t) => _matches(t, uid)).toList();
+        // F33: the badges of the other accounts, read together once.
+        unawaited(FinanceMarks.batch([for (final t in all) ((t['senderId'] == uid ? t['recipientId'] : t['senderId']) ?? '').toString()]));
         return Padding(
           padding: const EdgeInsets.only(top: FinSpace.section),
           child: Column(
@@ -439,24 +434,25 @@ class _HistoryState extends State<_History> {
     final int signed = out ? -amount : amount;
     final String status = t['status']?.toString() ?? '';
     final String channel = t['channel']?.toString() ?? '';
-    // The other Spideli account (an external recipient has none): its green
-    // "Verified" badge (client point 111), read once per person.
+    // The other Spideli account (an external recipient has none): its badge
+    // (client point 111, F33: black when deleted), read once per person.
     final String other = ((out ? t['recipientId'] : t['senderId']) ?? '').toString();
-    if (other.isEmpty) return _tile(context, t, out: out, signed: signed, status: status, channel: channel, verified: false);
-    return FinancePersonName(
+    if (other.isEmpty) return _tile(context, t, out: out, signed: signed, status: status, channel: channel, mark: AccountMark.none);
+    return FinanceMarkOf(
       uid: other,
-      builder: (context, _, verified) => _tile(context, t, out: out, signed: signed, status: status, channel: channel, verified: verified),
+      builder: (context, mark) => _tile(context, t, out: out, signed: signed, status: status, channel: channel, mark: mark),
     );
   }
 
   Widget _tile(BuildContext context, Map<String, dynamic> t,
-      {required bool out, required int signed, required String status, required String channel, required bool verified}) {
+      {required bool out, required int signed, required String status, required String channel, required AccountMark mark}) {
     final String cur = t['currency']?.toString() ?? '';
     return FinListTile(
       icon: out ? Icons.north_east_rounded : Icons.south_west_rounded,
       iconTone: out ? DsTone.neutral : DsTone.success,
-      title: out ? (t['recipientName']?.toString() ?? '-') : (t['senderName']?.toString() ?? '-'),
-      titleVerified: verified,
+      // The name the transfer keeps; none kept and the account gone: "Deleted account".
+      title: financeNameOf((out ? t['recipientName'] : t['senderName'])?.toString(), mark, '-'),
+      titleMark: mark,
       subtitle: [if (channel.isNotEmpty) TransferChannel.label(channel).tr, FinanceUi.date(t['createdAt'])].join(' · '),
       amount: FinanceMoney.signed(signed, cur),
       amountColor: paymentAmountColor(context, status, signed),
@@ -601,7 +597,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
     if (widget.channel == TransferChannel.internal) {
       final ok = await financeDirectRun(() async {
         found = await FinanceTransferService.findRecipient(email: recipient['email']?.toString(), phone: recipient['phone']?.toString());
-      });
+      }, read: true);
       if (!ok || found == null) return;
     }
     final draft = TransferDraft(
@@ -817,14 +813,26 @@ class _TransferConfirmScreenState extends State<TransferConfirmScreen> {
       ];
 
   Future<void> _confirm() async {
-    // Before anything is charged: a restricted account is told now.
-    if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('transfers'))) return;
+    // F33: never to an account deleted since it was found.
+    if (d.internal && await financeStopIfDeleted(d.recipientId)) return;
+    // Before anything is charged: a restricted account is told now, and
+    // (F36) transfers switched off by the admin say so before re-auth.
+    if (!await financeDirectRun(() async {
+      await FinancePaymentService.requireAllowed('transfers');
+      await FinanceRegion.requireOn(FinanceModules.transfers);
+    }, read: true)) {
+      return;
+    }
     if (widget.config.needsReauth(d.amount, d.currency) && !await FinanceReauth.confirm()) return;
     if (!mounted) return;
     String? transferId;
     await FinancePaySheet.show(
       context,
+      // F36: checked again before a gateway opens; a gateway payment goes to
+      // the wallet first, so the wallet must be on too.
+      gate: (gateway) => FinanceRegion.requireOn(FinanceModules.transfers, viaWallet: gateway),
       title: "${"Send to".tr} ${d.recipientName}",
+      intent: 'transfer:${d.channel}:${d.recipientKey}:${d.currency}:${d.amount}',
       amount: d.total,
       currency: d.currency,
       methods: widget.config.sourceMethods,
@@ -857,7 +865,8 @@ class _TransferConfirmScreenState extends State<TransferConfirmScreen> {
           overline: TransferChannel.label(d.channel).tr,
           title: FinanceMoney.format(d.total, d.currency),
           subtitle: '${"To".tr} ${d.recipientName}',
-          subtitleVerified: d.internal && d.recipientKycVerified,
+          // The account just found: green or grey (client point 111, F33).
+          subtitleMark: d.internal ? AccountMark.flag(d.recipientKycVerified) : AccountMark.none,
           icon: Icons.north_east_rounded,
           below: d.internal
               ? Align(
@@ -868,7 +877,7 @@ class _TransferConfirmScreenState extends State<TransferConfirmScreen> {
         ),
         PaymentConfirmCard(
           lines: _lines,
-          verifiedLabels: {if (d.internal && d.recipientKycVerified) "To".tr},
+          marks: {if (d.internal) "To".tr: AccountMark.flag(d.recipientKycVerified)},
           total: d.total,
           currency: d.currency,
           expiresAt: null,
@@ -912,18 +921,18 @@ class _TransferScreenState extends State<TransferScreen> {
 
   String get transferId => widget.transferId;
 
-  /// The other party's Finance KYC is approved (the green badge after their
-  /// name, client point 111), read once per account; false for an external
-  /// recipient (no account).
-  Future<bool>? _otherVerified;
+  /// The other party's badge after their name (client point 111, F33:
+  /// green, grey, black when deleted), read once per account; none for an
+  /// external recipient (no account).
+  Future<AccountMark>? _otherMark;
   String? _otherId;
 
-  Future<bool> _verifiedOf(String id) {
-    if (_otherVerified == null || _otherId != id) {
+  Future<AccountMark> _markOf(String id) {
+    if (_otherMark == null || _otherId != id) {
       _otherId = id;
-      _otherVerified = FinancePeople.verifiedOf(id);
+      _otherMark = FinanceMarks.of(id);
     }
-    return _otherVerified!;
+    return _otherMark!;
   }
 
   @override
@@ -951,7 +960,10 @@ class _TransferScreenState extends State<TransferScreen> {
     String m(dynamic v) => FinanceMoney.format(FinanceSummary.intOf(v), cur);
     final int amount = FinanceSummary.intOf(t['amount']);
     final int total = FinanceSummary.intOf(t['total'] ?? amount);
+    final String otherId = ((out ? t['recipientId'] : t['senderId']) ?? '').toString();
     final String counterpart = out ? (t['recipientName']?.toString() ?? '-') : (t['senderName']?.toString() ?? '-');
+    // The name the transfer keeps; none kept and the account gone: "Deleted account" (F33).
+    String named(AccountMark mark) => financeNameOf(counterpart == '-' ? '' : counterpart, mark, '-');
     final details = <(String, String)>[
       ((out ? "To" : "From").tr, counterpart),
       if (out && TransferScreen.recipientDetail(t).trim().isNotEmpty) ("Recipient details".tr, ltr(TransferScreen.recipientDetail(t))),
@@ -971,16 +983,16 @@ class _TransferScreenState extends State<TransferScreen> {
     final bool verified = out && t['recipientVerified'] == true;
     final track = paymentTrack(status);
     final bool cancelAsked = t['cancelRequested'] == true && status == 'processing';
-    final Future<bool> otherVerified = _verifiedOf(((out ? t['recipientId'] : t['senderId']) ?? '').toString());
+    final Future<AccountMark> otherMark = _markOf(otherId);
     return FinBody(
       children: [
-        FutureBuilder<bool>(
-          future: otherVerified,
+        FutureBuilder<AccountMark>(
+          future: otherMark,
           builder: (context, kyc) => FinHeader(
             overline: channel.isEmpty ? null : channel,
             title: FinanceMoney.signed(out ? -total : FinanceSummary.intOf(t['receiveAmount'] ?? amount), cur),
-            subtitle: '${(out ? "To" : "From").tr} $counterpart',
-            subtitleVerified: kyc.data == true,
+            subtitle: '${(out ? "To" : "From").tr} ${named(kyc.data ?? AccountMark.none)}',
+            subtitleMark: kyc.data ?? AccountMark.none,
             status: status.isEmpty ? null : status,
             statusLabel: PaymentFlow.label(status).tr,
             icon: out ? Icons.north_east_rounded : Icons.south_west_rounded,
@@ -1017,10 +1029,10 @@ class _TransferScreenState extends State<TransferScreen> {
           children: [
             for (final (i, (l, v)) in details.indexed)
               if (i == 0)
-                // The other party's name: its green "Verified" badge.
-                FutureBuilder<bool>(
-                  future: otherVerified,
-                  builder: (context, kyc) => FinRow(l, v, trailing: kyc.data == true ? const VerifiedBadge(size: 14) : null),
+                // The other party's name: its badge.
+                FutureBuilder<AccountMark>(
+                  future: otherMark,
+                  builder: (context, kyc) => FinRow(l, named(kyc.data ?? AccountMark.none), trailing: financeBadge(kyc.data ?? AccountMark.none)),
                 )
               else
                 FinRow(l, v),

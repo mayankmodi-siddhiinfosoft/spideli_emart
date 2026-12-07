@@ -30,7 +30,7 @@ class LoginScreen extends StatelessWidget {
         // Not dart:io's Platform, which throws on the web.
         final bool showApple = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
         return AuthScaffold(
-          eyebrow: "Welcome back",
+          eyebrow: "Welcome back".tr,
           title: "Log in to explore your all in one vendor app favourites and shop effortlessly.".tr,
           icon: Icons.lock_open_rounded,
           actions: [AuthSkipButton(onPressed: () => Get.to(() => LocationPermissionScreen()))],

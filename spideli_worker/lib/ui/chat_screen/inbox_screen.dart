@@ -5,6 +5,8 @@ import 'package:spideliworker/model/user.dart';
 import 'package:spideliworker/services/firebase_helper.dart';
 import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/ui/chat_screen/chat_screen.dart';
+import 'package:spideliworker/utils/account_marks.dart';
+import 'package:spideliworker/utils/account_status.dart';
 import 'package:spideliworker/utils/chat_unread.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:firebase_pagination/firebase_pagination.dart';
@@ -52,12 +54,15 @@ class _InboxScreenState extends State<InboxScreen> {
           final data = documentSnapshots[index].data() as Map<String, dynamic>?;
           InboxModel inboxModel = InboxModel.fromJson(data!);
 
+          final String otherId = (inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? inboxModel.senderId : inboxModel.receiverId) ?? '';
+
           return FutureBuilder<User?>(
-            future: _profile(inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? inboxModel.senderId! : inboxModel.receiverId!),
+            future: _profile(otherId),
             builder: (context, snapshot) {
               // Skeleton only until the first profile: a refetch keeps the row
               // (and its badge listener) mounted.
-              if (!snapshot.hasData || snapshot.hasError) {
+              // No profile once read: a deleted account.
+              if (snapshot.connectionState != ConnectionState.done && !snapshot.hasData || snapshot.hasError) {
                 return const _InboxRowSkeleton();
               } else {
                 User? customer = snapshot.data;
@@ -74,14 +79,14 @@ class _InboxScreenState extends State<InboxScreen> {
                       Get.to(
                         const ChatScreen(),
                         arguments: {
-                          "senderName": worker!.fullName(),
-                          "senderId": worker.id,
-                          "senderProfileUrl": worker.profilePictureURL,
-                          "receivedName": customer?.fullName(),
-                          "receivedId": customer?.id,
+                          "senderName": worker?.fullName(),
+                          "senderId": worker?.id,
+                          "senderProfileUrl": worker?.profilePictureURL,
+                          "receivedName": customer?.fullName() ?? 'Deleted account'.tr,
+                          "receivedId": customer?.id ?? otherId,
                           "receivedProfileUrl": customer?.profilePictureURL,
                           "orderId": inboxModel.orderId,
-                          "token": worker.fcmToken,
+                          "token": worker?.fcmToken,
                           "chatType": userRoleWorker,
                         },
                       );
@@ -126,6 +131,12 @@ class _InboxRowState extends State<_InboxRow> {
   // Created once per conversation, not on every rebuild of the live list.
   late Stream<int> _unread;
 
+  /// The other person's id in this conversation.
+  String get _otherId =>
+      (widget.inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? widget.inboxModel.senderId : widget.inboxModel.receiverId) ?? '';
+
+  Future<AccountMark> get _mark => AccountMarks.customer(_otherId);
+
   @override
   void initState() {
     super.initState();
@@ -153,16 +164,17 @@ class _InboxRowState extends State<_InboxRow> {
     final c = context.dsColors;
     final t = context.dsText;
     final User? customer = widget.customer;
+    final String name = customer?.fullName() ?? 'Deleted account'.tr;
     final InboxModel inboxModel = widget.inboxModel;
     final String badge = chatUnreadBadgeLabel(unread);
     final bool hasUnread = badge.isNotEmpty;
     return DsCard.outlined(
       margin: const EdgeInsets.only(bottom: DsSpace.md),
       onTap: widget.onTap,
-      semanticLabel: hasUnread ? "${customer?.fullName()}, ${"{0} unread messages".tr.replaceAll('{0}', badge)}" : "${customer?.fullName()}",
+      semanticLabel: hasUnread ? "$name, ${"{0} unread messages".tr.replaceAll('{0}', badge)}" : name,
       child: Row(
         children: [
-          DsAvatar(imageUrl: customer?.profilePictureURL ?? '', name: customer?.fullName(), size: 52),
+          DsAvatar(imageUrl: customer?.profilePictureURL ?? '', name: name, size: 52),
           const DsGap(DsSpace.md),
           Expanded(
             child: Column(
@@ -170,13 +182,18 @@ class _InboxRowState extends State<_InboxRow> {
               children: [
                 Row(
                   children: [
+                    // F33: the customer's badge (KYC rule), black once
+                    // deleted.
                     Expanded(
-                      child: Text(
-                        "${customer?.fullName()}",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.start,
-                        style: hasUnread ? t.titleSm.copyWith(fontWeight: FontWeight.w800) : t.titleSm,
+                      child: FutureAccountName(
+                        future: _mark,
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.start,
+                          style: hasUnread ? t.titleSm.copyWith(fontWeight: FontWeight.w800) : t.titleSm,
+                        ),
                       ),
                     ),
                     const DsGap(DsSpace.sm),

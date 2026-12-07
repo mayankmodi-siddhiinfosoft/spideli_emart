@@ -4,9 +4,7 @@ import 'package:vendor/themes/theme_controller.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/subscription_controller.dart';
-import 'package:vendor/payment/create_razor_pay_order_model.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
-import 'package:vendor/payment/rozorpay_conroller.dart';
 import 'package:vendor/themes/ds/ds.dart';
 
 class SelectPaymentScreen extends StatelessWidget {
@@ -163,54 +161,45 @@ class SelectPaymentScreen extends StatelessWidget {
               icon: Icons.lock_rounded,
               size: DsButtonSize.lg,
               expand: true,
+              loading: controller.busy.value,
               onPressed: () async {
                 if (controller.selectedPaymentMethod.value == '') {
                   ShowToastDialog.showToast("Please Select Payment Method.".tr);
                 } else {
-                  if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
-                    controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
-                    controller.paypalPaymentSheet(controller.totalAmount.value.toString(), context);
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
-                    controller.payStackPayment(controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
-                    controller.mercadoPagoMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
-                    controller.flutterWaveInitiatePayment(context: context, amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
-                    controller.payFastPayment(context: context, amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.paytm.name) {
-                    controller.getPaytmCheckSum(context, amount: double.parse(controller.totalAmount.value.toString()));
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
+                  final String method = controller.selectedPaymentMethod.value;
+                  final String amount = controller.totalAmount.value.toString();
+                  if (method == PaymentGateway.stripe.name) {
+                    await controller.openPayment((p) => controller.stripeMakePayment(amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.paypal.name) {
+                    await controller.openPayment((p) => controller.paypalPaymentSheet(amount, context, p));
+                  } else if (method == PaymentGateway.payStack.name) {
+                    await controller.openPayment((p) => controller.payStackPayment(amount, p));
+                  } else if (method == PaymentGateway.mercadoPago.name) {
+                    await controller.openPayment((p) => controller.mercadoPagoMakePayment(amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.flutterWave.name) {
+                    await controller.openPayment((p) => controller.flutterWaveInitiatePayment(amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.payFast.name) {
+                    await controller.openPayment((p) => controller.payFastPayment(amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.paytm.name) {
+                    await controller.openPayment((p) => controller.getPaytmCheckSum(context, amount: double.parse(amount)));
+                  } else if (method == PaymentGateway.wallet.name) {
+                    if (controller.busy.value) return;
                     if (controller.walletBalance >= controller.totalAmount.value) {
                       Get.back();
-                      controller.placeOrder();
+                      await controller.placeOrder();
                     } else {
                       ShowToastDialog.showToast("You don't have sufficient wallet balance to purchase the subscription plan".tr);
                     }
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
-                    controller.midtransMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
-                    controller.orangeMakePayment(context: context, amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
-                    controller.xenditPayment(context, controller.totalAmount.value.toString());
-                  } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
-                    controller.hostedGatewayPayment(amount: controller.totalAmount.value.toString());
-                  } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                    RazorPayController()
-                        .createOrderRazorPay(
-                          amount: (double.parse(controller.totalAmount.value.toString()) * 100).round(),
-                          razorpayModel: controller.razorPayModel.value,
-                        )
-                        .then((value) {
-                          if (value == null) {
-                            Get.back();
-                            ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-                          } else {
-                            CreateRazorPayOrderModel result = value;
-                            controller.openCheckout(amount: controller.totalAmount.value.toString(), orderId: result.id);
-                          }
-                        });
+                  } else if (method == PaymentGateway.midTrans.name) {
+                    await controller.openPayment((p) => controller.midtransMakePayment(amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.orangeMoney.name) {
+                    await controller.openPayment((p) => controller.orangeMakePayment(context: context, amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.xendit.name) {
+                    await controller.openPayment((p) => controller.xenditPayment(amount, p));
+                  } else if (HostedGateways.isHosted(method)) {
+                    await controller.openPayment((p) => controller.hostedGatewayPayment(amount: amount, purchase: p));
+                  } else if (method == PaymentGateway.razorpay.name) {
+                    await controller.openPayment(controller.razorPayPayment);
                   } else {
                     ShowToastDialog.showToast("Please select payment method".tr);
                   }

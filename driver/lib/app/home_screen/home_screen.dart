@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' as flutterMap;
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype A / B / C — the driver's job screen. The map stays full-bleed,
 /// a [DsMapButton] recentres it, and the bottom third changes with the job:
@@ -318,11 +319,13 @@ class HomeScreen extends StatelessWidget {
           DsRouteStop(
             kind: DsStopKind.pickup,
             label: controller.currentOrder.value.vendor?.title ?? '',
+            labelBadge: RecordBadge(id: controller.currentOrder.value.vendorID, kind: AccountKind.store, size: 14),
             address: AddressFormat.clean(controller.currentOrder.value.vendor?.location),
           ),
           DsRouteStop(
             kind: DsStopKind.drop,
             label: "${'Deliver to the'.tr} · ${controller.currentOrder.value.author?.fullName() ?? ''}",
+            labelBadge: RecordBadge(id: controller.currentOrder.value.authorID, size: 14),
             address: controller.currentOrder.value.address?.getFullAddress() ?? '',
           ),
         ],
@@ -603,19 +606,32 @@ class HomeScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(controller.currentOrder.value.vendor?.title ?? '', style: t.titleSm.w700),
+              RecordName(
+                id: controller.currentOrder.value.vendorID,
+                kind: AccountKind.store,
+                name: controller.currentOrder.value.vendor?.title ?? '',
+                maxLines: 2,
+                style: t.titleSm.w700,
+              ),
               Text(AddressFormat.clean(controller.currentOrder.value.vendor?.location), style: t.bodySm),
             ],
           ),
         ),
-        const DsGap(DsSpace.sm),
-        DsIconButton(
-          icon: Icons.call_rounded,
-          semanticLabel: "Call".tr,
-          variant: DsIconButtonVariant.brand,
-          onPressed: () {
-            Constant.makePhoneCall(controller.currentOrder.value.vendor?.phonenumber ?? '');
-          },
+        // F33: no call to a deleted store.
+        UnlessDeleted(
+          id: controller.currentOrder.value.vendorID,
+          kind: AccountKind.store,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: DsSpace.sm),
+            child: DsIconButton(
+              icon: Icons.call_rounded,
+              semanticLabel: "Call".tr,
+              variant: DsIconButtonVariant.brand,
+              onPressed: () {
+                Constant.makePhoneCall(controller.currentOrder.value.vendor?.phonenumber ?? '');
+              },
+            ),
+          ),
         ),
       ],
     );
@@ -629,69 +645,80 @@ class HomeScreen extends StatelessWidget {
           kind: DsStopKind.pickup,
           done: true,
           label: controller.currentOrder.value.vendor?.title ?? '',
+          labelBadge: RecordBadge(id: controller.currentOrder.value.vendorID, kind: AccountKind.store, size: 14),
           address: AddressFormat.clean(controller.currentOrder.value.vendor?.location),
-          trailing: DsIconButton(
-            icon: Icons.call_rounded,
-            semanticLabel: "Call".tr,
-            variant: DsIconButtonVariant.outlined,
-            onPressed: () {
-              Constant.makePhoneCall(controller.currentOrder.value.vendor?.phonenumber ?? '');
-            },
+          // F33: no call to a deleted store.
+          trailing: UnlessDeleted(
+            id: controller.currentOrder.value.vendorID,
+            kind: AccountKind.store,
+            child: DsIconButton(
+              icon: Icons.call_rounded,
+              semanticLabel: "Call".tr,
+              variant: DsIconButtonVariant.outlined,
+              onPressed: () {
+                Constant.makePhoneCall(controller.currentOrder.value.vendor?.phonenumber ?? '');
+              },
+            ),
           ),
         ),
         DsRouteStop(
           kind: DsStopKind.drop,
           label: "${'Deliver to the'.tr} · ${controller.currentOrder.value.author?.fullName() ?? ''}",
+          labelBadge: RecordBadge(id: controller.currentOrder.value.authorID, size: 14),
           address: controller.currentOrder.value.address?.getFullAddress() ?? '',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DsIconButton(
-                icon: Icons.call_rounded,
-                semanticLabel: "Call".tr,
-                variant: DsIconButtonVariant.outlined,
-                onPressed: () {
-                  Constant.makePhoneCall(controller.currentOrder.value.author?.phoneNumber ?? '');
-                },
-              ),
-              const DsGap(DsSpace.xs),
-              DsIconButton(
-                icon: Icons.chat_bubble_outline_rounded,
-                semanticLabel: "Chat".tr,
-                variant: DsIconButtonVariant.brand,
-                onPressed: () async {
-                  ShowToastDialog.showLoader("Please wait".tr);
+          // F33: no call or chat with a deleted customer.
+          trailing: UnlessDeleted(
+            id: controller.currentOrder.value.authorID,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DsIconButton(
+                  icon: Icons.call_rounded,
+                  semanticLabel: "Call".tr,
+                  variant: DsIconButtonVariant.outlined,
+                  onPressed: () {
+                    Constant.makePhoneCall(controller.currentOrder.value.author?.phoneNumber ?? '');
+                  },
+                ),
+                const DsGap(DsSpace.xs),
+                DsIconButton(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  semanticLabel: "Chat".tr,
+                  variant: DsIconButtonVariant.brand,
+                  onPressed: () async {
+                    ShowToastDialog.showLoader("Please wait".tr);
 
-                  UserModel? customer = await FireStoreUtils.getUserProfile(controller.currentOrder.value.authorID.toString());
-                  UserModel? driver = await FireStoreUtils.getUserProfile(controller.currentOrder.value.driverID.toString());
+                    UserModel? customer = await FireStoreUtils.getUserProfile(controller.currentOrder.value.authorID.toString());
+                    UserModel? driver = await FireStoreUtils.getUserProfile(controller.currentOrder.value.driverID.toString());
 
-                  ShowToastDialog.closeLoader();
+                    ShowToastDialog.closeLoader();
 
-                  // Client point 6: `driver!` / `customer!` threw inside this
-                  // async callback whenever either profile could not be read,
-                  // and GetX swallowed it — the tap simply did nothing.
-                  if (customer == null || driver == null) {
-                    ShowToastDialog.showToast("This conversation could not be opened. Open it again from the order.".tr);
-                    return;
-                  }
+                    // Client point 6: `driver!` / `customer!` threw inside this
+                    // async callback whenever either profile could not be read,
+                    // and GetX swallowed it — the tap simply did nothing.
+                    if (customer == null || driver == null) {
+                      ShowToastDialog.showToast("This conversation could not be opened. Open it again from the order.".tr);
+                      return;
+                    }
 
-                  Get.to(const ChatScreen(), arguments: {
-                    "senderName": driver.fullName(),
-                    "receivedName": customer.fullName(),
-                    // The live order, not `orderModel` — that one is only set
-                    // when this screen was opened with arguments, so from the
-                    // dashboard tab it was null and the chat opened blank.
-                    "orderId": controller.currentOrder.value.id,
-                    "senderId": driver.id,
-                    "receivedId": customer.id,
-                    "receivedProfileUrl": customer.profilePictureURL ?? "",
-                    "senderProfileUrl": driver.profilePictureURL ?? "",
-                    "token": customer.fcmToken,
-                    "chatType": Constant.userRoleDriver,
-                  });
-                },
-              ),
-            ],
+                    Get.to(const ChatScreen(), arguments: {
+                      "senderName": driver.fullName(),
+                      "receivedName": customer.fullName(),
+                      // The live order, not `orderModel` — that one is only set
+                      // when this screen was opened with arguments, so from the
+                      // dashboard tab it was null and the chat opened blank.
+                      "orderId": controller.currentOrder.value.id,
+                      "senderId": driver.id,
+                      "receivedId": customer.id,
+                      "receivedProfileUrl": customer.profilePictureURL ?? "",
+                      "senderProfileUrl": driver.profilePictureURL ?? "",
+                      "token": customer.fcmToken,
+                      "chatType": Constant.userRoleDriver,
+                    });
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ],

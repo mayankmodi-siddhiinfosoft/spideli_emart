@@ -1,9 +1,10 @@
+import 'package:customer/utils/deleted_account.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/inbox_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/chat_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/utils/verified_rules.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/widget/firebase_pagination/src/fireStore_pagination.dart';
 import 'package:customer/widget/firebase_pagination/src/models/view_type.dart';
 import 'package:flutter/material.dart';
@@ -32,12 +33,18 @@ class WorkerInboxScreen extends StatelessWidget {
           // so the badge counts only this peer's messages.
           final String peerId = inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? (inboxModel.senderId ?? '') : (inboxModel.receiverId ?? '');
           return FutureBuilder<UserModel?>(
-            future: FireStoreUtils.getUserForChat(peerId),
+            future: FireStoreUtils.personOf(peerId, worker: true),
             builder: (context, snapshot) {
-              if (snapshot.hasData == false || snapshot.hasError || snapshot.connectionState == ConnectionState.waiting) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
                 return const InboxRowSkeleton();
               } else {
+                // No profile: the account no longer exists (spec F30), its messages
+                // stay. Not read (offline, refused): unknown, the chat finds it.
                 UserModel? restaurant = snapshot.data;
+                final String peerName = restaurant?.fullName() ?? (snapshot.hasError ? '-' : DeletedAccount.label);
+                // Its badge (F33): the profile just read decides; none read, the
+                // server says whether it is gone (black) or could not be read.
+                final Future<AccountMark> peerMark = ChatVerified.mark(chatType: Constant.userRoleWorker, receivedId: peerId, receiver: restaurant);
 
                 return DsFadeSlideIn(
                   index: index,
@@ -45,8 +52,8 @@ class WorkerInboxScreen extends StatelessWidget {
                     // The thread the chat screen opens and marks seen (ChatController.threadId).
                     threadId: inboxModel.orderId,
                     peerId: peerId,
-                    name: "${restaurant?.fullName()}",
-                    verified: VerifiedRules.documents(restaurant?.isDocumentVerify),
+                    name: peerName,
+                    markFuture: peerMark,
                     imageUrl: restaurant?.profilePictureURL ?? '',
                     time: Constant.timestampToDate(inboxModel.createdAt!),
                     orderLabel: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",
@@ -59,16 +66,16 @@ class WorkerInboxScreen extends StatelessWidget {
                       Get.to(
                         const ChatScreen(),
                         arguments: {
-                          "senderName": customer!.fullName(),
-                          "senderId": customer.id,
-                          "senderProfileUrl": customer.profilePictureURL,
-                          "receivedName": restaurant?.fullName(),
-                          "receivedId": restaurant?.id,
+                          "senderName": customer?.fullName() ?? Constant.userModel?.fullName(),
+                          "senderId": customer?.id ?? FireStoreUtils.getCurrentUid(),
+                          "senderProfileUrl": customer?.profilePictureURL,
+                          "receivedName": peerName,
+                          "receivedId": restaurant?.id ?? peerId,
                           "receivedProfileUrl": restaurant?.profilePictureURL,
                           "orderId": inboxModel.orderId,
                           "token": restaurant?.fcmToken,
                           "chatType": Constant.userRoleWorker,
-                          "receivedVerified": restaurant?.isDocumentVerify == true,
+                          "receivedMark": await peerMark,
                         },
                       );
                     },

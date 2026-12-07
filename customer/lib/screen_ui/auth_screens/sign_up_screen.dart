@@ -54,7 +54,7 @@ class SignUpScreen extends StatelessWidget {
         ];
 
         return AuthScaffold(
-          eyebrow: "Create account",
+          eyebrow: "Create account".tr,
           title: "Sign up to explore all our services and start shopping, riding, and more.".tr,
           icon: Icons.person_add_alt_1_rounded,
           actions: [AuthSkipButton(onPressed: () => Get.to(() => LocationPermissionScreen()))],

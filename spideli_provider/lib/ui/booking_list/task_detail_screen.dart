@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:spideliprovider/constant/constants.dart';
-import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/services/booking_notifier.dart';
 import 'package:spideliprovider/services/booking_push.dart';
@@ -17,6 +16,7 @@ import 'package:spideliprovider/ui/booking_list/task_form_screen.dart';
 import 'package:spideliprovider/ui/booking_list/task_job_section.dart';
 import 'package:spideliprovider/ui/chat_screen/full_screen_image_viewer.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// One task of a job, live: what it is, its files and comments. The provider
@@ -47,14 +47,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     super.dispose();
   }
 
-  /// Runs [action] once at a time; a failure is a toast, never a half state.
+  /// Runs [action] once at a time; a failure is said, never a half state.
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       await action();
     } catch (e) {
-      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
+      TransactionGuard.show(e, refused: "Something went wrong. Please try again.");
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -82,17 +82,22 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   Future<void> _finish(BookingTask task) async {
     if (!await _confirm(title: "Mark this task as done?".tr, message: "The customer sees it straight away, and it cannot be undone.".tr, action: "Mark as done".tr, icon: Icons.task_alt_rounded)) return;
     await _run(() async {
-      await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid);
-      unawaited(BookingNotifier.notifyTask(BookingEvent.taskDone, _order));
-      if (TaskJob.isPerTask(_order.stored) && !task.paid) unawaited(BookingNotifier.notifyTask(BookingEvent.taskPaymentDue, _order));
+      void done() {
+        unawaited(BookingNotifier.notifyTask(BookingEvent.taskDone, _order));
+        if (TaskJob.isPerTask(_order.stored) && !task.paid) unawaited(BookingNotifier.notifyTask(BookingEvent.taskPaymentDue, _order));
+      }
+
+      await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid, onLate: done);
+      done();
     });
   }
 
   Future<void> _remove() async {
     if (!await _confirm(title: "Remove this task?".tr, message: "Its comments are removed with it.".tr, action: "Remove".tr, icon: Icons.delete_outline_rounded, destructive: true)) return;
     await _run(() async {
+      final int mark = TransactionGuard.mark();
       await TaskJobService.removeTask(_order.id, widget.taskId);
-      Get.back();
+      if (mounted && !TransactionGuard.leftSince(mark)) Get.back();
     });
   }
 

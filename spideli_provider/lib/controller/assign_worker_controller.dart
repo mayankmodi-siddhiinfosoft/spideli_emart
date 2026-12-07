@@ -3,6 +3,7 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:get/get.dart';
 
@@ -23,6 +24,9 @@ class AssignWorkerController extends GetxController {
   /// re-validates in its own transaction anyway.
   RxMap<String, WorkerAssignmentRefusal?> refusals = <String, WorkerAssignmentRefusal?>{}.obs;
   RxBool isLoading = true.obs;
+
+  /// The chosen worker is being assigned.
+  bool assigning = false;
 
   @override
   void onInit() {
@@ -48,6 +52,14 @@ class AssignWorkerController extends GetxController {
   /// and known), so a "Pending review" / "Documents missing" row never shows
   /// it.
   bool verifiedBadgeOf(User worker) => canAssign(worker) && VerifiedRules.worker(flag: worker.isDocumentVerify);
+
+  /// F33: green as [verifiedBadgeOf]; grey when the list knows the worker's
+  /// status and it is not verified; nothing while loading or when the status
+  /// could not be read.
+  AccountMark markOf(User worker) {
+    if (isLoading.value || !refusals.containsKey(worker.id) || refusals[worker.id] == WorkerAssignmentRefusal.unknown) return AccountMark.none;
+    return AccountMark.flag(verifiedBadgeOf(worker));
+  }
 
   WorkerAssignmentRefusal? refusalOf(User worker) => refusals.containsKey(worker.id) ? refusals[worker.id] : WorkerAssignmentRefusal.unknown;
 

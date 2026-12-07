@@ -1,3 +1,4 @@
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/widget/traffic_price_note.dart';
@@ -786,6 +787,7 @@ class IntercityHomeScreen extends StatelessWidget {
                           // current status (a driver acceptance that just landed wins).
                           final reason = await CancelReasonSheet.show();
                           if (reason == null) return;
+                          final int mark = TransactionGuard.mark();
                           try {
                             if (controller.currentOrder.value.id != null) {
                               ShowToastDialog.showLoader("Please wait".tr);
@@ -820,15 +822,16 @@ class IntercityHomeScreen extends StatelessWidget {
                             // 4. Reset user’s in-progress order
                             if (Constant.userModel != null) {
                               Constant.userModel!.inProgressOrderID = null;
-                              await FireStoreUtils.updateUser(Constant.userModel!);
+                              await TransactionGuard.after(() async => FireStoreUtils.updateUser(Constant.userModel!));
                             }
 
                             // 5. Optional feedback
                             ShowToastDialog.showToast("Ride cancelled successfully".tr);
-                            Get.back();
+                            if (!TransactionGuard.leftSince(mark)) Get.back();
                             CabDashboardController cabDashboardController = Get.put(CabDashboardController());
                             cabDashboardController.selectedIndex.value = 0;
                           } catch (e) {
+                            ShowToastDialog.closeLoader();
                             ShowToastDialog.showToast("Failed to cancel ride".tr);
                           }
                         },
@@ -859,6 +862,8 @@ class IntercityHomeScreen extends StatelessWidget {
               final c = context.dsColors;
               final t = context.dsText;
               final order = controller.currentOrder.value;
+              // Read here so that the observer tracks it (F33: the driver's mark).
+              final driverFresh = controller.driverModel.value;
               return CabSheetShell(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -878,12 +883,15 @@ class IntercityHomeScreen extends StatelessWidget {
                           CabRideExtrasView(order: order),
                           const DsGap(DsSpace.md),
                           DsCard.outlined(
-                            child: CabDriverIdentity(
-                              name: order.driver?.fullName(),
-                              photoUrl: order.driver?.profilePictureURL,
-                              vehicle: order.driver?.vehicleDetails?[order.sectionId ?? ''],
-                              rating: controller.driverModel.value.averageRating.toStringAsFixed(1),
-                              verified: ServiceVerified.driver(fresh: controller.driverModel.value, snapshot: order.driver, driverId: order.driverId),
+                            child: MarkBuilder(
+                              future: AccountMarks.documents(ServiceVerified.driverIdOf(snapshot: order.driver, driverId: order.driverId)),
+                              builder: (context, looked) => CabDriverIdentity(
+                                name: order.driver?.fullName(),
+                                photoUrl: order.driver?.profilePictureURL,
+                                vehicle: order.driver?.vehicleDetails?[order.sectionId ?? ''],
+                                rating: driverFresh.averageRating.toStringAsFixed(1),
+                                mark: ServiceVerified.driver(fresh: driverFresh, snapshot: order.driver, driverId: order.driverId, looked: looked),
+                              ),
                             ),
                           ),
                           const DsGap(DsSpace.xl),
@@ -1010,8 +1018,7 @@ class IntercityHomeScreen extends StatelessWidget {
                               onPressed: () async {
                                 // The price this payment is worked out from stays the ride's price.
                                 // A payment still being recorded: this tap does nothing.
-                                if (controller.paying.value) return;
-                                controller.startPayment();
+                                if (controller.paying.value || !controller.startPayment()) return;
                                 if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
                                   controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {

@@ -40,8 +40,8 @@ class ProfileController extends GetxController {
   getData() async {
     await RegionService.ensureLoaded();
     await FireStoreUtils.getCurrentUser(MyAppState.currentUser!.id).then((value) {
-      print("======>");
-      print(value!.phoneNumber);
+      // Deleted meanwhile (spec F30).
+      if (value == null) return;
       user.value = value;
       MyAppState.currentUser = value;
       firstName.value.text = MyAppState.currentUser!.firstName.toString();

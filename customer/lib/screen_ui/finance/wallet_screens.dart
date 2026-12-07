@@ -1,5 +1,6 @@
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
@@ -11,6 +12,7 @@ import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/finance_wallet_rules.dart';
@@ -89,7 +91,14 @@ class _AddMoneyFormState extends State<_AddMoneyForm> {
   Future<void> _continue() async {
     final int? amount = FinanceAmount.parse(_amount.text, _currency);
     if (amount == null || _limits.problem(amount, _currency) != null) return;
-    if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('wallet')) || !mounted) return;
+    if (!await financeDirectRun(() async {
+          await FinancePaymentService.requireAllowed('wallet');
+          // F36: adding money, refused while the wallet is switched off.
+          await FinanceRegion.requireOn(FinanceModules.wallet);
+        }, read: true) ||
+        !mounted) {
+      return;
+    }
     bool added = false;
     await FinancePaySheet.show(
       context,
@@ -97,6 +106,8 @@ class _AddMoneyFormState extends State<_AddMoneyForm> {
       amount: amount,
       currency: _currency,
       methods: widget.config.deposit.methods,
+      // F36: checked again before a gateway or the website opens.
+      gate: (_) => FinanceRegion.requireOn(FinanceModules.wallet),
       submit: (payment) async {
         final reply = await FinanceWalletService.deposit(currency: _currency, amount: amount, funding: payment.funding);
         added = true;
@@ -127,6 +138,7 @@ class _AddMoneyFormState extends State<_AddMoneyForm> {
         ),
       ),
       body: FinBody(children: [
+        const FinanceServiceNotice(FinanceModules.wallet),
         FinSection(
           title: "Amount".tr,
           top: 0,
@@ -194,7 +206,7 @@ class _WithdrawFormState extends State<_WithdrawForm> {
   }
 
   Future<void> _continue(int amount) async {
-    if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('wallet'))) return;
+    if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('wallet'), read: true)) return;
     if (cfg.needsReauth(amount, _currency) && !await FinanceReauth.confirm()) return;
     if (!mounted) return;
     String? id;
@@ -345,6 +357,8 @@ class _ConvertFormState extends State<_ConvertForm> {
     if (!ok) return;
     String? id;
     final done = await financeDirectRun(() async {
+      // F36: refused while the wallet is switched off (before the rate is read).
+      await FinanceRegion.requireOn(FinanceModules.wallet);
       final reply = await FinanceWalletService.convert(config: widget.config, from: c.from, to: c.to, amount: c.amount, expected: c);
       id = reply['operationId']?.toString();
     });
@@ -390,6 +404,7 @@ class _ConvertFormState extends State<_ConvertForm> {
                 ),
               ),
               body: FinBody(children: [
+                const FinanceServiceNotice(FinanceModules.wallet),
                 FinSection(
                   title: "Currencies".tr,
                   top: 0,

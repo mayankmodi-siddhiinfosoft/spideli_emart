@@ -5,6 +5,7 @@ import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
 import 'package:customer/screen_ui/subscriptions/store_plans_section.dart' show StorePlanPoints;
 import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
+import 'package:customer/service/finance_website_checkouts.dart';
 import 'package:customer/service/provider_subscription_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
@@ -12,6 +13,7 @@ import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/network_image_widget.dart';
 import 'package:customer/utils/provider_subscription_rules.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -54,23 +56,22 @@ Future<void> askToSignInToSubscribe() async {
 /// not be made: nothing was charged.
 Future<Map<String, dynamic>?> buyProviderPlanOnWebsite({required ProviderSubscriptionPlan plan, required String method}) async {
   ShowToastDialog.showLoader("Please wait...".tr);
-  final String id;
+  final WebsiteCheckout checkout;
+  final Map<String, String>? headers;
   try {
-    id = await ProviderSubscriptionService.createCheckout(plan: plan, method: method);
+    // Who is paying, for the website (decision of 1 Dec 2026): the customer's
+    // ID token on the page's first load. Without one the page opens as before.
+    headers = await websiteAuthHeaders();
+    checkout = await ProviderSubscriptionService.openCheckout(plan: plan, method: method);
   } finally {
     ShowToastDialog.closeLoader();
   }
+  // Paid since the customer left it (F27): its result, not a second payment.
+  if (checkout.over) return checkout.data;
   try {
-    return await Get.to<Map<String, dynamic>?>(
-      () => FinanceTopupScreen(
-        topupId: id,
-        title: ProviderSubscriptionCheckouts.label(method).tr,
-        page: ProviderSubscriptionCheckouts.page(id),
-        leaveMessage: ProviderSubscriptionCheckouts.leaveMessage.tr,
-        status: ProviderSubscriptionService.watchCheckout(id),
-        readNow: () => ProviderSubscriptionService.readCheckout(id),
-      ),
-    );
+    final Map<String, dynamic>? last = await openWebsitePage(providerPlanBrowser(id: checkout.id, method: checkout.data?['method']?.toString() ?? method, headers: headers));
+    ProviderSubscriptionService.settleCheckout(plan, last);
+    return last;
   } catch (e) {
     // The request exists and the website follows it: never "try again"
     // (that could pay twice). It is told as not known yet.
@@ -78,6 +79,19 @@ Future<Map<String, dynamic>?> buyProviderPlanOnWebsite({required ProviderSubscri
     return null;
   }
 }
+
+/// F14's in-app browser on the website's page of the request [id], paid by
+/// [method], sending [headers] (`Authorization: Bearer <ID token>`) on its
+/// first load.
+FinanceTopupScreen providerPlanBrowser({required String id, required String method, Map<String, String>? headers}) => FinanceTopupScreen(
+      topupId: id,
+      title: ProviderSubscriptionCheckouts.label(method).tr,
+      page: ProviderSubscriptionCheckouts.page(id),
+      leaveMessage: ProviderSubscriptionCheckouts.leaveMessage.tr,
+      status: ProviderSubscriptionService.watchCheckout(id),
+      readNow: () => ProviderSubscriptionService.readCheckout(id),
+      headers: headers,
+    );
 
 /// The provider's enabled subscription plans on the provider's page (spec
 /// 4.2.1): title, price in the plan's region currency, monthly or annual,
@@ -283,7 +297,7 @@ class _ProviderSubscribeScreenState extends State<ProviderSubscribeScreen> {
 
   static Future<num?> _balanceNow() async {
     try {
-      return await ProviderSubscriptionService.walletBalance() ?? Constant.userModel?.walletAmount;
+      return await ProviderSubscriptionService.walletBalance().timeout(const Duration(seconds: 10)) ?? Constant.userModel?.walletAmount;
     } catch (_) {
       return Constant.userModel?.walletAmount;
     }
@@ -291,7 +305,7 @@ class _ProviderSubscribeScreenState extends State<ProviderSubscribeScreen> {
 
   Future<Set<String>> _gatewaysNow() async {
     try {
-      return await ProviderSubscriptionService.websiteGateways(_plan);
+      return await ProviderSubscriptionService.websiteGateways(_plan).timeout(const Duration(seconds: 15));
     } catch (_) {
       return const {};
     }
@@ -316,7 +330,7 @@ class _ProviderSubscribeScreenState extends State<ProviderSubscribeScreen> {
       // The request could not be made: nothing was charged.
       debugPrint('provider subscription: request not made: ${e.runtimeType}');
       if (mounted) setState(() => _paying = false);
-      ShowToastDialog.showToast("Could not start the payment. Check your connection and try again.".tr);
+      TransactionGuard.show(e, refused: "Could not start the payment. Check your connection and try again.");
       return;
     }
     if (!mounted) return;

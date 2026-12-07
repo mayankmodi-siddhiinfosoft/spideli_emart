@@ -1,3 +1,4 @@
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Preferences {
@@ -7,6 +8,9 @@ class Preferences {
   static const userData = "userData";
   static const themKey = "themKey";
   static const languageCodeKey = 'languageCodeKey';
+
+  /// The last `settings/languages` read (DefaultLanguage), never a choice.
+  static const languageSettingsKey = 'languageSettings';
   static const zipcode = 'zipcode';
   static const foodDeliveryType = "foodDeliveryType";
   static const payFastSettings = "payFastSettings";
@@ -69,7 +73,14 @@ class Preferences {
   }
 
   static Future<void> clearSharPreference() async {
+    // A transaction still pending is kept (spec F27).
+    final Map<String, String> kept = {
+      for (final key in TransactionGuard.keptKeys) key: ?pref.getString(key),
+    };
     await pref.clear();
+    for (final e in kept.entries) {
+      await pref.setString(e.key, e.value);
+    }
   }
 
   static Future<void> clearKeyData(String key) async {

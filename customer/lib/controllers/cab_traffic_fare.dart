@@ -158,8 +158,13 @@ mixin CabTrafficFare on GetxController, CabRideOptions {
     if (routeStale) return BookingFareCheck.noRoute;
     // The watcher's re-price starts as the new distance lands.
     await Future<void>.delayed(Duration.zero);
-    await _repricing;
-    await trafficFareReady();
+    try {
+      // Bounded (spec F27): the tap must not wait for an answer that never comes.
+      await _repricing?.timeout(const Duration(seconds: 12));
+      await trafficFareReady().timeout(const Duration(seconds: 12));
+    } catch (_) {
+      // Priced with the minutes known by now.
+    }
     calculateTotalAmount();
     // A coupon dropped just now is a change even if the total came out the same.
     if (fareNotice != null) return BookingFareCheck.priceChanged;

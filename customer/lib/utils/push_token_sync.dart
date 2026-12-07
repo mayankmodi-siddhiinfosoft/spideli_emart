@@ -64,6 +64,13 @@ abstract final class PushTokenSync {
     );
   }
 
+  /// The account was deleted: a refreshed token is no longer saved, until the
+  /// next sign-in ([syncForCurrentUser]).
+  static void stop() {
+    unawaited(_refreshSubscription?.cancel());
+    _refreshSubscription = null;
+  }
+
   static Future<void> _save(String? token) async {
     final String? uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null || !PushToken.isUsable(token)) return;

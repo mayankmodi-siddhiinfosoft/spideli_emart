@@ -1,4 +1,6 @@
 import 'package:customer/utils/platform_fee_charge.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'dart:async';
 import 'dart:developer';
 import 'dart:math' as maths;
 
@@ -116,7 +118,12 @@ class RentalConformationController extends GetxController {
     );
   }
 
+  /// True while the booking is being saved: a second tap does nothing.
+  final RxBool placingOrder = false.obs;
+
   Future<void> placeOrder({Map<String, dynamic>? extraFields, String? successMessage}) async {
+    if (placingOrder.value) return;
+    placingOrder.value = true;
     ShowToastDialog.showLoader("Placing booking...".tr);
     rentalOrderModel.value.discount = discount.value.toString();
     rentalOrderModel.value.couponCode = selectedCouponModel.value.code;
@@ -133,19 +140,49 @@ class RentalConformationController extends GetxController {
     rentalOrderModel.value.platformFee = platformCharge.feeField;
     rentalOrderModel.value.platformTax = platformCharge.taxes;
     rentalOrderModel.value.taxSetting = Constant.orderProductTaxList;
+    final RentalOrderModel booking = rentalOrderModel.value;
+    final int mark = TransactionGuard.mark();
+    // After the booking is saved, whenever that is known. The customer carries
+    // `users.regionIds` (array) only - appended with every region they order
+    // in, exactly as the ride flows do.
+    Future<void> afterSaved() async {
+      unawaited(TransactionGuard.after(() => FireStoreUtils.sendCarBookEmail(orderModel: booking)));
+      unawaited(TransactionGuard.after(() => FireStoreUtils.addCustomerRegion(booking.regionId)));
+    }
+
     // Creation write; `priceProposal` / `listedPrice` are not in toJson (the
-    // Driver app answers the proposal), so they are added here.
-    await FireStoreUtils.fireStore.collection(CollectionName.rentalOrders).doc(rentalOrderModel.value.id).setKnownFields({...rentalOrderModel.value.toJson(), ...?extraFields}).then((value) async {
-      // The customer carries `users.regionIds` (array) only - appended with
-      // every region they order in, exactly as the ride flows do.
-      await FireStoreUtils.addCustomerRegion(rentalOrderModel.value.regionId);
-      await FireStoreUtils.sendCarBookEmail(orderModel: rentalOrderModel.value);
+    // Driver app answers the proposal), so they are added here. The id is made
+    // once per checkout (the choice screen).
+    try {
+      final ref = FireStoreUtils.fireStore.collection(CollectionName.rentalOrders).doc(booking.id);
+      await FireStoreUtils.saveOnline(
+        [WalletOrderWrite.create(ref, {...booking.toJson(), ...?extraFields})],
+        scope: 'rental:new:${booking.id}',
+        id: booking.id ?? '',
+        label: 'Booking',
+        onLate: () async {
+          // Not booked again from this page.
+          placingOrder.value = true;
+          await afterSaved();
+          if (!isClosed) _openBookings();
+        },
+      );
+    } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast(successMessage ?? "Order placed successfully".tr);
-      Get.offAll(const RentalDashboardScreen());
-      CabRentalDashboardControllers controller = Get.put(CabRentalDashboardControllers());
-      controller.selectedIndex.value = 1;
-      // Get.back();
-    });
+      TransactionGuard.show(e);
+      placingOrder.value = false;
+      return;
+    }
+    await afterSaved();
+    ShowToastDialog.closeLoader();
+    ShowToastDialog.showToast(successMessage ?? "Order placed successfully".tr);
+    if (TransactionGuard.leftSince(mark)) return;
+    _openBookings();
+  }
+
+  void _openBookings() {
+    Get.offAll(const RentalDashboardScreen());
+    CabRentalDashboardControllers controller = Get.put(CabRentalDashboardControllers());
+    controller.selectedIndex.value = 1;
   }
 }

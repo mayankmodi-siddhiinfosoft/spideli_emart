@@ -20,6 +20,10 @@ class VendorModel {
   G? g;
   bool? hidephotos;
   bool? reststatus;
+
+  /// The owner deleted their account (spec F30): not listed, and takes no
+  /// order. Written by the server only, so not in [toJson].
+  bool ownerDeleted = false;
   Filters? filters;
   AdminCommission? adminCommission;
 
@@ -65,6 +69,15 @@ class VendorModel {
   /// (`VerifiedRules.store`). Read-only: never written back by [toJson], so an
   /// order or booking snapshot never freezes it.
   bool? isDocumentVerify;
+
+  /// The store's company logo (`vendors/{id}.logo`, an image address; client
+  /// point 46), chosen by the store in its app. null when it has none.
+  /// Read-only: never written back by [toJson], so an order or booking
+  /// snapshot never freezes it.
+  String? logo;
+
+  /// Whether the store has a logo to show.
+  bool get hasLogo => (logo ?? '').trim().isNotEmpty;
 
   VendorModel({
     this.author,
@@ -133,6 +146,7 @@ class VendorModel {
     g = json['g'] != null ? G.fromJson(json['g']) : null;
     hidephotos = json['hidephotos'];
     reststatus = json['reststatus'];
+    ownerDeleted = json['ownerDeleted'] == true;
     filters = json['filters'] != null ? Filters.fromJson(json['filters']) : null;
     reviewsCount = num.parse('${json['reviewsCount'] ?? 0.0}');
     photo = json['photo'];
@@ -182,6 +196,7 @@ class VendorModel {
             : null;
     packagingCharge = json['packagingCharge'] ?? "0";
     isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : null;
+    logo = json['logo'] is String && (json['logo'] as String).trim().isNotEmpty ? (json['logo'] as String).trim() : null;
     final position = parsePosition(json);
     latitude = position?.lat;
     longitude = position?.lng;
@@ -220,13 +235,15 @@ class VendorModel {
   /// Report 02#2: three live stores hold "" for both coordinates, so they have
   /// no geohash and the radius query can never return them - they used to go
   /// missing from every store list without a trace. They now stay listed,
-  /// last and without a distance.
+  /// last and without a distance. A store whose owner deleted their account
+  /// ([ownerDeleted]) is not listed.
   static List<VendorModel> withUnplacedLast(List<VendorModel> nearby, List<VendorModel> unplaced) {
     final Set<String?> listed = {for (final VendorModel v in nearby) v.id};
     return [
-      ...nearby,
+      for (final VendorModel v in nearby)
+        if (!v.ownerDeleted) v,
       for (final VendorModel v in unplaced)
-        if (!v.hasPosition && listed.add(v.id)) v,
+        if (!v.hasPosition && !v.ownerDeleted && listed.add(v.id)) v,
     ];
   }
 

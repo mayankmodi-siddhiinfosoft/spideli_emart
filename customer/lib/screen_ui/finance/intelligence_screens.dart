@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/investment_screens.dart';
@@ -11,10 +12,10 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_intel_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_financing_rules.dart';
 import 'package:customer/utils/finance_intel_rules.dart';
 import 'package:customer/utils/finance_investment_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules, FinanceServiceState;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
@@ -31,23 +32,11 @@ const Map<String, String> _errors = {
 };
 
 /// A step behind the loader; a refusal is said in words.
-Future<bool> _run(Future<void> Function() action, {String? success}) async {
-  ShowToastDialog.showLoader("Please wait...".tr);
-  try {
-    await action();
-    ShowToastDialog.closeLoader();
-    if (success != null) ShowToastDialog.showToast(success.tr);
-    return true;
-  } on FinanceException catch (e) {
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast((_errors[e.reason] ?? FinanceErrors.messageKey(e.reason)).tr);
-    return false;
-  } catch (_) {
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(FinanceErrors.messageKey(null).tr);
-    return false;
-  }
-}
+Future<bool> _run(Future<void> Function() action, {String? success}) => FinanceUi.run(
+      action,
+      success: success,
+      refusal: (e) => _errors[e is FinanceException ? e.reason : ''] ?? FinanceErrors.messageKey(e is FinanceException ? e.reason : null),
+    );
 
 String _dateTime(DateTime? d) => d == null ? '-' : ltr(DateFormat('dd MMM yyyy, HH:mm').format(d));
 
@@ -210,11 +199,23 @@ class _IntelligenceScreenState extends State<IntelligenceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return FinConfig<IntelligenceConfig>(
+    final IntelligenceView view = widget.view;
+    final String title = switch (view) {
+      IntelligenceView.all => "Economic intelligence",
+      IntelligenceView.markets => "Markets",
+      IntelligenceView.funding => "Invest in projects",
+    };
+    final IconData icon = view == IntelligenceView.funding ? Icons.lightbulb_outline_rounded : Icons.insights_outlined;
+    // F36: intelligence holds no money, so it is off as a whole: the
+    // admin's words in place of the screen while it is switched off.
+    return FinanceServiceScreen(
+      module: FinanceModules.intelligence,
+      title: title.tr,
+      icon: icon,
+      child: FinConfig<IntelligenceConfig>(
       load: FinanceIntelService.config,
       builder: (context, st) {
         final cfg = st.config;
-        final IntelligenceView view = widget.view;
         final bool markets = view != IntelligenceView.funding, funding = view != IntelligenceView.markets;
         final mk = markets ? cfg?.markets : null;
         final tabs = <(String, Widget Function())>[
@@ -227,13 +228,7 @@ class _IntelligenceScreenState extends State<IntelligenceScreen> {
           if (mk?.news == true) ("News", () => const _News()),
           if (funding && cfg?.matching != null) ("Opportunities", () => _Opportunities(config: cfg!.matching!)),
         ];
-        final String title = switch (view) {
-          IntelligenceView.all => "Economic intelligence",
-          IntelligenceView.markets => "Markets",
-          IntelligenceView.funding => "Invest in projects",
-        };
         final int tab = tabs.isEmpty ? 0 : math.min(_tab, tabs.length - 1);
-        final IconData icon = view == IntelligenceView.funding ? Icons.lightbulb_outline_rounded : Icons.insights_outlined;
         final String unavailable = (view == IntelligenceView.funding
                 ? "No project is open to investors yet."
                 : view == IntelligenceView.markets
@@ -262,6 +257,7 @@ class _IntelligenceScreenState extends State<IntelligenceScreen> {
           ]),
         );
       },
+      ),
     );
   }
 }
@@ -768,6 +764,11 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
   bool _shared = false;
   StreamSubscription<bool?>? _answerSub;
 
+  /// F36: intelligence is off as a whole, and a notification opens this
+  /// screen without passing by the list: the admin's words in place of the
+  /// opportunity, live.
+  late final Stream<FinanceServiceState> _service = FinanceRegion.service(FinanceModules.intelligence);
+
   @override
   void initState() {
     super.initState();
@@ -827,37 +828,60 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<Opportunity?>(
-      stream: _opportunity,
-      builder: (context, snap) {
-        final o = snap.data;
-        final bool open = o != null && o.isOpen(DateTime.now());
-        final Widget? state = FinState.of(snap, onRetry: () => setState(() => _opportunity = FinanceIntelService.opportunity(widget.opportunityId)));
-        return FinScaffold(
-          title: "Opportunity".tr,
-          bottomBar: !open
-              ? null
-              : DsStickyBar(
-                  child: FinanceKycGate(
-                    builder: (context, verified) => _sent || _shared
-                        ? DsButton.secondary(label: "Withdraw my interest".tr, expand: true, onPressed: () => _withdraw(o))
-                        : Row(children: [
-                            Expanded(child: DsButton.secondary(label: "Not for me".tr, onPressed: () => _notForMe(o))),
-                            const DsGap(DsSpace.sm),
-                            Expanded(
-                              child: DsButton.primary(
-                                label: "I am interested".tr,
-                                onPressed: verified ? () => _interested(context, o) : null,
+    return StreamBuilder<FinanceServiceState>(
+      stream: _service,
+      builder: (context, service) => StreamBuilder<Opportunity?>(
+        stream: _opportunity,
+        builder: (context, snap) {
+          final o = snap.data;
+          final bool open = o != null && o.isOpen(DateTime.now());
+          final bool shared = _sent || _shared;
+          final FinanceServiceState? off = service.data?.off == true ? service.data : null;
+          // F36: while intelligence is off, nothing new (no interest, no
+          // "Not for me"); an interest already shared can still be withdrawn.
+          if (off != null) {
+            return FinScaffold(
+              title: "Opportunity".tr,
+              bottomBar: open && shared
+                  ? DsStickyBar(child: DsButton.secondary(label: "Withdraw my interest".tr, expand: true, onPressed: () => _withdraw(o)))
+                  : null,
+              body: FinBody(children: [
+                FinanceServiceOff(off, icon: Icons.lightbulb_outline_rounded),
+                if (shared) _interestSent(),
+              ]),
+            );
+          }
+          final Widget? state = FinState.of(snap, onRetry: () => setState(() => _opportunity = FinanceIntelService.opportunity(widget.opportunityId)));
+          return FinScaffold(
+            title: "Opportunity".tr,
+            bottomBar: !open
+                ? null
+                : DsStickyBar(
+                    child: FinanceKycGate(
+                      builder: (context, verified) => shared
+                          ? DsButton.secondary(label: "Withdraw my interest".tr, expand: true, onPressed: () => _withdraw(o))
+                          : Row(children: [
+                              Expanded(child: DsButton.secondary(label: "Not for me".tr, onPressed: () => _notForMe(o))),
+                              const DsGap(DsSpace.sm),
+                              Expanded(
+                                child: DsButton.primary(
+                                  label: "I am interested".tr,
+                                  onPressed: verified ? () => _interested(context, o) : null,
+                                ),
                               ),
-                            ),
-                          ]),
+                            ]),
+                    ),
                   ),
-                ),
-          body: state != null ? FinBody(children: [state]) : _body(context, o!, open),
-        );
-      },
+            body: state != null ? FinBody(children: [state]) : _body(context, o!, open),
+          );
+        },
+      ),
     );
   }
+
+  /// The project owner has the user's name and email.
+  Widget _interestSent() =>
+      FinNotice("The project owner has your name and email and can contact you. No money is committed.".tr, title: "Interest sent".tr, tone: DsTone.success);
 
   Widget _body(BuildContext context, Opportunity o, bool open) {
     final match = widget.match;
@@ -876,7 +900,7 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
               )
             : null,
       ),
-      if (_sent || _shared) FinNotice("The project owner has your name and email and can contact you. No money is committed.".tr, title: "Interest sent".tr, tone: DsTone.success),
+      if (_sent || _shared) _interestSent(),
       if (match != null)
         FinNotice(
           match.reasons.map((r) => IntelLabels.reason(r).tr).join(', '),

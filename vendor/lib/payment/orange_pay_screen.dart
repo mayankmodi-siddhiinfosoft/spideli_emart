@@ -1,12 +1,11 @@
 // ignore_for_file: must_be_immutable
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:vendor/models/payment_model/orange_money.dart';
+import 'package:vendor/payment/payment_page.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class OrangeMoneyScreen extends StatefulWidget {
@@ -23,91 +22,49 @@ class OrangeMoneyScreen extends StatefulWidget {
   State<OrangeMoneyScreen> createState() => _OrangeMoneyScreenState();
 }
 
-class _OrangeMoneyScreenState extends State<OrangeMoneyScreen> {
-  WebViewController controller = WebViewController();
-  bool isLoading = true;
-
+class _OrangeMoneyScreenState extends State<OrangeMoneyScreen> with PaymentPage<OrangeMoneyScreen> {
   @override
   void initState() {
-    controller.clearCache();
-    initController();
-    callTransaction();
     super.initState();
+    openPage(clearCache: true);
+    pollPayment(const Duration(seconds: 3));
   }
 
-  Timer? timer;
+  @override
+  Future<void> loadPage(WebViewController web) => web.loadRequest(Uri.parse(widget.initialURl));
 
-  void callTransaction() {
-    timer = Timer.periodic(const Duration(seconds: 3), (Timer t) {
-      if (mounted) {
-        transactionstatus(accessToken: widget.accessToken, amount: widget.amount, orderId: widget.orderId, payToken: widget.payToken).then((value) {
-          if (value == 'SUCCESS') {
-            if (timer != null) {
-              timer!.cancel();
-            }
-            Get.back(result: true);
-          } else if (value == 'FAILED') {
-            if (timer != null) {
-              timer!.cancel();
-            }
-            Get.back(result: false);
-          }
-        });
-      }
-    });
-  }
+  @override
+  Future<PaymentAnswer> askGateway() async => answerOf(await _transactionStatus());
 
-  void initController() {
-    controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0x00000000))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageFinished: ((url) {
-            setState(() {
-              isLoading = false;
-            });
-          }),
-          onNavigationRequest: (NavigationRequest navigation) async {
-            return NavigationDecision.navigate;
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.initialURl));
-  }
+  /// INITIATED: the customer has not confirmed yet. PENDING: confirmed, its
+  /// result is not known yet.
+  static PaymentAnswer answerOf(String status) => switch (status) {
+        'SUCCESS' => PaymentAnswer.paid,
+        'FAILED' || 'CANCELLED' || 'EXPIRED' => PaymentAnswer.notPaid,
+        'INITIATED' => PaymentAnswer.open,
+        _ => PaymentAnswer.unknown,
+      };
 
-  Future transactionstatus({required String orderId, required String amount, required String payToken, required String accessToken}) async {
-    String apiUrl = widget.orangePay.isSandbox == true
+  Future<String> _transactionStatus() async {
+    final String apiUrl = widget.orangePay.isSandbox == true
         ? 'https://api.orange.com/orange-money-webpay/dev/v1/transactionstatus'
         : 'https://api.orange.com/orange-money-webpay/cm/v1/transactionstatus';
-    Map<String, String> requestBody = {
-      "order_id": orderId,
-      "amount": amount, // "OUV",
-      "pay_token": payToken,
-    };
-
-    var response = await http.post(
-      Uri.parse(apiUrl),
-      headers: <String, String>{'Authorization': 'Bearer $accessToken', 'Content-Type': 'application/json', 'Accept': 'application/json'},
-      body: json.encode(requestBody),
-    );
-
-    // Handle the response
-    if (response.statusCode == 201) {
-      Map<String, dynamic> responseData = jsonDecode(response.body);
-      return responseData['status'];
-    } else {
-      return '';
-    }
+    final response = await http
+        .post(
+          Uri.parse(apiUrl),
+          headers: {'Authorization': 'Bearer ${widget.accessToken}', 'Content-Type': 'application/json', 'Accept': 'application/json'},
+          body: json.encode({"order_id": widget.orderId, "amount": widget.amount, "pay_token": widget.payToken}),
+        )
+        .timeout(PaymentPage.askLimit);
+    return response.statusCode == 201 ? '${jsonDecode(response.body)['status'] ?? ''}' : '';
   }
 
   @override
   Widget build(BuildContext context) {
-    // ignore: deprecated_member_use
-    return WillPopScope(
-      onWillPop: () async {
-        _showMyDialog();
-        return false;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _showMyDialog();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -120,45 +77,10 @@ class _OrangeMoneyScreenState extends State<OrangeMoneyScreen> {
             child: const Icon(Icons.arrow_back, color: Colors.white),
           ),
         ),
-        body: isLoading ? const Center(child: CircularProgressIndicator()) : WebViewWidget(controller: controller),
+        body: pageView(context),
       ),
     );
   }
 
-  Future<void> _showMyDialog() async {
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: true, // user must tap button!
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text('Cancel Payment'.tr),
-          content: SingleChildScrollView(child: Text("Are you sure want to cancel payment?".tr)),
-          actions: <Widget>[
-            TextButton(
-              child: Text('Cancel'.tr, style: const TextStyle(color: Colors.red)),
-              onPressed: () {
-                Get.back(result: false);
-                Get.back(result: false);
-              },
-            ),
-            TextButton(
-              child: Text('Continue'.tr, style: const TextStyle(color: Colors.green)),
-              onPressed: () {
-                Get.back(result: false);
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  @override
-  void dispose() {
-    if (timer != null) {
-      timer!.cancel();
-    }
-    // TODO: implement dispose
-    super.dispose();
-  }
+  Future<void> _showMyDialog() => confirmLeave(question: 'Are you sure want to cancel payment?');
 }

@@ -6,11 +6,9 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/chat_screens/chat_video_container.dart';
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/services/wallet_once.dart';
-import 'package:driver/utils/account_deletion.dart';
 import 'package:driver/utils/chat_unread.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
-import 'package:driver/firebase_options.dart';
 import 'package:driver/models/cab_order_model.dart';
 import 'package:driver/utils/driver_bonus.dart';
 import 'package:driver/models/car_makes.dart';
@@ -59,11 +57,11 @@ import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/cancel_reason_list.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_compress/video_compress.dart';
@@ -86,6 +84,14 @@ extension SetKnownFields on DocumentReference<Map<String, dynamic>> {
 /// Outcome of [FireStoreUtils.updateExistingUserFields].
 enum UserWrite { done, missing, failed }
 
+/// The wallet does not hold the amount asked for ([FireStoreUtils.requestWithdrawal]).
+class InsufficientFundsException implements Exception {
+  const InsufficientFundsException();
+
+  @override
+  String toString() => 'InsufficientFundsException';
+}
+
 class FireStoreUtils {
   FireStoreUtils._privateConstructor();
 
@@ -96,6 +102,7 @@ class FireStoreUtils {
   /// Initialize Firestore with a FirebaseApp and optional databaseId
   void init(FirebaseApp app, {String? databaseId}) {
     fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
+    TransactionGuard.db = () => fireStore;
   }
 
   static String getCurrentUid() {
@@ -128,15 +135,6 @@ class FireStoreUtils {
       isExist = false;
     });
     return isExist;
-  }
-
-  static Future<bool> isMaintenanceMode() async {
-    bool isMaintenance = false;
-    await fireStore.collection(CollectionName.settings).doc('maintenance_settings').get().then((value) async {
-      isMaintenance = value.data()?['isMaintenanceModeForDriver'] == true;
-      log("isMaintenance :: $isMaintenance");
-    });
-    return isMaintenance;
   }
 
   static Future<UserModel?> getUserProfile(String uuid) async {
@@ -248,8 +246,16 @@ class FireStoreUtils {
 
       final Map<String, dynamic> data = userSaveData(userModel, isNew: isNew);
 
-      await docRef.set(data, SetOptions(merge: true));
-      if (isNew) await _openWallet(docRef);
+      if (isNew) {
+        await docRef.set(data, SetOptions(merge: true));
+        await _openWallet(docRef);
+      } else {
+        // Spec F30: an `update`, never a merge `set`: a save after the
+        // account was deleted (a launch, a stale copy, a company editing a
+        // driver it no longer has) re-created the profile as a stub. The same
+        // fields as the merge ([mergePaths]); `not-found` when it is gone.
+        await docRef.update(mergePaths(data));
+      }
 
       // Clean up legacy / deprecated top-level fields via a separate update()
       // call. Sentinels (FieldValue.delete) can only appear at the top level
@@ -271,17 +277,45 @@ class FireStoreUtils {
       }
       await docRef.update(deletes);
 
-      if (userModel.id == getCurrentUid()) {
+      if (userModel.id == Constant.userModel?.id) {
         Constant.userModel = userModel;
       }
 
       return true;
+    } on FirebaseException catch (e) {
+      if (e.code == 'not-found') {
+        log("updateUser: users/${userModel.id} no longer exists, nothing written");
+      } else {
+        log("Failed to update user: $e");
+      }
+      return false;
     } catch (error, stack) {
       log("Failed to update user: $error");
       log(stack.toString());
       return false;
     }
   }
+
+  /// [data] as the leaf paths a merge `set` writes: a non-empty map is
+  /// merged key by key, anything else (a list, an empty map, a sentinel)
+  /// replaces the field. For `update`, which writes only what exists.
+  static Map<Object, Object?> mergePaths(Map<String, dynamic> data, [List<String> prefix = const []]) {
+    final Map<Object, Object?> paths = {};
+    data.forEach((key, value) {
+      final List<String> path = [...prefix, key];
+      if (value is Map && value.isNotEmpty) {
+        paths.addAll(mergePaths({for (final e in value.entries) '${e.key}': e.value}, path));
+      } else {
+        paths[fieldKey(path)] = value;
+      }
+    });
+    return paths;
+  }
+
+  /// [path] as an `update` key: dotted text when every part is a plain name,
+  /// a [FieldPath] when one holds a dot or another sign a dotted path cannot.
+  static Object fieldKey(List<String> path) =>
+      path.every((p) => RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(p)) ? path.join('.') : FieldPath(path);
 
   /// A new account's starting fields, in a transaction that only fills what
   /// is absent (an existing value is never reset): `wallet_amount: 0`, and,
@@ -860,6 +894,14 @@ class FireStoreUtils {
   // `Constant.selectedLocation`) is gone: nothing called it, and it read
   // `location!` and `placeMarks.first` unguarded (report 02#27 / 02#18).
 
+  /// A delivery's completion, the last step after its money: a transaction
+  /// (it needs the server), of the status alone, so that it writes nothing
+  /// else from this phone's copy.
+  static Future<void> completeOrderDocument(OrderModel orderModel) {
+    final ref = fireStore.collection(CollectionName.vendorOrders).doc(orderModel.id);
+    return fireStore.runTransaction<void>((transaction) async => transaction.update(ref, {'status': Constant.orderCompleted}));
+  }
+
   static Future<bool?> setOrder(OrderModel orderModel) async {
     bool isAdded = false;
     await fireStore.collection(CollectionName.vendorOrders).doc(orderModel.id).set(orderModel.toJson(), SetOptions(merge: true)).then((value) {
@@ -1108,25 +1150,6 @@ class FireStoreUtils {
         await fireStore.collection(CollectionName.dynamicNotification).where('type', isEqualTo: type).limit(1).get();
     if (value.docs.isEmpty) return null;
     return NotificationModel.fromJson(value.docs.first.data());
-  }
-
-  /// Deletes the signed-in account: `users/{uid}`, then its Firebase sign-in
-  /// ([AccountDeletion] - the caller checks first that the sign-in is recent).
-  /// The sign-in goes last: removing it signs the phone out, and the user
-  /// document can only be deleted while signed in. Firebase refuses a sign-in
-  /// that is not recent; that used to happen after the user document was
-  /// already gone, leaving the email taken with no account behind it. The
-  /// `deleteUser` Cloud Function is the fallback.
-  static Future<AccountDeletionOutcome> deleteUser() async {
-    final String uid = FireStoreUtils.getCurrentUid();
-    try {
-      await fireStore.collection(CollectionName.users).doc(uid).delete();
-    } catch (e, s) {
-      log('FireStoreUtils.deleteUser $e $s');
-      return AccountDeletionOutcome.failed;
-    }
-    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => deleteDriverId(uid));
-    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
   }
 
   static Future<List<DocumentModel>> getDocumentList(String type) => getDocumentListForTypes([type]);
@@ -1430,20 +1453,83 @@ class FireStoreUtils {
     await Constant.sendMail(subject: body, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [Constant.userModel!.email]);
   }
 
-  static Future<bool> withdrawWalletAmount(WithdrawalModel userModel) async {
-    bool isUpdate = false;
-    await fireStore.collection(CollectionName.driverPayouts).doc(userModel.id).set(userModel.toJson()).whenComplete(() {
-      isUpdate = true;
-    }).catchError((error) {
-      log("Failed to update user: $error");
-      isUpdate = false;
+  /// Asks for a payout (spec F27): the request and the debit of [userId]'s
+  /// wallet, in one transaction and once per [WithdrawalModel.id]. Nothing
+  /// is written when the request exists already; [InsufficientFundsException]
+  /// when the wallet does not hold the amount.
+  static Future<void> requestWithdrawal(WithdrawalModel withdrawal, {required String userId}) async {
+    final num amount = num.tryParse(withdrawal.amount ?? '') ?? 0;
+    final payout = fireStore.collection(CollectionName.driverPayouts).doc(withdrawal.id);
+    final user = fireStore.collection(CollectionName.users).doc(userId);
+    num? newTotal;
+    await fireStore.runTransaction<void>((transaction) async {
+      newTotal = null;
+      if ((await transaction.get(payout)).exists) return;
+      final snap = await transaction.get(user);
+      final num balance = num.tryParse(snap.data()?['wallet_amount']?.toString() ?? '') ?? 0;
+      if (!snap.exists || amount <= 0 || balance < amount) throw const InsufficientFundsException();
+      newTotal = balance - amount;
+      transaction.set(payout, withdrawal.toJson());
+      transaction.update(user, {'wallet_amount': newTotal});
     });
-    return isUpdate;
+    // Keep the signed-in user's copy in step.
+    if (newTotal != null && Constant.userModel?.id == userId) {
+      Constant.userModel!.walletAmount = newTotal;
+    }
   }
+
+  /// A status write that moves no money, made where there may be no signal:
+  /// true when the server has it, false when it waits on the phone (the
+  /// Firestore SDK sends it when the connection is back). Awaiting it without
+  /// a limit held the spinner for as long as the phone was offline.
+  static Future<bool> sendOrQueue(Future<void> write, {Duration wait = const Duration(seconds: 8)}) async {
+    try {
+      await write.timeout(wait);
+      return true;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
+  // Replaced by tests.
+  static Future<void> Function() pendingWrites = () => fireStore.waitForPendingWrites();
+  static Duration queueLimit = const Duration(seconds: 8);
+
+  /// Whether the writes this phone queued before now have reached the server.
+  /// Asked before a transaction on the same document: a transaction does not
+  /// wait for them, and one landing after it writes an older state over it.
+  static Future<bool> queuedWritesSent() async {
+    try {
+      await pendingWrites().timeout(queueLimit);
+      return true;
+    } on TimeoutException {
+      return false;
+    } on FirebaseException catch (e) {
+      log('queuedWritesSent: $e');
+      return false;
+    } catch (e) {
+      // No queue here (a test's Firestore).
+      log('queuedWritesSent: $e');
+      return true;
+    }
+  }
+
+  /// Runs [step] once the writes queued before now have reached the server,
+  /// however long that takes.
+  static void whenQueueSent(FutureOr<void> Function() step) =>
+      unawaited(Future<void>.sync(pendingWrites).then((_) => step()).catchError((Object e) => log('whenQueueSent: $e')));
+
+  /// Told after a write that waits on the phone ([sendOrQueue]).
+  static const String queuedMessage = "Saved on this phone. It will be sent when you are back online.";
+
+  // A first order is asked of the server: the phone's copy may hold only this
+  // one, and the referrer would be paid for a later order.
+  static const GetOptions _fromServer = GetOptions(source: Source.server);
+  static const Duration _firstOrderLimit = Duration(seconds: 10);
 
   static Future<bool> getFirestOrderOrNOt(OrderModel orderModel) async {
     bool isFirst = true;
-    await fireStore.collection(CollectionName.vendorOrders).where('authorID', isEqualTo: orderModel.authorID).get().then((value) {
+    await fireStore.collection(CollectionName.vendorOrders).where('authorID', isEqualTo: orderModel.authorID).get(_fromServer).timeout(_firstOrderLimit).then((value) {
       if (value.size == 1) {
         isFirst = true;
       } else {
@@ -1490,7 +1576,7 @@ class FireStoreUtils {
 
   static Future<bool> getFirestOrderOrNOtCabService(CabOrderModel orderModel) async {
     bool isFirst = true;
-    await fireStore.collection(CollectionName.ridesBooking).where('authorID', isEqualTo: orderModel.authorID).get().then((value) {
+    await fireStore.collection(CollectionName.ridesBooking).where('authorID', isEqualTo: orderModel.authorID).get(_fromServer).timeout(_firstOrderLimit).then((value) {
       if (value.size == 1) {
         isFirst = true;
       } else {
@@ -1505,7 +1591,7 @@ class FireStoreUtils {
 
   static Future<bool> getParcelFirstOrderOrNOt(ParcelOrderModel orderModel) async {
     bool isFirst = true;
-    await fireStore.collection(CollectionName.parcelOrders).where('authorID', isEqualTo: orderModel.authorID).get().then((value) {
+    await fireStore.collection(CollectionName.parcelOrders).where('authorID', isEqualTo: orderModel.authorID).get(_fromServer).timeout(_firstOrderLimit).then((value) {
       if (value.size == 1) {
         isFirst = true;
       } else {
@@ -1517,7 +1603,7 @@ class FireStoreUtils {
 
   static Future<bool> getRentalFirstOrderOrNOt(RentalOrderModel orderModel) async {
     bool isFirst = true;
-    await fireStore.collection(CollectionName.rentalOrders).where('authorID', isEqualTo: orderModel.authorID).get().then((value) {
+    await fireStore.collection(CollectionName.rentalOrders).where('authorID', isEqualTo: orderModel.authorID).get(_fromServer).timeout(_firstOrderLimit).then((value) {
       if (value.size == 1) {
         isFirst = true;
       } else {
@@ -1651,7 +1737,8 @@ class FireStoreUtils {
 
   static Future<bool> updateRideFields(String rideId, Map<String, dynamic> data) async {
     try {
-      await fireStore.collection(CollectionName.ridesBooking).doc(rideId).setKnownFields(data);
+      // Offline it stays queued (true): the loader must not wait for it.
+      await sendOrQueue(fireStore.collection(CollectionName.ridesBooking).doc(rideId).setKnownFields(data));
       return true;
     } catch (e) {
       log("updateRideFields failed: $e");
@@ -1727,11 +1814,17 @@ class FireStoreUtils {
     }
   }
 
-  /// Known-fields update of a `users` document.
+  /// Known-fields update of an EXISTING `users` document: the given
+  /// top-level fields are replaced, the others left alone. An `update` (spec
+  /// F30): the merge `set` it was re-created a deleted profile as a stub.
+  /// False when the document is gone.
   static Future<bool> updateUserFields(String userId, Map<String, dynamic> data) async {
     try {
-      await fireStore.collection(CollectionName.users).doc(userId).setKnownFields(data);
+      await fireStore.collection(CollectionName.users).doc(userId).update({for (final e in data.entries) fieldKey([e.key]): e.value});
       return true;
+    } on FirebaseException catch (e) {
+      if (e.code != 'not-found') log("updateUserFields failed: $e");
+      return false;
     } catch (e) {
       log("updateUserFields failed: $e");
       return false;
@@ -1997,44 +2090,6 @@ class FireStoreUtils {
       );
     }
     return allOrders;
-  }
-
-  static Future<bool> deleteDriverId(String uid) async {
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        print("❌ No user is logged in.");
-        return false;
-      }
-
-      final idToken = await user.getIdToken();
-      final projectId = DefaultFirebaseOptions.currentPlatform.projectId;
-      final url = Uri.parse('https://us-central1-$projectId.cloudfunctions.net/deleteUser');
-
-      final response = await http.post(
-        url,
-        headers: {
-          'Authorization': 'Bearer $idToken',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'data': {'uid': uid}, // 👈 matches your Cloud Function structure
-        }),
-      );
-
-      print("Response [${response.statusCode}]: ${response.body}");
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        return decoded['result']?['success'] == true || decoded['success'] == true;
-      } else {
-        print("⚠️ Cloud Function failed: ${response.body}");
-        return false;
-      }
-    } catch (e) {
-      print("❌ Error deleting driver: $e");
-      return false;
-    }
   }
 
   static Future<InboxModel> addInbox(InboxModel inboxModel) async {

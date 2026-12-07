@@ -1,7 +1,7 @@
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/model/language_model.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
-import 'package:spideliprovider/services/preferences.dart';
+import 'package:spideliprovider/utils/app_language.dart';
 import 'package:get/get.dart';
 
 class LanguageController extends GetxController {
@@ -33,9 +33,8 @@ class LanguageController extends GetxController {
       }
     });
 
-    if (Preferences.getString(Preferences.languageKey).toString().isNotEmpty) {
-      selectedLanguage.value = Preferences.getString(Preferences.languageKey).toString();
-    }
+    // The language in use, chosen or not.
+    selectedLanguage.value = AppLanguage.inUse;
     isLoading.value = false;
     update();
   }

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/home_screen/widgets/delivery_otp_sheet.dart';
+import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/send_notification.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -13,6 +16,7 @@ import 'package:driver/services/delivery_pod_service.dart';
 import 'package:driver/services/vendor_wallet_service.dart';
 import 'package:driver/services/wallet_once.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
@@ -108,23 +112,48 @@ class DeliverOrderController extends GetxController {
   Future<void> completedOrder() async {
     if (_completing || orderModel.value.status == Constant.orderCompleted) return;
     _completing = true;
+    final int mark = TransactionGuard.mark();
     final String? previousStatus = orderModel.value.status;
+    ShowToastDialog.showLoader("Please wait".tr);
     try {
-      await _completeOrder();
+      await AudioPlayerService.playSound(false);
+      final String orderId = orderModel.value.id ?? '';
+      await TransactionGuard.requireOnline();
+      // A pickup still queued on this phone ("In Transit") goes first: landing
+      // after the completion it would reopen the order.
+      if (!await FireStoreUtils.queuedWritesSent()) throw const OfflineException();
+      // Every payment is once per order (WalletOnce, vendorCredited) and the
+      // order's status is written last: that status says all of it went
+      // through, and a retry pays nothing twice.
+      await TransactionGuard.run<void>(
+        _payAndComplete,
+        scope: 'delivery:complete:$orderId',
+        id: orderId,
+        label: 'Delivery',
+        checks: [GuardCheck('${CollectionName.vendorOrders}/$orderId', field: 'status', values: const [Constant.orderCompleted])],
+        // The status alone may be another app's: what is still owed is paid.
+        readBack: () => _payAndComplete().timeout(TransactionGuard.firestoreLimit),
+        precheck: false,
+        onLate: () async {
+          await _payAndComplete();
+          await _afterCompletion();
+        },
+      );
     } catch (e) {
-      // A failed completion must be retryable: every payment above is
-      // once-per-order (WalletOnce, vendorCredited), so the retry pays nothing
-      // twice, and the verified `pod` means it asks for no new code.
+      // Retryable, and the verified `pod` means a retry asks for no new code.
       orderModel.value.status = previousStatus;
       _completing = false;
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("The delivery could not be completed: ${e.toString()}");
+      TransactionGuard.show(e, refused: "The delivery could not be completed: ${e.toString()}");
+      return;
     }
+    orderModel.value.status = Constant.orderCompleted;
+    unawaited(_afterCompletion());
+    ShowToastDialog.closeLoader();
+    if (!TransactionGuard.leftSince(mark)) Get.back(result: true);
   }
 
-  Future<void> _completeOrder() async {
-    ShowToastDialog.showLoader("Please wait".tr);
-    await AudioPlayerService.playSound(false);
+  Future<void> _payAndComplete() async {
     orderModel.value.status = Constant.orderCompleted;
     await FireStoreUtils.updateWallateAmount(orderModel.value);
     // APP-SPEC-STORE.md §2 / APP-SPEC-ADMIN.md §7: the delivery also has to
@@ -151,7 +180,13 @@ class DeliverOrderController extends GetxController {
           paymentStatus: "success");
       await WalletOnce.pay(rowId: transactionModel.id!, row: transactionModel.toJson(), userId: orderModel.value.author?.id, amount: cashback);
     }
-    await FireStoreUtils.setOrder(orderModel.value);
+    await FireStoreUtils.completeOrderDocument(orderModel.value);
+  }
+
+  /// What follows a completed delivery: none of it can undo it or hold the spinner.
+  Future<void> _afterCompletion() async {
+    final String? orderId = orderModel.value.id;
+    final List<Future<void>> steps = [];
     if (Constant.userModel?.vendorID != null) {
       Constant.userModel?.orderRequestData?.remove(orderModel.value.id);
       Constant.userModel?.inProgressOrderID?.remove(orderModel.value.id);
@@ -160,24 +195,22 @@ class DeliverOrderController extends GetxController {
       // assignment, offer and wallet change made since that copy was read.
       final String? uid = Constant.userModel?.id;
       if (uid != null && orderId != null) {
-        await FireStoreUtils.updateUserFields(uid, {
-          'orderRequestData': FieldValue.arrayRemove([orderId]),
-          'inProgressOrderID': FieldValue.arrayRemove([orderId]),
-        });
+        steps.add(TransactionGuard.after(() => FireStoreUtils.updateUserFields(uid, {
+              'orderRequestData': FieldValue.arrayRemove([orderId]),
+              'inProgressOrderID': FieldValue.arrayRemove([orderId]),
+            })));
       }
     }
-    await FireStoreUtils.getFirestOrderOrNOt(orderModel.value).then((value) async {
-      if (value == true) {
+    steps.add(TransactionGuard.after(() async {
+      if (await FireStoreUtils.getFirestOrderOrNOt(orderModel.value)) {
         await FireStoreUtils.updateReferralAmount(orderModel.value);
       }
-    });
-
-    await SendNotification.notifyCustomer(Constant.driverCompleted,
+    }));
+    steps.add(TransactionGuard.after(() => SendNotification.notifyCustomer(Constant.driverCompleted,
         customerId: orderModel.value.authorID ?? orderModel.value.author?.id,
         embeddedToken: orderModel.value.author?.fcmToken,
         payload: {'orderId': orderModel.value.id},
-        status: orderModel.value.status);
-    ShowToastDialog.closeLoader();
-    Get.back(result: true);
+        status: orderModel.value.status)));
+    await Future.wait(steps);
   }
 }

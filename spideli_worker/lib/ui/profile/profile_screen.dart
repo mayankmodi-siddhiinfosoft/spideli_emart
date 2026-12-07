@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:spideliworker/constant/constants.dart';
-import 'package:spideliworker/constant/show_toast_dialog.dart';
 import 'package:spideliworker/controller/profile_controller.dart';
 import 'package:spideliworker/controller/verification_controller.dart';
 import 'package:spideliworker/ui/documents/verification_gate.dart';
@@ -16,10 +15,9 @@ import 'package:spideliworker/ui/login/login_screen.dart';
 import 'package:spideliworker/ui/privacyPolicy/privacy_policy.dart';
 import 'package:spideliworker/ui/termsAndCondition/terms_and_codition.dart';
 import 'package:spideliworker/ui/theme_change_screen/theme_change_screen.dart';
-import 'package:spideliworker/utils/account_deletion.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
-import 'package:spideliworker/utils/verified_rules.dart';
-import 'package:spideliworker/widgets/verified_badge.dart';
+import 'package:spideliworker/utils/account_marks.dart';
+import 'package:spideliworker/utils/account_status.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -169,7 +167,7 @@ class ProfileScreen extends StatelessWidget {
     final t = context.dsText;
     // Client point 111: read here, synchronously inside the GetX builder, so
     // the badge follows the live verification state.
-    final bool verified = VerificationController.ensure().showsVerifiedBadge;
+    final AccountMark mark = VerificationController.ensure().ownMark;
     return DsCard(
       padding: const EdgeInsets.all(DsSpace.xl),
       child: Column(
@@ -178,8 +176,8 @@ class ProfileScreen extends StatelessWidget {
             alignment: AlignmentDirectional.bottomEnd,
             children: [
               DsAvatar(
-                imageUrl: MyAppState.currentUser!.profilePictureURL.toString(),
-                name: MyAppState.currentUser!.fullName(),
+                imageUrl: MyAppState.currentUser?.profilePictureURL.toString(),
+                name: MyAppState.currentUser?.fullName(),
                 size: 104,
                 ring: true,
                 statusTone: online ? DsTone.success : DsTone.neutral,
@@ -198,14 +196,14 @@ class ProfileScreen extends StatelessWidget {
           // ring means online.
           Text.rich(
             TextSpan(children: [
-              TextSpan(text: MyAppState.currentUser!.fullName()),
-              if (verified) VerifiedBadge.span(size: 18),
+              TextSpan(text: MyAppState.currentUser?.fullName() ?? ''),
+              AccountBadge.span(mark, size: 18),
             ]),
             textAlign: TextAlign.center,
             style: t.title,
           ),
           const DsGap(DsSpace.xxs),
-          Text(MyAppState.currentUser!.email.toString(), textAlign: TextAlign.center, style: t.bodySecondary),
+          Text(MyAppState.currentUser?.email.toString() ?? '', textAlign: TextAlign.center, style: t.bodySecondary),
           const DsGap(DsSpace.lg),
           Divider(height: 1, color: c.divider),
           const DsGap(DsSpace.md),
@@ -275,8 +273,9 @@ class ProfileScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          VerifiedName(
-                            verified: VerifiedRules.documents(controller.provider.value.isDocumentVerify),
+                          // Client point 111 / F33: the provider's badge.
+                          AccountName(
+                            mark: controller.providerMark.value,
                             child: Text(controller.provider.value.fullName().toString(), style: t.titleSm),
                           ),
                           const DsGap(DsSpace.xs),
@@ -327,70 +326,8 @@ class ProfileScreen extends StatelessWidget {
     await NotificationService.clearTokenOnSignOut();
     MyAppState.currentUser = null;
     await FirebaseAuth.instance.signOut();
+    AccountMarks.reset();
     Get.offAll(const LoginScreen());
-  }
-
-  /// Firebase removes only a recent sign-in, so a deletion starts from one:
-  /// nothing is deleted, and the worker signs in again, then deletes from
-  /// there.
-  void _askToSignInAgain() {
-    DsDialog.show(
-      DsDialog(
-        title: "Sign in again to delete your account".tr,
-        message: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
-        icon: Icons.lock_outline_rounded,
-        primaryLabel: "Sign in again".tr,
-        onPrimary: _signOutToLogin,
-        secondaryLabel: "Cancel".tr,
-        onSecondary: () {
-          Get.back();
-        },
-      ),
-    );
-  }
-
-  void showDeleteAccountAlertDialog(BuildContext context) {
-    // set up the button
-    Widget okButton = TextButton(
-      child: Text("Ok".tr),
-      onPressed: () async {
-        ShowToastDialog.showLoader("Please wait".tr);
-        // Checked before anything is deleted: an account must never lose its
-        // data and keep its sign-in ([AccountDeletion]).
-        if (!await AccountDeletion.signInIsRecent()) {
-          ShowToastDialog.closeLoader();
-          Get.back();
-          _askToSignInAgain();
-          return;
-        }
-        final AccountDeletionOutcome outcome = await FireStoreUtils.deleteUser();
-        ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
-        if (!AccountDeletion.accountGone(outcome)) {
-          Get.back();
-          return;
-        }
-        // The worker's document is gone, and with it the push token.
-        MyAppState.currentUser = null;
-        await FirebaseAuth.instance.signOut();
-        Get.offAll(const LoginScreen());
-      },
-    );
-    Widget cancel = TextButton(
-      child: Text("Cancel".tr),
-      onPressed: () {
-        Get.back();
-      },
-    );
-
-    Get.defaultDialog(
-        title: "Account delete".tr,
-        content: Text("Are you sure want to delete Account.".tr),
-        actions: [
-          okButton,
-          cancel,
-        ],
-        radius: 10.0);
   }
 
   final ImagePicker imagePicker = ImagePicker();

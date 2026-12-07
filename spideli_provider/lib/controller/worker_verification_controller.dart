@@ -6,6 +6,8 @@ import 'package:spideliprovider/model/document_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/utils/verified_rules.dart';
 
 /// The provider's own workers (`providers_workers` where `providerId` is the
@@ -163,6 +165,34 @@ class WorkerVerificationController extends GetxController {
     if (isLoading.value || loadFailed.value) return false;
     final User live = liveOf(worker);
     return VerifiedRules.worker(flag: live.isDocumentVerify, overall: stateOf(live));
+  }
+
+  /// F33: the badge after [worker]'s name. Green as [verifiedBadgeOf]; grey
+  /// when the status is known and not verified; nothing while loading or
+  /// when it could not be read. A worker of the list who is no longer among
+  /// the live workers is looked up: its document gone, black.
+  AccountMark markOf(User worker) {
+    if (isLoading.value || loadFailed.value) return AccountMark.none;
+    if (gone.contains(worker.id)) return AccountMark.deleted;
+    if (!workers.any((w) => w.id == worker.id)) {
+      _lookUp(worker.id);
+      return AccountMark.none;
+    }
+    final User live = liveOf(worker);
+    return AccountMarks.workerRule(known: true, flag: live.isDocumentVerify, overall: stateOf(live));
+  }
+
+  /// Workers whose `providers_workers` document no longer exists (as the
+  /// server said).
+  RxSet<String> gone = <String>{}.obs;
+  final Set<String> _asked = {};
+
+  void _lookUp(String id) {
+    if (!AccountRules.lookable(id) || !_asked.add(id)) return;
+    AccountMarks.worker(id).then((mark) {
+      if (mark == AccountMark.none) _asked.remove(id);
+      if (mark == AccountMark.deleted && !isClosed) gone.add(id);
+    });
   }
 
   int countOf(WorkerOverallStatus state) => workers.where((w) => stateOf(w) == state).length;

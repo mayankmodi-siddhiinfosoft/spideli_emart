@@ -257,11 +257,11 @@ class CabDriverIdentity extends StatelessWidget {
   final Map<String, dynamic>? vehicle;
   final String rating;
 
-  /// The driver's documents are approved (`users/{driverId}.isDocumentVerify`,
-  /// client point 111): the green badge after the name.
-  final bool verified;
+  /// The driver's badge after the name (client point 111, F33): green,
+  /// grey, black for a deleted account ([ServiceVerified.driver]).
+  final AccountMark mark;
 
-  const CabDriverIdentity({super.key, required this.name, required this.photoUrl, required this.vehicle, required this.rating, this.verified = false});
+  const CabDriverIdentity({super.key, required this.name, required this.photoUrl, required this.vehicle, required this.rating, this.mark = AccountMark.none});
 
   @override
   Widget build(BuildContext context) {
@@ -281,7 +281,7 @@ class CabDriverIdentity extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ServiceVerified.nameText(name ?? '', verified: verified, style: t.titleSm),
+              ServiceVerified.nameText(name ?? '', mark: mark, style: t.titleSm),
               if (v != null) ...[
                 if (vType.isNotEmpty || car.isNotEmpty) ...[
                   const DsGap(DsSpace.xxs),

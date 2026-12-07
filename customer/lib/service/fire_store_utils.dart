@@ -8,7 +8,6 @@ import 'dart:developer';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
-import 'package:customer/firebase_options.dart';
 import 'package:customer/models/brands_model.dart';
 import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/models/rental_package_model.dart';
@@ -23,6 +22,7 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_compress/video_compress.dart';
+import '../utils/booking_attempt.dart';
 import '../constant/constant.dart';
 import '../models/attributes_model.dart';
 import '../models/cab_order_model.dart';
@@ -81,20 +81,20 @@ import '../models/worker_model.dart';
 import '../screen_ui/multi_vendor_service/chat_screens/chat_video_container.dart';
 import '../themes/app_them_data.dart';
 import '../themes/show_toast_dialog.dart';
-import '../utils/account_deletion.dart';
 import '../utils/address_format.dart';
+import '../utils/cart_attempt.dart';
+import '../utils/deleted_account.dart';
 import '../utils/tax_country.dart';
 import '../utils/product_delivery_charge.dart';
 import '../utils/product_paging.dart';
 import '../utils/preferences.dart';
 import '../utils/push_token.dart';
 import '../utils/region_service.dart';
-import '../utils/website_account_deletion.dart';
 import '../utils/review_totals.dart';
+import '../utils/transaction_guard.dart';
 import '../utils/wallet_checkout.dart';
 import '../widget/geoflutterfire/src/geoflutterfire.dart';
 import '../widget/geoflutterfire/src/models/point.dart';
-import 'package:http/http.dart' as http;
 
 /// Writes only the keys present in [data] and leaves every other field of the
 /// document alone (contract lesson 2): a full `set(model.toJson())` on an
@@ -112,30 +112,64 @@ class WalletOrderWrite {
   /// Creates or overwrites the known fields of [ref], like
   /// [SetKnownFields.setKnownFields] (fields the app does not model are
   /// kept). For a new order.
-  WalletOrderWrite.setKnownFields(this.ref, this.data, {this.fromStored}) : update = false;
+  WalletOrderWrite.setKnownFields(this.ref, this.data, {this.fromStored}) : update = false, create = false;
+
+  /// [WalletOrderWrite.setKnownFields] for a NEW document: when it exists
+  /// already, an earlier attempt made it (and all that goes with it), so its
+  /// transaction writes nothing. A second send must not put a new order's
+  /// first status back over the one it has now.
+  WalletOrderWrite.create(this.ref, this.data) : update = false, create = true, fromStored = null;
 
   /// Updates fields of an existing document (fails, and with it the whole
   /// payment, when the document is gone). For paying an existing booking.
-  WalletOrderWrite.update(this.ref, this.data, {this.fromStored}) : update = true;
+  WalletOrderWrite.update(this.ref, this.data, {this.fromStored}) : update = true, create = false;
 
   final DocumentReference<Map<String, dynamic>> ref;
   final Map<String, dynamic> data;
   final bool update;
+  final bool create;
 
   /// More fields, worked out from the document as it is stored: read in the
   /// payment's own transaction, so a booking's extra charges are the ones on
   /// it now, not the ones the customer loaded.
   final Map<String, dynamic> Function(Map<String, dynamic> stored)? fromStored;
 
-  /// [stored]: the document, read in the transaction for [fromStored].
-  void applyTo(Transaction transaction, {Map<String, dynamic>? stored}) {
-    final Map<String, dynamic> fields = fromStored == null ? data : {...data, ...fromStored!(stored ?? const {})};
+  /// What is written. [stored]: the document, read in the transaction for
+  /// [fromStored], which may throw to refuse the whole transaction.
+  Map<String, dynamic> fields(Map<String, dynamic>? stored) => fromStored == null ? data : {...data, ...fromStored!(stored ?? const {})};
+
+  void applyTo(Transaction transaction, {Map<String, dynamic>? stored}) => write(transaction, fields(stored));
+
+  void write(Transaction transaction, Map<String, dynamic> fields) {
     if (update) {
       transaction.update(ref, fields);
     } else {
       transaction.set(ref, fields, SetOptions(mergeFields: fields.keys.map((key) => FieldPath([key])).toList()));
     }
   }
+
+  /// The fields of every one of [writes], read and worked out in
+  /// [transaction] before its first write, as a transaction requires. Null
+  /// when a document to [WalletOrderWrite.create] exists already: it is done.
+  /// [readNew] false: the rules refuse to read a document that is missing.
+  static Future<List<Map<String, dynamic>>?> fieldsOf(List<WalletOrderWrite> writes, Transaction transaction, {bool readNew = true}) async {
+    if (readNew) {
+      for (final WalletOrderWrite w in writes) {
+        if (w.create && (await transaction.get(w.ref)).exists) return null;
+      }
+    }
+    return [for (final WalletOrderWrite w in writes) w.fields(w.fromStored == null ? null : (await transaction.get(w.ref)).data())];
+  }
+}
+
+/// A wallet payment refused by its own transaction: nothing was written.
+class _WalletRefused implements Exception {
+  const _WalletRefused(this.outcome);
+
+  final WalletPayOutcome outcome;
+
+  @override
+  String toString() => 'wallet payment refused: ${outcome.name}';
 }
 
 enum FirebaseEnv { defaultDb, staging }
@@ -154,6 +188,10 @@ class FireStoreUtils {
   /// Initialize Firestore with a FirebaseApp and optional databaseId
   void init(FirebaseApp app, {String? databaseId}) {
     fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
+    TransactionGuard.db = () => fireStore;
+    CartAttempt.register();
+    BookingAttempt.register();
+    TransactionGuard.settled[topUpScope] = topUpSettled;
     _initialized = true;
   }
 
@@ -169,6 +207,10 @@ class FireStoreUtils {
     }
   }
 
+  /// The signed-in uid, null when signed out. Replaced by tests.
+  @visibleForTesting
+  static String? Function() signedInUid = () => auth.FirebaseAuth.instance.currentUser?.uid;
+
   static String getCurrentUid() {
     return auth.FirebaseAuth.instance.currentUser!.uid;
   }
@@ -180,7 +222,7 @@ class FireStoreUtils {
   static Future<UserModel?> launchProfile(String uid) async {
     final value = await fireStore.collection(CollectionName.users).doc(uid).get();
     final Map<String, dynamic>? data = value.data();
-    if (!value.exists || data == null || WebsiteAccountDeletion.isMarkedDeleted(data)) return null;
+    if (!value.exists || data == null || DeletedAccount.isMarked(data)) return null;
     return UserModel.fromJson(data);
   }
 
@@ -193,7 +235,7 @@ class FireStoreUtils {
         .get()
         .then((value) {
           // A profile the admin marked deleted is none (client point 84).
-          isExist = value.exists && !WebsiteAccountDeletion.isMarkedDeleted(value.data());
+          isExist = value.exists && !DeletedAccount.isMarked(value.data());
         })
         .catchError((error) {
           log("Failed to check user exist: $error");
@@ -223,6 +265,19 @@ class FireStoreUtils {
     return userModel;
   }
 
+  /// The person [uid] of a history line: null only when the server says the
+  /// account does not exist (spec F30). Unlike [getUserProfile] a read that
+  /// failed or was refused throws: unknown, never "Deleted account".
+  /// [worker]: a provider's worker, or a provider.
+  static Future<UserModel?> personOf(String uid, {bool worker = false}) async {
+    if (uid.trim().isEmpty) return null;
+    for (final String collection in [if (worker) CollectionName.providersWorkers, CollectionName.users]) {
+      final Map<String, dynamic>? data = (await fireStore.collection(collection).doc(uid).get()).data();
+      if (data != null) return UserModel.fromJson(data);
+    }
+    return null;
+  }
+
   static Future<UserModel?> getUserForChat(String uuid) async {
     UserModel? userModel;
     if (uuid.trim().isEmpty) return null;
@@ -249,8 +304,8 @@ class FireStoreUtils {
     return userModel;
   }
 
-  /// What a user save writes. Never `wallet_amount`: balances move only via
-  /// [updateUserWallet], so a stale copy of a user can't undo a credit (e.g. a
+  /// What a user save writes. Never `wallet_amount`: balances move only in
+  /// the transactions below, so a stale copy of a user can't undo a credit (e.g. a
   /// refund the store just made). When the document belongs to SOMEONE ELSE
   /// (a customer rating a driver or provider), their account status,
   /// verification, subscription and earnings fields are left alone too.
@@ -270,7 +325,7 @@ class FireStoreUtils {
   static Map<String, dynamic> _userWriteData(UserModel userModel, {bool includeFcmToken = false}) {
     final data = userModel.toJson()..remove('wallet_amount');
     if (!includeFcmToken) data.remove('fcmToken');
-    final String? me = auth.FirebaseAuth.instance.currentUser?.uid;
+    final String? me = signedInUid();
     if (me != null && userModel.id != me) {
       for (final key in const [
         'active', 'isActive', 'role', 'isDocumentVerify', 'isAutoVerify', 'isOwner', 'ownerId',
@@ -284,34 +339,41 @@ class FireStoreUtils {
     return data;
   }
 
-  static Future<bool> updateUser(UserModel userModel) async {
+  /// [create]: sign-up only. Every other save leaves a missing profile
+  /// missing (an update, refused by the server): it was deleted (spec F30),
+  /// and must not come back.
+  static Future<bool> updateUser(UserModel userModel, {bool create = false}) async {
     bool isUpdate = false;
     bool isNew = false;
     // Sign-up creates the user through here: give a NEW document an explicit
     // wallet_amount of 0 (updateUser never writes the balance otherwise).
-    try {
-      final ref = fireStore.collection(CollectionName.users).doc(userModel.id);
-      if (!(await ref.get()).exists) {
-        isNew = true;
-        await ref.set({'wallet_amount': 0}, SetOptions(merge: true));
+    if (create) {
+      try {
+        final ref = fireStore.collection(CollectionName.users).doc(userModel.id);
+        if (!(await ref.get()).exists) {
+          isNew = true;
+          await ref.set({'wallet_amount': 0}, SetOptions(merge: true));
+        }
+      } catch (e) {
+        log("updateUser: wallet_amount init skipped: $e");
       }
-    } catch (e) {
-      log("updateUser: wallet_amount init skipped: $e");
     }
-    final String? me = auth.FirebaseAuth.instance.currentUser?.uid;
+    final String? me = signedInUid();
     final bool isMine = me != null && userModel.id == me;
     // The signed-in customer's copy (Constant.userModel, embedded in new
     // orders as `author`) carries this device's current token, not the one
     // it was loaded with.
     if (isMine) userModel.fcmToken = PushToken.preferDevice(userModel.fcmToken);
-    await fireStore
-        .collection(CollectionName.users)
-        .doc(userModel.id)
-        .setKnownFields(_userWriteData(userModel, includeFcmToken: isNew && isMine))
+    final ref = fireStore.collection(CollectionName.users).doc(userModel.id);
+    final Map<String, dynamic> data = _userWriteData(userModel, includeFcmToken: isNew && isMine);
+    // Not a sign-up: an update, which fails on a missing profile - also when
+    // it was queued offline and reaches the server after the deletion - where
+    // a merge would make it again. Top-level keys only, as setKnownFields.
+    await (create ? ref.setKnownFields(data) : ref.update(data))
         .whenComplete(() {
           // Reviews also update drivers/providers through here: only the
           // signed-in customer's own document refreshes the session copy.
-          if (auth.FirebaseAuth.instance.currentUser == null || userModel.id == auth.FirebaseAuth.instance.currentUser!.uid) Constant.userModel = userModel;
+          if (signedInUid() == null || userModel.id == signedInUid()) Constant.userModel = userModel;
           isUpdate = true;
         })
         .catchError((error) {
@@ -319,15 +381,6 @@ class FireStoreUtils {
           isUpdate = false;
         });
     return isUpdate;
-  }
-
-  static Future<bool> isMaintenanceMode() async {
-    bool isMaintenance = false;
-    await fireStore.collection(CollectionName.settings).doc('maintenance_settings').get().then((value) async {
-      isMaintenance = value.data()?['isMaintenanceModeForCustomer'] == true;
-      log("isMaintenance :: $isMaintenance");
-    });
-    return isMaintenance;
   }
 
   static Future<List<OnBoardingModel>> getOnBoardingList() async {
@@ -714,32 +767,20 @@ class FireStoreUtils {
     return [for (final doc in value.docs) BannerModel.fromJson(doc.data())].where((banner) => RegionService.isBannerShown(banner.regionIds, regions)).toList();
   }
 
+  /// The published brands of the section the customer is in. A brand belongs
+  /// to one section (`brands/{id}.sectionId`, chosen in the admin), so each
+  /// e-commerce section shows only its own (client point 43: Fashion's
+  /// brands were shown in Electronics). Without a section, none.
   static Future<List<BrandsModel>> getBrandList() async {
-    List<BrandsModel> brandList = [];
-    await fireStore.collection(CollectionName.brands).where("is_publish", isEqualTo: true).get().then((value) {
-      for (var element in value.docs) {
-        BrandsModel bannerHome = BrandsModel.fromJson(element.data());
-        brandList.add(bannerHome);
-      }
-    });
-    return brandList;
+    final String sectionId = (Constant.sectionConstantModel?.id ?? '').trim();
+    if (sectionId.isEmpty) return [];
+    final value = await fireStore.collection(CollectionName.brands).where("is_publish", isEqualTo: true).where("sectionId", isEqualTo: sectionId).get();
+    return BrandsModel.ofSection([for (final doc in value.docs) BrandsModel.fromJson(doc.data())], sectionId);
   }
 
-  static Future<bool?> setBookedOrder(DineInBookingModel orderModel) async {
-    bool isAdded = false;
-    await fireStore
-        .collection(CollectionName.bookedTable)
-        .doc(orderModel.id)
-        .set(orderModel.toJson())
-        .then((value) {
-          isAdded = true;
-        })
-        .catchError((error) {
-          log("Failed to update user: $error");
-          isAdded = false;
-        });
-    return isAdded;
-  }
+  /// The creation of a dine-in booking.
+  static WalletOrderWrite bookedOrderWrite(DineInBookingModel orderModel) =>
+      WalletOrderWrite.create(fireStore.collection(CollectionName.bookedTable).doc(orderModel.id), orderModel.toJson());
 
   static Future<List> getVendorCuisines(String id) async {
     List tagList = [];
@@ -828,22 +869,6 @@ class FireStoreUtils {
       }
     });
     return giftCardModelList;
-  }
-
-  static Future<bool?> setWalletTransaction(WalletTransactionModel walletTransactionModel) async {
-    bool isAdded = false;
-    await fireStore
-        .collection(CollectionName.wallet)
-        .doc(walletTransactionModel.id)
-        .set(walletTransactionModel.toJson())
-        .then((value) {
-          isAdded = true;
-        })
-        .catchError((error) {
-          log("Failed to update user: $error");
-          isAdded = false;
-        });
-    return isAdded;
   }
 
   /// `globalSettings.order_ringtone_url` as it is NOW (re-read at send time,
@@ -1371,7 +1396,7 @@ class FireStoreUtils {
   /// ([payFromWallet]); the caller adds the customer's region after the commit.
   static Future<WalletOrderWrite> vendorOrderWrite(OrderModel orderModel, {Map<String, dynamic> extraFields = const {}}) async {
     orderModel.regionId ??= RegionService.regionOfVendor(orderModel.vendor) ?? await RegionService.resolveVendorRegion(orderModel.vendorID);
-    return WalletOrderWrite.setKnownFields(fireStore.collection(CollectionName.vendorOrders).doc(orderModel.id), {...orderModel.toJson(), ...extraFields});
+    return WalletOrderWrite.create(fireStore.collection(CollectionName.vendorOrders).doc(orderModel.id), {...orderModel.toJson(), ...extraFields});
   }
 
   static Future<bool?> setOrder(OrderModel orderModel, {Map<String, dynamic> extraFields = const {}}) async {
@@ -1400,9 +1425,11 @@ class FireStoreUtils {
   static Future<void> addCustomerRegion(String? regionId) async {
     if (regionId == null || regionId.isEmpty || auth.FirebaseAuth.instance.currentUser == null) return;
     try {
+      // Offline the update is queued and sent later: it must not hold the
+      // screen of the order it follows.
       await fireStore.collection(CollectionName.users).doc(getCurrentUid()).update({
         'regionIds': FieldValue.arrayUnion([regionId]),
-      });
+      }).timeout(const Duration(seconds: 8));
       final user = Constant.userModel;
       if (user != null && user.id == getCurrentUid()) {
         user.regionIds = {...?user.regionIds, regionId}.toList();
@@ -1577,60 +1604,6 @@ class FireStoreUtils {
     }
   }
 
-  /// Adds [amount] (negative to debit) to a user's `wallet_amount` in a
-  /// transaction, so two concurrent credits/debits can't overwrite each other.
-  static Future<bool?> updateUserWallet({required String amount, required String userId}) async {
-    final num delta = num.tryParse(amount) ?? 0;
-    try {
-      final num? total = await fireStore.runTransaction<num?>((transaction) async {
-        final ref = fireStore.collection(CollectionName.users).doc(userId);
-        final snap = await transaction.get(ref);
-        if (!snap.exists) return null;
-        final num next = (num.tryParse(snap.data()?['wallet_amount']?.toString() ?? '') ?? 0) + delta;
-        transaction.update(ref, {'wallet_amount': next});
-        return next;
-      });
-      if (total != null && userId == getCurrentUid() && Constant.userModel != null) {
-        Constant.userModel!.walletAmount = total;
-      }
-      return total != null;
-    } catch (error) {
-      log("Failed to update wallet: $error");
-      return false;
-    }
-  }
-
-  /// Debits [amount] (positive) from [userId]'s wallet in ONE transaction that
-  /// re-reads `wallet_amount` and refuses to go below zero. When
-  /// [walletTransaction] is given, its `wallet` row is written in the same
-  /// transaction, so the row exists only if the debit happened. Returns true
-  /// only when the debit was committed.
-  static Future<bool> debitWalletIfSufficient({required num amount, required String userId, WalletTransactionModel? walletTransaction}) async {
-    if (amount <= 0) return false;
-    try {
-      final num? total = await fireStore.runTransaction<num?>((transaction) async {
-        final ref = fireStore.collection(CollectionName.users).doc(userId);
-        final snap = await transaction.get(ref);
-        if (!snap.exists) return null;
-        final num balance = num.tryParse(snap.data()?['wallet_amount']?.toString() ?? '') ?? 0;
-        if (balance < amount) return null;
-        final num next = balance - amount;
-        transaction.update(ref, {'wallet_amount': next});
-        if (walletTransaction != null) {
-          transaction.set(fireStore.collection(CollectionName.wallet).doc(walletTransaction.id), walletTransaction.toJson());
-        }
-        return next;
-      });
-      if (total != null && userId == getCurrentUid() && Constant.userModel != null) {
-        Constant.userModel!.walletAmount = total;
-      }
-      return total != null;
-    } catch (error) {
-      log("Failed to debit wallet: $error");
-      return false;
-    }
-  }
-
   /// A wallet checkout (`WalletCheckout`): in ONE transaction, re-reads
   /// [userId]'s `wallet_amount`, refuses when it is below [amount]
   /// ([WalletPayOutcome.insufficient], nothing written), else debits it,
@@ -1639,50 +1612,194 @@ class FireStoreUtils {
   /// none of it: money is never taken without the order it pays for, and an
   /// order is never left unpaid after its money was taken. An [amount] of 0
   /// (fully discounted) writes the order only.
+  ///
+  /// Sent through [TransactionGuard] (spec F27): never throws, always ends,
+  /// and tells an unanswered request ([WalletPayOutcome.unconfirmed]) from a
+  /// refusal ([WalletPayOutcome.failed]). [walletTransaction]'s id must be the
+  /// same on every attempt (`AttemptIds.of('$scope#wallet', ...)`): its row
+  /// proves the payment, so a second attempt never debits again. [scope] names
+  /// the payment, [checks] replace the proof, [onLate] is what follows a
+  /// payment only confirmed later.
   static Future<WalletPayOutcome> payFromWallet({
     required num amount,
     required String userId,
     required WalletTransactionModel walletTransaction,
     List<WalletOrderWrite> orderWrites = const [],
+    String? scope,
+    String label = 'Payment',
+    List<GuardCheck> checks = const [],
+    FutureOr<void> Function()? onLate,
   }) async {
-    if (userId.isEmpty || !amount.isFinite || amount < 0) return WalletPayOutcome.failed;
-    try {
-      WalletPayOutcome outcome = WalletPayOutcome.failed;
-      num? total;
-      await fireStore.runTransaction<void>((transaction) async {
-        // Reset on every attempt: Firestore re-runs this on contention.
-        outcome = WalletPayOutcome.failed;
-        total = null;
-        final ref = fireStore.collection(CollectionName.users).doc(userId);
-        final snap = await transaction.get(ref);
-        if (!snap.exists) return;
-        // Every read before the first write, as a transaction requires.
-        final List<Map<String, dynamic>?> stored = [
-          for (final WalletOrderWrite w in orderWrites) w.fromStored == null ? null : (await transaction.get(w.ref)).data(),
-        ];
-        if (amount > 0) {
-          final num? next = WalletCheckout.debitedBalance(balance: snap.data()?['wallet_amount'], amount: amount);
-          if (next == null) {
-            outcome = WalletPayOutcome.insufficient;
-            return;
-          }
-          transaction.update(ref, {'wallet_amount': next});
-          transaction.set(fireStore.collection(CollectionName.wallet).doc(walletTransaction.id), walletTransaction.toJson());
-          total = next;
-        }
-        for (int i = 0; i < orderWrites.length; i++) {
-          orderWrites[i].applyTo(transaction, stored: stored[i]);
-        }
-        outcome = WalletPayOutcome.paid;
-      });
-      if (outcome == WalletPayOutcome.paid && total != null && userId == getCurrentUid() && Constant.userModel != null) {
-        Constant.userModel!.walletAmount = total;
+    final String rowId = walletTransaction.id ?? '';
+    if (userId.isEmpty || rowId.isEmpty || !amount.isFinite || amount < 0) return WalletPayOutcome.failed;
+    final rowRef = fireStore.collection(CollectionName.wallet).doc(rowId);
+    num? total;
+
+    Future<WalletPayOutcome> commit({required bool readRow}) => fireStore.runTransaction<WalletPayOutcome>((transaction) async {
+      // Reset on every attempt: Firestore re-runs this on contention.
+      total = null;
+      // An earlier attempt of this payment went through.
+      if (readRow && amount > 0 && (await transaction.get(rowRef)).exists) return WalletPayOutcome.paid;
+      final ref = fireStore.collection(CollectionName.users).doc(userId);
+      final snap = await transaction.get(ref);
+      if (!snap.exists) throw const _WalletRefused(WalletPayOutcome.failed);
+      final fields = await WalletOrderWrite.fieldsOf(orderWrites, transaction, readNew: readRow);
+      if (fields == null) return WalletPayOutcome.paid;
+      num? next;
+      if (amount > 0) {
+        next = WalletCheckout.debitedBalance(balance: snap.data()?['wallet_amount'], amount: amount);
+        if (next == null) throw const _WalletRefused(WalletPayOutcome.insufficient);
       }
+      if (next != null) {
+        transaction.update(ref, {'wallet_amount': next});
+        transaction.set(rowRef, walletTransaction.toJson());
+        total = next;
+      }
+      for (int i = 0; i < orderWrites.length; i++) {
+        orderWrites[i].write(transaction, fields[i]);
+      }
+      return WalletPayOutcome.paid;
+    }, timeout: TransactionGuard.firestoreLimit);
+
+    try {
+      final WalletPayOutcome outcome = await TransactionGuard.run<WalletPayOutcome>(
+        () => _readFirst(commit),
+        scope: scope ?? 'wallet:$rowId',
+        id: rowId,
+        label: label,
+        checks: checks.isNotEmpty
+            ? checks
+            : [
+                if (amount > 0) GuardCheck(rowRef.path) else if (orderWrites.isNotEmpty) GuardCheck(orderWrites.first.ref.path),
+              ],
+        readBack: () => WalletPayOutcome.paid,
+        onLate: () async {
+          await TransactionGuard.after(() => _walletChanged(userId, total));
+          await onLate?.call();
+        },
+      );
+      if (amount > 0) await TransactionGuard.after(() => _walletChanged(userId, total));
       return outcome;
+    } on _WalletRefused catch (e) {
+      return e.outcome;
     } catch (error) {
-      log("Wallet payment failed, nothing was written: $error");
-      return WalletPayOutcome.failed;
+      log("Wallet payment not done: $error");
+      return WalletCheckout.outcomeOf(error);
     }
+  }
+
+  /// [commit] reading its proof document first. Rules that only let a user
+  /// read a document of theirs refuse one that does not exist yet: then
+  /// without that read (the rules refuse a second write of it too).
+  static Future<T> _readFirst<T>(Future<T> Function({required bool readRow}) commit, {bool retry = true}) async {
+    try {
+      return await commit(readRow: true);
+    } on FirebaseException catch (e) {
+      if (!retry || e.code != 'permission-denied') rethrow;
+      return commit(readRow: false);
+    }
+  }
+
+  /// The session's copy of the balance: [total], or (an earlier attempt made
+  /// the change) as stored now.
+  static Future<void> _walletChanged(String userId, num? total) async {
+    if (userId != TransactionGuard.uid() || Constant.userModel == null) return;
+    total ??= num.tryParse('${(await fireStore.collection(CollectionName.users).doc(userId).get()).data()?['wallet_amount'] ?? ''}');
+    if (total != null) Constant.userModel!.walletAmount = total;
+  }
+
+  /// The session's copy of the balance as stored now, after a credit made by a
+  /// recorded payment ([TransactionGuard.record]).
+  static Future<void> refreshWalletAmount(String userId) => _walletChanged(userId, null);
+
+  /// The scope of a top-up of the main wallet; `:amount` follows.
+  static const String topUpScope = 'wallet_topup';
+
+  /// A top-up saved later (the connection was lost): the balance changed.
+  static Future<void> topUpSettled(PendingTransaction t, bool done) async {
+    if (done) await refreshWalletAmount(t.uid);
+  }
+
+  /// Saves [writes] in one transaction through [TransactionGuard] (spec F27),
+  /// for what a plain write would leave hanging while offline: an order
+  /// without a wallet payment (cash), a change of payment method. Throws the
+  /// guard's exceptions. [checks] default to the documents it creates; give
+  /// them when it only updates ([GuardCheck.field]).
+  static Future<void> saveOnline(List<WalletOrderWrite> writes, {required String scope, required String id, required String label, List<GuardCheck>? checks, FutureOr<void> Function()? onLate}) =>
+      TransactionGuard.run<void>(
+        () => commitOrderWrites(writes),
+        scope: scope,
+        id: id,
+        label: label,
+        checks: checks ?? [for (final w in writes) if (!w.update) GuardCheck(w.ref.path)],
+        onLate: onLate,
+      );
+
+  /// The credit of [amount] to [userId]'s wallet and its [row], inside the
+  /// transaction [t] of what it refunds. Reads first, so the transaction's own
+  /// reads go before it and its writes after. False when an earlier attempt
+  /// already credited it (the same row id): then write nothing.
+  /// [readRow] false: see [cancelAndRefund].
+  static Future<bool> applyRefundTx(Transaction t, WalletTransactionModel row, num amount, String userId, {bool readRow = true}) async {
+    final credit = await _refundRead(t, row, amount, userId, readRow: readRow);
+    credit?.call();
+    return credit != null;
+  }
+
+  /// The reads of [applyRefundTx]; its writes are the function returned, null
+  /// when it was already credited.
+  static Future<void Function()?> _refundRead(Transaction t, WalletTransactionModel row, num amount, String userId, {required bool readRow}) async {
+    if (amount <= 0) return () {};
+    final rowRef = fireStore.collection(CollectionName.wallet).doc(row.id);
+    if (readRow && (await t.get(rowRef)).exists) return null;
+    final userRef = fireStore.collection(CollectionName.users).doc(userId);
+    final snap = await t.get(userRef);
+    if (!snap.exists) throw StateError('no account to refund');
+    final num balance = num.tryParse('${snap.data()?['wallet_amount'] ?? ''}') ?? 0;
+    return () {
+      t.update(userRef, {'wallet_amount': balance + amount});
+      t.set(rowRef, row.toJson());
+    };
+  }
+
+  /// Cancels and refunds in ONE transaction through [TransactionGuard]: the
+  /// [orderWrites] (a [WalletOrderWrite.fromStored] that throws refuses the
+  /// cancellation, and with it the refund), [refundRow] (its id the same on
+  /// every attempt) and the credit of [amount]. Throws the guard's exceptions.
+  /// With an [amount] of 0 only the writes are made: give [checks] then.
+  static Future<void> cancelAndRefund({
+    required List<WalletOrderWrite> orderWrites,
+    required WalletTransactionModel refundRow,
+    required num amount,
+    required String userId,
+    required String scope,
+    String label = 'Refund',
+    List<GuardCheck>? checks,
+    FutureOr<void> Function()? onLate,
+  }) async {
+    Future<void> commit({required bool readRow}) => fireStore.runTransaction<void>((transaction) async {
+      final credit = await _refundRead(transaction, refundRow, amount, userId, readRow: readRow);
+      if (credit == null) return;
+      final fields = await WalletOrderWrite.fieldsOf(orderWrites, transaction, readNew: readRow);
+      if (fields == null) return;
+      credit();
+      for (int i = 0; i < orderWrites.length; i++) {
+        orderWrites[i].write(transaction, fields[i]);
+      }
+    }, timeout: TransactionGuard.firestoreLimit);
+
+    await TransactionGuard.run<void>(
+      () => _readFirst(commit),
+      scope: scope,
+      id: refundRow.id ?? '',
+      label: label,
+      checks: checks ?? [if (amount > 0) GuardCheck('${CollectionName.wallet}/${refundRow.id}')],
+      onLate: () async {
+        await TransactionGuard.after(() => _walletChanged(userId, null));
+        await onLate?.call();
+      },
+    );
+    await TransactionGuard.after(() => _walletChanged(userId, null));
   }
 
   /// Stores saved with "" for `latitude` (report 02#2: three live stores, ""
@@ -2040,12 +2157,6 @@ class FireStoreUtils {
     return list;
   }
 
-  static Future<GiftCardsOrderModel> placeGiftCardOrder(GiftCardsOrderModel giftCardsOrderModel) async {
-    print("=====>");
-    await fireStore.collection(CollectionName.giftPurchases).doc(giftCardsOrderModel.id).set(giftCardsOrderModel.toJson());
-    return giftCardsOrderModel;
-  }
-
   static Future removeFavouriteRestaurant(FavouriteModel favouriteModel) async {
     await fireStore.collection(CollectionName.favoriteVendor).where("store_id", isEqualTo: favouriteModel.restaurantId).get().then((value) {
       value.docs.forEach((element) async {
@@ -2241,59 +2352,6 @@ class FireStoreUtils {
           }
         });
     return ordersList;
-  }
-
-  /// Deletes the signed-in account: `users/{uid}`, then its Firebase sign-in
-  /// ([AccountDeletion] - the caller checks first that the sign-in is recent).
-  /// The sign-in goes last: removing it signs the phone out, and the user
-  /// document can only be deleted while signed in. The `deleteUser` Cloud
-  /// Function is the fallback; its answer used to be ignored and the account
-  /// reported deleted with its sign-in - and its email - still in place.
-  static Future<AccountDeletionOutcome> deleteUser() async {
-    final String uid = FireStoreUtils.getCurrentUid();
-    try {
-      await fireStore.collection(CollectionName.users).doc(uid).delete();
-    } catch (e, s) {
-      log('FireStoreUtils.deleteUser $e $s');
-      return AccountDeletionOutcome.failed;
-    }
-    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => deleteAuthUser(uid));
-    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
-  }
-
-  static Future<bool> deleteAuthUser(String uid) async {
-    try {
-      final user = auth.FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        print("❌ No user is logged in.");
-        return false;
-      }
-
-      final idToken = await user.getIdToken();
-      final projectId = DefaultFirebaseOptions.currentPlatform.projectId;
-      final url = Uri.parse('https://us-central1-$projectId.cloudfunctions.net/deleteUser');
-
-      final response = await http.post(
-        url,
-        headers: {'Authorization': 'Bearer $idToken', 'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'data': {'uid': uid}, // 👈 matches your Cloud Function structure
-        }),
-      );
-
-      print("Response [${response.statusCode}]: ${response.body}");
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        return decoded['result']?['success'] == true || decoded['success'] == true;
-      } else {
-        print("⚠️ Cloud Function failed: ${response.body}");
-        return false;
-      }
-    } catch (e) {
-      print("❌ Error deleting driver: $e");
-      return false;
-    }
   }
 
   /// The published parcel categories of [sectionId] (default: the selected
@@ -2613,7 +2671,19 @@ class FireStoreUtils {
 
   static Future<void> _updateBookingPayment(String collection, String? orderId, {String? paymentMethod, bool? paymentStatus, String? regionId}) async {
     if (orderId == null || orderId.isEmpty) throw StateError('booking id is empty');
-    await fireStore.collection(collection).doc(orderId).update(_bookingPaymentFields(paymentMethod: paymentMethod, paymentStatus: paymentStatus, regionId: regionId));
+    final ref = fireStore.collection(collection).doc(orderId);
+    await saveOnline(
+      [WalletOrderWrite.update(ref, _bookingPaymentFields(paymentMethod: paymentMethod, paymentStatus: paymentStatus, regionId: regionId))],
+      scope: 'bookingPayment:$collection/$orderId:$paymentMethod',
+      id: orderId,
+      label: 'Payment',
+      checks: [
+        if (paymentStatus == true)
+          GuardCheck(ref.path, field: 'paymentStatus', values: const ['true'])
+        else
+          GuardCheck(ref.path, field: 'paymentMethod', values: ['${paymentMethod ?? ''}']),
+      ],
+    );
   }
 
   // Parcel orders are created / paid through ParcelShippingService.save and
@@ -2763,7 +2833,9 @@ class FireStoreUtils {
   static Future<ProviderServiceModel?> getProviderServiceById(String id) async {
     final doc = await fireStore.collection(CollectionName.providersServices).doc(id).get();
     final Map<String, dynamic>? data = doc.data();
-    return data == null ? null : ProviderServiceModel.fromJson(data);
+    if (data == null) return null;
+    final ProviderServiceModel service = ProviderServiceModel.fromJson(data);
+    return service.isOffered ? service : null;
   }
 
   static Future<List<ProviderServiceModel>> getProviderFuture({String categoryId = ''}) async {
@@ -2959,14 +3031,13 @@ class FireStoreUtils {
   /// Commits [writes] (the paid state of a booking and its task) without a
   /// wallet debit: a gateway or cash payment. One transaction, as [payFromWallet].
   static Future<void> commitOrderWrites(List<WalletOrderWrite> writes) {
-    return fireStore.runTransaction<void>((transaction) async {
-      final List<Map<String, dynamic>?> stored = [
-        for (final WalletOrderWrite w in writes) w.fromStored == null ? null : (await transaction.get(w.ref)).data(),
-      ];
+    return _readFirst<void>(({required bool readRow}) => fireStore.runTransaction<void>((transaction) async {
+      final fields = await WalletOrderWrite.fieldsOf(writes, transaction, readNew: readRow);
+      if (fields == null) return;
       for (int i = 0; i < writes.length; i++) {
-        writes[i].applyTo(transaction, stored: stored[i]);
+        writes[i].write(transaction, fields[i]);
       }
-    });
+    }, timeout: TransactionGuard.firestoreLimit), retry: writes.any((w) => w.create));
   }
 
   /// The write of [onDemandOrderPlace] (a new booking gets its id and the
@@ -2988,9 +3059,9 @@ class FireStoreUtils {
     );
   }
 
-  /// A gift card purchase ([placeGiftCardOrder]) as a write for [payFromWallet].
+  /// A gift card purchase as a write for [payFromWallet].
   static WalletOrderWrite giftCardOrderWrite(GiftCardsOrderModel giftCardsOrderModel) =>
-      WalletOrderWrite.setKnownFields(fireStore.collection(CollectionName.giftPurchases).doc(giftCardsOrderModel.id), giftCardsOrderModel.toJson());
+      WalletOrderWrite.create(fireStore.collection(CollectionName.giftPurchases).doc(giftCardsOrderModel.id), giftCardsOrderModel.toJson());
 
   /// [paying]: as for [onDemandOrderWrite].
   static Future<OnProviderOrderModel> onDemandOrderPlace(OnProviderOrderModel orderModel, double totalAmount, {List<ExtraCharge>? paying}) async {
@@ -3203,6 +3274,15 @@ class FireStoreUtils {
     return null;
   }
 
+  /// The worker [id] no longer exists (spec F30); false when it cannot be told.
+  static Future<bool> workerGone(String id) async {
+    try {
+      return await personOf(id, worker: true) == null;
+    } catch (e) {
+      return false;
+    }
+  }
+
   static Future<OnProviderOrderModel?> getProviderOrderById(String orderId) async {
     OnProviderOrderModel? orderModel;
     await fireStore.collection(CollectionName.providerOrders).doc(orderId).get().then((value) {
@@ -3279,9 +3359,12 @@ class FireStoreUtils {
     }
   }
 
+  /// The review totals of a service, and nothing else: the rest of a copy read
+  /// earlier would put a service closed since (its provider deleted their
+  /// account, spec F30) back on offer.
   static Future<ProviderServiceModel?> updateProvider(ProviderServiceModel provider) async {
     try {
-      await fireStore.collection(CollectionName.providersServices).doc(provider.id).setKnownFields(provider.toJson());
+      await fireStore.collection(CollectionName.providersServices).doc(provider.id).update({'reviewsCount': provider.reviewsCount, 'reviewsSum': provider.reviewsSum});
       return provider;
     } catch (e, stackTrace) {
       print('Error updating provider: $e');

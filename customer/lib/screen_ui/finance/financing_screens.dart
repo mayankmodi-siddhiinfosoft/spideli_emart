@@ -1,4 +1,5 @@
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/service/finance_region_service.dart';
@@ -6,6 +7,7 @@ import 'package:customer/service/finance_financing_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_financing_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/tax_country.dart';
 import 'package:file_picker/file_picker.dart';
@@ -97,7 +99,9 @@ class _FinancingScreenState extends State<FinancingScreen> {
   Future<void> _newApplication(FinancingConfig cfg) async {
     if (_opening) return;
     _opening = true;
-    final projects = await _loadProjects();
+    // F36: a new application, refused while financing is switched off.
+    final bool on = await FinanceUi.serviceOn(FinanceModules.financing);
+    final projects = on ? await _loadProjects() : null;
     _opening = false;
     if (projects == null || !mounted) return;
     if (projects.isEmpty) {
@@ -138,6 +142,8 @@ class _FinancingScreenState extends State<FinancingScreen> {
                         ),
                 ),
           body: FinBody(children: [
+            // F36: switched off: applications under review go on, no new one.
+            const FinanceServiceNotice(FinanceModules.financing),
             if (placeholder != null || cfg == null)
               placeholder ?? FinState.loading()
             else ...[
@@ -855,7 +861,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
         path: file.path,
         bytes: file.path == null ? await file.readAsBytes() : null,
       );
-    }, success: "Document added");
+    }, success: "Document added", limit: FinanceUi.uploadLimit);
   }
 
   Future<void> _addOther() async {

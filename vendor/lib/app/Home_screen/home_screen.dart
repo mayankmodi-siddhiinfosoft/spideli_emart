@@ -29,22 +29,23 @@ import 'package:vendor/controller/home_controller.dart';
 import 'package:vendor/models/cart_product_model.dart';
 import 'package:vendor/models/order_model.dart';
 import 'package:vendor/models/user_model.dart';
-import 'package:vendor/models/wallet_transaction_model.dart';
 import 'package:vendor/service/audio_player_service.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/push_payload.dart';
 import 'package:vendor/utils/region_service.dart';
+import 'package:vendor/utils/store_order_transaction.dart';
 import 'package:vendor/utils/store_order_write.dart';
+import 'package:vendor/utils/transaction_guard.dart';
 import 'package:vendor/widget/cancel_reason_sheet.dart';
 import 'package:vendor/utils/verified_store.dart';
-import 'package:vendor/widget/verified_badge.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/widget/cancellation_block.dart';
 import 'package:vendor/widget/delivery_otp_sheet.dart';
 import 'package:vendor/widget/pod_block.dart';
 import 'package:vendor/utils/pod_otp.dart';
-import 'package:vendor/utils/wallet_once.dart';
 import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
 import 'package:vendor/utils/store_chat_session.dart';
@@ -366,82 +367,119 @@ class HomeScreen extends StatelessWidget {
     }
   }
 
-  /// Everything that follows a store cancel / reject once the new status is
-  /// saved: the cashback redemption given back, a prepaid order refunded to
-  /// the customer's wallet ([FireStoreUtils.refundCustomerForOrder]: what they
-  /// paid, once) and the store's credit reversed - with the loader still up -
-  /// then [onMoneySettled] (closes the loader, shows the order in its tab),
-  /// then the delivery man freed and told and the customer told. Each step
-  /// runs on its own, so one failure no longer stops the rest; the store is
-  /// told if any of them failed.
-  static Future<void> _afterVendorEndedOrder({
-    required OrderModel orderModel,
-    required String customerNotification,
-    required void Function() onMoneySettled,
-  }) async {
-    final List<String> failed = [];
-    Future<void> step(String name, Future<void> Function() run) async {
-      try {
-        await run();
-      } catch (e) {
-        log("$name failed after ending order ${orderModel.id}: $e");
-        failed.add(name.tr);
-      }
-    }
+  /// Orders a transition is running for, so a double tap (or the code flow
+  /// and a second tap) cannot run it twice at once.
+  static final Set<String> _working = {};
 
-    // The redemption is given back only once the order has ended.
-    if (orderModel.cashback?.id != null && orderModel.cashback?.cashbackValue != null) {
-      await step("Cashback", () => FireStoreUtils.deleteCashbackRedeem(orderModel));
-    }
-
-    // The panels' rule: what the customer paid (their wallet debit rows,
-    // else the bill), nothing for cash on delivery, and never twice.
-    await step("Refund", () => FireStoreUtils.refundCustomerForOrder(orderModel));
-
-    // Reverse exactly what this order credited the store - read back from its
-    // wallet rows - rather than recomputing it. An order that was never
-    // credited (most rejected new orders) is not debited.
-    await step("Store credit", () => FireStoreUtils.reverseVendorCreditForOrder(orderModel));
-
-    // The money is settled (or its failure recorded): the screen is released.
+  static Future<void> _once(OrderModel orderModel, Future<void> Function() run) async {
+    final String key = orderModel.id ?? '';
+    if (!_working.add(key)) return;
     try {
-      onMoneySettled();
-    } catch (e) {
-      log("Releasing the screen after ending order ${orderModel.id} failed: $e");
-    }
-
-    // The delivery man is freed only now that the order has ended: freed
-    // earlier, the order still named him and was still active, so his app's
-    // assignment watcher put it straight back on his list.
-    final String? driverId = orderModel.driverID;
-    if (driverId != null && driverId.isNotEmpty) {
-      await step("Delivery man", () => FireStoreUtils.releaseDriverOrder(driverId, orderModel.id));
-      await step("Delivery man", () async {
-        final UserModel? driverModel = await FireStoreUtils.getUserById(driverId);
-        if ((driverModel?.fcmToken ?? '').isNotEmpty) {
-          SendNotification.sendFcmMessage(Constant.driverCancelled, driverModel!.fcmToken.toString(), {'title': 'Cancelled Order', 'orderId': orderModel.id}, recipientId: driverId, recipient: PushRecipient.driver);
-        }
-      });
-    }
-    SendNotification.sendFcmMessage(customerNotification, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status);
-
-    if (failed.isNotEmpty) {
-      ShowToastDialog.showToast("The order was updated, but these steps did not finish: @steps. Please check your connection or contact support.".trParams({'steps': failed.toSet().join(', ')}));
+      await run();
+    } finally {
+      _working.remove(key);
     }
   }
 
-  /// A guarded order write ([FireStoreUtils.updateOrderIf]) that did not
-  /// happen: closes the loader, says why - someone else (another device of the
-  /// store, the customer, an administrator, the dispatch Function or a driver)
-  /// changed the order meanwhile, or the write could not be made - and
-  /// reloads the orders so the card shows the order as it is now. Nothing
-  /// that follows the write (refund, wallet, pushes) runs.
+  static Future<void> _silenceAlert() => TransactionGuard.after(() => AudioPlayerService.playSound(false));
+
+  /// The store rejects or cancels an order ([status], [action]), with the
+  /// reason it gave.
+  ///
+  /// Checked and written in one transaction ([StoreOrderTransaction]): only
+  /// while the order is still in the status the store was shown (the reason
+  /// sheet kept it open for a while), only the status and the reason fields,
+  /// and with it the cashback redemption given back, a prepaid order refunded
+  /// to the customer's wallet (what they paid, once) and the store's credit
+  /// reversed. Then the order shows in its tab, and the delivery man is freed
+  /// and told and the customer told in the background. Nothing of it happens
+  /// for an order that is still live or that someone else ended.
+  static Future<void> _endOrder(
+    HomeController controller,
+    OrderModel orderModel, {
+    required String status,
+    required String action,
+    required CancelReasonResult reason,
+    required String customerNotification,
+    required String done,
+    required TabController? tabs,
+  }) => _once(orderModel, () async {
+    ShowToastDialog.showLoader('Please wait...'.tr);
+    if (action == CancelAction.rejected) await _silenceAlert();
+    final String shownStatus = orderModel.status ?? '';
+    final String? byName = _storeName(orderModel, controller);
+    final OrderModel ended = OrderModel(status: status)..markEndedByVendor(action: action, reason: reason.reason, code: reason.code, byName: byName);
+
+    void finish(OrderWriteOutcome outcome) {
+      orderModel.status = status;
+      orderModel.markEndedByVendor(action: action, reason: reason.reason, code: reason.code, byName: byName);
+      orderModel.stampCancelledAtOnServer = false;
+      // The delivery man freed and told is the one the order named when it
+      // was ended (a platform driver offered or holding it, or the store's
+      // own), not the card's copy.
+      final String driverId = StoreOrderWrite.driverIdOf(outcome.stored);
+      orderModel.driverID = driverId.isEmpty ? null : driverId;
+      // Freed only now that the order has ended: freed earlier, the order
+      // still named him and was still active, so his app's assignment watcher
+      // put it straight back on his list.
+      if (driverId.isNotEmpty) {
+        unawaited(TransactionGuard.after(() => FireStoreUtils.releaseDriverOrder(driverId, orderModel.id)));
+        unawaited(
+          TransactionGuard.after(() async {
+            final UserModel? driverModel = await FireStoreUtils.getUserById(driverId);
+            if ((driverModel?.fcmToken ?? '').isNotEmpty) {
+              await SendNotification.sendFcmMessage(Constant.driverCancelled, driverModel!.fcmToken.toString(), {'title': 'Cancelled Order', 'orderId': orderModel.id}, recipientId: driverId, recipient: PushRecipient.driver);
+            }
+          }),
+        );
+      }
+      unawaited(
+        TransactionGuard.after(
+          () => SendNotification.sendFcmMessage(customerNotification, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status),
+        ),
+      );
+    }
+
+    final OrderWriteOutcome outcome = await StoreOrderTransaction.run(
+      orderModel.id,
+      action: status,
+      allowed: (stored) => StoreOrderWrite.unchangedSince(stored, status: shownStatus),
+      fields: ended.endedByVendorFields(),
+      proof: (field: 'cancelledBy', values: const ['vendor']),
+      money: () => OrderMoney.ending(orderModel),
+      onLate: finish,
+    );
+    if (!outcome.written) {
+      await _orderNotWritten(outcome, controller);
+      return;
+    }
+    finish(outcome);
+    ShowToastDialog.closeLoader();
+    if (outcome.failedSteps.isEmpty) {
+      ShowToastDialog.showToast(done.tr);
+    } else {
+      ShowToastDialog.showToast("The order was updated, but these steps did not finish: @steps. Please check your connection or contact support.".trParams({'steps': outcome.failedSteps.join(', ')}));
+    }
+    _showEndedOrder(controller, orderModel, tabs);
+  });
+
+  /// A guarded order write ([StoreOrderTransaction]) that did not happen:
+  /// closes the loader, says why - someone else (another device of the store,
+  /// the customer, an administrator, the dispatch Function or a driver)
+  /// changed the order meanwhile, or the write could not be made or its
+  /// result is not known - and reloads the orders so the card shows the order
+  /// as it is now. Nothing that follows the write (pushes) runs.
   static Future<void> _orderNotWritten(OrderWriteOutcome outcome, HomeController controller, {String? failureMessage}) async {
+    final String refused = failureMessage ?? "Could not update this order. Please check your connection and try again.".tr;
+    final Object? error = outcome.error;
+    if (error is TransactionBusyException) return;
     ShowToastDialog.closeLoader();
     if (outcome.changedMeanwhile) {
       ShowToastDialog.showToast("This order was updated meanwhile and is now: @status".trParams({'status': outcome.storedStatus.tr}));
+    } else if (error != null) {
+      TransactionGuard.show(error, refused: refused);
     } else {
-      ShowToastDialog.showToast(failureMessage ?? "Could not update this order. Please check your connection and try again.".tr);
+      ShowToastDialog.showToast(refused);
     }
     try {
       await controller.getOrder();
@@ -450,20 +488,12 @@ class HomeScreen extends StatelessWidget {
     }
   }
 
-  /// One order of the store's plan is used up - only once the order really
-  /// was accepted (a refused or abandoned accept used to cost one too).
-  static Future<void> _consumePlanOrder(HomeController controller) async {
-    try {
-      if ((Constant.isSubscriptionModelApplied == true || Constant.vendorAdminCommission?.isEnabled == true) && controller.vendermodel.value.subscriptionPlan != null) {
-        final int? left = int.tryParse((controller.vendermodel.value.subscriptionTotalOrders ?? '').trim());
-        if (left != null && left != -1) {
-          controller.vendermodel.value.subscriptionTotalOrders = (left - 1).toString();
-          await FireStoreUtils.updateVendor(controller.vendermodel.value);
-        }
-      }
-    } catch (e) {
-      log("Counting the accepted order against the plan failed: $e");
-    }
+  /// One order of the store's plan, counted with the accept that uses it up.
+  static PlanOrderPart? _planOrder(HomeController controller) {
+    final store = controller.vendermodel.value;
+    if ((store.id ?? '').isEmpty || store.subscriptionPlan == null) return null;
+    if (Constant.isSubscriptionModelApplied != true && Constant.vendorAdminCommission?.isEnabled != true) return null;
+    return PlanOrderPart(store.id!, (left) => store.subscriptionTotalOrders = left);
   }
 
   /// The card of an order waiting for the store. With [availableAt] (an
@@ -597,49 +627,15 @@ class HomeScreen extends StatelessWidget {
                       if (rejection == null) return;
                       // Captured now: the card leaves this tab once the order is rejected.
                       final TabController? tabs = context.mounted ? DefaultTabController.maybeOf(context) : null;
-                      ShowToastDialog.showLoader('Please wait...'.tr);
-                      await AudioPlayerService.playSound(false);
-                      // The reason sheet kept the order open for a while: the
-                      // rejection is written only if the order is still in
-                      // the status the store was shown, checked and written in
-                      // one transaction, and only the status and the reason
-                      // fields are written.
-                      final String shownStatus = orderModel.status ?? '';
-                      final OrderModel ended = OrderModel(status: Constant.orderRejected)
-                        ..markEndedByVendor(action: CancelAction.rejected, reason: rejection.reason, code: rejection.code, byName: _storeName(orderModel, controller));
-                      final OrderWriteOutcome outcome = await FireStoreUtils.updateOrderIf(
-                        orderModel.id,
-                        allowed: (stored) => StoreOrderWrite.unchangedSince(stored, status: shownStatus),
-                        fields: ended.endedByVendorFields(),
-                      );
-                      if (!outcome.written) {
-                        // Nothing else - no cashback release, driver release,
-                        // refund, reversal or notification - for an order that
-                        // is still live or that someone else ended.
-                        await _orderNotWritten(outcome, controller);
-                        return;
-                      }
-                      orderModel.status = Constant.orderRejected;
-                      orderModel.markEndedByVendor(action: CancelAction.rejected, reason: rejection.reason, code: rejection.code, byName: _storeName(orderModel, controller));
-                      orderModel.stampCancelledAtOnServer = false;
-                      // The delivery man freed afterwards is the one the order
-                      // named when it was rejected, not the card's copy.
-                      final String storedDriverId = StoreOrderWrite.driverIdOf(outcome.stored);
-                      orderModel.driverID = storedDriverId.isEmpty ? null : storedDriverId;
-                      // The order is rejected. The loader stays up through the
-                      // money steps (cashback, refund, credit reversal); then it
-                      // closes and the order shows in Rejected, while the
-                      // delivery man and the customer are told in the background.
-                      unawaited(
-                        _afterVendorEndedOrder(
-                          orderModel: orderModel,
-                          customerNotification: Constant.restaurantRejected,
-                          onMoneySettled: () {
-                            ShowToastDialog.closeLoader();
-                            ShowToastDialog.showToast("Order rejected".tr);
-                            _showEndedOrder(controller, orderModel, tabs);
-                          },
-                        ),
+                      await _endOrder(
+                        controller,
+                        orderModel,
+                        status: Constant.orderRejected,
+                        action: CancelAction.rejected,
+                        reason: rejection,
+                        customerNotification: Constant.restaurantRejected,
+                        done: "Order rejected",
+                        tabs: tabs,
                       );
                     },
                   ),
@@ -907,90 +903,67 @@ class HomeScreen extends StatelessWidget {
                 if (cancellation == null) return;
                 // Captured now: the card leaves this tab once the order is cancelled.
                 final TabController? tabs = context.mounted ? DefaultTabController.maybeOf(context) : null;
-                ShowToastDialog.showLoader('Please wait...'.tr);
-                // Checked and written in one transaction: only while the order
-                // is still in the status the store was shown, and only the
-                // status and the reason fields - a re-dispatch meanwhile can
-                // no longer make the store free the wrong delivery man.
-                final String shownStatus = orderModel.status ?? '';
-                final OrderModel ended = OrderModel(status: Constant.orderCancelled)
-                  ..markEndedByVendor(action: CancelAction.cancelled, reason: cancellation.reason, code: cancellation.code, byName: _storeName(orderModel, controller));
-                final OrderWriteOutcome outcome = await FireStoreUtils.updateOrderIf(
-                  orderModel.id,
-                  allowed: (stored) => StoreOrderWrite.unchangedSince(stored, status: shownStatus),
-                  fields: ended.endedByVendorFields(),
-                );
-                if (!outcome.written) {
-                  // Nothing else - no cashback release, driver release, refund
-                  // or reversal - for an order that is still live or that
-                  // someone else ended.
-                  await _orderNotWritten(outcome, controller);
-                  return;
-                }
-                orderModel.status = Constant.orderCancelled;
-                orderModel.markEndedByVendor(action: CancelAction.cancelled, reason: cancellation.reason, code: cancellation.code, byName: _storeName(orderModel, controller));
-                orderModel.stampCancelledAtOnServer = false;
-                // The delivery man freed and told is the one the order named
-                // when it was cancelled (a platform driver offered or holding
-                // it, or the store's own), read in the same transaction.
-                final String storedDriverId = StoreOrderWrite.driverIdOf(outcome.stored);
-                orderModel.driverID = storedDriverId.isEmpty ? null : storedDriverId;
-                // The order is cancelled. The loader stays up through the money
-                // steps only (cashback, refund, credit reversal - a missing
-                // discount / delivery charge / tip no longer throws in the
-                // refund sum); then it closes and the order moves to Cancelled,
-                // while the delivery man and the customer are told in the
-                // background.
-                unawaited(
-                  _afterVendorEndedOrder(
-                    orderModel: orderModel,
-                    customerNotification: Constant.restaurantCancelled,
-                    onMoneySettled: () {
-                      ShowToastDialog.closeLoader();
-                      ShowToastDialog.showToast("Order cancelled".tr);
-                      _showEndedOrder(controller, orderModel, tabs);
-                    },
-                  ),
+                await _endOrder(
+                  controller,
+                  orderModel,
+                  status: Constant.orderCancelled,
+                  action: CancelAction.cancelled,
+                  reason: cancellation,
+                  customerNotification: Constant.restaurantCancelled,
+                  done: "Order cancelled",
+                  tabs: tabs,
                 );
               },
             ),
           ),
           DsGap.md,
           Expanded(child: _progressAction(context, orderModel, controller, isDark == true)),
-          if (storeChatAvailable(controller)) ...[
-            DsGap.sm,
-            DsIconButton(
-              semanticLabel: "Chat".tr,
-              variant: DsIconButtonVariant.brand,
-              size: 48,
-              onPressed: () async {
-                ShowToastDialog.showLoader("Please wait".tr);
+          // No chat with a deleted customer (F33 section 4.4).
+          if (storeChatAvailable(controller))
+            UnlessDeleted(
+              id: orderModel.authorID ?? orderModel.author?.id,
+              rule: PersonRule.customer,
+              action: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DsGap.sm,
+                  DsIconButton(
+                    semanticLabel: "Chat".tr,
+                    variant: DsIconButtonVariant.brand,
+                    size: 48,
+                    onPressed: () async {
+                      ShowToastDialog.showLoader("Please wait".tr);
 
-                UserModel? customer = await FireStoreUtils.getUserById(orderModel.authorID.toString());
-                // getUserById: getUserProfile would also make the owner the session's
-                // user (Constant.userModel) - for an employee, the wrong account.
-                UserModel? restaurant = await FireStoreUtils.getUserById(orderModel.vendor!.author.toString());
-                // VendorModel? vendorModel = await FireStoreUtils.getVendorById(orderModel.vendorID.toString());
-                ShowToastDialog.closeLoader();
+                      UserModel? customer = await FireStoreUtils.getUserById(orderModel.authorID ?? '');
+                      // getUserById: getUserProfile would also make the owner the session's
+                      // user (Constant.userModel) - for an employee, the wrong account.
+                      UserModel? restaurant = await FireStoreUtils.getUserById(orderModel.vendor?.author ?? '');
+                      // VendorModel? vendorModel = await FireStoreUtils.getVendorById(orderModel.vendorID.toString());
+                      ShowToastDialog.closeLoader();
 
-                Get.to(
-                  const ChatScreen(),
-                  arguments: {
-                    "senderName": restaurant?.fullName(),
-                    "senderId": restaurant?.id,
-                    "senderProfileUrl": restaurant?.profilePictureURL,
-                    "receivedName": customer?.fullName(),
-                    "receivedId": customer?.id,
-                    "receivedProfileUrl": customer?.profilePictureURL,
-                    "orderId": orderModel.id,
-                    "token": restaurant?.fcmToken,
-                    "chatType": Constant.userRoleVendor,
-                  },
-                );
-              },
-              child: SvgPicture.asset("assets/icons/ic_message.svg", width: 22, height: 22),
+                      Get.to(
+                        const ChatScreen(),
+                        arguments: {
+                          "senderName": restaurant?.fullName(),
+                          "senderId": restaurant?.id ?? orderModel.vendor?.author,
+                          "senderProfileUrl": restaurant?.profilePictureURL,
+                          // The order's own copy of a customer who deleted their
+                          // account. Only a real name: with none the chat screen
+                          // picks the text from the customer's badge (F33).
+                          "receivedName": (customer ?? orderModel.author)?.fullName().trim() ?? '',
+                          "receivedId": customer?.id ?? orderModel.authorID,
+                          "receivedProfileUrl": customer?.profilePictureURL,
+                          "orderId": orderModel.id,
+                          "token": restaurant?.fcmToken,
+                          "chatType": Constant.userRoleVendor,
+                        },
+                      );
+                    },
+                    child: SvgPicture.asset("assets/icons/ic_message.svg", width: 22, height: 22),
+                  ),
+                ],
+              ),
             ),
-          ],
         ],
       ),
     );
@@ -1161,13 +1134,19 @@ class HomeScreen extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                DsAvatar(imageUrl: orderModel.author!.profilePictureURL.toString(), name: orderModel.author!.fullName(), size: 44),
+                DsAvatar(imageUrl: orderModel.author?.profilePictureURL, name: orderModel.author?.fullName(), size: 44),
                 DsGap.md,
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(orderModel.author!.fullName().toString().tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      // The customer's badge (F33): green, grey, or black when
+                      // the account was deleted (the order keeps its name).
+                      RecordName(
+                        id: orderModel.authorID ?? orderModel.author?.id,
+                        rule: PersonRule.customer,
+                        text: (mark) => Text(UserModel.nameOf(orderModel.author, deleted: mark.isDeleted), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      ),
                       const DsGap(DsSpace.xxs),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1457,99 +1436,66 @@ class HomeScreen extends StatelessWidget {
     await completeOrder(orderModel, controller, notificationType: notificationType);
   }
 
-  /// Orders whose completion is running, so a double tap (or the code flow
-  /// and a second tap) cannot run it twice at once.
-  static final Set<String> _completing = {};
-
-  /// Marks [orderModel] delivered: writes the order, then credits the
-  /// cashback and the store (each once per order), frees the delivery man and
-  /// tells the customer. Every failure is surfaced - this handler used to be
-  /// the one that silently did nothing.
-  Future<void> completeOrder(OrderModel orderModel, HomeController controller, {String? notificationType}) async {
-    final String key = orderModel.id ?? '';
-    if (_completing.contains(key)) return;
-    _completing.add(key);
-    try {
-      await _completeOrder(orderModel, controller, notificationType: notificationType);
-    } finally {
-      _completing.remove(key);
-    }
-  }
+  /// Marks [orderModel] delivered: the status, the customer's cashback and the
+  /// store's credit in one transaction (each paid once per order, whichever
+  /// app completes it), then frees the delivery man and tells the customer.
+  Future<void> completeOrder(OrderModel orderModel, HomeController controller, {String? notificationType}) =>
+      _once(orderModel, () => _completeOrder(orderModel, controller, notificationType: notificationType));
 
   Future<void> _completeOrder(OrderModel orderModel, HomeController controller, {String? notificationType}) async {
     ShowToastDialog.showLoader('Please wait...'.tr);
-    await AudioPlayerService.playSound(false);
+    await _silenceAlert();
+
+    void finish(OrderWriteOutcome outcome) {
+      orderModel.status = Constant.orderCompleted;
+      // The delivery man the order named when it was completed - read in the
+      // same transaction, not the card's copy, which may still name a driver
+      // the order was offered to before - is free for the next order, and an
+      // offer still open for him is withdrawn.
+      final String storedDriverId = StoreOrderWrite.driverIdOf(outcome.stored);
+      if (storedDriverId.isNotEmpty) {
+        unawaited(TransactionGuard.after(() => FireStoreUtils.releaseDriverOrder(storedDriverId, orderModel.id)));
+      }
+      unawaited(
+        TransactionGuard.after(
+          () => notificationType != null
+              ? SendNotification.sendFcmMessage(notificationType, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status)
+              // Title and body from the `driver_completed` template (the
+              // customer's "order delivered" notification), never text
+              // written in the app; the data keeps type store_completed.
+              : SendNotification.sendFcmMessage(
+                  Constant.orderDeliveredTemplate,
+                  orderModel.author?.fcmToken ?? '',
+                  {'type': 'store_completed', 'orderId': orderModel.id},
+                  recipientId: orderModel.authorID ?? orderModel.author?.id,
+                  orderStatus: orderModel.status,
+                ),
+        ),
+      );
+    }
+
     // Like every other store transition, a transaction that re-reads the
     // order, goes ahead only while it is still live (not completed, cancelled
-    // or rejected meanwhile) and writes the status alone. The whole card copy
-    // used to be written back - its delivery man, remarks and all - over what
-    // the dispatch Function or a driver had written since the card was drawn.
-    final OrderWriteOutcome outcome = await FireStoreUtils.updateOrderIf(orderModel.id, allowed: StoreOrderWrite.canComplete, fields: StoreOrderWrite.completeFields());
+    // or rejected meanwhile) and writes the status alone, never the card's
+    // copy over what the dispatch Function or a driver wrote since.
+    final OrderWriteOutcome outcome = await StoreOrderTransaction.run(
+      orderModel.id,
+      action: Constant.orderCompleted,
+      allowed: StoreOrderWrite.canComplete,
+      fields: StoreOrderWrite.completeFields(),
+      proof: (field: 'status', values: const [Constant.orderCompleted]),
+      money: () => OrderMoney.completing(orderModel),
+      onLate: finish,
+    );
     if (!outcome.written) {
-      // Not completed: no cashback, store credit, release or push.
       await _orderNotWritten(outcome, controller);
       return;
     }
-    orderModel.status = Constant.orderCompleted;
-    // The order is completed from here on (the card moves to Completed): a
-    // payment step that fails is reported as such, not as "could not
-    // complete", and the rest still runs.
-    String? paymentError;
-    try {
-      // One cashback row per order (`cashback_<orderId>`, shared with the
-      // Driver app), written together with the wallet balance in one
-      // transaction that first checks the row: a retried completion, or both
-      // apps completing at once, cannot pay it twice.
-      if (orderModel.cashback?.cashbackValue != null && orderModel.cashback?.id != null) {
-        final double cashback = double.parse("${orderModel.cashback?.cashbackValue ?? 0.0}");
-        WalletTransactionModel transactionModel = WalletTransactionModel(
-          id: orderModel.id != null ? WalletOnce.cashbackRowId(orderModel.id!) : Constant.getUuid(),
-          amount: cashback,
-          date: Timestamp.now(),
-          paymentMethod: "Cashback Amount",
-          transactionUser: "user",
-          userId: orderModel.author?.id,
-          isTopup: true,
-          orderId: orderModel.id,
-          note: "Cashback Amount",
-          paymentStatus: "success",
-        );
-        await WalletOnce.pay(rowId: transactionModel.id!, row: transactionModel.toJson(), userId: orderModel.author?.id, amount: cashback);
-      }
-      // Last completion path that never credited the store
-      // (APP-SPEC-STORE.md §2). Idempotent: an order already
-      // credited on Accept / Shipped is skipped.
-      await FireStoreUtils.restaurantVendorWalletSet(orderModel);
-    } catch (e) {
-      log("Completed order ${orderModel.id}: crediting it failed: $e");
-      paymentError = e.toString();
-    }
-
-    // The delivery man the order named when it was completed - read in the
-    // same transaction, not the card's copy, which may still name a driver
-    // the order was offered to before - is free for the next order, and an
-    // offer still open for him is withdrawn.
-    final String storedDriverId = StoreOrderWrite.driverIdOf(outcome.stored);
-    if (storedDriverId.isNotEmpty) {
-      await FireStoreUtils.releaseDriverOrder(storedDriverId, orderModel.id);
-    }
-
-    if (notificationType != null) {
-      SendNotification.sendFcmMessage(notificationType, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status);
-    } else {
-      // Title and body from the `driver_completed` template (the customer's
-      // "order delivered" notification), never text written in the app;
-      // the data keeps type store_completed.
-      SendNotification.sendFcmMessage(
-        Constant.orderDeliveredTemplate,
-        orderModel.author?.fcmToken ?? '',
-        {'type': 'store_completed', 'orderId': orderModel.id},
-        recipientId: orderModel.authorID ?? orderModel.author?.id,
-        orderStatus: orderModel.status,
-      );
-    }
+    finish(outcome);
     ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(paymentError == null ? "Order marked as completed".tr : "${"The order is completed, but a payment could not be recorded".tr}: $paymentError");
+    ShowToastDialog.showToast(
+      outcome.failedSteps.isEmpty ? "Order marked as completed".tr : "${"The order is completed, but a payment could not be recorded".tr}: ${outcome.failedSteps.join(', ')}",
+    );
   }
 
   /// Accepts an order without a delivery man (the store, or a platform driver,
@@ -1564,29 +1510,41 @@ class HomeScreen extends StatelessWidget {
   /// "Order Accepted" with no driver over an offer the Function already made
   /// (or an order a driver already took), which dropped that driver and
   /// dispatched the order a second time.
-  Future<void> acceptOrder(HomeController controller, OrderModel orderModel) async {
+  ///
+  /// The store's credit and the plan's order go in the same transaction.
+  Future<void> acceptOrder(HomeController controller, OrderModel orderModel) => _once(orderModel, () async {
     ShowToastDialog.showLoader('Please wait...'.tr);
-    await AudioPlayerService.playSound(false);
-    final OrderWriteOutcome outcome = await FireStoreUtils.updateOrderIf(
+    await _silenceAlert();
+
+    void finish(OrderWriteOutcome outcome) {
+      orderModel.status = Constant.orderAccepted;
+      _tellCustomerAccepted(orderModel);
+    }
+
+    final OrderWriteOutcome outcome = await StoreOrderTransaction.run(
       orderModel.id,
+      action: Constant.orderAccepted,
       allowed: StoreOrderWrite.canAccept,
       fields: StoreOrderWrite.acceptFields(estimatedTimeToPrepare: orderModel.estimatedTimeToPrepare),
+      // The dispatch takes an accepted order further at once.
+      proof: (field: 'status', values: const [...StoreOrderWrite.liveStatuses, Constant.orderCompleted]),
+      money: () => OrderMoney.accepting(orderModel, planOrder: _planOrder(controller)),
+      onLate: finish,
     );
     if (!outcome.written) {
       // Not accepted: no plan order used, no store credit, no customer push.
       await _orderNotWritten(outcome, controller);
       return;
     }
-    orderModel.status = Constant.orderAccepted;
-    await _consumePlanOrder(controller);
-    try {
-      await FireStoreUtils.restaurantVendorWalletSet(orderModel);
-    } catch (e) {
-      log("Crediting the store for accepted order ${orderModel.id} failed: $e");
-    }
-    SendNotification.sendFcmMessage(Constant.restaurantAccepted, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status);
+    finish(outcome);
     ShowToastDialog.closeLoader();
-  }
+  });
+
+  static void _tellCustomerAccepted(OrderModel orderModel) => unawaited(
+    TransactionGuard.after(
+      () => SendNotification.sendFcmMessage(Constant.restaurantAccepted, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status),
+    ),
+  );
 
   /// Loads the store's delivery men and opens the assign dialog.
   ///
@@ -1597,7 +1555,13 @@ class HomeScreen extends StatelessWidget {
   /// list is also explained now instead of showing a bare "no data found".
   Future<void> openAssignDriverDialog(BuildContext context, HomeController controller, OrderModel orderModel, bool isDark) async {
     ShowToastDialog.showLoader('Please wait...'.tr);
-    await controller.getAllDriverList();
+    try {
+      await controller.getAllDriverList().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      ShowToastDialog.closeLoader();
+      TransactionGuard.show(const OfflineException());
+      return;
+    }
     ShowToastDialog.closeLoader();
     if (!context.mounted) return;
     if (controller.driverUserList.isEmpty) {
@@ -1616,6 +1580,87 @@ class HomeScreen extends StatelessWidget {
       },
     );
   }
+
+  /// The store's own delivery man [chosen] takes the order.
+  ///
+  /// From the new order card this is the store accepting the order (only
+  /// while it is still "Order Placed"); from a card it is working on, a
+  /// reassignment (only while the order is still as shown, with the same
+  /// delivery man). Checked and written in one transaction, and only status,
+  /// driverID, driver (and the preparation time) are written - never the
+  /// customer's remarks or anything the dispatch wrote - with the store's
+  /// credit and, on accept, the plan's order.
+  static Future<void> _assignOrder(HomeController controller, OrderModel orderModel, UserModel chosen) => _once(orderModel, () async {
+    ShowToastDialog.showLoader('Please wait...'.tr);
+    await _silenceAlert();
+    final String chosenId = chosen.id.toString();
+    // F33: read the delivery man again first; an account deleted since the
+    // list was loaded gets nothing (offline: the assignment goes on).
+    if (!await AccountMarks.driverStillThere(chosenId)) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast('This account was deleted'.tr);
+      unawaited(controller.getAllDriverList());
+      return;
+    }
+    final String shownStatus = orderModel.status ?? '';
+    final String shownDriverId = orderModel.driverID ?? '';
+    final bool firstAccept = shownStatus == Constant.orderPlaced;
+
+    void finish(OrderWriteOutcome outcome) {
+      // The delivery man the order named until now - read in the same
+      // transaction; the card's copy when it was found assigned already.
+      final String stored = StoreOrderWrite.driverIdOf(outcome.stored);
+      final String previousDriverId = outcome.stored?.isEmpty == true || stored == chosenId ? (isBlankText(shownDriverId) ? '' : shownDriverId.trim()) : stored;
+      orderModel.driverID = chosenId;
+      orderModel.driver = chosen;
+      orderModel.status = Constant.orderInTransit;
+      // The list is null on a driver who has never had an order, and `?.add`
+      // silently did nothing then.
+      chosen.inProgressOrderID ??= [];
+      if (chosen.inProgressOrderID!.contains(orderModel.id) == false) {
+        chosen.inProgressOrderID!.add(orderModel.id);
+      }
+      unawaited(
+        TransactionGuard.after(() async {
+          // Only the driver's order list: the store's copy of the rest of
+          // their profile may be out of date.
+          await FireStoreUtils.addDriverOrder(chosenId, orderModel.id);
+        }),
+      );
+      // Reassignment: the delivery man who had it is freed, otherwise the
+      // order stayed on their list for ever and they counted as "Occupied".
+      // Only now that the order names the new one: freed earlier, it still
+      // named him, so his app's assignment watcher put it straight back on
+      // his list. A platform driver the order had been offered to loses the
+      // offer the same way (orderRequestData).
+      if (previousDriverId.isNotEmpty && previousDriverId != chosenId) {
+        unawaited(TransactionGuard.after(() => FireStoreUtils.releaseDriverOrder(previousDriverId, orderModel.id)));
+      }
+      _tellCustomerAccepted(orderModel);
+      unawaited(
+        TransactionGuard.after(() => SendNotification.sendFcmMessage(Constant.newDeliveryOrder, chosen.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: chosenId, recipient: PushRecipient.driver)),
+      );
+    }
+
+    final OrderWriteOutcome outcome = await StoreOrderTransaction.run(
+      orderModel.id,
+      action: 'assign:$chosenId',
+      allowed: (stored) => firstAccept ? StoreOrderWrite.canAccept(stored) : StoreOrderWrite.unchangedSince(stored, status: shownStatus, driverId: shownDriverId),
+      fields: StoreOrderWrite.assignFields(driverId: chosenId, driver: chosen.toJson(), estimatedTimeToPrepare: firstAccept ? orderModel.estimatedTimeToPrepare : null),
+      proof: (field: 'driverID', values: [chosenId]),
+      money: () => OrderMoney.accepting(orderModel, planOrder: firstAccept ? _planOrder(controller) : null),
+      onLate: finish,
+    );
+    if (!outcome.written) {
+      // Nothing is credited, counted or sent for an order that was not
+      // assigned.
+      await _orderNotWritten(outcome, controller, failureMessage: "Could not assign this order. Please try again.".tr);
+      return;
+    }
+    finish(outcome);
+    ShowToastDialog.closeLoader();
+    ShowToastDialog.showToast("Order assigned to the delivery man".tr);
+  });
 
   Dialog showListOfDeliverymenDialog(HomeController controller, isDark, OrderModel orderModel) {
     return Dialog(
@@ -1645,70 +1690,7 @@ class HomeScreen extends StatelessWidget {
                     onPressed: () async {
                       if (controller.selectDriverUser.value.id != null && controller.selectDriverUser.value.id != '') {
                         Get.back();
-                        ShowToastDialog.showLoader('Please wait...'.tr);
-                        await AudioPlayerService.playSound(false);
-
-                        final UserModel chosen = controller.selectDriverUser.value;
-                        final String chosenId = chosen.id.toString();
-                        // From the new order card this is the store accepting
-                        // the order (only while it is still "Order Placed");
-                        // from a card it is working on, a reassignment (only
-                        // while the order is still as shown, with the same
-                        // delivery man). Checked and written in one
-                        // transaction, and only status, driverID, driver (and
-                        // the preparation time) are written - never the
-                        // customer's remarks or anything the dispatch wrote.
-                        final String shownStatus = orderModel.status ?? '';
-                        final bool firstAccept = shownStatus == Constant.orderPlaced;
-                        final OrderWriteOutcome outcome = await FireStoreUtils.updateOrderIf(
-                          orderModel.id,
-                          allowed: (stored) => firstAccept ? StoreOrderWrite.canAccept(stored) : StoreOrderWrite.unchangedSince(stored, status: shownStatus, driverId: orderModel.driverID ?? ''),
-                          fields: StoreOrderWrite.assignFields(driverId: chosenId, driver: chosen.toJson(), estimatedTimeToPrepare: firstAccept ? orderModel.estimatedTimeToPrepare : null),
-                        );
-                        if (!outcome.written) {
-                          // Nothing is credited, counted or sent for an order
-                          // that was not assigned.
-                          await _orderNotWritten(outcome, controller, failureMessage: "Could not assign this order. Please try again.".tr);
-                          return;
-                        }
-
-                        // The delivery man the order named until now - read in
-                        // the same transaction, not the card's copy.
-                        final String previousDriverId = StoreOrderWrite.driverIdOf(outcome.stored);
-                        orderModel.driverID = chosenId;
-                        orderModel.driver = chosen;
-                        orderModel.status = Constant.orderInTransit;
-                        // The list is null on a driver who has never had an
-                        // order, and `?.add` silently did nothing then.
-                        chosen.inProgressOrderID ??= [];
-                        if (chosen.inProgressOrderID!.contains(orderModel.id) == false) {
-                          chosen.inProgressOrderID!.add(orderModel.id);
-                        }
-
-                        // Only the driver's order list: the store's copy of
-                        // the rest of their profile may be out of date.
-                        await FireStoreUtils.addDriverOrder(chosenId, orderModel.id);
-                        // Reassignment: the delivery man who had it is freed,
-                        // otherwise the order stayed on their list for ever
-                        // and they counted as "Occupied". Only now that the
-                        // order names the new one: freed earlier, it still
-                        // named him, so his app's assignment watcher put it
-                        // straight back on his list. A platform driver the
-                        // order had been offered to loses the offer the same
-                        // way (orderRequestData).
-                        if (previousDriverId.isNotEmpty && previousDriverId != chosenId) {
-                          await FireStoreUtils.releaseDriverOrder(previousDriverId, orderModel.id);
-                        }
-                        if (firstAccept) await _consumePlanOrder(controller);
-                        try {
-                          await FireStoreUtils.restaurantVendorWalletSet(orderModel);
-                        } catch (e) {
-                          log("Crediting the store for assigned order ${orderModel.id} failed: $e");
-                        }
-                        SendNotification.sendFcmMessage(Constant.restaurantAccepted, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status);
-                        SendNotification.sendFcmMessage(Constant.newDeliveryOrder, chosen.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: chosenId, recipient: PushRecipient.driver);
-                        ShowToastDialog.closeLoader();
-                        ShowToastDialog.showToast("Order assigned to the delivery man".tr);
+                        await _assignOrder(controller, orderModel, controller.selectDriverUser.value);
                       } else {
                         ShowToastDialog.showToast("Please select the delivery man".tr);
                       }
@@ -1760,7 +1742,12 @@ class HomeScreen extends StatelessWidget {
                                   children: [
                                     DsAvatar(name: "${driver.firstName} ${driver.lastName}", imageUrl: driver.profilePictureURL, size: 32),
                                     DsGap.sm,
-                                    Expanded(child: Text("${driver.firstName} ${driver.lastName}", style: t.bodyStrong)),
+                                    Expanded(
+                                      child: AccountName(
+                                        mark: AccountMarks.driverProfile(driver),
+                                        child: Text("${driver.firstName} ${driver.lastName}", style: t.bodyStrong),
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1876,6 +1863,36 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  /// Accepting by shipping with a courier: like [acceptOrder], only while the
+  /// order is still "Order Placed", and only the fields this step sets.
+  static Future<void> _shipOrder(HomeController controller, OrderModel orderModel, {required String companyName, required String trackingId}) => _once(orderModel, () async {
+    ShowToastDialog.showLoader('Please wait...'.tr);
+    await _silenceAlert();
+
+    void finish(OrderWriteOutcome outcome) {
+      orderModel.courierCompanyName = companyName.trim();
+      orderModel.courierTrackingId = trackingId.trim();
+      orderModel.status = Constant.orderShipped;
+      _tellCustomerAccepted(orderModel);
+    }
+
+    final OrderWriteOutcome outcome = await StoreOrderTransaction.run(
+      orderModel.id,
+      action: Constant.orderShipped,
+      allowed: StoreOrderWrite.canAccept,
+      fields: StoreOrderWrite.courierFields(companyName: companyName, trackingId: trackingId),
+      proof: (field: 'courierTrackingId', values: [trackingId.trim()]),
+      money: () => OrderMoney.accepting(orderModel),
+      onLate: finish,
+    );
+    if (!outcome.written) {
+      await _orderNotWritten(outcome, controller);
+      return;
+    }
+    finish(outcome);
+    ShowToastDialog.closeLoader();
+  });
+
   Dialog courierCompanyNameDialog(HomeController controller, isDark, OrderModel orderModel, BuildContext context) {
     return Dialog(
       insetPadding: const EdgeInsets.all(DsSpace.lg),
@@ -1903,33 +1920,10 @@ class HomeScreen extends StatelessWidget {
                   } else if (controller.courierCompanyTrackingId.value.text.isEmpty) {
                     ShowToastDialog.showToast("Please enter courier tracking id".tr);
                   } else {
-                    ShowToastDialog.showLoader('Please wait...'.tr);
-                    await AudioPlayerService.playSound(false);
-                    // Accepting by shipping: like [acceptOrder], only while the
-                    // order is still "Order Placed", and only the fields this
-                    // step sets.
-                    final OrderWriteOutcome outcome = await FireStoreUtils.updateOrderIf(
-                      orderModel.id,
-                      allowed: StoreOrderWrite.canAccept,
-                      fields: StoreOrderWrite.courierFields(companyName: controller.courierCompanyName.value.text, trackingId: controller.courierCompanyTrackingId.value.text),
-                    );
-                    if (!outcome.written) {
-                      Get.back();
-                      await _orderNotWritten(outcome, controller);
-                      return;
-                    }
-                    orderModel.courierCompanyName = controller.courierCompanyName.value.text.trim();
-                    orderModel.courierTrackingId = controller.courierCompanyTrackingId.value.text.trim();
-                    orderModel.status = Constant.orderShipped;
-                    try {
-                      await FireStoreUtils.restaurantVendorWalletSet(orderModel);
-                    } catch (e) {
-                      log("Crediting the store for shipped order ${orderModel.id} failed: $e");
-                    }
-                    SendNotification.sendFcmMessage(Constant.restaurantAccepted, orderModel.author?.fcmToken ?? '', {'orderId': orderModel.id}, recipientId: orderModel.authorID ?? orderModel.author?.id, orderStatus: orderModel.status);
-
-                    ShowToastDialog.closeLoader();
+                    // Closes this dialog only: the user may go back during the
+                    // spinner.
                     Get.back();
+                    await _shipOrder(controller, orderModel, companyName: controller.courierCompanyName.value.text, trackingId: controller.courierCompanyTrackingId.value.text);
                   }
                 },
               ),
@@ -2011,10 +2005,10 @@ class HomeScreen extends StatelessWidget {
                       style: t.bodySm.copyWith(color: Colors.white.withValues(alpha: 0.85)),
                     ),
                     const DsGap(DsSpace.xxs),
-                    // The owner's own name (client point 111); never an
-                    // employee's.
-                    VerifiedName(
-                      verified: VerifiedStore.ownName(controller.userModel.value),
+                    // The owner's own name, green or grey (client point 111,
+                    // F33); never an employee's.
+                    AccountName(
+                      mark: VerifiedStore.ownMark(controller.userModel.value),
                       size: 20,
                       onDark: true,
                       child: Text(
@@ -2060,7 +2054,8 @@ class HomeScreen extends StatelessWidget {
               padding: const EdgeInsets.only(top: DsSpace.lg),
               child: CurrentStoreCard(
                 storeName: controller.vendermodel.value.title,
-                storePhoto: controller.vendermodel.value.photo,
+                // Its logo when it has one (client point 46).
+                storePhoto: controller.vendermodel.value.logoOrPhoto,
                 isDark: isDark,
                 store: controller.vendermodel.value,
               ),

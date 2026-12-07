@@ -42,11 +42,12 @@ class ChatController extends GetxController {
   RxString chatType = "".obs;
   UserModel? receiverUser;
 
-  /// The other side's green "Verified" badge in the header (client point
-  /// 111), by [chatType] ([ChatVerified]). A `receivedVerified` bool passed
-  /// by the screen that opened the chat (from its own fresh profile read)
-  /// is used as is; otherwise it is looked up once the receiver is known.
-  final RxBool receivedVerified = false.obs;
+  /// The other side's badge in the header (client point 111, F33: green,
+  /// grey, black for a deleted account), by [chatType] ([ChatVerified]). A
+  /// `receivedMark` passed by the screen that opened the chat (from its own
+  /// read) is used as is; otherwise (or when it is none) it is looked up
+  /// once the receiver is known. Deleted: no new message can be written.
+  final Rx<AccountMark> receivedMark = AccountMark.none.obs;
 
   /// The store's `vendors` id when the screen that opened the chat passed
   /// one (`vendorId`); otherwise it is looked up when the first message is
@@ -91,26 +92,26 @@ class ChatController extends GetxController {
       token.value = argumentData['token'] ?? '';
       chatType.value = argumentData['chatType'] ?? "";
       vendorIdArgument = (argumentData['vendorId'] ?? argumentData['vendorID'] ?? '').toString();
-      final Object? passedVerified = argumentData['receivedVerified'];
-      if (passedVerified is bool) receivedVerified.value = passedVerified;
+      final Object? passedMark = argumentData['receivedMark'];
+      if (passedMark is AccountMark) receivedMark.value = passedMark;
       receiverUser = await FireStoreUtils.getUserForChat(receivedId.value);
-      if (passedVerified is! bool) unawaited(_loadReceivedVerified());
+      if (receivedMark.value == AccountMark.none) unawaited(_loadReceivedMark());
     }
     log("senderId :: ${senderId.value} :: receivedId :: ${receivedId.value}");
 
     setSeen();
   }
 
-  /// [receivedVerified] by the chat's type: a store chat uses the store
-  /// this chat is about ([_storeVendorId], found once and reused by the
-  /// first message's push).
-  Future<void> _loadReceivedVerified() async {
+  /// [receivedMark] by the chat's type: a store chat uses the store this
+  /// chat is about ([_storeVendorId], found once and reused by the first
+  /// message's push).
+  Future<void> _loadReceivedMark() async {
     try {
       final String? storeId = ChatVerified.peerOf(chatType.value) == ChatPeer.store ? await _storeVendorId() : null;
-      final bool verified = await ChatVerified.lookup(chatType: chatType.value, receivedId: receivedId.value, storeId: storeId, receiver: receiverUser);
-      if (!isClosed) receivedVerified.value = verified;
+      final AccountMark mark = await ChatVerified.mark(chatType: chatType.value, receivedId: receivedId.value, storeId: storeId, receiver: receiverUser);
+      if (!isClosed) receivedMark.value = mark;
     } catch (e) {
-      log("chat receivedVerified failed (${e.runtimeType})");
+      log("chat receivedMark failed (${e.runtimeType})");
     }
   }
 
@@ -134,6 +135,11 @@ class ChatController extends GetxController {
     // throwing out of the send handler.
     if (!hasThread) {
       ShowToastDialog.showToast("Something went wrong, please try again.".tr);
+      return;
+    }
+    // The other side's account was deleted (F33): nobody would read it.
+    if (receivedMark.value.isDeleted) {
+      ShowToastDialog.showToast("This account was deleted".tr);
       return;
     }
     List<String> senderReceiverId = [controller.senderId.value, controller.receivedId.value];

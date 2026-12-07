@@ -65,9 +65,9 @@ class DineInBookingDetails extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      VerifiedBuilder(
-                                        future: verifiedStoreOf(vendorId: booking.vendorID, snapshot: booking.vendor),
-                                        builder: (context, verified) => VerifiedRichName(name: booking.vendor!.title.toString(), verified: verified, style: t.title, size: 18),
+                                      MarkBuilder(
+                                        future: storeMarkOf(vendorId: booking.vendorID, snapshot: booking.vendor),
+                                        builder: (context, mark) => MarkedRichName(name: booking.vendor!.title.toString(), mark: mark, style: t.title, size: 18),
                                       ),
                                       const DsGap(DsSpace.xxs),
                                       Text(booking.vendor!.locationText, style: t.bodySecondary),

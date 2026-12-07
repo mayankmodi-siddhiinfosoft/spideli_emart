@@ -7,6 +7,7 @@ import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/services/parcel_tracking_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -117,12 +118,15 @@ class _ParcelProofSheetState extends State<_ParcelProofSheet> {
     }
     ShowToastDialog.showLoader("Please wait".tr);
     try {
-      final url = await Constant.uploadUserImageToFireStorage(_photo!, widget.photoStoragePath, '${DateTime.now().millisecondsSinceEpoch}.jpg');
+      await TransactionGuard.requireOnline();
+      final url = await Constant.uploadUserImageToFireStorage(_photo!, widget.photoStoragePath, '${DateTime.now().millisecondsSinceEpoch}.jpg')
+          .timeout(const Duration(seconds: 60));
       ShowToastDialog.closeLoader();
       if (mounted) Navigator.of(context).pop({'type': 'photo', 'photoUrl': url, 'at': Timestamp.now(), 'by': by});
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Upload failed, please try again".tr);
+      // Only the photo was being sent: a lost upload can be sent again.
+      ShowToastDialog.showToast((e is OfflineException ? TransactionGuard.offlineMessage : "Upload failed, please try again").tr);
     }
   }
 

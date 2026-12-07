@@ -6,11 +6,13 @@ import 'package:driver/models/cab_order_model.dart';
 import 'package:driver/models/tax_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// A Firestore that cannot reach the server: every transaction fails, as
 /// offline. Plain writes still go to the local copy (the queue).
@@ -30,6 +32,8 @@ class _OfflineFirestore extends FakeFirebaseFirestore {
 /// The Driver app's money on a Cab ride: the wallet credit, the cash platform
 /// fee, and the trip end when the server cannot be reached.
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   TaxModel percent(String tax) => TaxModel(title: 'GST', tax: tax, type: 'percentage', enable: true);
 
   group('wallet at the end of a ride', () {
@@ -38,6 +42,10 @@ void main() {
     setUp(() async {
       db = FakeFirebaseFirestore();
       FireStoreUtils.fireStore = db;
+      TransactionGuard.reset();
+      TransactionGuard.db = () => db;
+      TransactionGuard.uid = () => 'd1';
+      FireStoreUtils.pendingWrites = () async {};
       await db.collection('users').doc('o1').set({'id': 'o1', 'wallet_amount': 100});
     });
 
@@ -59,7 +67,7 @@ void main() {
     Future<num> balance() async => (await db.collection('users').doc('o1').get()).data()!['wallet_amount'] as num;
 
     test('cash: the commission and the platform fee with its taxes come off the wallet', () async {
-      await CabHomeController().updateCabWalletAmount(ride('cod'));
+      await CabHomeController().settleRide(ride('cod'));
       final List<Map<String, dynamic>> r = await rows();
       expect(r.map((e) => e['note']), unorderedEquals(['Admin commission deducted', 'Platform fee deducted']));
       final fee = r.firstWhere((e) => e['note'] == 'Platform fee deducted');
@@ -69,19 +77,41 @@ void main() {
     });
 
     test('a cash ride completed twice takes the platform fee off once', () async {
-      await CabHomeController().updateCabWalletAmount(ride('cod'));
-      await CabHomeController().updateCabWalletAmount(ride('cod'));
+      await CabHomeController().settleRide(ride('cod'));
+      await CabHomeController().settleRide(ride('cod'));
       final List<Map<String, dynamic>> fees = (await rows()).where((e) => e['note'] == 'Platform fee deducted').toList();
       expect(fees, hasLength(1));
       expect(fees.single['id'], 'cab_platformFee_r1');
+      // The commission too, and the ride is marked.
+      expect((await rows()).where((e) => e['note'] == 'Admin commission deducted'), hasLength(1));
+      expect(await balance(), closeTo(100 - 8 - 2.36, 1e-9));
+      expect((await db.collection('rides').doc('r1').get()).data(), containsPair('driverCredited', true));
     });
 
     test('online: the fare less the coupon and its taxes is credited, never the platform fee', () async {
-      await CabHomeController().updateCabWalletAmount(ride('stripe'));
+      await CabHomeController().settleRide(ride('stripe'));
       final List<Map<String, dynamic>> r = await rows();
       expect(r.map((e) => e['note']), unorderedEquals(['Booking amount credited', 'Admin commission deducted']));
       expect(r.firstWhere((e) => e['note'] == 'Booking amount credited')['amount'], closeTo(88, 1e-9));
       expect(await balance(), closeTo(100 + 88 - 8, 1e-9));
+      expect((await db.collection('rides').doc('r1').get()).data(), containsPair('status', 'Order Completed'));
+    });
+
+    test('a ride an older version of the app credited, then stopped before completing, is not credited again', () async {
+      await db.collection('wallet').doc('random').set({'id': 'random', 'order_id': 'r1', 'user_id': 'o1', 'isTopUp': true, 'note': 'Booking amount credited', 'amount': 88});
+      await CabHomeController().settleRide(ride('stripe'));
+      expect((await rows()).map((e) => e['id']), unorderedEquals(['random', 'cab_commission_r1']));
+      expect(await balance(), closeTo(100 - 8, 1e-9));
+    });
+
+    test('a credit that gets no answer does not complete the ride', () async {
+      final _OfflineFirestore offline = _OfflineFirestore();
+      FireStoreUtils.fireStore = offline;
+      TransactionGuard.db = () => offline;
+      await offline.collection('rides').doc('r1').set({'id': 'r1', 'status': 'In Transit'});
+      await expectLater(CabHomeController().settleRide(ride('stripe')), throwsA(isA<UnconfirmedException>()));
+      expect((await offline.collection('rides').doc('r1').get()).data()!['status'], 'In Transit');
+      expect(TransactionGuard.pendingOf('settle:rides:r1'), isNotNull);
     });
   });
 
@@ -101,6 +131,10 @@ void main() {
     Future<CabHomeController> withRide(WidgetTester tester, FakeFirebaseFirestore db, String method) async {
       await tester.pumpWidget(GetMaterialApp(builder: EasyLoading.init(), home: const Scaffold()));
       FireStoreUtils.fireStore = db;
+      TransactionGuard.reset();
+      TransactionGuard.db = () => db;
+      TransactionGuard.uid = () => 'd1';
+      FireStoreUtils.pendingWrites = () async {};
       await tester.runAsync(() => db.collection('rides').doc('r1').set(stored(method)));
       final CabHomeController c = CabHomeController();
       c.currentOrder.value = CabOrderModel.fromJson(stored(method));
@@ -148,11 +182,18 @@ void main() {
       Map<String, dynamic> after = (await tester.runAsync(() => db.collection('rides').doc('r1').get()))!.data()!;
       expect(after['subTotal'], '1632.0', reason: 'no blind write: the customer may pay online meanwhile');
       expect(after['trafficPricing']['actualMinutes'], isNull);
-      // The driver confirms the cash: still offline, the fare collected is written.
+      // The driver confirms the cash: still offline, the fare collected is
+      // written and the ride ends, its commission owed.
+      c.currentOrder.value.driver = UserModel(id: 'd1', ownerId: 'o1');
+      NetworkMonitor.probe = () async => false;
+      addTearDown(() => NetworkMonitor.probe = () async => true);
       await tester.runAsync(c.completeRide);
       after = (await tester.runAsync(() => db.collection('rides').doc('r1').get()))!.data()!;
       expect(after['trafficPricing']['actualMinutes'], 30);
       expect(after['subTotal'], '1920.0');
+      expect(after['status'], 'Order Completed');
+      expect(after['creditPending'], isTrue);
+      expect((await tester.runAsync(() => db.collection('wallet').get()))!.docs, isEmpty, reason: 'no money without the server');
       await settle(tester);
     });
 

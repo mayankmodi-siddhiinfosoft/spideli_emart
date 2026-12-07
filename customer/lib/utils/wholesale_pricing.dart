@@ -336,6 +336,7 @@ class WholesalePricing {
   /// Returns null when a WHOLESALE line can't be re-priced (product or store
   /// unavailable, or an error): its stored price is the wholesale unit price,
   /// and adding it as a plain line would sell at that price at any quantity.
+  /// Null too when the store's owner deleted their account.
   static Future<CartProductModel?> reorderLine(CartProductModel line, {VendorModel? vendor}) async {
     final String productId = (line.id ?? '').split('~').first;
     final String? variantId = (line.id ?? '').contains('~') ? line.id!.split('~').last : null;
@@ -344,7 +345,10 @@ class WholesalePricing {
       ..wholesaleMinQty = '';
     try {
       final ProductModel? product = await FireStoreUtils.getProductById(productId);
-      final VendorModel? store = (vendor?.id != null) ? vendor : await FireStoreUtils.getVendorById(line.vendorID ?? '');
+      final VendorModel? now = await FireStoreUtils.getVendorById(vendor?.id ?? line.vendorID ?? '');
+      // Its owner deleted their account (spec F30): nothing can be ordered.
+      if (now?.ownerDeleted == true) return null;
+      final VendorModel? store = (vendor?.id != null) ? vendor : now;
       if (product == null || store == null) return line.isWholesale == true ? null : copy;
       copy.lineMeta = metaFor(product, store, variantId: variantId);
       copy.addons ??= _legacyAddons(copy, product, store);

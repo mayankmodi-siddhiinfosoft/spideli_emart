@@ -16,6 +16,8 @@ import 'package:spideliprovider/services/task_job_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/task_file_picker.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
+import 'package:spideliprovider/widgets/common_ui.dart';
 
 /// Adds a task to a booking, or edits one not yet done or paid: title,
 /// description, date, price, its worker and files.
@@ -80,6 +82,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final String title = _title.text.trim();
     final double? price = double.tryParse(_price.text.trim());
     if (title.isEmpty) {
@@ -91,16 +94,24 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       return;
     }
     setState(() => _saving = true);
+    final int mark = TransactionGuard.mark();
     ShowToastDialog.showLoader("Please wait".tr);
+    Object? failure;
     try {
       final OnProviderOrderModel order = widget.order;
-      final String taskId = widget.task?.id ?? TaskJobService.newTaskId(order.id);
+      final BookingTask content = BookingTask(id: '', title: title, description: _description.text.trim(), date: Timestamp.fromDate(_date), price: price, workerId: _workerId);
+      final String key = TaskJobService.contentKey(content, files: [for (final f in _files) f.url, for (final f in _picked) f.file.path]);
+      final String taskId = widget.task?.id ?? TaskJobService.idOfNew(order.id, key);
+      final ModalRoute<dynamic>? form = mounted ? ModalRoute.of(context) : null;
+      // Known only later: the form must not save it a second time.
+      void close() => CommonUI.closeIfOpen(form);
       final List<TaskFile> files = [
         ..._files,
         for (final PickedTaskFile picked in _picked) await TaskJobService.uploadFile(bookingId: order.id, taskId: taskId, file: picked.file, name: picked.name),
       ];
       final Timestamp now = Timestamp.now();
       if (widget.task == null) {
+        void added() => unawaited(BookingNotifier.notifyTask(BookingEvent.taskAdded, order, taskWorkerId: _workerId));
         await TaskJobService.addTask(
           order.id,
           BookingTask(
@@ -116,17 +127,26 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
             createdAt: now,
             updatedAt: now,
           ),
+          content: key,
+          onLate: () {
+            added();
+            close();
+          },
         );
-        unawaited(BookingNotifier.notifyTask(BookingEvent.taskAdded, order, taskWorkerId: _workerId));
+        added();
       } else {
-        await TaskJobService.updateTask(order.id, widget.task!.copyWith(title: title, description: _description.text.trim(), date: Timestamp.fromDate(_date), price: price, files: files, workerId: _workerId));
+        await TaskJobService.updateTask(order.id, widget.task!.copyWith(title: title, description: _description.text.trim(), date: Timestamp.fromDate(_date), price: price, files: files, workerId: _workerId), content: key, onLate: close);
       }
-      ShowToastDialog.closeLoader();
-      Get.back();
     } catch (e) {
+      failure = e;
+    } finally {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
       if (mounted) setState(() => _saving = false);
+    }
+    if (failure != null) {
+      TransactionGuard.show(failure, refused: "Something went wrong. Please try again.");
+    } else if (mounted && !TransactionGuard.leftSince(mark)) {
+      Get.back();
     }
   }
 

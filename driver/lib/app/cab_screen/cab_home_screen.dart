@@ -19,6 +19,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:pin_code_fields/pin_code_fields.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype A/B/C – full-bleed map with a docked [DsMapPanel] that switches
 /// between the incoming request card, the live-trip panel and nothing.
@@ -392,7 +393,12 @@ class CabHomeScreen extends StatelessWidget {
         section: DsSection.cab,
         sectionLabel: "Cab".tr,
         stops: [
-          DsRouteStop(kind: DsStopKind.pickup, label: order.author?.fullName() ?? '', address: AddressFormat.orPlaceholder(order.sourceLocationName)),
+          DsRouteStop(
+            kind: DsStopKind.pickup,
+            label: order.author?.fullName() ?? '',
+            labelBadge: RecordBadge(id: order.authorID, size: 14),
+            address: AddressFormat.orPlaceholder(order.sourceLocationName),
+          ),
           DsRouteStop(kind: DsStopKind.drop, label: "Destination".tr, address: AddressFormat.orPlaceholder(order.destinationLocationName)),
         ],
         metrics: metrics,
@@ -561,22 +567,43 @@ class CabHomeScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(order.author?.fullName() ?? '', style: t.titleSm),
+                          RecordName(id: order.authorID, name: order.author?.fullName() ?? '', maxLines: 2, style: t.titleSm),
                           Text(AddressFormat.orPlaceholder(order.sourceLocationName), style: t.bodySm),
                         ],
                       ),
                     ),
-                    const DsGap(DsSpace.sm),
-                    callOrChatButton,
-                    const DsGap(DsSpace.sm),
-                    chatButton,
+                    // F33: no call or chat with a deleted customer.
+                    UnlessDeleted(
+                      id: order.authorID,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const DsGap(DsSpace.sm),
+                          callOrChatButton,
+                          const DsGap(DsSpace.sm),
+                          chatButton,
+                        ],
+                      ),
+                    ),
                   ],
                 )
               else
                 DsRouteStops(
                   stops: [
-                    DsRouteStop(kind: DsStopKind.pickup, label: order.author?.fullName() ?? '', address: AddressFormat.orPlaceholder(order.sourceLocationName), trailing: callOrChatButton),
-                    DsRouteStop(kind: DsStopKind.drop, label: "Destination".tr, address: AddressFormat.orPlaceholder(order.destinationLocationName), trailing: chatButton),
+                    DsRouteStop(
+                      kind: DsStopKind.pickup,
+                      label: order.author?.fullName() ?? '',
+                      labelBadge: RecordBadge(id: order.authorID, size: 14),
+                      address: AddressFormat.orPlaceholder(order.sourceLocationName),
+                      // F33: no call or chat with a deleted customer.
+                      trailing: UnlessDeleted(id: order.authorID, child: callOrChatButton),
+                    ),
+                    DsRouteStop(
+                      kind: DsStopKind.drop,
+                      label: "Destination".tr,
+                      address: AddressFormat.orPlaceholder(order.destinationLocationName),
+                      trailing: UnlessDeleted(id: order.authorID, child: chatButton),
+                    ),
                   ],
                 ),
               if (CabRideExtras.hasContent(order)) ...[

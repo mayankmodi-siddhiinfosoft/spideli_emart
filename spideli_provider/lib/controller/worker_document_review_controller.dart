@@ -7,6 +7,8 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/worker_document_push.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/utils/verified_rules.dart';
 
 /// One worker's documents, reviewed by their provider. The worker record, the
@@ -114,6 +116,15 @@ class WorkerDocumentReviewController extends GetxController {
       !notYourWorker.value &&
       !notWorkerRecord.value &&
       VerifiedRules.worker(flag: worker.value?.isDocumentVerify, overall: state);
+
+  /// F33: green as [verifiedBadge]; grey when this screen's status is known
+  /// and not verified; nothing while loading, when the required types could
+  /// not be read, or for a worker that is not this provider's.
+  AccountMark get badge => AccountMarks.workerRule(
+        known: !isLoading.value && !typesLoadFailed.value && !notYourWorker.value && !notWorkerRecord.value,
+        flag: worker.value?.isDocumentVerify,
+        overall: state,
+      );
 
   List<DocumentType> get missing => WorkerVerificationRules.missing(types, uploads);
 

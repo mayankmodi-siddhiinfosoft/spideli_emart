@@ -9,8 +9,9 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/store_subscription_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/deleted_account.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -61,16 +62,40 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
 
   String _storeName(String? id) => _vendors[id ?? '']?.title ?? "Store".tr;
 
+  /// The store's name and badge (F33): from its document when read;
+  /// otherwise (gone, or not read) the server says whether it was deleted:
+  /// black and "Deleted account", else the name alone.
+  Widget _storeLine(String? id, TextStyle style) {
+    final VendorModel? vendor = _vendors[id ?? ''];
+    if (vendor != null) return StoreAccountName(vendor: vendor, size: 14, child: Text(_storeName(id), style: style));
+    return MarkBuilder(
+      future: storeMarkOf(vendorId: id),
+      builder: (context, mark) => AccountName(mark: mark, size: 14, child: Text(mark.isDeleted ? DeletedAccount.label : _storeName(id), style: style)),
+    );
+  }
+
+  /// The "Store" row of a payment, as [_storeLine].
+  Widget _storeRow(BuildContext context, String? id) {
+    final VendorModel? vendor = _vendors[id ?? ''];
+    if (vendor != null) return SubUi.row(context, "Store".tr, _storeName(id), valueTrailing: StoreVerifiedBadge(vendor: vendor));
+    return MarkBuilder(
+      future: storeMarkOf(vendorId: id),
+      builder: (context, mark) => SubUi.row(context, "Store".tr, mark.isDeleted ? DeletedAccount.label : _storeName(id), valueTrailing: GapBadge(mark: mark)),
+    );
+  }
+
   Future<void> _run(Future<void> Function() action, String done) async {
     ShowToastDialog.showLoader("Please wait...".tr);
+    final int mark = TransactionGuard.mark();
     try {
       await action();
       ShowToastDialog.closeLoader();
       ShowToastDialog.showToast(done);
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("${'Something went wrong:'.tr} $e");
+      TransactionGuard.show(e, refused: "${'Something went wrong:'.tr} $e");
     }
+    if (!mounted || TransactionGuard.leftSince(mark)) return;
     await _load();
   }
 
@@ -269,7 +294,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
                   children: [
                     SubUi.title(context, plan?.title ?? '-'),
                     const DsGap(DsSpace.xxs),
-                    StoreVerifiedName(vendor: _vendors[s.vendorID ?? ''], size: 14, child: Text(_storeName(s.vendorID), style: t.bodySm)),
+                    _storeLine(s.vendorID, t.bodySm),
                   ],
                 ),
               ),
@@ -342,7 +367,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
               ],
             ),
           ],
-          if (status == VendorSubscriptionModel.statusExpired && plan != null && _vendors[s.vendorID ?? ''] != null)
+          if (status == VendorSubscriptionModel.statusExpired && plan != null && _vendors[s.vendorID ?? '']?.ownerDeleted == false)
             Padding(
               padding: const EdgeInsets.only(top: DsSpace.sm),
               child: Align(
@@ -379,7 +404,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
             ],
           ),
           const DsGap(DsSpace.md),
-          SubUi.row(context, "Store".tr, _storeName(p.vendorID), valueTrailing: StoreVerifiedBadge(vendor: _vendors[p.vendorID ?? ''])),
+          _storeRow(context, p.vendorID),
           SubUi.row(context, "Date".tr, p.createdAt == null ? '-' : Constant.timestampToDateTime(p.createdAt!)),
           SubUi.row(context, "Paid with".tr, (p.paymentMethod ?? '-').capitalizeFirst ?? '-'),
           SubUi.row(context, "Status".tr, (p.status ?? '-').capitalizeFirst ?? '-'),

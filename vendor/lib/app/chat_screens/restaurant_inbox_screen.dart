@@ -9,6 +9,7 @@ import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/models/inbox_model.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_marks.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/store_chat.dart';
 import 'package:vendor/utils/store_chat_session.dart';
@@ -65,11 +66,13 @@ class _RestaurantInboxScreenState extends State<RestaurantInboxScreen> {
         // getUserById, not getUserProfile: getUserProfile also makes the user
         // it reads the session's user (Constant.userModel), so every row
         // drawn here made the store "signed in" as that customer.
+        final String otherId = (inboxModel.receiverId == store.storeId ? inboxModel.senderId : inboxModel.receiverId) ?? '';
         return FutureBuilder<UserModel?>(
-          future: FireStoreUtils.getUserById(inboxModel.receiverId == store.storeId ? inboxModel.senderId! : inboxModel.receiverId!),
+          future: FireStoreUtils.getUserById(otherId),
           builder: (context, snapshot) {
-            if (!snapshot.hasData || snapshot.hasError || snapshot.connectionState == ConnectionState.waiting) {
-              return snapshot.connectionState == ConnectionState.waiting ? const _InboxRowSkeleton() : const SizedBox();
+            // Read with no profile: the account is deleted, the conversation stays.
+            if (snapshot.hasError || snapshot.connectionState != ConnectionState.done) {
+              return snapshot.hasError ? const SizedBox() : const _InboxRowSkeleton();
             } else {
               UserModel? customer = snapshot.data;
               return DsFadeSlideIn(
@@ -90,8 +93,10 @@ class _RestaurantInboxScreenState extends State<RestaurantInboxScreen> {
                         "senderName": store.isEmployee ? store.displayName : restaurant?.fullName(),
                         "senderId": store.storeId,
                         "senderProfileUrl": store.isEmployee ? store.photo : restaurant?.profilePictureURL,
-                        "receivedName": customer?.fullName(),
-                        "receivedId": customer?.id,
+                        // Only a real name: with none the chat screen picks the
+                        // text from the customer's badge (F33).
+                        "receivedName": customer?.fullName().trim() ?? '',
+                        "receivedId": customer?.id ?? otherId,
                         "receivedProfileUrl": customer?.profilePictureURL,
                         "orderId": inboxModel.orderId,
                         "token": restaurant?.fcmToken,
@@ -100,7 +105,8 @@ class _RestaurantInboxScreenState extends State<RestaurantInboxScreen> {
                     );
                   },
                   avatar: DsAvatar(imageUrl: customer?.profilePictureURL, name: customer?.fullName(), size: 52),
-                  name: "${customer?.fullName()}",
+                  person: customer,
+                  personId: otherId,
                   date: Constant.timestampToDate(inboxModel.createdAt!),
                   subtitle: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",
                   subtitleIcon: Icons.receipt_long_outlined,
@@ -135,7 +141,11 @@ class _RestaurantInboxScreenState extends State<RestaurantInboxScreen> {
 class _ConversationRow extends StatelessWidget {
   final VoidCallback onTap;
   final Widget avatar;
-  final String name;
+  /// The customer's profile (null: not found or not read).
+  final UserModel? person;
+
+  /// The customer's account: the badge after the name (F33).
+  final String? personId;
   final String date;
   final String subtitle;
   final IconData subtitleIcon;
@@ -145,7 +155,8 @@ class _ConversationRow extends StatelessWidget {
   const _ConversationRow({
     required this.onTap,
     required this.avatar,
-    required this.name,
+    required this.person,
+    this.personId,
     required this.date,
     required this.subtitle,
     required this.subtitleIcon,
@@ -182,7 +193,13 @@ class _ConversationRow extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
+                              // Green, grey, or black when the account was deleted (F33).
+                              // No name: "Deleted account" only when the badge is black.
+                              child: RecordName(
+                                id: personId,
+                                rule: PersonRule.customer,
+                                text: (mark) => Text(UserModel.nameOf(person, deleted: mark.isDeleted), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
+                              ),
                             ),
                             const DsGap(DsSpace.sm),
                             Text(date, style: t.caption),

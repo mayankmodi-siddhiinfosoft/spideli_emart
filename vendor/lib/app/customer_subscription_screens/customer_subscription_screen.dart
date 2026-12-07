@@ -13,6 +13,8 @@ import 'package:vendor/models/vendor_subscription_plan_model.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/customer_subscription_service.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 
@@ -605,9 +607,18 @@ class _CustomerSubscriptionScreenState extends State<CustomerSubscriptionScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    waiting ? "Loading...".tr : (name.isEmpty ? "Unknown customer".tr : name),
-                    style: waiting ? t.bodyStrong.withColor(c.textMuted) : t.titleSm,
+                  // The subscriber's badge (F33): green, grey, or black when the
+                  // account was deleted.
+                  PersonMark(
+                    id: customerId,
+                    rule: PersonRule.customer,
+                    builder: (context, mark) => AccountName(
+                      mark: waiting ? AccountMark.none : mark,
+                      child: Text(
+                        waiting ? "Loading...".tr : (name.isNotEmpty ? name : (mark.isDeleted ? "Deleted account".tr : "Unknown customer".tr)),
+                        style: waiting ? t.bodyStrong.withColor(c.textMuted) : t.titleSm,
+                      ),
+                    ),
                   ),
                   if (phone.isNotEmpty) ...[
                     const DsGap(DsSpace.xxs),

@@ -35,6 +35,8 @@ class ParcelOrderDetails extends StatelessWidget {
       init: ParcelOrderDetailsController(),
       builder: (controller) {
         final String statusLabel = BookingStatusTabs.parcelLabel(controller.parcelOrder.value);
+        // Read here, not inside the driver's mark builder, so that GetX tracks it.
+        final bool reviewed = controller.ratingModel.value.id != null && controller.ratingModel.value.id!.isNotEmpty;
         return DsScaffold(
           appBar: DsAppBar(
             title: "Order Details".tr,
@@ -198,110 +200,112 @@ class ParcelOrderDetails extends StatelessWidget {
                     // only offered the parcel, or one who declined, is not its driver).
                     if (controller.parcelOrder.value.driver != null &&
                         BookingStatusTabs.driverAccepted(controller.parcelOrder.value.status, controller.parcelOrder.value.driverId, controller.parcelOrder.value.driver?.id)) ...[
-                      ParcelCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ParcelCardTitle("About Driver".tr, icon: Icons.badge_outlined),
-                            Row(
-                              children: [
-                                DsAvatar(
-                                  imageUrl: controller.driverUser.value?.profilePictureURL ?? '',
-                                  name: controller.parcelOrder.value.driver?.fullName() ?? '',
-                                  size: 52,
-                                  ring: true,
-                                ),
-                                const DsGap(DsSpace.lg),
-                                Expanded(
-                                  child: ServiceVerified.nameText(
-                                    controller.parcelOrder.value.driver?.fullName() ?? '',
-                                    verified: ServiceVerified.driver(
-                                      fresh: controller.driverUser.value,
-                                      snapshot: controller.parcelOrder.value.driver,
-                                      driverId: controller.parcelOrder.value.driverId,
+                      DriverMarkBuilder(
+                        fresh: controller.driverUser.value,
+                        snapshot: controller.parcelOrder.value.driver,
+                        driverId: controller.parcelOrder.value.driverId,
+                        builder: (context, mark) => ParcelCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ParcelCardTitle("About Driver".tr, icon: Icons.badge_outlined),
+                              Row(
+                                children: [
+                                  DsAvatar(
+                                    imageUrl: controller.driverUser.value?.profilePictureURL ?? '',
+                                    name: controller.parcelOrder.value.driver?.fullName() ?? '',
+                                    size: 52,
+                                    ring: true,
+                                  ),
+                                  const DsGap(DsSpace.lg),
+                                  Expanded(
+                                    child: ServiceVerified.nameText(
+                                      controller.parcelOrder.value.driver?.fullName() ?? '',
+                                      mark: mark,
+                                      style: t.title,
+                                      size: 18,
                                     ),
-                                    style: t.title,
-                                    size: 18,
+                                  ),
+                                  const DsGap(DsSpace.sm),
+                                  DsBadge(
+                                    label: (controller.driverUser.value?.averageRating ?? 0).toStringAsFixed(1),
+                                    tone: DsTone.warning,
+                                    icon: Icons.star_rounded,
+                                  ),
+                                ],
+                              ),
+                              Visibility(
+                                visible: controller.parcelOrder.value.status == Constant.orderCompleted ? true : false,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: DsSpace.lg),
+                                  child: DsButton.tonal(
+                                    label: reviewed ? 'Update Review'.tr : 'Add Review'.tr,
+                                    icon: Icons.rate_review_outlined,
+                                    expand: true,
+                                    onPressed: () async {
+                                      final result = await Get.to(() => ParcelReviewScreen(), arguments: {'order': controller.parcelOrder.value});
+
+                                      // If review was submitted successfully
+                                      if (result == true) {
+                                        await controller.fetchDriverDetails();
+                                      }
+                                    },
                                   ),
                                 ),
-                                const DsGap(DsSpace.sm),
-                                DsBadge(
-                                  label: (controller.driverUser.value?.averageRating ?? 0).toStringAsFixed(1),
-                                  tone: DsTone.warning,
-                                  icon: Icons.star_rounded,
-                                ),
-                              ],
-                            ),
-                            Visibility(
-                              visible: controller.parcelOrder.value.status == Constant.orderCompleted ? true : false,
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: DsSpace.lg),
-                                child: DsButton.tonal(
-                                  label: controller.ratingModel.value.id != null && controller.ratingModel.value.id!.isNotEmpty ? 'Update Review'.tr : 'Add Review'.tr,
-                                  icon: Icons.rate_review_outlined,
-                                  expand: true,
-                                  onPressed: () async {
-                                    final result = await Get.to(() => ParcelReviewScreen(), arguments: {'order': controller.parcelOrder.value});
-
-                                    // If review was submitted successfully
-                                    if (result == true) {
-                                      await controller.fetchDriverDetails();
-                                    }
-                                  },
-                                ),
                               ),
-                            ),
-                            if (controller.parcelOrder.value.status != Constant.orderCompleted)
-                              Padding(
-                                padding: const EdgeInsets.only(top: DsSpace.lg),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: DsButton.secondary(
-                                        label: "Call".tr,
-                                        icon: Icons.call_outlined,
-                                        expand: true,
-                                        onPressed: () {
-                                          Constant.makePhoneCall(controller.parcelOrder.value.driver!.phoneNumber.toString());
-                                        },
+                              // No call or chat with a deleted account (F33).
+                              if (controller.parcelOrder.value.status != Constant.orderCompleted && !mark.isDeleted)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: DsSpace.lg),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: DsButton.secondary(
+                                          label: "Call".tr,
+                                          icon: Icons.call_outlined,
+                                          expand: true,
+                                          onPressed: () {
+                                            Constant.makePhoneCall(controller.parcelOrder.value.driver!.phoneNumber.toString());
+                                          },
+                                        ),
                                       ),
-                                    ),
-                                    const DsGap(DsSpace.md),
-                                    Expanded(
-                                      child: DsButton.secondary(
-                                        label: "Chat".tr,
-                                        icon: Icons.chat_bubble_outline_rounded,
-                                        expand: true,
-                                        onPressed: () async {
-                                          ShowToastDialog.showLoader("Please wait...".tr);
+                                      const DsGap(DsSpace.md),
+                                      Expanded(
+                                        child: DsButton.secondary(
+                                          label: "Chat".tr,
+                                          icon: Icons.chat_bubble_outline_rounded,
+                                          expand: true,
+                                          onPressed: () async {
+                                            ShowToastDialog.showLoader("Please wait...".tr);
 
-                                          UserModel? customer = await FireStoreUtils.getUserProfile(controller.parcelOrder.value.authorID ?? '');
-                                          UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.parcelOrder.value.driverId ?? '');
+                                            UserModel? customer = await FireStoreUtils.getUserProfile(controller.parcelOrder.value.authorID ?? '');
+                                            UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.parcelOrder.value.driverId ?? '');
 
-                                          ShowToastDialog.closeLoader();
+                                            ShowToastDialog.closeLoader();
 
-                                          Get.to(
-                                            const ChatScreen(),
-                                            arguments: {
-                                              "senderName": customer?.fullName(),
-                                              "receivedName": driverUser?.fullName(),
-                                              "orderId": controller.parcelOrder.value.id,
-                                              "receivedId": driverUser?.id,
-                                              "senderId": customer?.id,
-                                              "senderProfileUrl": customer?.profilePictureURL,
-                                              "receivedProfileUrl": driverUser?.profilePictureURL,
-                                              "token": driverUser?.fcmToken,
-                                              "chatType": Constant.userRoleDriver,
-                                              "receivedVerified": driverUser?.isDocumentVerify == true,
-                                            },
-                                          );
-                                        },
+                                            Get.to(
+                                              const ChatScreen(),
+                                              arguments: {
+                                                "senderName": customer?.fullName(),
+                                                "receivedName": driverUser?.fullName(),
+                                                "orderId": controller.parcelOrder.value.id,
+                                                "receivedId": driverUser?.id,
+                                                "senderId": customer?.id,
+                                                "senderProfileUrl": customer?.profilePictureURL,
+                                                "receivedProfileUrl": driverUser?.profilePictureURL,
+                                                "token": driverUser?.fcmToken,
+                                                "chatType": Constant.userRoleDriver,
+                                                "receivedMark": mark,
+                                              },
+                                            );
+                                          },
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                       const DsGap(DsSpace.lg),

@@ -10,6 +10,7 @@ import 'package:spideliworker/services/firebase_helper.dart';
 import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/ui/chat_screen/full_screen_image_viewer.dart';
 import 'package:spideliworker/ui/chat_screen/full_screen_video_viewer.dart';
+import 'package:spideliworker/utils/account_status.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:firebase_pagination/firebase_pagination.dart';
 import 'package:flutter/cupertino.dart';
@@ -77,7 +78,11 @@ class ChatScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      // F33: the other person's badge (green, grey, black).
+                      AccountName(
+                        mark: controller.receivedId.value == 'admin' ? AccountMark.none : controller.receiverMark.value,
+                        child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                      ),
                       Text(reference, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption.tabular),
                     ],
                   ),
@@ -123,8 +128,10 @@ class ChatScreen extends StatelessWidget {
           // The composer is the Scaffold's bottom bar, which the keyboard
           // would cover (resizeToAvoidBottomInset only shrinks the body):
           // avoidKeyboard lifts it above the keyboard, applying the inset
-          // once.
-          bottomNavigationBar: DsStickyBar(
+          // once. F33: none with a deleted account.
+          bottomNavigationBar: controller.receiverMark.value.isDeleted
+              ? DsStickyBar(child: Text('This account was deleted'.tr, textAlign: TextAlign.center, style: t.bodySecondary))
+              : DsStickyBar(
             avoidKeyboard: true,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,

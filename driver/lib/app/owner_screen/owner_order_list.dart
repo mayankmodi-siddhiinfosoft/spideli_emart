@@ -21,6 +21,7 @@ import '../order_list_screen/order_details_screen.dart';
 import '../parcel_screen/parcel_order_details.dart';
 import '../rental_service/rental_order_details_screen.dart';
 import '../rental_service/widget/rental_by_day_info.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype J – fleet order history: a filter card on top, then the matching
 /// service's tabbed list with route/status cards.
@@ -645,11 +646,12 @@ class OwnerOrderListScreen extends StatelessWidget {
                             if (order.createdAt != null)
                               _orderDate(context, "Order Date: ${controller.formatDate(order.createdAt!)}"),
                             // ── Vendor name ──────────────────
-                            Text(
-                              order.vendor?.title ?? '-',
+                            RecordName(
+                              id: order.vendorID,
+                              kind: AccountKind.store,
+                              name: order.vendor?.title ?? '-',
                               style: t.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              size: 18,
                             ),
                             const DsGap(DsSpace.sm),
                             // ── Delivery address ─────────────
@@ -708,7 +710,11 @@ class OwnerOrderListScreen extends StatelessWidget {
     if (!canAssign && !hasDriver) return const SizedBox.shrink();
     return Row(
       children: [
-        Expanded(child: Text(label, style: context.dsText.bodySm.w600)),
+        Expanded(
+          child: driver != null && name.isNotEmpty
+              ? CompanyDriverName(driver: driver, label: label, maxLines: 3, size: 14, style: context.dsText.bodySm.w600)
+              : Text(label, style: context.dsText.bodySm.w600),
+        ),
         if (canAssign)
           DsButton.primary(
             label: hasDriver ? "Reassign".tr : "Assign Driver".tr,
@@ -839,6 +845,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                           ];
                           return DsListTile(
                             title: driver.fullName(),
+                            titleBadge: CompanyDriverBadge(driver: driver, size: 14),
                             subtitle: notes.join(' · '),
                             trailing: isCurrent
                                 ? DsBadge(label: "Assigned".tr, tone: DsTone.brand, small: true)

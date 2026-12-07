@@ -1,11 +1,10 @@
-import 'dart:developer';
-
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/cab_order_model.dart';
 import 'package:customer/models/cancellation_fields.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/cancel_once.dart';
 import 'package:customer/utils/phone_fill.dart';
 import 'package:customer/widget/contact_list_sheet.dart';
 import 'package:flutter/material.dart';
@@ -199,24 +198,24 @@ class CabRideCancellation {
     return summary.hasReason ? '$head: ${summary.reason}' : head;
   }
 
-  /// Returns null on success, else a message for the customer.
+  /// Returns null on success, else a message for the customer. Never throws,
+  /// always ends (spec F27).
   static Future<String?> cancel(String rideId, Map<String, dynamic> reasonFields) async {
     final ref = FireStoreUtils.fireStore.collection(CollectionName.rides).doc(rideId);
-    try {
-      return await FireStoreUtils.fireStore.runTransaction<String?>((tx) async {
+    return CancelOnce.run(
+      ref.path,
+      failed: "Failed to cancel ride",
+      (tx, _) async {
         final snap = await tx.get(ref);
         final data = snap.data();
-        if (data == null) return "Ride not found".tr;
+        if (data == null) throw CancelRefused("Ride not found".tr);
+        if (CancelOnce.isDone(data, Constant.orderRejected)) return;
         if (!isCancellable(data['status']?.toString(), data['driverId']?.toString())) {
-          return refusal(data['status']?.toString());
+          throw CancelRefused(refusal(data['status']?.toString()));
         }
         // The driver the dispatch was only offering it to comes off the ride.
         tx.update(ref, {'status': Constant.orderRejected, ...BookingStatusTabs.offeredDriverCleared(data['status']?.toString()), ...reasonFields});
-        return null;
-      });
-    } catch (e) {
-      log("CabRideCancellation failed: $e");
-      return "Failed to cancel ride".tr;
-    }
+      },
+    );
   }
 }

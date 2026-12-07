@@ -1,5 +1,6 @@
 import 'package:driver/controllers/splash_controller.dart';
 import 'package:driver/themes/ds/ds.dart';
+import 'package:driver/utils/maintenance_mode.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -21,6 +22,7 @@ class SplashScreen extends StatelessWidget {
         WidgetsBinding.instance.scheduleFrame();
       },
       builder: (controller) {
+        if (controller.offline) return StartOffline(onRetry: controller.redirecting ? null : controller.redirectScreen, error: controller.error);
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: const SystemUiOverlayStyle(
             statusBarColor: Colors.transparent,

@@ -6,8 +6,8 @@ import 'package:driver/app/rental_service/rental_booking_search_screen.dart';
 import 'package:driver/app/rental_service/rental_order_details_screen.dart';
 import 'package:driver/app/rental_service/widget/rental_by_day_info.dart';
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
+import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
-import 'package:driver/constant/send_notification.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/rental_dashboard_controller.dart';
 import 'package:driver/controllers/rental_home_controller.dart';
@@ -28,6 +28,7 @@ import 'package:pin_code_fields/pin_code_fields.dart';
 
 import '../../models/user_model.dart';
 import '../chat_screens/chat_screen.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype J / A – the rental driver's job board: one booking card per
 /// active rental with its single next action at the bottom of the card.
@@ -226,54 +227,64 @@ class RentalHomeScreen extends StatelessWidget {
               ),
               const DsGap(DsSpace.md),
               Expanded(
-                child: Text(
-                  '${rentalBookingData.author?.firstName ?? ''} ${rentalBookingData.author?.lastName ?? ''}'.tr,
+                child: RecordName(
+                  id: rentalBookingData.authorID,
+                  name: '${rentalBookingData.author?.firstName ?? ''} ${rentalBookingData.author?.lastName ?? ''}'.tr,
+                  maxLines: 2,
                   style: t.titleSm,
                 ),
               ),
-              // Phone and Chat buttons if status matches
-              if (canContact) ...[
-                DsIconButton(
-                  icon: Icons.call_outlined,
-                  semanticLabel: "Call customer".tr,
-                  variant: DsIconButtonVariant.brand,
-                  onPressed: () {
-                    if (rentalBookingData.author?.phoneNumber != null) {
-                      Constant.makePhoneCall(rentalBookingData.author!.phoneNumber!);
-                    }
-                  },
+              // Phone and Chat buttons if status matches; F33: none with a
+              // deleted customer.
+              if (canContact)
+                UnlessDeleted(
+                  id: rentalBookingData.authorID,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DsIconButton(
+                        icon: Icons.call_outlined,
+                        semanticLabel: "Call customer".tr,
+                        variant: DsIconButtonVariant.brand,
+                        onPressed: () {
+                          if (rentalBookingData.author?.phoneNumber != null) {
+                            Constant.makePhoneCall(rentalBookingData.author!.phoneNumber!);
+                          }
+                        },
+                      ),
+                      const DsGap(DsSpace.sm),
+                      DsIconButton(
+                        icon: Icons.forum_outlined,
+                        semanticLabel: "Chat with customer".tr,
+                        variant: DsIconButtonVariant.tonal,
+                        onPressed: () async {
+                          ShowToastDialog.showLoader("Please wait".tr);
+
+                          UserModel? customer = await FireStoreUtils.getUserProfile(rentalBookingData.authorID ?? '');
+                          UserModel? driver = await FireStoreUtils.getUserProfile(rentalBookingData.driverId ?? '');
+
+                          ShowToastDialog.closeLoader();
+
+                          if (customer != null && driver != null) {
+                            Get.to(const ChatScreen(), arguments: {
+                              "senderName": driver.fullName(),
+                              "receivedName": customer.fullName(),
+                              "orderId": rentalBookingData.id,
+                              "senderId": driver.id,
+                              "receivedId": customer.id,
+                              "receivedProfileUrl": customer.profilePictureURL ?? "",
+                              "senderProfileUrl": driver.profilePictureURL ?? "",
+                              "token": customer.fcmToken,
+                              "chatType": Constant.userRoleDriver,
+                            });
+                          } else {
+                            ShowToastDialog.showToast("User not found");
+                          }
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-                const DsGap(DsSpace.sm),
-                DsIconButton(
-                  icon: Icons.forum_outlined,
-                  semanticLabel: "Chat with customer".tr,
-                  variant: DsIconButtonVariant.tonal,
-                  onPressed: () async {
-                    ShowToastDialog.showLoader("Please wait".tr);
-
-                    UserModel? customer = await FireStoreUtils.getUserProfile(rentalBookingData.authorID ?? '');
-                    UserModel? driver = await FireStoreUtils.getUserProfile(rentalBookingData.driverId ?? '');
-
-                    ShowToastDialog.closeLoader();
-
-                    if (customer != null && driver != null) {
-                      Get.to(const ChatScreen(), arguments: {
-                        "senderName": driver.fullName(),
-                        "receivedName": customer.fullName(),
-                        "orderId": rentalBookingData.id,
-                        "senderId": driver.id,
-                        "receivedId": customer.id,
-                        "receivedProfileUrl": customer.profilePictureURL ?? "",
-                        "senderProfileUrl": driver.profilePictureURL ?? "",
-                        "token": customer.fcmToken,
-                        "chatType": Constant.userRoleDriver,
-                      });
-                    } else {
-                      ShowToastDialog.showToast("User not found");
-                    }
-                  },
-                ),
-              ],
             ],
           ),
           const DsGap(DsSpace.lg),
@@ -397,6 +408,11 @@ class RentalHomeScreen extends StatelessWidget {
         : DsButton.danger(label: label, icon: Icons.hourglass_bottom_rounded, size: DsButtonSize.lg, expand: true, onPressed: onPressed);
   }
 
+  /// Only [fields], never the whole booking from this copy: the write may wait
+  /// on the phone.
+  static Future<void> _write(RentalOrderModel booking, Map<String, dynamic> fields) =>
+      FireStoreUtils.fireStore.collection(CollectionName.rentalOrders).doc(booking.id).setKnownFields(fields);
+
   void showVerifyRentalPassengerDialog(
     BuildContext context,
     RentalHomeController controller,
@@ -477,16 +493,22 @@ class RentalHomeScreen extends StatelessWidget {
           rentalBookingData.status = Constant.orderInTransit;
 
           ShowToastDialog.showLoader("Updating...".tr);
+          final bool sent;
           // A failed write used to leave the full-screen loader up for good.
+          // Without signal it waits on the phone: a trip can start anywhere.
           try {
-            await FireStoreUtils.rentalOrderPlace(rentalBookingData);
+            sent = await FireStoreUtils.sendOrQueue(_write(rentalBookingData, {
+              'startKitoMetersReading': rentalBookingData.startKitoMetersReading,
+              'startTime': rentalBookingData.startTime,
+              'status': rentalBookingData.status,
+            }));
           } catch (e) {
             ShowToastDialog.closeLoader();
             ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
             return;
           }
           ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast("Ride started successfully".tr);
+          ShowToastDialog.showToast(sent ? "Ride started successfully".tr : FireStoreUtils.queuedMessage.tr);
           controller.currentKilometerController.value.clear();
           otpController.value.clear();
           Get.back();
@@ -527,15 +549,19 @@ class RentalHomeScreen extends StatelessWidget {
             rentalBookingData.endKitoMetersReading = controller.completeKilometerController.value.text.toString().trim();
             rentalBookingData.endTime = Timestamp.now();
             ShowToastDialog.showLoader("Updating...".tr);
+            final bool sent;
             try {
-              await FireStoreUtils.rentalOrderPlace(rentalBookingData);
+              sent = await FireStoreUtils.sendOrQueue(_write(rentalBookingData, {
+                'endKitoMetersReading': rentalBookingData.endKitoMetersReading,
+                'endTime': rentalBookingData.endTime,
+              }));
             } catch (e) {
               ShowToastDialog.closeLoader();
               ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
               return;
             }
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Kilometer updated successfully".tr);
+            ShowToastDialog.showToast(sent ? "Kilometer updated successfully".tr : FireStoreUtils.queuedMessage.tr);
             controller.completeKilometerController.value.clear();
             Get.back();
           }
@@ -558,33 +584,7 @@ class RentalHomeScreen extends StatelessWidget {
         },
         primaryLabel: "Ride Completed".tr,
         onPrimary: () async {
-          ShowToastDialog.showLoader("Updating...".tr);
-          final String? previousStatus = rentalBookingData.status;
-          final bool? previousPaid = rentalBookingData.paymentStatus;
-          rentalBookingData.status = Constant.orderCompleted;
-          rentalBookingData.paymentStatus = true;
-          // A throw anywhere here (an `author!`, a failed write) used to leave
-          // the full-screen loader up and the whole app unresponsive.
-          try {
-            await controller.updateCabWalletAmount(rentalBookingData);
-            await FireStoreUtils.rentalOrderPlace(rentalBookingData);
-          } catch (e) {
-            rentalBookingData.status = previousStatus;
-            rentalBookingData.paymentStatus = previousPaid;
-            ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-            return;
-          }
-          await controller.releaseBooking(rentalBookingData.id);
-          Map<String, dynamic> payLoad = <String, dynamic>{"type": "rental_order", "orderId": rentalBookingData.id};
-          SendNotification.notifyCustomer(Constant.rentalCompleted,
-              customerId: rentalBookingData.authorID ?? rentalBookingData.author?.id,
-              embeddedToken: rentalBookingData.author?.fcmToken,
-              payload: payLoad,
-              status: rentalBookingData.status);
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast("Ride completed successfully".tr);
-          Get.back();
+          if (await controller.completeParcel(rentalBookingData, cash: true) && Get.isDialogOpen == true) Get.back();
         },
       ),
       barrierDismissible: true,

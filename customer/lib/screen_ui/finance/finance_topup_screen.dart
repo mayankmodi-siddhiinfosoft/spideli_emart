@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:customer/utils/maintenance_mode.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart' show paymentListPadding;
 import 'package:customer/service/finance_topup_service.dart';
+import 'package:customer/service/finance_website_checkouts.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
@@ -29,16 +31,20 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// the pay sheet then says why and offers to try again.
 Future<TopupStatus?> financeWebsiteTopup({required String gateway, required int amount, required String currency}) async {
   ShowToastDialog.showLoader("Please wait...".tr);
-  final String id;
+  final WebsiteCheckout topup;
   try {
-    id = await FinanceTopupService.create(gateway: gateway, amount: amount, currency: currency);
+    topup = await FinanceTopupService.open(gateway: gateway, amount: amount, currency: currency);
   } finally {
     ShowToastDialog.closeLoader();
   }
   try {
-    final Map<String, dynamic>? last = await Get.to<Map<String, dynamic>?>(
-      () => FinanceTopupScreen(topupId: id, title: FinanceGateways.label(gateway)),
-    );
+    // One paid since the customer left it (F27) shows its result at once.
+    final Map<String, dynamic>? last = topup.over
+        ? topup.data
+        : await Get.to<Map<String, dynamic>?>(
+            () => FinanceTopupScreen(topupId: topup.id, title: FinanceGateways.label(gateway)),
+          );
+    FinanceTopupService.settle(gateway: gateway, amount: amount, currency: currency, last: last);
     final TopupStatus? status = TopupStatus.of(last?['status']);
     await _result(status, amount: amount, currency: currency, failureReason: last?['failureReason']?.toString(), reference: last?['ledgerReference']?.toString());
     return status;
@@ -216,6 +222,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   @override
   void initState() {
     super.initState();
+    MaintenanceMode.hold();
     if (widget.showWebView) {
       final web = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -250,9 +257,28 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
 
   bool _isFinal(Map<String, dynamic>? data) => widget.isFinal?.call(data) ?? TopupStatus.of(data?['status'])?.isFinal == true;
 
+  /// A page that neither loads nor fails in this time shows the panel with
+  /// Retry (F27); one that loads after it still shows.
+  static const Duration loadLimit = Duration(seconds: 60);
+
+  Timer? _limit;
+
+  /// The load took too long.
   @visibleForTesting
+  void loadTimedOut() {
+    if (!mounted || _done || (!_loading && !_retrying)) return;
+    setState(() {
+      _loading = false;
+      _pageFailed = true;
+      _offline = true;
+      _retrying = false;
+    });
+  }
+
   /// This screen's own load of the website's page, with [headers] when set.
   Future<void> _load(WebViewController web) {
+    _limit?.cancel();
+    _limit = Timer(loadLimit, loadTimedOut);
     final Map<String, String>? headers = widget.headers;
     return headers == null || headers.isEmpty ? web.loadRequest(_page) : web.loadRequest(_page, headers: headers);
   }
@@ -287,6 +313,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   /// finished (review).
   void pageFinished(String url) {
     if (!mounted) return;
+    _limit?.cancel();
     final bool current = _started == null || FinanceTopups.sameAddress(Uri.tryParse(url), _started);
     setState(() {
       _loading = false;
@@ -449,7 +476,9 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
 
   @override
   void dispose() {
+    MaintenanceMode.release();
     _sub?.cancel();
+    _limit?.cancel();
     // Its light icons would stay over a screen that sets none of its own
     // (review): back to the theme's.
     SystemChrome.setSystemUIOverlayStyle(_brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);

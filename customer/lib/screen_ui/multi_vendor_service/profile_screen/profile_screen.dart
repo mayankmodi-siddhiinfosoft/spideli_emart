@@ -11,7 +11,7 @@ import 'package:customer/screen_ui/on_demand_service/worker_inbox_screen.dart';
 import 'package:customer/service/inbox_unread_service.dart';
 import 'package:customer/service/verified_self.dart';
 import 'package:customer/widget/live_unread_badge.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/themes/ds/ds.dart';
 
 import '../../../controllers/theme_controller.dart';
@@ -105,16 +105,18 @@ class ProfileScreen extends StatelessWidget {
                                               style: DsTypography.headline.copyWith(color: Colors.white),
                                             ),
                                           ),
-                                          // The green "Verified" badge (client point 111), live.
+                                          // The badge (client point 111, F33), live: green, or
+                                          // grey while not verified; nothing until loaded.
                                           if (user != null)
-                                            Obx(
-                                              () => VerifiedSelf.customer.value
-                                                  ? const Padding(
-                                                      padding: EdgeInsetsDirectional.only(start: DsSpace.xs),
-                                                      child: VerifiedBadge(size: 20, onDark: true),
-                                                    )
-                                                  : const SizedBox.shrink(),
-                                            ),
+                                            Obx(() {
+                                              final AccountMark mark = VerifiedSelf.mark.value;
+                                              return mark == AccountMark.none
+                                                  ? const SizedBox.shrink()
+                                                  : Padding(
+                                                      padding: const EdgeInsetsDirectional.only(start: DsSpace.xs),
+                                                      child: AccountBadge(mark: mark, size: 20, onDark: true),
+                                                    );
+                                            }),
                                         ],
                                       ),
                                       const DsGap(DsSpace.xxs),
@@ -315,7 +317,7 @@ class ProfileScreen extends StatelessWidget {
                                     label: "Delete Account".tr,
                                     expand: true,
                                     leading: SvgPicture.asset("assets/icons/ic_delete.svg", height: 20, width: 20, colorFilter: ColorFilter.mode(c.dangerStrong, BlendMode.srcIn)),
-                                    onPressed: () => ProfileActions.confirmDeleteAccount(context, controller),
+                                    onPressed: ProfileActions.deleteAccount,
                                   ),
                                 ),
                           Center(

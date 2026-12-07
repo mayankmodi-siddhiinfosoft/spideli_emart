@@ -56,7 +56,8 @@ class DashBoardController extends GetxController {
 
   void getData() {
     FireStoreUtils.getWorkerCurrentUser(MyAppState.currentUser!.id.toString()).then((value) {
-      MyAppState.currentUser = value;
+      // None: deleted by the provider ([VerificationController] signs out).
+      if (value != null) MyAppState.currentUser = value;
     });
 
     isLoading.value = false;

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -13,7 +12,6 @@ import 'package:customer/models/zone_model.dart';
 import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/themes/ds/components/ds_feedback.dart';
 import 'package:customer/themes/ds/loading/ds_loaders.dart';
-import 'package:customer/utils/preferences.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -30,7 +28,6 @@ import 'package:uuid/uuid.dart';
 import '../models/cart_product_model.dart';
 import '../models/coupon_model.dart';
 import '../models/email_template_model.dart';
-import '../models/language_model.dart';
 import '../models/mail_setting.dart';
 import '../models/section_model.dart';
 import '../service/fire_store_utils.dart';
@@ -384,6 +381,7 @@ class Constant {
   }
 
   static bool statusCheckOpenORClose({required VendorModel vendorModel}) {
+    if (vendorModel.ownerDeleted) return false;
     final now = DateTime.now();
     var day = DateFormat('EEEE', 'en_US').format(now);
     var date = DateFormat('dd-MM-yyyy').format(now);
@@ -619,12 +617,6 @@ class Constant {
   /// defaults are what the screens show for a store without dine-in times).
   static DateTime stringToDate(String openDineTime, {String fallback = '10:00 AM'}) {
     return tryStringToDate(openDineTime) ?? tryStringToDate(fallback)!;
-  }
-
-  static LanguageModel getLanguage() {
-    final String user = Preferences.getString(Preferences.languageCodeKey);
-    Map<String, dynamic> userMap = jsonDecode(user);
-    return LanguageModel.fromJson(userMap);
   }
 
   static String orderId({String orderId = ''}) {

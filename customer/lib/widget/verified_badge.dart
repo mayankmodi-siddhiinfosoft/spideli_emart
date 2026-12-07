@@ -1,5 +1,7 @@
 import 'package:customer/models/vendor_model.dart';
+import 'package:customer/service/account_marks.dart';
 import 'package:customer/service/verified_lookup.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -117,12 +119,13 @@ class FutureVerifiedName extends StatelessWidget {
   );
 }
 
-/// A store's name with its badge ([VerifiedRules.store]): decided at once
-/// when the store document holds its own `isDocumentVerify`, otherwise after
-/// the owner's `users/{author}` is read once ([VerifiedLookup.store], cached
-/// for the session).
-class StoreVerifiedName extends StatelessWidget {
-  const StoreVerifiedName({super.key, required this.child, required this.vendor, this.size = 16, this.onDark = false});
+/// A store's name with its badge (Spideli F33: green, grey, or black when
+/// its owner deleted the account): decided at once when the store document
+/// settles it ([AccountMarks.storeNow]), otherwise once the owner's
+/// `users/{author}` is read (cached for the session). The name alone while
+/// loading.
+class StoreAccountName extends StatelessWidget {
+  const StoreAccountName({super.key, required this.child, required this.vendor, this.size = 16, this.onDark = false});
 
   final Widget child;
   final VendorModel? vendor;
@@ -133,9 +136,8 @@ class StoreVerifiedName extends StatelessWidget {
   Widget build(BuildContext context) {
     final VendorModel? store = vendor;
     if (store == null) return child;
-    if (VerifiedRules.storeDecides(store.isDocumentVerify)) {
-      return VerifiedName(verified: store.isDocumentVerify == true, size: size, onDark: onDark, child: child);
-    }
-    return FutureVerifiedName(future: VerifiedLookup.store(store), size: size, onDark: onDark, child: child);
+    final AccountMark? now = AccountMarks.storeNow(store);
+    if (now != null) return AccountName(mark: now, size: size, onDark: onDark, child: child);
+    return FutureAccountName(future: AccountMarks.store(store), size: size, onDark: onDark, child: child);
   }
 }

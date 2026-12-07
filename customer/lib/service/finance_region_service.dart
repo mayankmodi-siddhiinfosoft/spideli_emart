@@ -10,6 +10,7 @@ import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Spideli Finance follows the customer's region (the admin panel's
@@ -286,8 +287,56 @@ abstract final class FinanceRegion {
     if (id == null) return null;
     final String docId = FinanceRegionRules.settingsId(id, module);
     final DocumentReference<Map<String, dynamic>> ref = _db.collection(FinanceRegionRules.settingsCollection).doc(docId);
-    final Map<String, dynamic>? data = _sessions > 0 ? await _docs.putIfAbsent(docId, () => _LiveDoc(ref, () => _changes.add(null))).read() : (await ref.get()).data();
+    final Map<String, dynamic>? data = _sessions > 0 ? await _docs.putIfAbsent(docId, () => _LiveDoc(ref, () => _changes.add(null))).read() : (await ref.get().timeout(FinanceLedger.readLimit)).data();
     return FinanceRegionRules.settingsOf(data, id, module);
+  }
+
+  /// F36: whether the admin switched [module] off in [regionId] (a record's
+  /// own region), else in the customer's Finance region, read as [settings]
+  /// reads it (live while a dashboard is open, never kept past the app
+  /// session). On without a region or a settings document: the module's own
+  /// "not available yet" stays. A failed read throws, as [settings] does.
+  static Future<FinanceServiceState> serviceState(String module, {String? regionId}) async =>
+      FinanceServiceState.of(await settings(module, regionId: regionId));
+
+  /// F36: refuses a NEW request of [module] while the admin has switched it
+  /// off where it is made ([regionId], else the customer's region):
+  /// `service_off`, with the module and the admin's text. [viaWallet]: the
+  /// request adds a gateway payment to the Finance wallet first (a transfer,
+  /// a bill...), so the wallet must be on too (refused with the wallet's
+  /// text). Never called on what keeps running (repayments, contributions,
+  /// withdrawals, a gateway payment already taken going to the wallet).
+  static Future<void> requireOn(String module, {String? regionId, bool viaWallet = false}) async {
+    refuseIfOff(module, await serviceState(module, regionId: regionId));
+    if (viaWallet && module != FinanceModules.wallet) refuseIfOff(FinanceModules.wallet, await serviceState(FinanceModules.wallet));
+  }
+
+  /// `service_off` of [module] when [state] is off: for a flow that read the
+  /// settings document itself (in its own transaction).
+  static void refuseIfOff(String module, FinanceServiceState state) {
+    if (!state.off) return;
+    throw FinanceException('service_off', {'module': module, if (state.message != null) 'message': state.message});
+  }
+
+  /// F36: [module]'s state now, then again after every [changes] (the admin
+  /// switching it while the screen is open). A read that fails says nothing
+  /// (on): the request itself is still checked.
+  static Stream<FinanceServiceState> service(String module, {String? regionId}) => live(() => _stateOrOn(module, regionId));
+
+  /// F36: the state of every module in the customer's Finance region, live:
+  /// the Finance home's tiles and actions.
+  static Stream<Map<String, FinanceServiceState>> services() => live(() async {
+        final List<FinanceServiceState> states = await Future.wait([for (final m in FinanceModules.all) _stateOrOn(m, null)]);
+        return {for (var i = 0; i < FinanceModules.all.length; i++) FinanceModules.all[i]: states[i]};
+      });
+
+  static Future<FinanceServiceState> _stateOrOn(String module, String? regionId) async {
+    try {
+      return await serviceState(module, regionId: regionId);
+    } catch (e) {
+      log('finance service state not read ($module): $e');
+      return FinanceServiceState.on;
+    }
   }
 
   /// The region of a stored record (`regionId`), else the customer's.
@@ -297,7 +346,7 @@ abstract final class FinanceRegion {
   /// where Finance is not offered. The region joins `users/{uid}.regionIds`
   /// first (once per session), which the security rules require.
   static Future<String> require() async {
-    final pick = await current();
+    final pick = await current().timeout(const Duration(seconds: 15));
     final String? id = pick.regionId;
     if (!pick.isReady || id == null) throw const FinanceException('finance_region_unavailable');
     await register(id);
@@ -315,11 +364,22 @@ abstract final class FinanceRegion {
       return;
     }
     try {
-      await _db.collection('users').doc(uid).update({
-        'regionIds': FieldValue.arrayUnion([regionId]),
-      });
+      // Never a plain update: offline, it would be waited for without end
+      // in front of every payment (F27).
+      await FinanceLedger.transaction<void>(
+          (t) async {
+            final ref = _db.collection('users').doc(uid);
+            if (!(await t.get(ref)).exists) throw const FinanceException('not-found');
+            t.update(ref, {
+              'regionIds': FieldValue.arrayUnion([regionId]),
+            });
+          },
+          db: _db);
+    } on TimeoutException {
+      throw const FinanceException('network');
     } on FirebaseException catch (e) {
-      throw FinanceException(e.code == 'permission-denied' ? 'permission_denied' : (e.code == 'unavailable' ? 'network' : e.code));
+      if (TransactionGuard.failureOf(e) == TransactionFailure.unconfirmed) throw const FinanceException('network');
+      throw FinanceException(e.code == 'permission-denied' ? 'permission_denied' : e.code);
     }
     final user = Constant.userModel;
     if (user != null && user.id == uid) user.regionIds = {...?user.regionIds, regionId}.toList();
@@ -340,6 +400,10 @@ class _LiveDoc {
   final void Function() _onChange;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sub;
   bool _has = false;
+
+  /// What is held is the device's copy (the listener's first answer), not
+  /// yet what the server says.
+  bool _cached = false;
   Map<String, dynamic>? _data;
   int _reading = 0;
   bool closed = false;
@@ -350,11 +414,11 @@ class _LiveDoc {
     if (_has) return _data;
     _reading++;
     try {
-      final s = await _ref.get();
-      if (!_has) {
-        _data = s.data();
-        _has = true;
-      }
+      final s = await _ref.get().timeout(FinanceLedger.readLimit);
+      // The listener may have answered meanwhile with the device's copy,
+      // which the admin may have changed since (a service switched off):
+      // what the server just said replaces it.
+      if (!_has || (_cached && !s.metadata.isFromCache)) _take(s.data(), cached: s.metadata.isFromCache);
       return _data;
     } finally {
       _reading--;
@@ -365,16 +429,22 @@ class _LiveDoc {
     _sub ??= _ref.snapshots().listen((s) {
       // Offline with nothing cached says nothing about the document.
       if (s.metadata.isFromCache && !s.exists) return;
-      final next = s.data();
-      final bool changed = _has && !FinanceRegionRules.same(next, _data);
-      _data = next;
-      _has = true;
-      if (changed) _onChange();
+      _take(s.data(), cached: s.metadata.isFromCache);
     }, onError: (Object e) {
       log('finance settings not listened (${_ref.id}): $e');
       _sub = null;
       _has = false;
+      _cached = false;
     });
+  }
+
+  /// Holds [next]; whoever read the older content is told it changed.
+  void _take(Map<String, dynamic>? next, {required bool cached}) {
+    final bool changed = _has && !FinanceRegionRules.same(next, _data);
+    _data = next;
+    _has = true;
+    _cached = cached;
+    if (changed) _onChange();
   }
 
   void close() {
@@ -382,6 +452,7 @@ class _LiveDoc {
     _sub?.cancel();
     _sub = null;
     _has = false;
+    _cached = false;
     _data = null;
     closed = true;
   }

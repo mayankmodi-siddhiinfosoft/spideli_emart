@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/cancellation.dart';
 
 /// Who ended an order / booking, why and when — the block every details
@@ -93,7 +95,7 @@ class _DriverPassRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.dsColors;
     final t = context.dsText;
-    final String who = pass.driverName ?? (pass.driverId.isEmpty ? "Driver".tr : "${"Driver".tr} ${pass.driverId.length > 6 ? pass.driverId.substring(0, 6) : pass.driverId}");
+    final String fallback = pass.driverId.isEmpty ? "Driver".tr : "${"Driver".tr} ${pass.driverId.length > 6 ? pass.driverId.substring(0, 6) : pass.driverId}";
     final List<String> meta = [
       if (pass.afterAccept) "after accepting".tr,
       if (pass.at != null) Constant.timestampToDateTime(pass.at!),
@@ -110,7 +112,25 @@ class _DriverPassRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("$who · ${pass.reason == null ? "No reason recorded".tr : pass.reason!.tr}", style: t.bodySm),
+              // The driver's badge right after the saved name (F33): green,
+              // grey, or black when the account was deleted.
+              PersonMark(
+                id: pass.driverId,
+                rule: PersonRule.documents,
+                builder: (context, mark) {
+                  final String who = (pass.driverName ?? '').trim().isNotEmpty ? pass.driverName! : (mark.isDeleted ? "Deleted account".tr : fallback);
+                  return Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(text: who),
+                        if (mark != AccountMark.none) AccountBadge.span(mark, size: 14),
+                        TextSpan(text: " · ${pass.reason == null ? "No reason recorded".tr : pass.reason!.tr}"),
+                      ],
+                    ),
+                    style: t.bodySm,
+                  );
+                },
+              ),
               if (meta.isNotEmpty) Text(meta.join(' · '), style: t.caption.copyWith(color: c.textMuted)),
             ],
           ),

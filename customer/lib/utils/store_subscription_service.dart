@@ -7,6 +7,7 @@ import 'package:customer/models/vendor_model.dart';
 import 'package:customer/models/vendor_subscription_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:get/get.dart';
 
 /// The commission split of one subscription payment.
@@ -184,16 +185,17 @@ class StoreSubscriptionService {
     return null;
   }
 
-  /// Writes `vendor_subscriptions` + `vendor_subscription_payments` after a
-  /// successful payment, in one batch. Returns the subscription id.
-  static Future<String> recordPurchase({
+  /// What a purchase writes, all of it or none: `vendor_subscriptions` and
+  /// `vendor_subscription_payments`, their ids given by [idOf].
+  static List<GuardWrite> purchaseWrites({
     required VendorSubscriptionPlanModel plan,
     required VendorModel vendor,
     required ShippingAddress address,
     required DateTime startDate,
     required String paymentMethod,
     required SubscriptionCommission commission,
-  }) async {
+    required String Function(String name) idOf,
+  }) {
     final String? regionId = RegionService.regionOfVendor(vendor) ?? plan.regionId;
     final int decimals = (RegionService.currencyForRegion(regionId) ?? RegionService.globalCurrency)?.decimal ?? 2;
     // The panels store these as NUMBERS (APP-SPEC-STORE.md §4: "amount":
@@ -212,11 +214,10 @@ class StoreSubscriptionService {
     final num adminCommission = money(commission.adminCommission);
     final num vendorEarning = paidAmount - adminCommission;
 
-    final subRef = _db.collection(CollectionName.vendorSubscriptions).doc();
-    final payRef = _db.collection(CollectionName.vendorSubscriptionPayments).doc();
-    final batch = _db.batch();
-    batch.set(subRef, {
-      'id': subRef.id,
+    final String subId = idOf('subscription');
+    final String payId = idOf('payment');
+    final subWrite = GuardWrite.set('${CollectionName.vendorSubscriptions}/$subId', {
+      'id': subId,
       'planId': plan.id,
       'vendorID': vendor.id,
       'customerId': _uid,
@@ -230,9 +231,9 @@ class StoreSubscriptionService {
       'skippedDates': <String>[],
       'createdAt': now,
     });
-    batch.set(payRef, {
-      'id': payRef.id,
-      'subscriptionId': subRef.id,
+    final payWrite = GuardWrite.set('${CollectionName.vendorSubscriptionPayments}/$payId', {
+      'id': payId,
+      'subscriptionId': subId,
       'planId': plan.id,
       'vendorID': vendor.id,
       'customerId': _uid,
@@ -248,8 +249,7 @@ class StoreSubscriptionService {
       'regionId': regionId,
       'createdAt': now,
     });
-    await batch.commit();
-    return subRef.id;
+    return [subWrite, payWrite];
   }
 
   // ---------------------------------------------------------------- Mine
@@ -280,29 +280,47 @@ class StoreSubscriptionService {
 
   static DocumentReference<Map<String, dynamic>> _ref(String id) => _db.collection(CollectionName.vendorSubscriptions).doc(id);
 
+  /// Sent in one transaction, so an action is never left hanging while offline.
+  static Future<void> _change(String id, String action, Map<String, dynamic> fields, {String field = 'status', String? value}) {
+    final ref = _ref(id);
+    return FireStoreUtils.saveOnline(
+      [WalletOrderWrite.update(ref, fields)],
+      scope: 'storeSubscription:$id:$action',
+      id: id,
+      label: 'Subscription',
+      checks: [if (value != null) GuardCheck(ref.path, field: field, values: [value])],
+    );
+  }
+
   /// `status: "paused"`, `pausedFrom`, optional `pausedUntil` (inclusive;
   /// absent = until resumed).
   static Future<void> pause(String id, {required DateTime from, DateTime? until}) {
-    return _ref(id).update({
-      'status': VendorSubscriptionModel.statusPaused,
-      'pausedFrom': Timestamp.fromDate(DateTime(from.year, from.month, from.day)),
-      'pausedUntil': until == null ? FieldValue.delete() : Timestamp.fromDate(DateTime(until.year, until.month, until.day)),
-    });
+    final Timestamp start = Timestamp.fromDate(DateTime(from.year, from.month, from.day));
+    final Timestamp? end = until == null ? null : Timestamp.fromDate(DateTime(until.year, until.month, until.day));
+    return _change(
+      id,
+      // A pause for other dates is another request.
+      'pause:${start.seconds}:${end?.seconds ?? ''}',
+      {'status': VendorSubscriptionModel.statusPaused, 'pausedFrom': start, 'pausedUntil': end ?? FieldValue.delete()},
+      field: end == null ? 'pausedFrom' : 'pausedUntil',
+      value: '${end ?? start}',
+    );
   }
 
   static Future<void> resume(String id) {
-    return _ref(id).update({'status': VendorSubscriptionModel.statusActive, 'pausedFrom': FieldValue.delete(), 'pausedUntil': FieldValue.delete()});
+    return _change(id, 'resume', {'status': VendorSubscriptionModel.statusActive, 'pausedFrom': FieldValue.delete(), 'pausedUntil': FieldValue.delete()}, value: VendorSubscriptionModel.statusActive);
   }
 
   /// Appends `yyyy-MM-dd` to `skippedDates`.
   static Future<void> skipDay(String id, DateTime day) {
-    return _ref(id).update({
-      'skippedDates': FieldValue.arrayUnion([VendorSubscriptionModel.dayFormat.format(day)]),
+    final String date = VendorSubscriptionModel.dayFormat.format(day);
+    return _change(id, 'skip:$date', {
+      'skippedDates': FieldValue.arrayUnion([date]),
     });
   }
 
   static Future<void> unskipDay(String id, String day) {
-    return _ref(id).update({
+    return _change(id, 'unskip:$day', {
       'skippedDates': FieldValue.arrayRemove([day]),
     });
   }
@@ -311,6 +329,11 @@ class StoreSubscriptionService {
   /// `cancelledAt`, `autoRenew: false`, plus the mandatory reason fields
   /// (CANCEL-REASON-CONTRACT) in the same update. Nothing is refunded.
   static Future<void> cancel(String id, Map<String, dynamic> reasonFields) {
-    return _ref(id).update({'status': VendorSubscriptionModel.statusCancelled, 'cancelledAt': Timestamp.now(), 'autoRenew': false, ...reasonFields});
+    return _change(
+      id,
+      'cancel',
+      {'status': VendorSubscriptionModel.statusCancelled, 'cancelledAt': Timestamp.now(), 'autoRenew': false, ...reasonFields},
+      value: VendorSubscriptionModel.statusCancelled,
+    );
   }
 }

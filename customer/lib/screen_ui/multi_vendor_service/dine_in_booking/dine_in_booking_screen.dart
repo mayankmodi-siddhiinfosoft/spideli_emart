@@ -106,10 +106,10 @@ class _BookingCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: VerifiedBuilder(
-                              future: verifiedStoreOf(vendorId: bookingModel.vendorID, snapshot: bookingModel.vendor),
-                              builder: (context, verified) =>
-                                  VerifiedRichName(name: bookingModel.vendor!.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                            child: MarkBuilder(
+                              future: storeMarkOf(vendorId: bookingModel.vendorID, snapshot: bookingModel.vendor),
+                              builder: (context, mark) =>
+                                  MarkedRichName(name: bookingModel.vendor!.title.toString(), mark: mark, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
                             ),
                           ),
                           const DsGap(DsSpace.sm),

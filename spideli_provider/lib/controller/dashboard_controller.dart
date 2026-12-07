@@ -26,6 +26,7 @@ import 'package:spideliprovider/ui/worker/worker_list.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
 
 import '../constant/show_toast_dialog.dart';
 import '../themes/custom_dialog_box.dart';
@@ -112,17 +113,16 @@ class DashBoardController extends GetxController {
     ShowToastDialog.showLoader("Logging out...".tr);
 
     try {
-      if (clearToken) {
-        // Before signOut (the write needs the session). Field-level, and
-        // only while the stored token is still this device's: a full
-        // write of the in-memory record also cleared the token of another
-        // device this account signed in on later, silencing it.
-        await NotificationService.clearTokenOnSignOut(MyAppState.currentUser?.id ?? auth.FirebaseAuth.instance.currentUser?.uid ?? '');
-      }
+      // Before signOut (the write needs the session). Field-level, and
+      // only while the stored token is still this device's: a full
+      // write of the in-memory record also cleared the token of another
+      // device this account signed in on later, silencing it.
+      await NotificationService.clearTokenOnSignOut(clearToken ? MyAppState.currentUser?.id ?? auth.FirebaseAuth.instance.currentUser?.uid ?? '' : '');
 
       await auth.FirebaseAuth.instance.signOut();
       Preferences.clearSharPreference();
       RegionService.clearProvider();
+      AccountMarks.reset();
 
       ShowToastDialog.closeLoader();
       if (done != null) ShowToastDialog.showToast(done);
@@ -196,8 +196,17 @@ class DashBoardController extends GetxController {
   getData() async {
     await FireStoreUtils.getCurrentUser(MyAppState.currentUser == null ? userId.value : MyAppState.currentUser!.id).then((value) {
       MyAppState.currentUser = value;
-      user.value = value!;
+      if (value != null) user.value = value;
     });
+    if (MyAppState.currentUser == null) {
+      // Deleted (spec F30: from the panel, another phone), as the server says:
+      // a read from the cache offline is no answer. Unknown: asked again.
+      final String uid = auth.FirebaseAuth.instance.currentUser?.uid ?? userId.value;
+      final bool? gone = await FireStoreUtils.goneOnServer(USERS, uid);
+      if (gone == true) return signOutToAuth(clearToken: false);
+      if (!isClosed) Timer(const Duration(seconds: 5), () => getData());
+      return;
+    }
     // Provider's management zone -> live currency for services, wallet, plans.
     await RegionService.apply(MyAppState.currentUser);
     FireStoreUtils.getPlaceHolderImage();

@@ -2,11 +2,12 @@ import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
-import 'package:customer/constant/constant.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/gateway_purchase.dart';
 import 'package:customer/utils/order_history_limit.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:get/get.dart';
 
 /// One platform plan sold to customers (`subscription_plans` with
@@ -178,22 +179,26 @@ class CustomerPlanService {
     return trimmed[0].toUpperCase() + trimmed.substring(1);
   }
 
-  /// Writes the purchase after a successful payment, matching the shape the
-  /// web panel writes (WEB spec 5):
+  /// The purchase of [plan] (spec F27: one per plan, whatever it is paid with).
+  static GatewayPurchase purchase(CustomerPlan plan) => GatewayPurchase(
+        scope: 'plan:${plan.id}',
+        writes: (method, idOf) => purchaseWrites(plan, paymentType: method, idOf: idOf),
+      );
+
+  /// What a purchase writes, all of it or none, matching the shape the web
+  /// panel writes (WEB spec 5):
   ///
+  /// * `subscription_history/{newId}` - the invoice row.
   /// * `users/{uid}` - `subscriptionPlanId`, `subscription_plan` (the whole
   ///   plan document as a snapshot) and `subscriptionExpiryDate`
   ///   (`Timestamp`, or null when `expiryDay == "-1"`). A field update, never
-  ///   a full set; `wallet_amount` was already debited inside
-  ///   `FireStoreUtils.debitWalletIfSufficient`, which re-reads the balance in
-  ///   its own transaction and refuses the debit if it moved.
+  ///   a full set; `wallet_amount` is debited in the same transaction
+  ///   (`FireStoreUtils.payFromWallet`), which re-reads the balance and
+  ///   refuses the debit if it moved.
   /// * `wallet/{newId}` - the purchase row. The wallet debit writes its own
   ///   row, so it is only written here for the card gateways, which move no
   ///   wallet money but must still leave the same record.
-  /// * `subscription_history/{newId}` - the invoice row.
-  ///
-  /// The plan documents are written in ONE batch: all of them or none.
-  static Future<void> recordPurchase(CustomerPlan plan, {required String paymentType}) async {
+  static Future<List<GuardWrite>> purchaseWrites(CustomerPlan plan, {required String paymentType, required String Function(String name) idOf}) async {
     final uid = FireStoreUtils.getCurrentUid();
     final user = await currentUserData();
     final DateTime? expiry = newExpiry(plan, user);
@@ -202,45 +207,44 @@ class CustomerPlanService {
     final String method = gatewayLabel(paymentType);
     final String? regionId = RegionService.customerRegionId;
 
-    final batch = _db.batch();
-    batch.update(_db.collection(CollectionName.users).doc(uid), {
-      'subscriptionPlanId': plan.id,
-      'subscription_plan': snapshot,
-      'subscriptionExpiryDate': expiryTs,
-    });
-    // Card gateways: the wallet was never touched, so the purchase row the
-    // wallet debit would have written is written here instead. Paying FROM the
-    // wallet already wrote it inside the debit transaction - never twice.
-    if (paymentType.trim().toLowerCase() != 'wallet') {
-      final String walletId = Constant.getUuid();
-      batch.set(_db.collection(CollectionName.wallet).doc(walletId), {
-        'id': walletId,
+    final String historyId = idOf('history');
+    final String walletId = idOf('row');
+    log("CustomerPlanService: plan ${plan.id}, expiry $expiry");
+    return [
+      GuardWrite.set('${CollectionName.subscriptionHistory}/$historyId', {
+        'id': historyId,
         'user_id': uid,
-        'amount': plan.priceValue,
-        'date': FieldValue.serverTimestamp(),
-        'isTopUp': false,
-        'note': purchaseNote,
-        'payment_method': method,
-        'payment_status': 'success',
-        'transactionUser': 'user',
-        // Additive: the region the money was taken in (spec 18.12).
-        'regionId': ?regionId,
-      });
-    }
-    final historyId = Constant.getUuid();
-    batch.set(_db.collection(CollectionName.subscriptionHistory).doc(historyId), {
-      'id': historyId,
-      'user_id': uid,
-      'subscription_plan': snapshot,
-      'expiry_date': expiryTs,
-      'payment_type': method,
-      'createdAt': FieldValue.serverTimestamp(),
-      // Additive: the region the plan was bought in, so the invoice shows
-      // the currency it was paid in.
-      'regionId': regionId,
-    });
-    await batch.commit();
-    log("CustomerPlanService: plan ${plan.id} recorded, expiry $expiry");
+        'subscription_plan': snapshot,
+        'expiry_date': expiryTs,
+        'payment_type': method,
+        'createdAt': FieldValue.serverTimestamp(),
+        // Additive: the region the plan was bought in, so the invoice shows
+        // the currency it was paid in.
+        'regionId': regionId,
+      }),
+      GuardWrite.update('${CollectionName.users}/$uid', {
+        'subscriptionPlanId': plan.id,
+        'subscription_plan': snapshot,
+        'subscriptionExpiryDate': expiryTs,
+      }),
+      // Card gateways: the wallet was never touched, so the purchase row the
+      // wallet debit would have written is written here instead. Paying FROM the
+      // wallet writes it inside the debit transaction - never twice.
+      if (paymentType.trim().toLowerCase() != 'wallet')
+        GuardWrite.set('${CollectionName.wallet}/$walletId', {
+          'id': walletId,
+          'user_id': uid,
+          'amount': plan.priceValue,
+          'date': FieldValue.serverTimestamp(),
+          'isTopUp': false,
+          'note': purchaseNote,
+          'payment_method': method,
+          'payment_status': 'success',
+          'transactionUser': 'user',
+          // Additive: the region the money was taken in (spec 18.12).
+          'regionId': ?regionId,
+        }),
+    ];
   }
 
   /// Past purchases (invoices) of the signed-in customer, newest first.

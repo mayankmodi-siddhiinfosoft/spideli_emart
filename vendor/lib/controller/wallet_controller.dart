@@ -62,6 +62,9 @@ class OrderCommissionRow {
 class WalletController extends GetxController {
   RxBool isLoading = true.obs;
 
+  /// A withdrawal is being sent.
+  RxBool withdrawing = false.obs;
+
   Rx<TextEditingController> amountTextFieldController = TextEditingController().obs;
   Rx<TextEditingController> noteTextFieldController = TextEditingController().obs;
 

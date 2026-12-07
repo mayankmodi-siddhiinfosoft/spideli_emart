@@ -18,6 +18,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/provider_subscription_rules.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +57,8 @@ Future<void> seedRegion(FakeFirebaseFirestore db) async {
 }
 
 void main() {
+  setUp(TransactionGuard.reset);
+
   group('a plan, as the provider panel writes it (spec 3.1)', () {
     test('every field; the price a string; monthly or annual from expiryDay', () {
       final p = ProviderSubscriptionPlan.fromJson(planDoc('monthly'), id: 'monthly');

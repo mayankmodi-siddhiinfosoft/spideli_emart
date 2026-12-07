@@ -20,7 +20,9 @@ import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliworker/ui/documents/verification_gate.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
+import 'package:spideliworker/utils/booking_settlement.dart';
 import 'package:spideliworker/utils/task_job_rules.dart';
+import 'package:spideliworker/utils/transaction_guard.dart';
 
 /// Job status flow (spec 11), shared by the job list and the job detail:
 /// Assigned ("Order Assigned" / "Order Accepted") -> Start -> In progress
@@ -28,8 +30,9 @@ import 'package:spideliworker/utils/task_job_rules.dart';
 /// -> Completed ("Order Completed"). These are the status strings the
 /// Provider and Customer apps already use; no new status is introduced.
 ///
-/// Every write is a targeted update of the changed fields only
-/// (FireStoreUtils.updateOrderFields), so `regionId` and panel fields survive.
+/// Every write is one transaction of the changed fields only, so `regionId` and
+/// panel fields survive, through [TransactionGuard] (spec F27) and one at a time
+/// per job ([JobBusy] disables its buttons).
 class JobActions {
   JobActions._();
 
@@ -101,99 +104,155 @@ class JobActions {
     }
   }
 
+  /// The jobs an action is under way on.
+  static final ValueNotifier<Set<String>> busy = ValueNotifier(const {});
+
+  static Future<void> _once(String orderId, Future<void> Function() action) async {
+    if (busy.value.contains(orderId)) return;
+    busy.value = {...busy.value, orderId};
+    Object? failure;
+    try {
+      await action();
+    } catch (e) {
+      failure = e;
+    } finally {
+      busy.value = {...busy.value}..remove(orderId);
+    }
+    if (failure is BookingClosedException) {
+      ShowToastDialog.showToast("This booking is no longer available.".tr);
+    } else if (failure is BookingNotReadyException) {
+      ShowToastDialog.showToast(failure.message);
+    } else if (failure != null) {
+      TransactionGuard.show(failure, refused: "Something went wrong, please try again.");
+    }
+  }
+
+  /// [send] under the spinner, which always ends.
+  static Future<void> _sending(Future<void> Function() send) async {
+    ShowToastDialog.showLoader('Please wait...'.tr);
+    try {
+      await send();
+    } finally {
+      ShowToastDialog.closeLoader();
+    }
+  }
+
   /// Starting a job needs approved documents (spec 3.6), checked from the
   /// list, the details and a details screen opened from a push alike.
-  static Future<void> start(OnProviderOrderModel order) async {
-    if (!await VerificationGate.allows(message: "Your documents must be approved before you can work on jobs.")) return;
-    final Timestamp schedule = order.newScheduleDateTime ?? order.scheduleDateTime ?? Timestamp.now();
-    if (!schedule.toDate().isBefore(DateTime.now())) {
-      Get.showSnackbar(GetSnackBar(message: '${"You can start booking on".tr} ${DateFormat("EEE dd MMMM , hh:mm a").format(schedule.toDate())}.', duration: 5.seconds));
-      return;
-    }
-    ShowToastDialog.showLoader('Please wait...'.tr);
-    try {
-      final Map<String, dynamic> data = {'status': ORDER_STATUS_ONGOING};
-      if (order.provider.priceUnit == "Hourly") data['startTime'] = Timestamp.now();
-      await FireStoreUtils.updateOrderFields(order.id, data);
-      notifyCustomer(order, OnDemandEvent.serviceInTransit, status: ORDER_STATUS_ONGOING);
-    } finally {
-      ShowToastDialog.closeLoader();
-    }
-  }
-
-  /// Hourly jobs: stop the clock; the customer then pays the final amount.
-  static Future<void> stopTime(OnProviderOrderModel order) async {
-    ShowToastDialog.showLoader('Please wait...'.tr);
-    try {
-      final Timestamp end = Timestamp.now();
-      final DateTime start = (order.startTime ?? end).toDate();
-      final int minutes = end.toDate().difference(start).inMinutes;
-      final double quantity = minutes > 60 ? double.parse(durationToString(minutes)) : double.parse(durationToString(60));
-      await FireStoreUtils.updateOrderFields(order.id, {'endTime': end, 'paymentStatus': false, 'quantity': quantity});
-      // The status stays "Order Ongoing" until the job is completed.
-      notifyCustomer(order, OnDemandEvent.stopTime);
-    } finally {
-      ShowToastDialog.closeLoader();
-    }
-  }
-
-  static Future<void> complete(OnProviderOrderModel order) async {
-    final String? taskProblem = TaskJob.completionProblem(order.stored);
-    if (taskProblem != null) {
-      ShowToastDialog.showToast(taskProblem.tr);
-      return;
-    }
-    if (order.extraPaymentStatus == false || (order.paymentStatus == false && order.payment_method != "cod")) {
-      ShowToastDialog.showToast('Payment is pending.'.tr);
-      return;
-    }
-    final isComplete = await Navigator.of(Get.context!).push(MaterialPageRoute(builder: (context) => VerifyOtpScreen(otp: order.otp)));
-    if (isComplete != true) return;
-
-    // Completion proof (spec 11 "Complete (photos, signature)"): photos and
-    // the customer's signature, both optional.
-    final CompleteJobResult? proof = await Navigator.of(Get.context!).push<CompleteJobResult>(MaterialPageRoute(builder: (context) => const CompleteJobScreen()));
-    if (proof == null) return;
-    final List<File> photos = proof.photos;
-
-    ShowToastDialog.showLoader('Please wait...'.tr);
-    try {
-      final List<String> urls = [];
-      for (final file in photos) {
-        urls.add(await FireStoreUtils.uploadCompletionPhoto(file, order.id));
-      }
-      String? signatureUrl;
-      if (proof.signaturePng != null) {
-        signatureUrl = await FireStoreUtils.uploadCompletionSignature(proof.signaturePng!, order.id);
-      }
-      order.status = ORDER_STATUS_COMPLETED;
-      // Complete first, then pay: if anything after this fails, a retry can't
-      // pay the provider again (the credit below is claimed once per booking).
-      await FireStoreUtils.updateOrderFields(order.id, {
-        'status': ORDER_STATUS_COMPLETED,
-        if (urls.isNotEmpty) 'completionPhotos': FieldValue.arrayUnion(urls),
-        'completionSignature': ?signatureUrl,
+  static Future<void> start(OnProviderOrderModel order) => _once(order.id, () async {
+        if (!await VerificationGate.allows(message: "Your documents must be approved before you can work on jobs.")) return;
+        final Timestamp schedule = order.newScheduleDateTime ?? order.scheduleDateTime ?? Timestamp.now();
+        if (!schedule.toDate().isBefore(DateTime.now())) {
+          Get.showSnackbar(GetSnackBar(message: '${"You can start booking on".tr} ${DateFormat("EEE dd MMMM , hh:mm a").format(schedule.toDate())}.', duration: 5.seconds));
+          return;
+        }
+        final Timestamp? startTime = order.provider.priceUnit == "Hourly" ? Timestamp.now() : null;
+        void done() => notifyCustomer(order, OnDemandEvent.serviceInTransit, status: ORDER_STATUS_ONGOING);
+        await _sending(() => FireStoreUtils.changeBooking(
+              order.id,
+              {'status': ORDER_STATUS_ONGOING, 'startTime': ?startTime},
+              scope: 'start:${order.id}',
+              done: (stored) => stored['status'] == ORDER_STATUS_ONGOING,
+              check: GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'status', values: const [ORDER_STATUS_ONGOING, ORDER_STATUS_COMPLETED]),
+              onLate: done,
+            ));
+        done();
       });
-      // Right after the status write: a failed wallet or referral credit below
-      // must not cost the customer the "completed" push.
-      notifyCustomer(order, OnDemandEvent.serviceCompleted, status: ORDER_STATUS_COMPLETED);
-      await FireStoreUtils.creditCompletedBooking(order);
-      try {
-        await FireStoreUtils.getFirestOrderOrNOt(order).then((value) async {
-          if (value == true) {
-            await FireStoreUtils.updateReferralAmount(order);
+
+  /// Hourly jobs: stop the clock; the customer then pays the final amount. Once
+  /// stopped, a later attempt does not move it.
+  static Future<void> stopTime(OnProviderOrderModel order) => _once(order.id, () async {
+        final Timestamp end = Timestamp.now();
+        final DateTime start = (order.startTime ?? end).toDate();
+        final int minutes = end.toDate().difference(start).inMinutes;
+        final double quantity = minutes > 60 ? double.parse(durationToString(minutes)) : double.parse(durationToString(60));
+        // The status stays "Order Ongoing" until the job is completed.
+        void done() => notifyCustomer(order, OnDemandEvent.stopTime);
+        await _sending(() => FireStoreUtils.changeBooking(
+              order.id,
+              {'endTime': end, 'paymentStatus': false, 'quantity': quantity},
+              scope: 'stop:${order.id}',
+              done: (stored) => stored['endTime'] != null,
+              check: GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'endTime', values: ['$end']),
+              onLate: done,
+            ));
+        done();
+      });
+
+  static Future<void> complete(OnProviderOrderModel order) => _once(order.id, () async {
+        final String? taskProblem = TaskJob.completionProblem(order.stored);
+        if (taskProblem != null) {
+          ShowToastDialog.showToast(taskProblem.tr);
+          return;
+        }
+        if (order.extraPaymentStatus == false || (order.paymentStatus == false && order.payment_method != "cod")) {
+          ShowToastDialog.showToast('Payment is pending.'.tr);
+          return;
+        }
+        final isComplete = await Navigator.of(Get.context!).push(MaterialPageRoute(builder: (context) => VerifyOtpScreen(otp: order.otp)));
+        if (isComplete != true) return;
+
+        // Completion proof (spec 11 "Complete (photos, signature)"): photos and
+        // the customer's signature, both optional.
+        final CompleteJobResult? proof = await Navigator.of(Get.context!).push<CompleteJobResult>(MaterialPageRoute(builder: (context) => const CompleteJobScreen()));
+        if (proof == null) return;
+
+        // First of all, whatever the referral below becomes.
+        void done() {
+          order.status = ORDER_STATUS_COMPLETED;
+          notifyCustomer(order, OnDemandEvent.serviceCompleted, status: ORDER_STATUS_COMPLETED);
+        }
+
+        // Its own transaction, once per booking: the referral bonus never holds
+        // or repeats the completion.
+        Future<void> referral() async {
+          if (await FireStoreUtils.getFirestOrderOrNOt(order)) await FireStoreUtils.updateReferralAmount(order);
+        }
+
+        await _sending(() async {
+          final List<String> urls = [];
+          String? signatureUrl;
+          if (proof.photos.isNotEmpty || proof.signaturePng != null) {
+            await TransactionGuard.requireOnline();
+            for (final File file in proof.photos) {
+              urls.add(await FireStoreUtils.uploadCompletionPhoto(file, order.id));
+            }
+            if (proof.signaturePng != null) signatureUrl = await FireStoreUtils.uploadCompletionSignature(proof.signaturePng!, order.id);
           }
+          final bool first = await FireStoreUtils.completeBooking(
+            order,
+            proof: {
+              if (urls.isNotEmpty) 'completionPhotos': FieldValue.arrayUnion(urls),
+              'completionSignature': ?signatureUrl,
+            },
+            onLate: () async {
+              done();
+              await referral();
+            },
+          );
+          done();
+          if (first) await TransactionGuard.after(referral);
         });
-      } catch (e) {
-        // The referral bonus must never block or repeat the completion.
-        debugPrint('JobActions.complete: referral credit skipped: $e');
-      }
-    } catch (e) {
-      ShowToastDialog.showToast("Something went wrong, please try again.".tr);
-    } finally {
-      ShowToastDialog.closeLoader();
-    }
-  }
+      });
+}
+
+/// [child], the buttons of job [orderId], while no action on it is under way: the
+/// spinner of this app lets touches through.
+class JobBusy extends StatelessWidget {
+  const JobBusy({super.key, required this.orderId, required this.child});
+
+  final String orderId;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Set<String>>(
+        valueListenable: JobActions.busy,
+        builder: (context, busy, child) {
+          final bool mine = busy.contains(orderId);
+          return AbsorbPointer(absorbing: mine, child: Opacity(opacity: mine ? 0.5 : 1, child: child));
+        },
+        child: child,
+      );
 }
 
 /// What the worker attached on "Complete".

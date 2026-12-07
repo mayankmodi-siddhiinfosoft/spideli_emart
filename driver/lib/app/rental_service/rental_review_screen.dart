@@ -3,6 +3,8 @@ import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:get/get.dart';
 import '../../controllers/rental_review_controller.dart';
 import '../../themes/ds/ds.dart';
+import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/account_status.dart';
 
 /// Archetype H / L – a single focused rating form with the customer's avatar
 /// overlapping the card.
@@ -31,7 +33,7 @@ class RentalReviewScreen extends StatelessWidget {
                   ),
                 ),
           body: Obx(
-            () => controller.customerUser.value == null
+            () => controller.shownCustomer == null
                 ? const DsSkeletonForm(fields: 3)
                 : DsResponsive(
                     padded: true,
@@ -50,10 +52,16 @@ class RentalReviewScreen extends StatelessWidget {
                                   child: Column(
                                     children: [
                                       // Customer Name
-                                      Text(
-                                        "${controller.customerUser.value?.firstName ?? ''} ${controller.customerUser.value?.lastName ?? ''}",
-                                        textAlign: TextAlign.center,
-                                        style: t.title,
+                                      AccountMarkOf(
+                                        id: controller.order.value?.authorID,
+                                        builder: (context, mark) => Text.rich(
+                                          TextSpan(children: [
+                                            TextSpan(text: "${controller.shownCustomer?.firstName ?? ''} ${controller.shownCustomer?.lastName ?? ''}"),
+                                            AccountBadge.span(mark, size: 18),
+                                          ]),
+                                          textAlign: TextAlign.center,
+                                          style: t.title,
+                                        ),
                                       ),
                                       const DsGap(DsSpace.xs),
                                       // Customer Email & Phone
@@ -61,8 +69,8 @@ class RentalReviewScreen extends StatelessWidget {
                                         alignment: WrapAlignment.center,
                                         spacing: DsSpace.sm,
                                         children: [
-                                          Text(controller.customerUser.value?.email ?? '', style: t.bodySm),
-                                          Text(controller.customerUser.value?.phoneNumber ?? '', style: t.bodySm.tabular),
+                                          Text(controller.shownCustomer?.email ?? '', style: t.bodySm),
+                                          Text(controller.shownCustomer?.phoneNumber ?? '', style: t.bodySm.tabular),
                                         ],
                                       ),
 
@@ -105,8 +113,8 @@ class RentalReviewScreen extends StatelessWidget {
                                 ),
                               ),
                               DsAvatar(
-                                imageUrl: controller.customerUser.value?.profilePictureURL ?? '',
-                                name: "${controller.customerUser.value?.firstName ?? ''} ${controller.customerUser.value?.lastName ?? ''}",
+                                imageUrl: controller.shownCustomer?.profilePictureURL ?? '',
+                                name: "${controller.shownCustomer?.firstName ?? ''} ${controller.shownCustomer?.lastName ?? ''}",
                                 size: 110,
                                 ring: true,
                               ),

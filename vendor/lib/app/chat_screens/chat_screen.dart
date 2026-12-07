@@ -14,7 +14,9 @@ import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/controller/chat_controller.dart';
 import 'package:vendor/models/conversation_model.dart';
+import 'package:vendor/models/user_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/chat_scroll.dart';
 import 'package:vendor/utils/network_image_widget.dart';
@@ -31,7 +33,7 @@ class ChatScreen extends StatelessWidget {
         final c = context.dsColors;
         final t = context.dsText;
         final isAdmin = controller.receivedId.value == 'admin';
-        final title = controller.receivedId.value == 'admin' ? 'Admin' : controller.receiverUser.value!.fullName();
+        final title = controller.receivedId.value == 'admin' ? 'Admin' : UserModel.nameOf(controller.receiverUser.value, saved: controller.receivedName.value, deleted: controller.receiverMark.value.isDeleted);
         return Scaffold(
           backgroundColor: c.background,
           // The composer is in the body (ChatThreadLayout), which the
@@ -53,7 +55,12 @@ class ChatScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
+                      // The customer's badge (F33): green, grey, or black when
+                      // the account was deleted. None for the admin.
+                      AccountName(
+                        mark: isAdmin ? AccountMark.none : controller.receiverMark.value,
+                        child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
+                      ),
                       Text(
                         "${controller.sectionType.value == 'adv' ? "AvdId" : "OrderId".tr} ${Constant.orderId(orderId: controller.orderId.value.toString())}",
                         maxLines: 1,
@@ -116,11 +123,15 @@ class ChatScreen extends StatelessWidget {
                 ),
               ),
             ),
-            composer: ChatComposer(
-              controller: controller.messageController.value,
-              onAttach: () => onCameraClick(context, controller),
-              onSend: () => _send(controller),
-            ),
+            // No messages to a deleted account (F33 section 4.4): the
+            // history stays readable.
+            composer: !isAdmin && controller.receiverMark.value.isDeleted
+                ? const _DeletedAccountNotice()
+                : ChatComposer(
+                    controller: controller.messageController.value,
+                    onAttach: () => onCameraClick(context, controller),
+                    onSend: () => _send(controller),
+                  ),
           ),
         );
       },
@@ -380,6 +391,30 @@ class _DateHeader extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.xs),
           decoration: BoxDecoration(color: c.surfaceAlt, borderRadius: DsRadius.brPill),
           child: Text(label, style: t.labelSm.withColor(c.textSecondary)),
+        ),
+      ),
+    );
+  }
+}
+
+/// In place of the composer when the customer deleted their account (F33):
+/// the history stays, nothing can be sent.
+class _DeletedAccountNotice extends StatelessWidget {
+  const _DeletedAccountNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    return Container(
+      key: const ValueKey('chat-deleted-account'),
+      width: double.infinity,
+      color: c.surface,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: DsSpace.md),
+          child: Text("This account was deleted".tr, textAlign: TextAlign.center, style: t.bodySm.withColor(c.textSecondary)),
         ),
       ),
     );

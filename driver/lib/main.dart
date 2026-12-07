@@ -1,20 +1,22 @@
-import 'dart:convert';
-
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:driver/controllers/splash_controller.dart';
+import 'package:driver/constant/collection_name.dart';
+import 'package:driver/utils/maintenance_mode.dart';
+import 'package:driver/app/maintenance_mode_screen/maintenance_mode_screen.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:driver/app/splash_screen.dart';
-import 'package:driver/constant/constant.dart';
 import 'package:driver/controllers/global_setting_controller.dart';
 import 'package:driver/firebase_options.dart';
-import 'package:driver/models/language_model.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/incoming_offer_service.dart';
 import 'package:driver/services/localization_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/easy_loading_config.dart';
 import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/utils/app_language.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/preferences.dart';
@@ -67,8 +69,23 @@ void main() async {
     appleProvider: AppleProvider.appAttest,
   );
   await Preferences.initPref();
+  // The language of this start: the user's choice, else the admin's default
+  // (spec F26). Read before the first screen.
+  await AppLanguage.prepare();
   Get.put(ThemeController());
   await configEasyLoading();
+  // The admin can close the app (spec F28): the setting, and the first screen.
+  MaintenanceMode.init(
+    field: 'isMaintenanceModeForDriver',
+    document: () => FireStoreUtils.fireStore.collection(CollectionName.settings).doc('maintenance_settings'),
+    // Not over a first screen that is still opening the app.
+    restart: () {
+      if (!Get.isRegistered<SplashController>()) Get.offAll(() => const SplashScreen());
+    },
+  );
+  MaintenanceMode.on.addListener(() {
+    if (MaintenanceMode.on.value) AudioPlayerService.silence();
+  });
   runApp(const MyApp());
 }
 
@@ -85,15 +102,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void initState() {
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (Preferences.getString(Preferences.languageCodeKey).toString().isNotEmpty) {
-        LanguageModel languageModel = Constant.getLanguage();
-        LocalizationService().changeLocale(languageModel.slug.toString());
-      } else {
-        LanguageModel languageModel = LanguageModel(slug: "en", isRtl: false, title: "English");
-        Preferences.setString(Preferences.languageCodeKey, jsonEncode(languageModel.toJson()));
-      }
-    });
     super.initState();
   }
 
@@ -127,19 +135,25 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           // App-wide page transition (shared-axis on Android, native swipe on iOS).
           customTransition: DsPageTransition(),
           transitionDuration: DsMotion.page,
-          navigatorObservers: [DsBrandTheme.observer],
+          navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
           localizationsDelegates: const [
             CountryLocalizations.delegate,
           ],
-          locale: LocalizationService.locale,
+          locale: AppLanguage.startLocale,
+          // GetX's own observer changes the app's language when the phone's
+          // changes: the phone's never decides (spec F26).
+          onReady: () => WidgetsBinding.instance.removeObserver(Get.rootController),
           fallbackLocale: LocalizationService.locale,
           translations: LocalizationService(),
           builder: (context, child) {
             return DsBrandTheme(
-              child: SafeArea(
-                bottom: true,
-                top: false,
-                child: EasyLoading.init()(context, child),
+              child: MaintenanceGate(
+                screen: const MaintenanceModeScreen(),
+                child: SafeArea(
+                  bottom: true,
+                  top: false,
+                  child: OfflineBanner(child: EasyLoading.init()(context, child)),
+                ),
               ),
             );
           },

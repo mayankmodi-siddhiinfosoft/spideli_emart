@@ -1,13 +1,10 @@
 import 'package:customer/constant/constant.dart';
-import 'package:customer/controllers/my_profile_controller.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
-import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
-import 'package:customer/themes/show_toast_dialog.dart';
-import 'package:customer/utils/account_deletion.dart';
+import 'package:customer/utils/account_removal.dart';
 import 'package:customer/utils/push_token_sync.dart';
-import 'package:customer/utils/website_account_deletion.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -63,69 +60,22 @@ abstract final class ProfileActions {
     Get.offAll(const LoginScreen());
   }
 
-  /// Firebase removes only a recent sign-in, so a deletion starts from one:
-  /// nothing is deleted, and the customer signs in again (any sign-in method,
-  /// two-step verification included), then deletes from there.
-  static void _askToSignInAgain() {
-    Get.dialog(
-      CustomDialogBox(
-        title: "Sign in again to delete your account".tr,
-        descriptions: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
-        positiveString: "Sign in again".tr,
-        negativeString: "Cancel".tr,
-        positiveClick: _signOutToLogin,
-        negativeClick: () {
-          Get.back();
-        },
-        img: Image.asset('assets/icons/delete_dialog.gif', height: 50, width: 50),
-      ),
-    );
-  }
+  /// Deletes the customer's account (spec F30): the website checks, deletes
+  /// and answers; the app signs in again first when it asks for it - always
+  /// anew, whatever the age of the sign-in.
+  static Future<void> deleteAccount() => AccountRemovalFlow.own(
+    reauth: () => FinanceReauth.confirm(force: true),
+    done: _accountDeleted,
+  );
 
-  /// Asks first (it cannot be undone), then deletes the account on the
-  /// website's server and in Firebase, its sign-in included
-  /// ([AccountDeletion]).
-  static void confirmDeleteAccount(BuildContext context, MyProfileController controller) {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return CustomDialogBox(
-          title: "Delete Account".tr,
-          descriptions: "Are you sure you want to delete your account? This action is irreversible and will permanently remove all your data.".tr,
-          positiveString: "Delete".tr,
-          negativeString: "Cancel".tr,
-          positiveClick: () async {
-            ShowToastDialog.showLoader("Please wait...".tr);
-            // The website deletes the profile and the sign-in itself (client
-            // point 84). When it does not, the app does - from a recent
-            // sign-in only, checked before anything is deleted: an account
-            // must never lose its data and keep its sign-in.
-            final WebsiteDeletion website = await controller.deleteUserFromServer();
-            if (website == WebsiteDeletion.signInAgain || (website == WebsiteDeletion.notDone && !await AccountDeletion.signInIsRecent())) {
-              ShowToastDialog.closeLoader();
-              Get.back();
-              _askToSignInAgain();
-              return;
-            }
-            final AccountDeletionOutcome outcome = website == WebsiteDeletion.deleted ? AccountDeletionOutcome.deleted : await FireStoreUtils.deleteUser();
-            ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
-            if (!AccountDeletion.accountGone(outcome)) {
-              Get.back();
-              return;
-            }
-            // Nothing of the account stays signed in on this phone.
-            Constant.userModel = null;
-            VerifiedSelf.stop();
-            await FirebaseAuth.instance.signOut();
-            Get.offAll(const LoginScreen());
-          },
-          negativeClick: () {
-            Get.back();
-          },
-          img: Image.asset('assets/icons/delete_dialog.gif', height: 50, width: 50),
-        );
-      },
-    );
+  /// The account is gone: nothing of it stays signed in on this phone, and
+  /// nothing writes to its profile any more (so no
+  /// [PushTokenSync.clearOnSignOut] either).
+  static Future<void> _accountDeleted() async {
+    PushTokenSync.stop();
+    Constant.userModel = null;
+    VerifiedSelf.stop();
+    await FirebaseAuth.instance.signOut();
+    Get.offAll(const LoginScreen());
   }
 }

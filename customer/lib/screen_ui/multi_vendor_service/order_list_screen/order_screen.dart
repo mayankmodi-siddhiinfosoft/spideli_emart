@@ -248,10 +248,10 @@ class _OrderCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: VerifiedBuilder(
-                              future: verifiedStoreOf(vendorId: orderModel.vendorID, snapshot: orderModel.vendor),
-                              builder: (context, verified) =>
-                                  VerifiedRichName(name: orderModel.vendor!.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                            child: MarkBuilder(
+                              future: storeMarkOf(vendorId: orderModel.vendorID, snapshot: orderModel.vendor),
+                              builder: (context, mark) =>
+                                  MarkedRichName(name: orderModel.vendor!.title.toString(), mark: mark, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
                             ),
                           ),
                           const DsGap(DsSpace.sm),
@@ -308,17 +308,23 @@ class _OrderCard extends StatelessWidget {
             child: Row(
               children: [
                 status == Constant.orderCompleted
-                    ? Expanded(
-                        child: DsButton.ghost(
-                          label: "Reorder".tr,
-                          icon: Icons.refresh_rounded,
-                          onPressed: () async {
-                            for (var element in orderModel.products!) {
-                              await controller.addToCart(cartProductModel: element, vendor: orderModel.vendor);
-                              ShowToastDialog.showToast("Item Added In a cart".tr);
-                            }
-                          },
-                        ),
+                    // Not for a store whose owner deleted the account (F33).
+                    ? MarkBuilder(
+                        future: storeMarkOf(vendorId: orderModel.vendorID, snapshot: orderModel.vendor),
+                        builder: (context, mark) => mark.isDeleted
+                            ? const SizedBox()
+                            : Expanded(
+                                child: DsButton.ghost(
+                                  label: "Reorder".tr,
+                                  icon: Icons.refresh_rounded,
+                                  onPressed: () async {
+                                    for (var element in orderModel.products!) {
+                                      final bool added = await controller.addToCart(cartProductModel: element, vendor: orderModel.vendor);
+                                      if (added) ShowToastDialog.showToast("Item Added In a cart".tr);
+                                    }
+                                  },
+                                ),
+                              ),
                       )
                     : status == Constant.orderShipped || status == Constant.orderInTransit
                     ? hideTrack

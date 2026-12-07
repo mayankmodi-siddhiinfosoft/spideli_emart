@@ -20,6 +20,7 @@ import 'dart:math' as math;
 
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 
 /// One payment gateway of the app, as Spideli Finance uses it.
 class FinanceGateway {
@@ -245,7 +246,10 @@ abstract final class FinancePayErrors {
   static const Map<String, String> _messages = {
     'payment_not_completed': 'The payment was not completed.',
     'gateway_unavailable': 'This payment method cannot be used right now. Choose another one.',
-    'network': 'Could not reach Spideli Finance. Check your connection and try again.',
+    // F27: no answer (it may have gone through), or nothing was sent.
+    'network': TransactionGuard.unconfirmedMessage,
+    'offline': TransactionGuard.offlineMessage,
+    'already_done': 'Already done.',
     'service_unavailable': 'This service is not available right now.',
     'rate_unavailable': 'No exchange rate is available for these currencies right now.',
     'recipient_ambiguous': 'Several accounts use this number. Enter it with the country code.',

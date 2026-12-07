@@ -10,6 +10,7 @@ import '../models/user_model.dart';
 import '../service/fire_store_utils.dart';
 import '../constant/constant.dart';
 import '../themes/show_toast_dialog.dart';
+import '../utils/deleted_account.dart';
 
 class OnDemandReviewController extends GetxController {
   final Rxn<OnProviderOrderModel> order = Rxn<OnProviderOrderModel>();
@@ -42,7 +43,23 @@ class OnDemandReviewController extends GetxController {
     }
   }
 
+  /// False while the review and its person are read. The person may no
+  /// longer exist (spec F30): the review is of the booking all the same.
+  final RxBool isLoading = true.obs;
+
+  /// Who is reviewed: the name of the account, or the one the booking kept.
+  String get personName =>
+      DeletedAccount.nameOf(reviewFor.value == "Provider" ? order.value?.provider.authorName : workerModel.value?.fullName());
+
   void getReview() async {
+    try {
+      await _read();
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  Future<void> _read() async {
     // Get existing rating
     if (reviewFor.value == "Provider") {
       RatingModel? value = await FireStoreUtils.getReviewsByProviderID(order.value!.id, order.value!.provider.author.toString());
@@ -103,6 +120,7 @@ class OnDemandReviewController extends GetxController {
   }
 
   void submitReview() async {
+    if (isLoading.value) return;
     if (reviewFor.value == "Provider") {
       await _providerReviewSubmit();
     } else {
@@ -112,12 +130,12 @@ class OnDemandReviewController extends GetxController {
 
   Future<void> _providerReviewSubmit() async {
     ShowToastDialog.showLoader("Submit in...".tr);
-    providerServiceModel.value!.reviewsCount = serviceReviewCount.value + 1;
-    providerServiceModel.value!.reviewsSum = serviceReviewSum.value + ratings.value;
+    providerServiceModel.value?.reviewsCount = serviceReviewCount.value + 1;
+    providerServiceModel.value?.reviewsSum = serviceReviewSum.value + ratings.value;
 
     // Convert to string only if your model field is String
-    provider.value!.reviewsCount = (providerReviewCount.value + 1).toString();
-    provider.value!.reviewsSum = (providerReviewSum.value + ratings.value).toString();
+    provider.value?.reviewsCount = (providerReviewCount.value + 1).toString();
+    provider.value?.reviewsSum = (providerReviewSum.value + ratings.value).toString();
 
     RatingModel rate = RatingModel(
       id: ratingModel.value?.id ?? firestore.collection(CollectionName.itemsReview).doc().id,
@@ -134,8 +152,8 @@ class OnDemandReviewController extends GetxController {
     );
 
     await FireStoreUtils.updateReviewById(rate);
-    await FireStoreUtils.updateUser(provider.value!);
-    await FireStoreUtils.updateProvider(providerServiceModel.value!);
+    if (provider.value != null) await FireStoreUtils.updateUser(provider.value!);
+    if (providerServiceModel.value != null) await FireStoreUtils.updateProvider(providerServiceModel.value!);
 
     ShowToastDialog.closeLoader();
     Get.back(result: true);
@@ -145,10 +163,10 @@ class OnDemandReviewController extends GetxController {
     ShowToastDialog.showLoader("Submit in...".tr);
     // Only the change against the totals loaded at screen open is written
     // (as increments), never the whole worker document.
-    final num workerCountDelta = (workerReviewCount.value + 1) - (workerModel.value!.reviewsCount ?? 0);
-    final num workerSumDelta = (workerReviewSum.value + ratings.value) - (workerModel.value!.reviewsSum ?? 0);
-    workerModel.value!.reviewsCount = workerReviewCount.value + 1;
-    workerModel.value!.reviewsSum = workerReviewSum.value + ratings.value;
+    final num workerCountDelta = (workerReviewCount.value + 1) - (workerModel.value?.reviewsCount ?? 0);
+    final num workerSumDelta = (workerReviewSum.value + ratings.value) - (workerModel.value?.reviewsSum ?? 0);
+    workerModel.value?.reviewsCount = workerReviewCount.value + 1;
+    workerModel.value?.reviewsSum = workerReviewSum.value + ratings.value;
 
     RatingModel rate = RatingModel(
       id: ratingModel.value?.id ?? firestore.collection(CollectionName.itemsReview).doc().id,
@@ -165,7 +183,7 @@ class OnDemandReviewController extends GetxController {
     );
 
     await FireStoreUtils.updateReviewById(rate);
-    await FireStoreUtils.addWorkerReviewTotals(workerModel.value!.id, countDelta: workerCountDelta, sumDelta: workerSumDelta);
+    await FireStoreUtils.addWorkerReviewTotals(workerModel.value?.id, countDelta: workerCountDelta, sumDelta: workerSumDelta);
 
     ShowToastDialog.closeLoader();
     Get.back(result: true);

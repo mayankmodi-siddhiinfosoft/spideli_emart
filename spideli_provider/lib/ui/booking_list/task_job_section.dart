@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:spideliprovider/constant/constants.dart';
-import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/region_service.dart';
@@ -11,8 +10,9 @@ import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/task_detail_screen.dart';
 import 'package:spideliprovider/ui/booking_list/task_form_screen.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 
 /// The tasks of a job over several days, on a booking of a service that uses
 /// tasks: how the customer pays, its progress, the list (live) and "Add task"
@@ -93,7 +93,7 @@ class TaskJobSection extends StatelessWidget {
     try {
       await TaskJobService.setPayment(order.id, payment);
     } catch (e) {
-      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
+      TransactionGuard.show(e, refused: "Something went wrong. Please try again.");
     }
   }
 }
@@ -136,11 +136,25 @@ class _TaskTile extends StatelessWidget {
                         future: TaskJobService.worker(task.workerId!),
                         builder: (context, snapshot) {
                           final String name = snapshot.data?.fullName() ?? '';
-                          if (name.isEmpty) return const SizedBox.shrink();
-                          // Client point 111: the green badge after a verified
-                          // worker's chip.
-                          return VerifiedName(
-                            verified: VerifiedRules.worker(flag: snapshot.data!.isDocumentVerify),
+                          if (name.isEmpty) {
+                            // No record (read, or not readable): black with
+                            // "Deleted account" once the server says it is gone.
+                            if (snapshot.connectionState != ConnectionState.done) return const SizedBox.shrink();
+                            return FutureBuilder<AccountMark>(
+                              future: AccountMarks.worker(task.workerId),
+                              builder: (context, gone) => gone.data != AccountMark.deleted
+                                  ? const SizedBox.shrink()
+                                  : AccountName(
+                                      mark: AccountMark.deleted,
+                                      size: 14,
+                                      child: DsBadge(label: 'Deleted account'.tr, icon: Icons.person_outline_rounded, small: true),
+                                    ),
+                            );
+                          }
+                          // Client point 111 / F33: green after a verified
+                          // worker's chip, grey otherwise.
+                          return AccountName(
+                            mark: AccountMarks.workerRule(known: true, flag: snapshot.data!.isDocumentVerify),
                             size: 14,
                             child: DsBadge(label: name, icon: Icons.person_outline_rounded, small: true),
                           );

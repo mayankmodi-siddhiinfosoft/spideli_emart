@@ -1,11 +1,17 @@
 import 'package:customer/utils/platform_fee_charge.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
+import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/user_model.dart';
+import 'package:customer/utils/booking_attempt.dart';
+import 'package:customer/utils/booking_payment.dart';
+import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -168,7 +174,23 @@ class OnDemandBookingController extends GetxController {
     ),
   );
 
+  /// True while a booking is being confirmed: a second tap does nothing.
+  final RxBool confirming = false.obs;
+
+  bool _booked = false;
+
   Future<void> confirmBooking(BuildContext context) async {
+    if (confirming.value) return;
+    confirming.value = true;
+    try {
+      await _confirmBooking();
+    } finally {
+      // Booked, the page is closing: not again from here.
+      if (!_booked) confirming.value = false;
+    }
+  }
+
+  Future<void> _confirmBooking() async {
     if (selectedAddress.value.getFullAddress().isEmpty) {
       ShowToastDialog.showToast("Please enter address".tr);
     } else if (dateTimeController.value.text.isEmpty) {
@@ -182,8 +204,20 @@ class OnDemandBookingController extends GetxController {
         ShowToastDialog.showToast("Something went wrong, please try again.".tr);
         return;
       }
-      UserModel? providerUser = await FireStoreUtils.getUserProfile(providerAuthorId);
-      final Map<String, dynamic> commissionFields = await _productServiceCommissionFields(providerUser);
+      final UserModel? providerUser;
+      final Map<String, dynamic> commissionFields;
+      try {
+        // Its provider may have closed the account since (spec F30).
+        if (await FireStoreUtils.getProviderServiceById(provider.value?.id ?? '').timeout(const Duration(seconds: 15)) == null) {
+          ShowToastDialog.showToast("This service is not available right now.".tr);
+          return;
+        }
+        providerUser = await FireStoreUtils.getUserProfile(providerAuthorId).timeout(const Duration(seconds: 15));
+        commissionFields = await _productServiceCommissionFields(providerUser).timeout(const Duration(seconds: 15));
+      } catch (e) {
+        ShowToastDialog.showToast("Something went wrong, please try again.".tr);
+        return;
+      }
 
       if (provider.value?.priceUnit == "Fixed") {
         OnProviderOrderModel onDemandOrderModel = OnProviderOrderModel(
@@ -247,19 +281,56 @@ class OnDemandBookingController extends GetxController {
           productServiceCommissionFields: commissionFields,
         );
 
-        await FireStoreUtils.onDemandOrderPlace(onDemandOrder, 0.0);
-        // Event 1 (hourly booking; a fixed-price one is booked after payment,
-        // OnDemandPaymentController). Not awaited: a failed push never holds
-        // up the booking.
-        unawaited(OnDemandNotifier.bookingPlaced(onDemandOrder));
-        await FireStoreUtils.sendOrderOnDemandServiceEmail(orderModel: onDemandOrder);
+        final int mark = TransactionGuard.mark();
+        // Once the booking is saved, whenever that is known: event 1 (hourly
+        // booking; a fixed-price one is booked after payment,
+        // OnDemandPaymentController), the email and the customer's region. A
+        // failed push or email never holds up the booking.
+        Future<void> afterSaved() async {
+          _booked = true;
+          confirming.value = true;
+          unawaited(OnDemandNotifier.bookingPlaced(onDemandOrder));
+          unawaited(TransactionGuard.after(() => FireStoreUtils.sendOrderOnDemandServiceEmail(orderModel: onDemandOrder)));
+          unawaited(TransactionGuard.after(() => FireStoreUtils.addCustomerRegion(onDemandOrder.regionId)));
+        }
 
+        try {
+          final String scope = 'ondemand:new:${provider.value?.id ?? ''}';
+          final bookings = FireStoreUtils.fireStore.collection(CollectionName.providerOrders);
+          await TransactionGuard.requireOnline();
+          // Another booking than one whose result is not known yet is not sent.
+          onDemandOrder.id = await BookingAttempt.begin(scope, BookingAttempt.signService(onDemandOrder), () => bookings.doc().id);
+          try {
+            // provider_orders.regionId = the provider's region (spec 18.12).
+            onDemandOrder.regionId ??= await RegionService.providerRegionId(onDemandOrder.provider).timeout(const Duration(seconds: 8));
+          } on TimeoutException {
+            log('provider region not read');
+          }
+          await FireStoreUtils.saveOnline(
+            [WalletOrderWrite.create(bookings.doc(onDemandOrder.id), onDemandOrder.toJson())],
+            scope: scope,
+            id: onDemandOrder.id,
+            label: 'Booking',
+            onLate: () async {
+              await afterSaved();
+              if (!isClosed) _openBookings();
+            },
+          );
+        } catch (e) {
+          BookingPayment.tell(e);
+          return;
+        }
+        await afterSaved();
         ShowToastDialog.closeLoader();
-        Get.offAll(const OnDemandDashboardScreen());
-        OnDemandDashboardController controller = Get.put(OnDemandDashboardController());
-        controller.selectedIndex.value = 2;
         ShowToastDialog.showToast("OnDemand Service successfully booked".tr);
+        if (!TransactionGuard.leftSince(mark)) _openBookings();
       }
     }
+  }
+
+  void _openBookings() {
+    Get.offAll(const OnDemandDashboardScreen());
+    OnDemandDashboardController controller = Get.put(OnDemandDashboardController());
+    controller.selectedIndex.value = 2;
   }
 }

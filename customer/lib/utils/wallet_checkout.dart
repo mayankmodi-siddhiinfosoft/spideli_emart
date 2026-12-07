@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:developer';
+
+import 'transaction_guard.dart';
 
 /// How a wallet payment ended.
 enum WalletPayOutcome {
@@ -10,9 +13,19 @@ enum WalletPayOutcome {
   /// nothing was written, no money was taken.
   insufficient,
 
-  /// The transaction failed (offline, refused, no user record): nothing was
-  /// written, no money was taken.
+  /// The server (or the order's own check) refused: nothing was written, no
+  /// money was taken.
   failed,
+
+  /// Offline: nothing was sent.
+  offline,
+
+  /// No answer (spec F27): it may have gone through. Kept pending; its result
+  /// is looked for and told later.
+  unconfirmed,
+
+  /// A second tap while the first is being sent: nothing to say.
+  busy,
 }
 
 /// Wallet checkouts: money is never taken without the order it pays for.
@@ -50,29 +63,60 @@ abstract final class WalletCheckout {
     return next < 0 ? 0 : next;
   }
 
+  /// How long the spinner may wait for the steps after a payment.
+  static const Duration afterLimit = Duration(seconds: 15);
+
   /// Runs [commit] (the single wallet + order transaction) and, only when it
-  /// returned [WalletPayOutcome.paid], [afterPaid]. A [commit] that throws
-  /// counts as [WalletPayOutcome.failed]; an [afterPaid] that throws is
-  /// logged and the outcome stays [WalletPayOutcome.paid] (the money and the
-  /// order are already consistent).
-  static Future<WalletPayOutcome> pay({required Future<WalletPayOutcome> Function() commit, Future<void> Function()? afterPaid}) async {
+  /// returned [WalletPayOutcome.paid], [afterPaid], for at most [afterLimit]:
+  /// neither its failure nor a lost connection turns the payment into an
+  /// error (the money and the order are already consistent).
+  ///
+  /// Give `payFromWallet` the same step as `onLate`, so it also runs when the
+  /// payment is only confirmed later.
+  static Future<WalletPayOutcome> pay({required Future<WalletPayOutcome> Function() commit, FutureOr<void> Function()? afterPaid}) async {
     WalletPayOutcome outcome;
     try {
       outcome = await commit();
     } catch (e) {
-      log('Wallet payment failed, nothing was taken: $e');
-      outcome = WalletPayOutcome.failed;
+      log('Wallet payment not done: $e');
+      outcome = outcomeOf(e);
     }
     if (outcome != WalletPayOutcome.paid || afterPaid == null) return outcome;
-    try {
-      await afterPaid();
-    } catch (e) {
-      log('Wallet payment done; a follow-up step failed: $e');
-    }
+    await TransactionGuard.after(() async => await afterPaid(), limit: afterLimit);
     return outcome;
   }
 
-  /// The message (translation key) for a payment that did not go through.
-  static String failureMessage(WalletPayOutcome outcome) =>
-      outcome == WalletPayOutcome.insufficient ? 'You do not have sufficient wallet balance' : 'Payment failed. No money was taken from your wallet. Please try again.';
+  /// How a payment that threw [e] ended.
+  static WalletPayOutcome outcomeOf(Object e) => switch (TransactionGuard.failureOf(e)) {
+        TransactionFailure.offline => WalletPayOutcome.offline,
+        TransactionFailure.unconfirmed => WalletPayOutcome.unconfirmed,
+        TransactionFailure.refused => WalletPayOutcome.failed,
+        TransactionFailure.busy => WalletPayOutcome.busy,
+        TransactionFailure.alreadyDone => WalletPayOutcome.paid,
+      };
+
+  /// The message (translation key) for a payment that did not go through, or
+  /// '' when there is nothing to say.
+  static String failureMessage(WalletPayOutcome outcome) => switch (outcome) {
+        WalletPayOutcome.insufficient => 'You do not have sufficient wallet balance',
+        WalletPayOutcome.offline => TransactionGuard.offlineMessage,
+        WalletPayOutcome.unconfirmed => TransactionGuard.unconfirmedMessage,
+        WalletPayOutcome.failed => 'Payment failed. No money was taken from your wallet. Please try again.',
+        WalletPayOutcome.busy || WalletPayOutcome.paid => '',
+      };
+
+  /// Tells the user how a payment that did not go through ended.
+  static void showFailure(WalletPayOutcome outcome) {
+    switch (outcome) {
+      case WalletPayOutcome.offline:
+        TransactionGuard.show(const OfflineException());
+      case WalletPayOutcome.unconfirmed:
+        // In a dialog: not knowing must not be missed.
+        TransactionGuard.show(const UnconfirmedException());
+      case WalletPayOutcome.insufficient || WalletPayOutcome.failed:
+        TransactionGuard.show(StateError('refused'), refused: failureMessage(outcome));
+      case WalletPayOutcome.busy || WalletPayOutcome.paid:
+        break;
+    }
+  }
 }

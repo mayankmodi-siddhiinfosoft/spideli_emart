@@ -8,7 +8,10 @@ import 'package:spideliworker/main.dart';
 import 'package:spideliworker/model/document_model.dart';
 import 'package:spideliworker/services/document_service.dart';
 import 'package:spideliworker/services/firebase_helper.dart';
+import 'package:spideliworker/utils/profile_gone.dart';
 import 'package:spideliworker/utils/region_service.dart';
+import 'package:spideliworker/utils/account_marks.dart';
+import 'package:spideliworker/utils/account_status.dart';
 import 'package:spideliworker/utils/verified_rules.dart';
 
 /// Live verification state of the signed-in worker (spec 3.6 / 11) and the
@@ -62,6 +65,17 @@ class VerificationController extends GetxController {
     final bool loaded = !isLoading.value;
     final WorkerOverallStatus overall = overallStatus;
     return ownVerifiedBadge(loaded: loaded, liveFlag: isDocumentVerify.value, overall: overall, userFlag: MyAppState.currentUser?.isDocumentVerify);
+  }
+
+  /// F33: the badge after the worker's own name: green as
+  /// [showsVerifiedBadge], grey once the live state is known and not
+  /// verified, nothing else while loading ([AccountMarks.own]). No
+  /// signed-in worker: none.
+  AccountMark get ownMark {
+    final bool loaded = !isLoading.value;
+    final WorkerOverallStatus overall = overallStatus;
+    if (_uid.trim().isEmpty) return AccountMark.none;
+    return AccountMarks.own(loaded: loaded, liveFlag: isDocumentVerify.value, overall: overall, userFlag: MyAppState.currentUser?.isDocumentVerify);
   }
 
   /// The worker's own badge: once the listeners have answered ([loaded]),
@@ -172,8 +186,14 @@ class VerificationController extends GetxController {
     // The admin or the provider sets providers_workers.isDocumentVerify (it
     // only verifies together with the documents, see overallStatus), and the
     // admin may move the worker to another region: follow both live.
-    _subs.add(FireStoreUtils.firestore.collection(WORKERS).doc(uid).snapshots().listen((snap) {
+    // Gone from the server: their provider deleted them (spec F30). What the
+    // cache alone does not have says nothing.
+    _subs.add(FireStoreUtils.firestore.collection(WORKERS).doc(uid).snapshots(includeMetadataChanges: true).listen((snap) {
       final data = snap.data();
+      if (data == null && !snap.metadata.isFromCache) {
+        _stopListening();
+        unawaited(ProfileGone.leave());
+      }
       if (data != null) {
         final bool? verified = data['isDocumentVerify'] is bool ? data['isDocumentVerify'] : null;
         isDocumentVerify.value = verified;
@@ -185,15 +205,23 @@ class VerificationController extends GetxController {
         }
       }
       _answered('worker');
-    }, onError: (_) => _answered('worker')));
+    }, onError: (_) {
+      _answered('worker');
+      // Refused: the sign-in may be what was deleted.
+      unawaited(ProfileGone.leaveIfSignInGone());
+    }));
   }
 
-  @override
-  void onClose() {
+  void _stopListening() {
     for (final sub in _subs) {
       sub.cancel();
     }
     _subs.clear();
+  }
+
+  @override
+  void onClose() {
+    _stopListening();
     super.onClose();
   }
 }

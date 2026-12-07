@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/service/finance_region_service.dart';
@@ -11,7 +13,9 @@ import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_card_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -142,11 +146,14 @@ class CardsScreen extends StatelessWidget {
                         icon: Icons.add_card_rounded,
                         size: DsButtonSize.lg,
                         expand: true,
-                        onPressed: () => Get.to(() => CardCreateScreen(config: cfg)),
+                        // F36: a new card, refused while cards are switched off.
+                        onPressed: () => FinanceServiceSwitch.openNew(FinanceModules.cards, () => CardCreateScreen(config: cfg)),
                       ),
                     ),
               body: FinBody(
                 children: [
+                  // F36: switched off: the cards stay usable, no new one.
+                  const FinanceServiceNotice(FinanceModules.cards),
                   if (snap.hasError)
                     FinState.error("Could not load your cards.".tr)
                   else if (!snap.hasData)
@@ -252,23 +259,37 @@ class _CardCreateScreenState extends State<CardCreateScreen> {
     final int fee = cfg.feeFor(cfg.issuanceFee, _currency);
     final String label = _label.text.trim();
     bool sent = false;
-    // One request per card asked for (currency, terms, name), whatever pays
-    // the fee: a retry reuses its id until it is written, so it can never
-    // ask for (or pay for) a second card.
+    // One request per card asked for (currency, terms, name): a retry reuses
+    // its id until it is written, so it can never ask for (or pay for) a
+    // second card. Each gateway payment is its own request (F27).
     Future<Map<String, dynamic>> submit(FinanceFunding funding) async {
       final r = await FinanceRequestKeys.send(
         'card.create',
         '$_currency:${cfg.termsVersion}:$label',
         fee,
-        const {},
+        funding.isGateway ? funding.intentMap : const {},
         (key) => FinanceCardService.create(label: label, currency: _currency, termsVersion: cfg.termsVersion, funding: funding, requestKey: key),
+        checks: (key) => [GuardCheck('virtual_cards/$key')],
+        label: 'Request',
+        charged: funding.isGateway,
       );
       sent = true;
       return r;
     }
 
+    // F36: refused while cards are switched off (the admin may have done it
+    // while the form was open).
+    if (!await FinanceUi.serviceOn(FinanceModules.cards) || !mounted) return;
     if (fee > 0) {
-      await FinancePaySheet.show(context, title: "Card creation fee".tr, amount: fee, currency: _currency, methods: cfg.fundingMethods, submit: submit);
+      await FinancePaySheet.show(context,
+          title: "Card creation fee".tr,
+          intent: 'card.create:$_currency:${cfg.termsVersion}:$label',
+          amount: fee,
+          currency: _currency,
+          methods: cfg.fundingMethods,
+          submit: submit,
+          // A gateway payment goes to the wallet first: the wallet must be on too.
+          gate: (gateway) => FinanceRegion.requireOn(FinanceModules.cards, viaWallet: gateway));
     } else {
       await FinanceUi.run(() => submit(const FinanceFunding.wallet()), success: "Your card is being created.");
     }
@@ -489,6 +510,8 @@ class _CardBody extends StatelessWidget {
 
   Future<void> _fund(BuildContext context) async {
     final c = card;
+    // F36: funding a card, refused while cards are switched off in its region.
+    if (!await FinanceUi.serviceOn(FinanceModules.cards, regionId: c.regionId) || !context.mounted) return;
     final int? max = config.maxFunding[c.currency];
     final int min = config.minFunding[c.currency] ?? 1;
     final amount = await _askTopUp(currency: c.currency, min: min, max: max);
@@ -506,17 +529,21 @@ class _CardBody extends StatelessWidget {
       );
       if (!ok || !context.mounted) return;
     }
-    // One request per top-up of this card and amount, whatever pays it: a
-    // retry reuses its id until it is written, so it never loads twice.
+    // One request per top-up of this card and amount: a retry reuses its id
+    // until it is written, so it never loads twice. Each gateway payment is
+    // its own request (F27).
     await FinancePaySheet.show(
       context,
       title: "Top up the card".tr,
+      intent: 'card.fund:${c.id}:$amount',
       amount: q.total,
       currency: c.currency,
       methods: config.fundingMethods,
       // F17: a pocket of the wallet can pay too.
       pockets: true,
-      submit: (FinanceFunding funding) => FinanceRequestKeys.send('card.fund', c.id, amount, const {}, (key) => FinanceCardService.fund(c.id, amount, funding, key)),
+      // F36: checked again before a gateway opens (it pays the wallet first).
+      gate: (gateway) => FinanceRegion.requireOn(FinanceModules.cards, regionId: c.regionId, viaWallet: gateway),
+      submit: (FinanceFunding funding) => FinanceRequestKeys.send('card.fund', c.id, amount, funding.isGateway ? funding.intentMap : const {}, (key) => FinanceCardService.fund(c.id, amount, funding, key), charged: funding.isGateway),
     );
   }
 
@@ -536,7 +563,8 @@ class _CardBody extends StatelessWidget {
     );
     if (!ok || !await FinanceReauth.confirm()) return;
     await FinanceUi.run(
-      () => FinanceRequestKeys.send('card.withdraw', c.id, amount, const {}, (key) => FinanceCardService.withdraw(c.id, amount, key)),
+      () => FinanceRequestKeys.send('card.withdraw', c.id, amount, const {}, (key) => FinanceCardService.withdraw(c.id, amount, key),
+          checks: (key) => [GuardCheck('card_funding_requests/$key')], label: 'Withdrawal'),
       success: "Withdrawal requested",
     );
   }
@@ -549,8 +577,10 @@ class _CardBody extends StatelessWidget {
     if (asked == null || !context.mounted) return;
     final (String contact, int amount) = asked;
     ({String id, String name})? to;
-    if (!await FinanceUi.run(() async => to = await FinanceCardService.findRecipient(contact)) || to == null) return;
+    if (!await FinanceUi.run(() async => to = await FinanceCardService.findRecipient(contact), read: true) || to == null) return;
     final recipient = to!;
+    // F33: never to an account deleted meanwhile.
+    if (await financeStopIfDeleted(recipient.id)) return;
     final ok = await finConfirm(
       title: "Send to another card".tr,
       message: "Spideli moves the money to the recipient's card. This page updates when it is done.".tr,
@@ -569,6 +599,7 @@ class _CardBody extends StatelessWidget {
         amount,
         const {},
         (key) => FinanceCardService.transfer(c.id, amount, recipientId: recipient.id, recipientName: recipient.name, contact: contact, requestKey: key),
+        checks: (key) => [GuardCheck('card_funding_requests/$key')],
       ),
       success: "Transfer requested",
     );
@@ -587,7 +618,7 @@ class _CardBody extends StatelessWidget {
         await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
       } on FinanceException catch (e) {
         ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast(FinanceErrors.messageKey(e.reason).tr);
+        if (!FinanceUi.sayServiceOff(e)) ShowToastDialog.showToast(FinanceErrors.messageKey(e.reason).tr);
       } catch (_) {
         ShowToastDialog.closeLoader();
         ShowToastDialog.showToast(FinanceErrors.messageKey(null).tr);
@@ -595,7 +626,7 @@ class _CardBody extends StatelessWidget {
       return;
     }
     Map<String, dynamic>? details;
-    final ok = await FinanceUi.run(() async => details = await FinanceCardService.revealDetails(card.id));
+    final ok = await FinanceUi.run(() async => details = await FinanceCardService.revealDetails(card.id), read: true);
     if (!ok || details == null || !context.mounted) return;
     await finSheet(title: "Card details".tr, child: _SecretDetails(details: details!, card: card));
   }
@@ -607,6 +638,7 @@ class _CardBody extends StatelessWidget {
       await FinancePaySheet.show(
         context,
         title: "Renew the card".tr,
+        intent: 'card.renew:${c.id}',
         amount: fee,
         currency: c.currency,
         methods: config.fundingMethods,

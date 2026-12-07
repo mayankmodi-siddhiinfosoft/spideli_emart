@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
 import 'package:customer/screen_ui/finance/transfer_screens.dart' show financeDirectRun, paymentFormPadding;
@@ -9,6 +10,7 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/finance_main_wallet_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -74,6 +76,9 @@ class _MainWalletMoveButtonsState extends State<MainWalletMoveButtons> {
   }
 
   Future<void> _open(MainWalletDirection d) async {
+    // F36: a move either way is a new use of the Finance wallet: while the
+    // admin has switched it off, the tap says why.
+    if (!await FinanceUi.serviceOn(FinanceModules.wallet) || !mounted) return;
     final moved = await Get.to<bool>(() => MainWalletMoveScreen(direction: d, load: widget.load));
     if (moved == true) widget.onMoved?.call();
     _reload();

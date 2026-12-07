@@ -489,14 +489,15 @@ void main() {
 
       await db.collection('providers_workers').doc('w9').set({'id': 'w9', 'providerId': 'p1', 'regionId': 'admin'});
       await FireStoreUtils.firebaseUpdateWorker(User(id: 'w9', providerId: 'p1', firstName: 'Wale'));
-      expect(await field('providers_workers/w9', 'regionId'), isNull, reason: 'not sent (see above)');
+      // An update (spec F30): the admin's region is kept, not replaced.
+      expect(await field('providers_workers/w9', 'regionId'), 'admin', reason: 'not sent');
       expect(await field('providers_workers/w9', 'firstName'), 'Wale');
 
       // Null regionId on the account: the same.
       MyAppState.currentUser = User(id: 'p1');
       await db.collection('providers_workers').doc('w9').set({'id': 'w9', 'providerId': 'p1', 'regionId': 'admin'});
       await FireStoreUtils.firebaseUpdateWorker(User(id: 'w9', providerId: 'p1', firstName: 'Wale'));
-      expect(await field('providers_workers/w9', 'regionId'), isNull, reason: 'not sent (see above)');
+      expect(await field('providers_workers/w9', 'regionId'), 'admin', reason: 'not sent');
 
       // Creation is unchanged: the resolved zone is stamped.
       expect(await FireStoreUtils.firebaseCreateNewWorker(User(id: 'w10', providerId: 'p1', firstName: 'Ada')), isNull);

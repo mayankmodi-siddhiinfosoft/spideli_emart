@@ -1,6 +1,7 @@
 // MyCoolPay direct mobile money (#92): the screen's flow and the settings it is offered by.
 import 'dart:async';
 
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,6 +104,30 @@ void main() {
     expect((result?.state, result?.paymentId), (HostedPaymentState.paid, 'P1'));
     await tester.pump();
     expect(SystemChrome.latestStyle, SystemUiOverlayStyle.dark, reason: "the theme's status bar again, under a screen with no bar of its own (review)");
+  });
+
+  testWidgets('F27: offline, nothing is sent and the screen says so', (tester) async {
+    final fake = _Fake();
+    HostedGatewayService.backend = fake;
+    NetworkMonitor.probe = () async => false;
+    addTearDown(() {
+      NetworkMonitor.probe = () async => true;
+      NetworkMonitor.offline.value = false;
+    });
+    await tester.pumpWidget(GetMaterialApp(
+      home: HostedPayinScreen(
+        request: const {'gateway': 'myCoolPay', 'amount': 5000, 'currency': 'XAF', 'customer': {}},
+        title: 'MyCoolPay',
+        backend: fake,
+        phone: '+237 677 11 22 33',
+      ),
+    ));
+    await tester.pump();
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump();
+    expect(fake.calls, isEmpty);
+    expect(find.text(TransactionGuard.offlineMessage), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull, reason: 'the button stays usable');
   });
 
   testWidgets('PI-SPI (#92): the customer\'s alias, checked before anything is sent, then accept in the bank app', (tester) async {

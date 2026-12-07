@@ -1,5 +1,4 @@
-import 'dart:async';
-
+import 'package:driver/payment/payment_page.dart';
 import 'package:driver/payment/paystack/paystack_url_genrater.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:flutter/material.dart';
@@ -19,58 +18,39 @@ class PayStackScreen extends StatefulWidget {
   State<PayStackScreen> createState() => _PayStackScreenState();
 }
 
-class _PayStackScreenState extends State<PayStackScreen> {
-  WebViewController controller = WebViewController();
-  bool isLoading = true;
-
+class _PayStackScreenState extends State<PayStackScreen> with PaymentPage<PayStackScreen> {
   @override
   void initState() {
-    initController();
     super.initState();
+    openPage();
   }
 
-  void initController() {
-    controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0x00000000))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (int progress) {
-            // Update loading bar.
-          },
-          onPageStarted: (String url) {},
-          onPageFinished: (String url) {
-            setState(() => isLoading = false);
-          },
-          onWebResourceError: (WebResourceError error) {},
-          onNavigationRequest: (NavigationRequest navigation) async {
-            debugPrint("--->2${navigation.url}");
-            debugPrint("--->2" "${widget.callBackUrl}?trxref=${widget.reference}&reference=${widget.reference}");
-            if (navigation.url == 'https://foodieweb.siswebapp.com/success?trxref=${widget.reference}&reference=${widget.reference}' ||
-                navigation.url == '${widget.callBackUrl}?trxref=${widget.reference}&reference=${widget.reference}') {
-              final isDone = await PayStackURLGen.verifyTransaction(secretKey: widget.secretKey, reference: widget.reference, amount: widget.amount);
-              Get.back(result: isDone);
-            }
-            if ((navigation.url == '${widget.callBackUrl}?trxref=${widget.reference}&reference=${widget.reference}') ||
-                (navigation.url == "https://hello.pstk.xyz/callback") ||
-                (navigation.url == 'https://standard.paystack.co/close') ||
-                (navigation.url == 'https://talazo.app/login')) {
-              final isDone = await PayStackURLGen.verifyTransaction(secretKey: widget.secretKey, reference: widget.reference, amount: widget.amount);
-              Get.back(result: isDone);
-            }
-            return NavigationDecision.navigate;
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.initialURl));
+  @override
+  Future<void> loadPage(WebViewController web) => web.loadRequest(Uri.parse(widget.initialURl));
+
+  // Only Paystack's own answer says paid, never its return page.
+  @override
+  NavigationDecision onNavigation(String url) {
+    final String back = '?trxref=${widget.reference}&reference=${widget.reference}';
+    if (url == 'https://foodieweb.siswebapp.com/success$back' ||
+        url == '${widget.callBackUrl}$back' ||
+        url == 'https://hello.pstk.xyz/callback' ||
+        url == 'https://standard.paystack.co/close' ||
+        url == 'https://talazo.app/login') {
+      confirmPayment();
+    }
+    return NavigationDecision.navigate;
   }
+
+  @override
+  Future<PaymentAnswer> askGateway() => PayStackURLGen.transactionState(secretKey: widget.secretKey, reference: widget.reference);
 
   @override
   Widget build(BuildContext context) {
-    return WillPopScope(
-      onWillPop: () async {
-        _showMyDialog();
-        return false;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _showMyDialog();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -85,49 +65,10 @@ class _PayStackScreenState extends State<PayStackScreen> {
                 Icons.arrow_back,
               ),
             )),
-        body: Stack(
-          children: [
-            WebViewWidget(controller: controller),
-            Visibility(visible: isLoading, child: const Center(child: CircularProgressIndicator())),
-          ],
-        ),
+        body: pageView(context),
       ),
     );
   }
 
-  Future<void> _showMyDialog() async {
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: true, // user must tap button!
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text('Cancel Payment'.tr),
-          content: SingleChildScrollView(
-            child: Text("cancelPayment?".tr),
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Colors.red),
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-                Navigator.of(context).pop(false);
-              },
-            ),
-            TextButton(
-              child: const Text(
-                'Continue',
-                style: TextStyle(color: Colors.green),
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
+  Future<void> _showMyDialog() => confirmLeave(question: 'cancelPayment?');
 }

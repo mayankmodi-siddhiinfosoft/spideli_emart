@@ -1,23 +1,32 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:customer/screen_ui/finance/finance_banners.dart';
 import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_chat_screens.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/savings_screens.dart';
+import 'package:customer/screen_ui/finance/tontine_autopay.dart';
 import 'package:customer/screen_ui/subscriptions/business_account_screen.dart';
+import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_chat_service.dart';
 import 'package:customer/service/finance_group_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/business_account.dart';
 import 'package:customer/utils/finance_group_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:get/get.dart';
@@ -62,6 +71,13 @@ class _TontineListScreenState extends State<TontineListScreen> {
   late final Stream<Map<String, dynamic>> _profile = FinanceService.myProfile();
 
   @override
+  void initState() {
+    super.initState();
+    // F29: an automatic payment left on in a tontine that ended, or left.
+    unawaited(FinanceTontineAutopay.tidy());
+  }
+
+  @override
   Widget build(BuildContext context) {
     return FinConfig<TontineConfig>(
       load: FinanceGroupService.tontineConfig,
@@ -83,14 +99,20 @@ class _TontineListScreenState extends State<TontineListScreen> {
                         icon: Icons.add_rounded,
                         size: DsButtonSize.lg,
                         expand: true,
-                        onPressed: restricted ? null : () => Get.to(() => TontineFormScreen(config: cfg!)),
+                        // F36: a new tontine, refused while tontines are switched off.
+                        onPressed: restricted ? null : () => FinanceServiceSwitch.openNew(FinanceModules.tontines, () => TontineFormScreen(config: cfg!)),
                       ),
                     ),
               body: FinBody(
                 children: [
-                  if (placeholder != null)
-                    placeholder
-                  else ...[
+                  // F36: switched off: contributions and penalties stay payable, nothing new.
+                  const FinanceServiceNotice(FinanceModules.tontines),
+                  if (placeholder != null) ...[
+                    // A penalty still owed stays payable (F23), whatever the
+                    // region now offers.
+                    const _MyPenalties(),
+                    placeholder,
+                  ] else ...[
                     // What is restricted, why, since when, and how to reach support.
                     if (restricted) FinanceRestrictionNotice.of(pSnap.data),
                     // The admin's banners (F7): top, middle and bottom.
@@ -98,6 +120,7 @@ class _TontineListScreenState extends State<TontineListScreen> {
                     const _TontinesHero(),
                     const FinanceBannerArea(screen: FinanceBannerScreen.tontine, place: FinanceBannerPlace.middle),
                     _TontineInvitations(restricted: restricted),
+                    const _MyPenalties(),
                     const _TontineList(),
                     const FinanceBannerArea(screen: FinanceBannerScreen.tontine, place: FinanceBannerPlace.bottom),
                   ],
@@ -147,14 +170,17 @@ class _Invitation extends StatelessWidget {
   final VoidCallback onDecline;
   final VoidCallback? onJoin;
 
-  const _Invitation({required this.title, required this.subtitle, required this.onDecline, required this.onJoin});
+  /// The "Invited by" words and name in [subtitle], and the inviter's badge after them.
+  final (String, AccountMark)? inviter;
+
+  const _Invitation({required this.title, required this.subtitle, required this.onDecline, required this.onJoin, this.inviter});
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        FinListTile(icon: Icons.groups_2_outlined, iconTone: DsTone.brand, title: title, subtitle: subtitle),
+        FinListTile(icon: Icons.groups_2_outlined, iconTone: DsTone.brand, title: title, subtitle: subtitle, subtitleBadge: inviter),
         Padding(
           padding: const EdgeInsets.only(bottom: DsSpace.sm),
           child: Row(
@@ -178,6 +204,12 @@ class _Invitation extends StatelessWidget {
 String _commissionText(double percent) =>
     percent > 0 ? "@percent % of each payout".trParams({'percent': ltr(TontineCommission.label(percent))}) : "No commission".tr;
 
+/// The late contribution penalty in words (F23), shown before joining.
+String _penaltyNotice(TontinePenaltyTerms p) => TontinePenaltyTerms.notice.trParams({
+      'days': FinanceUi.count(p.lateAfterDays, "day", "days"),
+      'amount': FinanceMoney.format(p.amount, p.currency),
+    });
+
 List<(String, String)> _inviteTerms(Map<String, dynamic> i) {
   final String cur = i['currency']?.toString() ?? '';
   final int amount = FinanceSummary.intOf(i['contributionAmount']);
@@ -185,13 +217,59 @@ List<(String, String)> _inviteTerms(Map<String, dynamic> i) {
   final int limit = FinanceSummary.intOf(i['membersLimit']);
   final List? members = i['memberIds'] is List ? i['memberIds'] as List : null;
   final DateTime? start = FinanceGroupService.toDate(i['startDate']);
+  final int pot = FinanceSummary.intOf(i['potAmount']);
+  final int duration = FinanceSummary.intOf(i['durationCycles']);
   return [
+    // F31: what each member receives, and for how many cycles.
+    if (pot > 0 && duration > 0 && cur.isNotEmpty) ...[
+      ("Pot".tr, FinanceMoney.format(pot, cur)),
+      ("Duration".tr, FinanceUi.count(duration, "cycle", "cycles")),
+    ],
     if (amount > 0 && cur.isNotEmpty) ("Amount per member, per cycle".tr, FinanceMoney.format(amount, cur)),
     if (Frequency.all.contains(frequency)) ("Frequency".tr, Frequency.label(frequency).tr),
     if (limit > 0) members == null ? ("Number of members".tr, '$limit') : ("Members".tr, '${members.length}/$limit'),
     if (start != null) ("First contribution date".tr, _date(start)),
     // Copied by the inviter (F21); an older invitation has none to show.
     if (i.containsKey('commissionPercent')) ("Spideli commission".tr, _commissionText(TontineCommission.percentOf(i['commissionPercent']))),
+    if (TontinePenaltyTerms.of(i) case final p?) ("Penalty for a late contribution".tr, FinanceMoney.format(p.amount, p.currency)),
+  ];
+}
+
+/// F31: a term of a tontine or invitation ([key] of [TontineRestart.compared]) in words.
+String _termValue(String key, Map<String, dynamic> m, String currency) {
+  final int n = FinanceSummary.intOf(m[key]);
+  return switch (key) {
+    'potAmount' || 'penaltyAmount' => n > 0 ? FinanceMoney.format(n, currency) : "None".tr,
+    'contributionAmount' => FinanceMoney.format(n, currency),
+    'durationCycles' => n > 0 ? FinanceUi.count(n, "cycle", "cycles") : "None".tr,
+    'membersLimit' => '$n',
+    'frequency' => Frequency.label(m[key]?.toString()).tr,
+    'payoutOrderMethod' => _orderLabel((m[key] ?? 'fixed').toString()).tr,
+    'commissionPercent' => _commissionText(TontineCommission.percentOf(m[key])),
+    _ => "Changed".tr,
+  };
+}
+
+String _termLabel(String key) => switch (key) {
+      'potAmount' => "Pot",
+      'durationCycles' => "Duration",
+      'contributionAmount' => "Contribution",
+      'frequency' => "Frequency",
+      'membersLimit' => "Number of members",
+      'payoutOrderMethod' => "Who receives the pot first",
+      'penaltyAmount' => "Penalty for a late contribution",
+      'commissionPercent' => "Spideli commission",
+      _ => "Rules",
+    }
+        .tr;
+
+/// F31: "Contribution  100,000 -> 120,000" for each term a restart changed
+/// ([before]: the finished tontine, [after]: the invitation).
+List<(String, String)> _restartChanges(Map<String, dynamic> before, Map<String, dynamic> after) {
+  final String cur = (after['currency'] ?? before['currency'] ?? '').toString();
+  return [
+    for (final k in TontineRestart.changed(before, after))
+      (_termLabel(k), k == 'rules' ? "Changed".tr : '${_termValue(k, before, cur)} → ${_termValue(k, after, cur)}'),
   ];
 }
 
@@ -202,26 +280,60 @@ class _TontineInvitations extends StatelessWidget {
   const _TontineInvitations({required this.restricted});
 
   /// Joining commits the user to a contribution every cycle: what is known
-  /// of the commitment first. [inviterVerified]: the green "Verified" badge
+  /// of the commitment first. [inviterMark]: the badge after the inviter's
   /// after the inviter's name (client point 111).
-  Future<void> _join(Map<String, dynamic> i, {bool inviterVerified = false}) async {
-    final String inviter = i['invitedByName']?.toString() ?? '-';
-    final terms = _inviteTerms(i);
+  Future<void> _join(Map<String, dynamic> i, {AccountMark inviterMark = AccountMark.none}) async {
+    // F23: the penalty they agree to, as the tontine has it now; F31: the
+    // finished tontine a restart continues, to show what changed.
+    TontinePenaltyTerms? read;
+    Map<String, dynamic>? before;
+    // F32: invited again after a change of the terms: what changed.
+    List<Map<String, dynamic>> changed = const [];
+    if (!await FinanceUi.run(() async {
+      // F36: joining, refused while tontines are switched off (said first).
+      await FinanceGroupService.requireJoinOn(i['tontineId'].toString(), i);
+      read = await FinanceGroupService.penaltyTerms(i);
+      before = await FinanceGroupService.previousTerms(i);
+      changed = await FinanceGroupService.changesSince(i);
+    }, read: true)) {
+      return;
+    }
+    final TontinePenaltyTerms? penalty = read;
+    final String inviter = financeNameOf(i['invitedByName']?.toString(), inviterMark, '-');
+    final changes = before == null ? const <(String, String)>[] : _restartChanges(before!, i);
+    final terms = [
+      ..._inviteTerms(i),
+      if (before != null) ("Restart of".tr, (before!['name'] ?? '-').toString()),
+      ...changes,
+      ...FinanceGroupService.changeLines(changed, i['currency']?.toString() ?? ''),
+    ];
     final String rules = (i['rules'] ?? '').toString().trim();
     final String commitment = "By joining, you commit to paying the contribution every cycle until every member has received the pot.".tr;
     final ok = await finConfirm(
       title: "Join this tontine?".tr,
       message: [
         commitment,
+        if (i['reinvitedAt'] != null) "The creator changed the terms: accept them again to take part.".tr,
+        if (before != null) (changes.isEmpty ? "The settings are the same as in the finished tontine." : "What changed since the finished tontine is shown with an arrow.").tr,
+        if (penalty != null) _penaltyNotice(penalty),
         if (terms.isEmpty) "Ask @name for the amount, the frequency and the rules before you join.".trParams({'name': inviter}),
         if (rules.isNotEmpty) '${"Rules".tr}: $rules',
       ].join('\n\n'),
       lines: [...terms, ("Invited by".tr, inviter)],
-      verifiedLabels: {if (inviterVerified && inviter != '-') "Invited by".tr},
+      marks: {if (inviter != '-') "Invited by".tr: inviterMark},
       confirmLabel: "Join".tr,
       cancelLabel: "Not now".tr,
     );
-    if (ok) await FinanceUi.run(() => FinanceGroupService.respondToInvite(i['tontineId'].toString(), true), success: "You joined the tontine");
+    if (!ok) return;
+    final String tontineId = i['tontineId'].toString();
+    // F32: the terms shown; refused if they changed meanwhile.
+    final int version = FinanceSummary.intOf(i['termsVersion']);
+    if (!await FinanceUi.run(() => FinanceGroupService.respondToInvite(tontineId, true, termsVersion: version < 1 ? 1 : version),
+        success: "You joined the tontine", refusal: _refusal)) {
+      return;
+    }
+    // F29: proposed once, where the region offers it.
+    await TontineAutopayOffer.show(tontineId, route: Get.currentRoute);
   }
 
   @override
@@ -231,23 +343,30 @@ class _TontineInvitations extends StatelessWidget {
       builder: (context, snap) {
         final invites = snap.data ?? const [];
         if (invites.isEmpty) return const SizedBox.shrink();
+        // F33: the inviters' badges, read together once.
+        unawaited(FinanceMarks.batch([for (final i in invites) i['invitedBy']?.toString() ?? '']));
         return FinSection(
           title: "Invitations".tr,
           divided: true,
           children: [
             for (final i in invites)
-              // The inviter's account, read once (cached): their badge in the join sheet.
-              FinancePersonName(
+              // The inviter's account, read once (cached): their badge after
+              // the name kept on the invitation, and in the join sheet.
+              FinanceMarkOf(
                 uid: i['invitedBy']?.toString() ?? '',
-                builder: (context, _, verified) => _Invitation(
-                  title: i['tontineName']?.toString() ?? "Tontine".tr,
-                  subtitle: [
-                    '${"Invited by".tr} ${i['invitedByName'] ?? '-'}',
-                    for (final (_, value) in _inviteTerms(i).take(2)) value,
-                  ].join(' · '),
-                  onDecline: () => FinanceUi.run(() => FinanceGroupService.respondToInvite(i['tontineId'].toString(), false)),
-                  onJoin: restricted ? null : () => _join(i, inviterVerified: verified),
-                ),
+                builder: (context, mark) {
+                  final String inviter = financeNameOf(i['invitedByName']?.toString(), mark, '-');
+                  return _Invitation(
+                    title: i['tontineName']?.toString() ?? "Tontine".tr,
+                    subtitle: [
+                      '${"Invited by".tr} $inviter',
+                      for (final (_, value) in _inviteTerms(i).take(2)) value,
+                    ].join(' · '),
+                    inviter: inviter == '-' ? null : ('${"Invited by".tr} $inviter', mark),
+                    onDecline: () => FinanceUi.run(() => FinanceGroupService.respondToInvite(i['tontineId'].toString(), false)),
+                    onJoin: restricted ? null : () => _join(i, inviterMark: mark),
+                  );
+                },
               ),
           ],
         );
@@ -267,18 +386,24 @@ class _TontineList extends StatelessWidget {
         builder: (context, snap) {
           if (snap.hasError) return FinState.error("Could not load your tontines.".tr, onRetry: retry);
           if (!snap.hasData) return FinState.loading();
-          if (snap.data!.isEmpty) {
+          // F32: a deleted tontine leaves the lists; its creator finds it under Deleted.
+          final split = TontineLists.of(snap.data!, FinanceService.uid);
+          if (split.shown.isEmpty && split.deleted.isEmpty) {
             return FinState.empty(
               Icons.groups_2_outlined,
               "No tontine yet".tr,
               message: "Save as a group: every member contributes each cycle, and one member receives the pot in turn.".tr,
             );
           }
-          return FinSection(
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+          if (split.shown.isNotEmpty)
+          FinSection(
             title: "Your tontines".tr,
             divided: true,
             children: [
-              for (final t in snap.data!)
+              for (final t in split.shown)
                 FinListTile(
                   icon: Icons.groups_2_outlined,
                   iconTone: DsTone.brand,
@@ -295,6 +420,25 @@ class _TontineList extends StatelessWidget {
                   onTap: () => Get.to(() => TontineScreen(tontineId: t.id)),
                 ),
             ],
+          ),
+          if (split.deleted.isNotEmpty)
+            FinSection(
+              title: "Deleted".tr,
+              divided: true,
+              children: [
+                for (final t in split.deleted)
+                  FinListTile(
+                    icon: Icons.delete_outline_rounded,
+                    title: t.name,
+                    subtitle: t.cancelledAt == null ? null : "Deleted on @date".trParams({'date': _date(t.cancelledAt)}),
+                    status: 'cancelled',
+                    statusLabel: Tontine.statusLabel(t.status).tr,
+                    chevron: true,
+                    onTap: () => Get.to(() => TontineScreen(tontineId: t.id)),
+                  ),
+              ],
+            ),
+            ],
           );
         },
       ),
@@ -303,10 +447,20 @@ class _TontineList extends StatelessWidget {
 }
 
 /// New tontine. Choices and limits come from the admin configuration.
+/// F31: where the region offers it, the creator sets the pot and the
+/// duration and the contribution follows; with [restartOf] (a finished
+/// tontine its creator restarts), the form is filled in with its settings
+/// and its members ([previousMembers], each ticked), who are invited again.
+///
+/// F32: with [modify] (a forming tontine, by its creator), the same screen
+/// filled in with its settings; [previousMembers] are then its members.
 class TontineFormScreen extends StatefulWidget {
   final TontineConfig config;
+  final Tontine? restartOf;
+  final Tontine? modify;
+  final List<Map<String, dynamic>> previousMembers;
 
-  const TontineFormScreen({super.key, required this.config});
+  const TontineFormScreen({super.key, required this.config, this.restartOf, this.modify, this.previousMembers = const []});
 
   @override
   State<TontineFormScreen> createState() => _TontineFormScreenState();
@@ -317,6 +471,9 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
   final _description = TextEditingController();
   final _rules = TextEditingController();
   final _amount = TextEditingController();
+  final _pot = TextEditingController();
+  final _duration = TextEditingController();
+  final _penalty = TextEditingController();
   final _startText = TextEditingController();
   late final _limit = TextEditingController(text: '${widget.config.minMembers}');
   late String _currency = FinanceRegion.defaultCurrency(widget.config.currencies);
@@ -325,21 +482,77 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
   String _type = 'group';
   DateTime? _start;
 
+  /// F31, a restart: the people who may be invited (uid -> name and email), and those ticked.
+  final Map<String, ({String name, String email})> _people = {};
+  final Set<String> _chosen = {};
+
+  Tontine? get _old => widget.restartOf;
+
+  /// F32: the tontine being modified.
+  Tontine? get _edit => widget.modify;
+
+  /// F31: the pot and the duration are asked instead of the contribution
+  /// (F32: a tontine being modified keeps what it has).
+  bool get _potMode => _edit?.hasPot ?? widget.config.potEnabled;
+
   @override
   void initState() {
     super.initState();
+    final o = _old ?? _edit;
+    if (o != null) _prefill(o);
+    final e = _edit;
+    if (e != null) {
+      _limit.text = '${e.membersLimit}';
+      _start = e.startDate;
+      if (_start != null) _startText.text = _date(_start);
+    }
     // The admin may have approved (or withdrawn) the business account since
     // the session began (F12).
     _refreshBusiness();
   }
 
+  /// The finished tontine's settings and members; the start date is chosen again.
+  void _prefill(Tontine o) {
+    final cfg = widget.config;
+    _name.text = o.name;
+    _description.text = o.description;
+    _rules.text = o.rules;
+    _currency = o.currency;
+    // F32: a tontine being modified keeps its own, even one the region no longer offers.
+    if (_edit != null || cfg.frequencies.contains(o.frequency)) _frequency = o.frequency;
+    if (_edit != null || cfg.payoutOrderMethods.contains(o.payoutOrderMethod)) _order = o.payoutOrderMethod;
+    _type = o.type;
+    _limit.text = '${o.membersLimit.clamp(cfg.minMembers, cfg.maxMembers)}';
+    if (o.penaltyAmount > 0 && cfg.penalty.enabled) _penalty.text = FinanceAmount.input(o.penaltyAmount, o.currency);
+    if (_potMode) {
+      // An older tontine: its pot was what the members paid, over one cycle each.
+      final int duration = o.hasPot ? o.durationCycles : o.memberIds.length;
+      _duration.text = duration > 0 ? '$duration' : '';
+      _pot.text = FinanceAmount.input(o.hasPot ? o.potAmount : o.contributionAmount * duration, o.currency);
+    } else {
+      _amount.text = FinanceAmount.input(o.contributionAmount, o.currency);
+    }
+    for (final m in _edit != null ? const <Map<String, dynamic>>[] : widget.previousMembers) {
+      final String uid = (m['userId'] ?? '').toString();
+      if (uid.isEmpty || uid == FinanceService.uid || m['status'] != 'active' || !o.memberIds.contains(uid)) continue;
+      final String email = (m['email'] ?? '').toString();
+      _people[uid] = (name: (m['displayName'] ?? '').toString().trim().isNotEmpty ? m['displayName'].toString().trim() : email, email: email);
+      _chosen.add(uid);
+    }
+    // F33: their badges, read together; a deleted account is not invited again.
+    if (_people.isNotEmpty) unawaited(FinanceMarks.batch(_people.keys).then((_) => mounted ? setState(() {}) : null));
+  }
+
+  /// The people ticked who can still be invited (F33: not a deleted account).
+  Iterable<String> get _invitable => _chosen.where((uid) => FinanceMarks.known(uid) != AccountMark.deleted);
+
   /// Reads the account's business status again; a type no longer allowed
-  /// falls back to Group.
+  /// falls back to Group (a restart keeps its type: the server says no).
   Future<void> _refreshBusiness() async {
     try {
       await BusinessAccount.refresh();
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted || _old != null || _edit != null) return;
     setState(() {
       if (_type == 'professional' && !BusinessAccount.canCreateProfessionalTontine) _type = 'group';
       if (_type == 'association' && !BusinessAccount.canCreateAssociationTontine) _type = 'group';
@@ -348,39 +561,138 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _description, _rules, _amount, _limit, _startText]) {
+    for (final c in [_name, _description, _rules, _amount, _pot, _duration, _penalty, _limit, _startText]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  /// The contribution, when it is a valid amount of at least the minimum.
+  int? get _potValue => FinanceAmount.parse(_pot.text, _currency);
+
+  int? get _durationValue {
+    final int? v = int.tryParse(_duration.text.trim());
+    return v == null || v < 1 ? null : v;
+  }
+
+  /// F31: what is wrong with the pot and the duration ([TontinePlan.problem]
+  /// codes; the number of members is checked on its own field), or null.
+  String? get _potProblem {
+    final int? pot = _potValue, duration = _durationValue;
+    if (pot == null || duration == null) return 'pot_missing';
+    // F32: settings kept as they were are not checked again.
+    final e = _edit;
+    if (e != null && pot == e.potAmount && duration == e.durationCycles) return null;
+    return TontinePlan.problem(pot: pot, duration: duration, membersLimit: duration, cfg: widget.config, currency: _currency);
+  }
+
+  /// The contribution: typed, or (F31) the pot / the duration; when a valid
+  /// amount of at least the minimum.
   int? get _validAmount {
+    if (_potMode) return _potProblem == null ? TontinePlan.contribution(_potValue!, _durationValue!) : null;
     final int? v = FinanceAmount.parse(_amount.text, _currency);
+    if (v != null && v == _edit?.contributionAmount) return v;
     return v == null || v < widget.config.minFor(_currency) ? null : v;
   }
 
-  /// The number of members, when within the configured range.
-  int? get _validLimit {
+  /// F32: the choices of a setting: the region's, and the tontine's own when modified.
+  List<String> _choices(List<String> offered, String? own) => [...offered, if (own != null && !offered.contains(own)) own];
+
+  /// The seats the creator and (a restart) the people ticked take.
+  int get _seats => _invitable.length + (_type == 'professional' ? 0 : 1);
+
+  /// Why the number of members cannot be accepted, or null.
+  String? get _limitProblem {
+    final cfg = widget.config;
     final int? v = int.tryParse(_limit.text.trim());
-    return v == null || v < widget.config.minMembers || v > widget.config.maxMembers ? null : v;
+    final e = _edit;
+    final int? duration = _durationValue;
+    // F32: settings kept as they were are not checked again.
+    final bool same = e != null && v == e.membersLimit;
+    if (v == null || (!same && (v < cfg.minMembers || v > cfg.maxMembers))) {
+      return "Between @min and @max members.".trParams({'min': '${cfg.minMembers}', 'max': '${cfg.maxMembers}'});
+    }
+    final bool planSame = e != null && v == e.membersLimit && duration == e.durationCycles;
+    // F31: every cycle pays somebody.
+    if (_potMode && !planSame && duration != null && v < duration) return TontinePlan.tooFewMembers.trParams({'n': '$duration'});
+    // At most 6 beneficiaries in one cycle (the security rules).
+    if (_potMode && !planSame && duration != null && TontinePlan.tooMany(v, duration)) {
+      return TontinePlan.tooManyPerCycle.trParams({'most': '${TontinePlan.maxPerCycle}'});
+    }
+    if (_old != null && v < _seats) return "At least @n members: you and the people you invite.".trParams({'n': '$_seats'});
+    // F32: the members and the open invitations keep their places.
+    if (e != null && v < TontineWrites.seatsNow(e, widget.previousMembers)) {
+      return TontineChangeText.seats.trParams({'n': '${TontineWrites.seatsNow(e, widget.previousMembers)}'});
+    }
+    return null;
   }
 
-  List<String> _missing() => [
-        if (_name.text.trim().isEmpty) "Name".tr,
-        if (_validAmount == null) "Amount per member, per cycle".tr,
-        if (_validLimit == null) "Number of members".tr,
-        if (_start == null) "First contribution date".tr,
-        if (_type == 'professional' && !BusinessAccount.canCreateProfessionalTontine) "Approved company account".tr,
-        if (_type == 'association' && !BusinessAccount.canCreateAssociationTontine) "Approved association account".tr,
-      ];
+  /// The number of members, when within the configured range.
+  int? get _validLimit => _limitProblem == null ? int.tryParse(_limit.text.trim()) : null;
+
+  /// The penalty for a late contribution (F23): 0 when left empty (or not
+  /// offered), null when it is not a valid amount within the region's limit.
+  int? get _validPenalty {
+    final String text = _penalty.text.replaceAll(RegExp(r'\s'), '');
+    // F32: a penalty the region no longer offers stays as it was.
+    if (!widget.config.penalty.enabled) return _edit?.penaltyAmount ?? 0;
+    if (RegExp(r'^0*(?:[.,]0*)?$').hasMatch(text)) return 0;
+    final int? v = FinanceAmount.parse(text, _currency);
+    if (v != null && v == _edit?.penaltyAmount) return v;
+    return v == null || widget.config.penalty.problem(v, _currency) != null ? null : v;
+  }
+
+  List<String> _missing() {
+    final String? pot = _potProblem;
+    return [
+      if (_name.text.trim().isEmpty) "Name".tr,
+      if (_potMode) ...[
+        if (_potValue == null || pot == 'pot_not_whole' || pot == 'pot_below_minimum') "Pot".tr,
+        if (_durationValue == null || pot == 'pot_too_long') "Duration".tr,
+      ] else if (_validAmount == null)
+        "Amount per member, per cycle".tr,
+      if (_validPenalty == null) "Penalty for a late contribution".tr,
+      if (_validLimit == null) "Number of members".tr,
+      if (_start == null) "First contribution date".tr,
+      if (_old == null && _edit == null && _type == 'professional' && !BusinessAccount.canCreateProfessionalTontine) "Approved company account".tr,
+      if (_old == null && _edit == null && _type == 'association' && !BusinessAccount.canCreateAssociationTontine) "Approved association account".tr,
+    ];
+  }
 
   Future<void> _save() async {
     final int? amount = _validAmount;
     final int? limit = _validLimit;
-    if (_missing().isNotEmpty || amount == null || limit == null) return;
+    final int? penalty = _validPenalty;
+    if (_missing().isNotEmpty || amount == null || limit == null || penalty == null) return;
+    final int pot = _potMode ? _potValue! : 0;
+    final int duration = _potMode ? _durationValue! : 0;
+    final e = _edit;
+    if (e != null) return _saveChanges(e, amount: amount, limit: limit, penalty: penalty, pot: pot, duration: duration);
+    final o = _old;
     String? id;
+    List<String> notInvited = const [];
+    bool already = false;
     final ok = await FinanceUi.run(() async {
+      if (o != null) {
+        final r = await FinanceGroupService.restartTontine(
+          previousId: o.id,
+          name: _name.text.trim(),
+          description: _description.text.trim(),
+          rules: _rules.text.trim(),
+          contributionAmount: amount,
+          frequency: _frequency,
+          membersLimit: limit,
+          payoutOrderMethod: _order,
+          startDate: _start!,
+          penaltyAmount: penalty,
+          potAmount: pot,
+          durationCycles: duration,
+          invitees: {for (final uid in _invitable) uid: _people[uid]!},
+        );
+        id = r.id;
+        notInvited = r.notInvited;
+        already = r.already;
+        return;
+      }
       id = await FinanceGroupService.createTontine(
         name: _name.text.trim(),
         description: _description.text.trim(),
@@ -392,27 +704,119 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
         payoutOrderMethod: _order,
         startDate: _start!,
         type: _type,
+        penaltyAmount: penalty,
+        potAmount: pot,
+        durationCycles: duration,
       );
-    }, success: "Tontine created. Invite the members.");
-    if (ok && id != null) Get.off(() => TontineScreen(tontineId: id!));
+    }, refusal: _refusal);
+    if (!ok || id == null) return;
+    Get.off(() => TontineScreen(tontineId: id!));
+    // F31: restarted before (here or on another device): that one is opened.
+    ShowToastDialog.showToast((already ? TontineRestart.already : (o != null ? "Tontine restarted. The members are invited." : "Tontine created. Invite the members.")).tr);
+    if (notInvited.isNotEmpty) {
+      ShowToastDialog.showToast("Not invited: @names. Invite them from the Members tab.".trParams({'names': notInvited.join(', ')}));
+    }
+  }
+
+  /// F32: the changes saved, after saying who must accept again. Nothing changed: nothing is sent.
+  Future<void> _saveChanges(Tontine e, {required int amount, required int limit, required int penalty, required int pot, required int duration}) async {
+    final next = <String, dynamic>{
+      'name': _name.text.trim(),
+      'description': _description.text.trim(),
+      if (e.hasPot) ...{'potAmount': pot, 'durationCycles': duration},
+      'contributionAmount': amount,
+      'frequency': _frequency,
+      'startDate': _start,
+      'payoutOrderMethod': _order,
+      'penaltyAmount': penalty,
+      'rules': _rules.text.trim(),
+      'membersLimit': limit,
+    };
+    final changes = TontineWrites.changesOf(e.storedSettings, next);
+    if (changes.isEmpty) {
+      ShowToastDialog.showToast("Nothing changed.".tr);
+      return;
+    }
+    final int accepted = TontineActions.contributing(e, widget.previousMembers).where((m) => m['userId'] != e.createdBy).length;
+    if (changes.any((c) => TontineWrites.isTerm(c['field'] as String)) && accepted > 0) {
+      final ok = await finConfirm(
+        title: "Save the changes?".tr,
+        message: (accepted == 1 ? "The member who accepted must accept again." : "The @n members who accepted must accept again.").trParams({'n': '$accepted'}),
+        lines: FinanceGroupService.changeLines(changes, e.currency),
+        confirmLabel: "Save".tr,
+      );
+      if (!ok) return;
+    }
+    final ok = await FinanceUi.run(
+      () => FinanceGroupService.modifyTontine(
+        e.id,
+        name: _name.text.trim(),
+        description: _description.text.trim(),
+        rules: _rules.text.trim(),
+        contributionAmount: amount,
+        frequency: _frequency,
+        membersLimit: limit,
+        payoutOrderMethod: _order,
+        startDate: _start!,
+        penaltyAmount: penalty,
+        potAmount: pot,
+        durationCycles: duration,
+      ),
+      success: "Changes saved",
+      refusal: _refusal,
+    );
+    if (ok && mounted) Get.back();
+  }
+
+  /// F31, a restart: someone else to invite, by the email of their Spideli account.
+  Future<void> _addPerson() async {
+    final email = await askInviteEmail(context);
+    if (email == null) return;
+    FinancePerson? found;
+    if (!await FinanceUi.run(() async => found = await FinancePeople.byEmail(email), read: true)) return;
+    final p = found;
+    if (p == null || p.uid == FinanceService.uid) {
+      FinanceUi.showError(p == null ? FinanceException('recipient_not_found', {'email': email}) : const FinanceException('invite_self'));
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _people[p.uid] = (name: p.name, email: p.email);
+      _chosen.add(p.uid);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final cfg = widget.config;
+    final o = _old;
+    final e = _edit;
+    // F32: a tontine being modified keeps its own commission and days of grace.
+    final double commission = e?.commissionPercent ?? cfg.commissionPercent;
     final int? amount = _validAmount;
     final int? limit = _validLimit;
+    final int? penalty = _validPenalty;
+    final int? penaltyMax = cfg.penalty.maxFor(_currency);
+    final bool decimals = FinanceMoney.exponent(_currency) > 0;
     final missing = _missing();
     final String range = "Between @min and @max members.".trParams({'min': '${cfg.minMembers}', 'max': '${cfg.maxMembers}'});
+    final String? limitProblem = _limit.text.trim().isEmpty ? null : _limitProblem;
+    final String typeLabel = _type == 'professional' ? "Professional (Company)".tr : (_type == 'association' ? "Association".tr : "Group".tr);
+    // A restart keeps the finished tontine's currency.
+    final List<String> currencies = (o ?? e) != null ? [(o ?? e)!.currency] : cfg.currencies;
     return FinScaffold(
-      title: "Create a tontine".tr,
+      title: (o != null ? "Restart the tontine" : (e != null ? "Modify the tontine" : "Create a tontine")).tr,
       bottomBar: DsStickyBar(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             FinMissing(missing),
-            DsButton.primary(label: "Create tontine".tr, size: DsButtonSize.lg, expand: true, onPressed: missing.isEmpty ? _save : null),
+            DsButton.primary(
+                label: (o != null ? "Restart and invite" : (e != null ? "Save changes" : "Create tontine")).tr,
+                size: DsButtonSize.lg,
+                expand: true,
+                onPressed: missing.isEmpty ? _save : null),
           ],
         ),
       ),
@@ -423,6 +827,16 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
             top: 0,
             padding: _formPadding,
             children: [
+              if (o != null) ...[
+                FinNotice("Restart of @name. Every member accepts the invitation again; nothing of the finished tontine is copied.".trParams({'name': o.name})),
+                const DsGap(DsSpace.md),
+                FinRow("Tontine type".tr, typeLabel),
+                const DsGap(DsSpace.md),
+              ] else if (e != null) ...[
+                // F32: the type, currency and region never change.
+                FinRow("Tontine type".tr, typeLabel),
+                const DsGap(DsSpace.md),
+              ] else ...[
               DsFieldLabel("Tontine Type".tr, required: true),
               Wrap(
                 spacing: DsSpace.sm,
@@ -463,6 +877,7 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
                     onAction: () => Get.to(() => const BusinessAccountScreen())?.then((_) => _refreshBusiness()),
                   ),
                 ),
+              ],
               DsTextField(label: "Name".tr, controller: _name, requiredMark: true, onChanged: (_) => setState(() {})),
               DsTextField(label: "Description".tr, controller: _description, maxLines: 2),
               DsTextField(label: "Rules agreed by the members".tr, hint: "Penalties for late payment, how disputes are settled...".tr, controller: _rules, maxLines: 4),
@@ -472,20 +887,43 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
             title: "Contributions".tr,
             padding: _formPadding,
             children: [
-              FinAmountField(
-                label: "Amount per member, per cycle".tr,
-                controller: _amount,
-                currency: _currency,
-                currencies: cfg.currencies,
-                onCurrencyChanged: (v) => setState(() => _currency = v),
-                min: cfg.minFor(_currency),
-                onChanged: (_) => setState(() {}),
-              ),
+              if (_potMode)
+                ..._potFields(context, currencies)
+              else
+                FinAmountField(
+                  label: "Amount per member, per cycle".tr,
+                  controller: _amount,
+                  currency: _currency,
+                  currencies: currencies,
+                  onCurrencyChanged: (v) => setState(() => _currency = v),
+                  min: cfg.minFor(_currency),
+                  onChanged: (_) => setState(() {}),
+                ),
+              // F23: only where the region offers it; left empty = none.
+              if (cfg.penalty.enabled)
+                DsTextField(
+                  label: "Penalty for a late contribution (optional)".tr,
+                  controller: _penalty,
+                  keyboardType: TextInputType.numberWithOptions(decimal: decimals),
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(decimals ? r'[0-9.,\s]' : r'[0-9\s]'))],
+                  suffix: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: DsSpace.xs),
+                    child: Text(_currency, style: DsTypography.bodyStrong.copyWith(color: DsColors.of(context).textSecondary)),
+                  ),
+                  helper: penalty != null
+                      ? [
+                          "Leave it empty for no penalty.".tr,
+                          if (penaltyMax != null) '${"At most".tr} ${FinanceMoney.format(penaltyMax, _currency)}.',
+                        ].join(' ')
+                      : null,
+                  errorText: penalty == null ? FinanceAmount.problem(_penalty.text, _currency, max: penaltyMax) : null,
+                  onChanged: (_) => setState(() {}),
+                ),
               DsDropdown<String>(
                 label: "Frequency".tr,
                 value: _frequency,
                 requiredMark: true,
-                items: [for (final f in cfg.frequencies) DropdownMenuItem(value: f, child: Text(Frequency.label(f).tr))],
+                items: [for (final f in _choices(cfg.frequencies, e?.frequency)) DropdownMenuItem(value: f, child: Text(Frequency.label(f).tr))],
                 onChanged: (v) => setState(() => _frequency = v ?? _frequency),
               ),
               DsTextField(
@@ -494,8 +932,8 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
                 requiredMark: true,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                helper: _limit.text.trim().isNotEmpty && limit == null ? null : range,
-                errorText: _limit.text.trim().isNotEmpty && limit == null ? range : null,
+                helper: limitProblem == null ? range : null,
+                errorText: limitProblem,
                 onChanged: (_) => setState(() {}),
               ),
               DsTextField(
@@ -507,7 +945,12 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
                 onTap: () async {
                   final now = DateTime.now();
                   final today = DateTime(now.year, now.month, now.day);
-                  final d = await showDatePicker(context: context, initialDate: _start ?? today.add(const Duration(days: 7)), firstDate: today, lastDate: DateTime(now.year + 2));
+                  final DateTime? chosen = _start;
+                  final d = await showDatePicker(
+                      context: context,
+                      initialDate: chosen != null && !chosen.isBefore(today) ? chosen : today.add(const Duration(days: 7)),
+                      firstDate: today,
+                      lastDate: DateTime(now.year + 2));
                   if (d != null) {
                     setState(() {
                       _start = d;
@@ -516,37 +959,224 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
                   }
                 },
               ),
-              if (cfg.payoutOrderMethods.length > 1)
+              if (_choices(cfg.payoutOrderMethods, e?.payoutOrderMethod).length > 1)
                 DsDropdown<String>(
                   label: "Who receives the pot first".tr,
                   value: _order,
-                  items: [for (final m in cfg.payoutOrderMethods) DropdownMenuItem(value: m, child: Text(_orderLabel(m).tr))],
+                  items: [for (final m in _choices(cfg.payoutOrderMethods, e?.payoutOrderMethod)) DropdownMenuItem(value: m, child: Text(_orderLabel(m).tr))],
                   onChanged: (v) => setState(() => _order = v ?? _order),
                 ),
             ],
           ),
+          if (o != null) _restartMembers(context),
+          // F31: who is paid in each cycle, and what the pot holds after it.
+          if (_potMode && amount != null && limit != null) _TontinePlanPreview(members: limit, duration: _durationValue!, contribution: amount, pot: _potValue!, currency: _currency),
           // What the members commit to, once the figures are valid.
           if (amount != null && limit != null)
             FinSection(
               title: "Summary".tr,
               divided: true,
               children: [
+                if (_potMode) ...[
+                  FinRow("Pot".tr, FinanceMoney.format(_potValue!, _currency), strong: true),
+                  FinRow("Duration".tr, FinanceUi.count(_durationValue!, "cycle", "cycles")),
+                ],
                 FinRow("Amount per member, per cycle".tr, FinanceMoney.format(amount, _currency)),
                 FinRow("Frequency".tr, Frequency.label(_frequency).tr),
                 FinRow("Number of members".tr, '$limit'),
                 if (_start != null) FinRow("First contribution date".tr, _date(_start)),
                 FinRow("Who receives the pot first".tr, _orderLabel(_order).tr),
-                FinRow("Tontine type".tr, _type == 'professional' ? "Professional (Company)".tr : (_type == 'association' ? "Association".tr : "Group".tr)),
-                FinRow("Pot per cycle".tr, FinanceMoney.format(amount * limit, _currency), strong: true),
-                FinRow("Spideli commission".tr, _commissionText(cfg.commissionPercent)),
-                if (cfg.commissionPercent > 0)
-                  FinRow("Each beneficiary receives".tr, FinanceMoney.format(TontineCommission.split(amount * limit, cfg.commissionPercent).paid, _currency)),
+                FinRow("Tontine type".tr, typeLabel),
+                if (!_potMode) FinRow("Pot per cycle".tr, FinanceMoney.format(amount * limit, _currency), strong: true),
+                FinRow("Spideli commission".tr, _commissionText(commission)),
+                if (commission > 0)
+                  FinRow("Each beneficiary receives".tr,
+                      FinanceMoney.format(TontineCommission.split(_potMode ? _potValue! : amount * limit, commission).paid, _currency)),
+                if (penalty != null && penalty > 0) ...[
+                  FinRow("Penalty for a late contribution".tr, FinanceMoney.format(penalty, _currency)),
+                  _quiet(context, _penaltyNotice(TontinePenaltyTerms(amount: penalty, graceDays: e?.penaltyGraceDays ?? cfg.penalty.graceDays, currency: _currency))),
+                ],
               ],
             ),
         ],
       ),
     );
   }
+
+  /// F31: Pot and Duration, the contribution they make, and why they are refused.
+  List<Widget> _potFields(BuildContext context, List<String> currencies) {
+    final cfg = widget.config;
+    final String? problem = _potProblem;
+    final int? pot = _potValue, duration = _durationValue;
+    final List<int> nearest = pot == null || duration == null ? const [] : TontinePlan.nearestPots(pot, duration, min: cfg.minFor(_currency));
+    final params = {'max': '${cfg.potMaxCycles ?? ''}', 'min': FinanceMoney.format(cfg.minFor(_currency), _currency), 'n': '${duration ?? ''}', 'most': '${TontinePlan.maxPerCycle}'};
+    final int? each = problem == null ? TontinePlan.contribution(pot!, duration!) : null;
+    return [
+      FinAmountField(
+        label: "Pot".tr,
+        controller: _pot,
+        currency: _currency,
+        currencies: currencies,
+        onCurrencyChanged: (v) => setState(() => _currency = v),
+        helper: "What each member receives".tr,
+        errorText: pot != null && (problem == 'pot_not_whole' || problem == 'pot_below_minimum') ? TontinePlan.message(problem!).trParams(params) : null,
+        onChanged: (_) => setState(() {}),
+      ),
+      if (problem == 'pot_not_whole' && nearest.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: DsSpace.md),
+          child: Wrap(
+            spacing: DsSpace.sm,
+            runSpacing: DsSpace.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text("Nearest pots:".tr, style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary)),
+              for (final n in nearest)
+                ActionChip(
+                  label: Text(FinanceMoney.format(n, _currency)),
+                  onPressed: () => setState(() => _pot.text = FinanceAmount.input(n, _currency)),
+                ),
+            ],
+          ),
+        ),
+      DsTextField(
+        label: "Duration (number of cycles)".tr,
+        controller: _duration,
+        requiredMark: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        helper: problem == 'pot_too_long' || duration == null ? (cfg.potMaxCycles == null ? null : TontinePlan.message('pot_too_long').trParams(params)) : '${FinanceUi.count(duration, "cycle", "cycles")} · ${Frequency.label(_frequency).tr}',
+        errorText: problem == 'pot_too_long' ? TontinePlan.message(problem!).trParams(params) : null,
+        onChanged: (_) => setState(() {}),
+      ),
+      FinRow("Amount per member, per cycle".tr, each == null ? '-' : FinanceMoney.format(each, _currency), strong: each != null),
+      const DsGap(DsSpace.md),
+    ];
+  }
+
+  /// F31, a restart: the members of the finished tontine, ticked, and others to add.
+  Widget _restartMembers(BuildContext context) {
+    final c = DsColors.of(context);
+    return FinSection(
+      title: "Members to invite".tr,
+      divided: true,
+      children: [
+        for (final e in _people.entries)
+          // F33: the badge after the name; a deleted account cannot be invited.
+          FinanceMarkOf(
+            uid: e.key,
+            builder: (context, mark) => CheckboxListTile(
+              value: !mark.isDeleted && _chosen.contains(e.key),
+              onChanged: mark.isDeleted ? null : (v) => setState(() => v == true ? _chosen.add(e.key) : _chosen.remove(e.key)),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              title: AccountName(
+                mark: mark,
+                size: 14,
+                child: Text(financeNameOf(e.value.name, mark, "Member".tr), style: DsTypography.body.copyWith(color: c.textPrimary)),
+              ),
+              subtitle: e.value.email.isEmpty ? null : Text(e.value.email, style: DsTypography.caption.copyWith(color: c.textSecondary)),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
+          child: DsButton.secondary(label: "Add a member".tr, icon: Icons.person_add_alt_outlined, expand: true, onPressed: _addPerson),
+        ),
+        _quiet(context, "Each person accepts the invitation before joining. Automatic payments are authorized again.".tr),
+      ],
+    );
+  }
+}
+
+/// F32: the confirmation of a deletion, with an optional reason; pops the
+/// reason ('' for none), or nothing when the user keeps the tontine.
+class _DeleteSheet extends StatefulWidget {
+  const _DeleteSheet();
+
+  @override
+  State<_DeleteSheet> createState() => _DeleteSheetState();
+}
+
+class _DeleteSheetState extends State<_DeleteSheet> {
+  final _reason = TextEditingController();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DsColors.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text("Nobody has paid anything; this cannot be undone. The members and the people invited are told.".tr, style: DsTypography.body.copyWith(color: c.textSecondary)),
+        const DsGap(DsSpace.md),
+        DsTextField(label: "Reason (optional)".tr, controller: _reason, maxLines: 3, maxLength: 500),
+        DsButton.primary(
+          label: "Delete".tr,
+          expand: true,
+          color: c.dangerStrong,
+          onPressed: () => Navigator.of(context).pop(_reason.text.trim()),
+        ),
+        DsButton.ghost(label: "Keep it".tr, expand: true, onPressed: () => Navigator.of(context).pop()),
+      ],
+    );
+  }
+}
+
+/// F31: the plan of a tontine with a pot, before it starts: the contribution,
+/// how many members are paid in each cycle and the fund after it, for
+/// [members] members (the plan is made again at the start with those present).
+class _TontinePlanPreview extends StatelessWidget {
+  final int members;
+  final int duration;
+  final int contribution;
+  final int pot;
+  final String currency;
+
+  const _TontinePlanPreview({required this.members, required this.duration, required this.contribution, required this.pot, required this.currency});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DsColors.of(context);
+    final counts = TontinePlan.counts(members, duration);
+    final fund = TontinePlan.fundAfter(members, duration, contribution, pot);
+    Widget row(String a, String b, String d, {bool head = false}) {
+      final style = (head ? DsTypography.caption : DsTypography.body).copyWith(color: head ? c.textSecondary : c.textPrimary);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
+        child: Row(
+          children: [
+            Expanded(flex: 2, child: Text(a, style: style)),
+            Expanded(flex: 3, child: Text(b, style: style, textAlign: TextAlign.center)),
+            Expanded(flex: 4, child: Text(d, style: style.tabular, textAlign: TextAlign.end)),
+          ],
+        ),
+      );
+    }
+
+    return FinSection(
+      title: "Plan".tr,
+      children: [
+        FinRow("Amount per member, per cycle".tr, FinanceMoney.format(contribution, currency), strong: true),
+        FinRow("Number of cycles".tr, '$duration'),
+        _quiet(context, "With @n members. The plan is made again with the members present at the start.".trParams({'n': '$members'})),
+        row("Cycle".tr, "Members paid".tr, "Fund after".tr, head: true),
+        for (int k = 0; k < counts.length; k++) row('${k + 1}', '${counts[k]}', FinanceMoney.format(fund[k], currency)),
+        const DsGap(DsSpace.md),
+      ],
+    );
+  }
+}
+
+/// A refusal in words: the reason the service gave, else the reason's text.
+String _refusal(Object e) {
+  final String own = e is FinanceException ? (e.details['message'] ?? '').toString().trim() : '';
+  return own.isNotEmpty ? own : FinanceErrors.messageKey(e is FinanceException ? e.reason : null);
 }
 
 String _orderLabel(String m) => const {'fixed': 'An order set by the administrator', 'random': 'A random draw when the tontine starts'}[m] ?? m;
@@ -568,9 +1198,35 @@ class _TontineScreenState extends State<TontineScreen> {
   late Stream<Tontine?> _tontine = FinanceGroupService.tontine(widget.tontineId);
   late final Stream<List<Map<String, dynamic>>> _members = FinanceGroupService.members(widget.tontineId);
 
+  /// F31: the fund (the pot account's balance), read only for a tontine with a pot.
+  late final Stream<int?> _fund = FinanceGroupService.potBalance(widget.tontineId);
+
   /// The payout order being edited, kept here so switching tabs does not
   /// lose it; null when there is no unsaved change.
   List<String>? _order;
+
+  /// F33: the badges of everyone the tontine names (members, invited and
+  /// former members, administrators), read together once ([FinanceMarks]
+  /// keeps each answer for the rows); read again when someone is added.
+  Future<Map<String, AccountMark>>? _marks;
+  String _marksOf = '';
+
+  Future<Map<String, AccountMark>> _marksFor(Tontine t, List<Map<String, dynamic>> members) {
+    final String me = FinanceService.uid;
+    final ids = {...t.memberIds, ...t.adminIds, for (final m in members) (m['userId'] ?? '').toString()}.where((id) => id.isNotEmpty && id != me).toList()..sort();
+    final String key = ids.join(',');
+    if (_marks == null || key != _marksOf) {
+      _marksOf = key;
+      _marks = FinanceMarks.batch(ids);
+    }
+    return _marks!;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(FinanceTontineAutopay.tidy());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -580,16 +1236,21 @@ class _TontineScreenState extends State<TontineScreen> {
         stream: _tontine,
         builder: (context, snap) {
           final t = snap.data;
-          final Widget? state = FinState.of(
-            snap,
-            gone: "This tontine is no longer available.",
-            onRetry: () => setState(() => _tontine = FinanceGroupService.tontine(widget.tontineId)),
-          );
+          // F32: the rules no longer let the user read it (deleted, or no longer in it): gone, not an error to retry.
+          final Object? error = snap.error;
+          final bool refused = error is FirebaseException && error.code == 'permission-denied';
+          final Widget? state = refused
+              ? FinState.empty(Icons.search_off_rounded, "This tontine is no longer available.".tr)
+              : FinState.of(
+                  snap,
+                  gone: "This tontine is no longer available.",
+                  onRetry: () => setState(() => _tontine = FinanceGroupService.tontine(widget.tontineId)),
+                );
           final bool member = t != null && t.memberIds.contains(FinanceService.uid);
           return FinScaffold(
             title: t?.name ?? "Tontine".tr,
             // The tontine's group conversation, for its active members.
-            actions: !member
+            actions: !member || t.isCancelled
                 ? null
                 : [
                     DsIconButton(
@@ -601,27 +1262,49 @@ class _TontineScreenState extends State<TontineScreen> {
                   ],
             body: state != null || t == null
                 ? FinBody(children: [state ?? FinState.loading(rows: 4)])
+                // F32: deleted by its creator; the creator sees it read only.
+                : t.isCancelled
+                ? FinBody(children: [
+                    FinState.empty(Icons.delete_outline_rounded, TontineChangeText.deleted.tr),
+                    if (t.isCreator(FinanceService.uid))
+                      FinSection(
+                        title: "Details".tr,
+                        divided: true,
+                        children: [
+                          FinRow("Name".tr, t.name),
+                          if (t.cancelledAt != null) FinRow("Deleted on".tr, _date(t.cancelledAt)),
+                          if (t.cancelReason.isNotEmpty) FinRow("Reason".tr, t.cancelReason),
+                          FinRow("Amount per member, per cycle".tr, FinanceMoney.format(t.contributionAmount, t.currency)),
+                          if (t.hasPot) FinRow("Pot".tr, FinanceMoney.format(t.potAmount, t.currency)),
+                        ],
+                      ),
+                  ])
                 : StreamBuilder<List<Map<String, dynamic>>>(
                     stream: _members,
                     builder: (context, mSnap) {
                       final members = mSnap.data ?? const [];
-                      return FinBody(
-                        children: [
-                          _TontineHero(tontine: t),
-                          const DsGap(FinSpace.section),
-                          DsSegmentedTabs(
-                            scrollable: true,
-                            segments: [DsSegment("Overview".tr), DsSegment("Members".tr), DsSegment("History".tr), DsSegment("Disputes".tr)],
-                            index: _tab,
-                            onChanged: (i) => setState(() => _tab = i),
-                          ),
-                          switch (_tab) {
-                            0 => _Overview(tontine: t, members: members, config: cfg.config, configFailed: cfg.failed, onRetryConfig: cfg.retry),
-                            1 => _Members(tontine: t, members: members, order: _order, onOrderChanged: (o) => setState(() => _order = o)),
-                            2 => _History(tontine: t, members: members),
-                            _ => _Disputes(tontine: t, members: members),
-                          },
-                        ],
+                      return FutureBuilder<Map<String, AccountMark>>(
+                        future: _marksFor(t, members),
+                        builder: (context, marks) => FinBody(
+                          children: [
+                            // F33: "1 member's account was deleted": the administrators decide.
+                            FinanceDeletedMembersNotice(count: FinanceMarks.deletedAmong(marks.data ?? const {}, t.memberIds)),
+                            _TontineHero(tontine: t, fund: t.hasPot ? _fund : null),
+                            const DsGap(FinSpace.section),
+                            DsSegmentedTabs(
+                              scrollable: true,
+                              segments: [DsSegment("Overview".tr), DsSegment("Members".tr), DsSegment("History".tr), DsSegment("Disputes".tr)],
+                              index: _tab,
+                              onChanged: (i) => setState(() => _tab = i),
+                            ),
+                            switch (_tab) {
+                              0 => _Overview(tontine: t, members: members, config: cfg.config, configFailed: cfg.failed, onRetryConfig: cfg.retry, fund: t.hasPot ? _fund : null),
+                              1 => _Members(tontine: t, members: members, order: _order, onOrderChanged: (o) => setState(() => _order = o)),
+                              2 => _History(tontine: t, members: members),
+                              _ => _Disputes(tontine: t, members: members),
+                            },
+                          ],
+                        ),
                       );
                     },
                   ),
@@ -637,11 +1320,41 @@ class _TontineScreenState extends State<TontineScreen> {
 class _TontineHero extends StatelessWidget {
   final Tontine tontine;
 
-  const _TontineHero({required this.tontine});
+  /// F31: the fund of a tontine with a pot.
+  final Stream<int?>? fund;
+
+  const _TontineHero({required this.tontine, this.fund});
 
   @override
   Widget build(BuildContext context) {
     final t = tontine;
+    final Widget chips = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FinStatusChip(status: 'neutral', label: Tontine.typeLabel(t.type).tr),
+        const DsGap(DsSpace.xs),
+        FinStatusChip(status: _st(t.status), label: Tontine.statusLabel(t.status).tr, icon: true),
+      ],
+    );
+    final f = fund;
+    // F31: what each member receives, cycle k of n and the fund.
+    if (t.hasPot && f != null) {
+      return StreamBuilder<int?>(
+        stream: f,
+        builder: (context, snap) => FinHero(
+          label: "Pot".tr,
+          amount: FinanceMoney.format(t.potAmount, t.currency),
+          caption: '${"Amount per member, per cycle".tr}: ${FinanceMoney.format(t.contributionAmount, t.currency)}',
+          trailing: chips,
+          stats: [
+            FinHeroStat("Cycle".tr, t.isForming ? FinanceUi.count(t.durationCycles, "cycle", "cycles") : '${t.currentCycle} / ${t.durationCycles}'),
+            if (!t.isForming && snap.data != null) FinHeroStat("Fund".tr, FinanceMoney.format(snap.data!, t.currency)),
+            FinHeroStat("Members".tr, '${t.memberIds.length}/${t.membersLimit}'),
+            if (t.nextDueAt != null) FinHeroStat("Next payment".tr, _date(t.nextDueAt)),
+          ],
+        ),
+      );
+    }
     // While forming, the pot the members agreed to (every place filled), as
     // in the creation summary; once started, the pot of the actual members.
     final bool forming = t.isForming;
@@ -649,14 +1362,7 @@ class _TontineHero extends StatelessWidget {
       label: (forming ? "Pot per cycle when full" : "Pot per cycle").tr,
       amount: FinanceMoney.format(forming ? t.contributionAmount * t.membersLimit : t.potPerCycle, t.currency),
       caption: '${"Amount per member, per cycle".tr}: ${FinanceMoney.format(t.contributionAmount, t.currency)}',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FinStatusChip(status: 'neutral', label: Tontine.typeLabel(t.type).tr),
-          const DsGap(DsSpace.xs),
-          FinStatusChip(status: _st(t.status), label: Tontine.statusLabel(t.status).tr, icon: true),
-        ],
-      ),
+      trailing: chips,
       stats: [
         FinHeroStat("Frequency".tr, Frequency.label(t.frequency).tr),
         FinHeroStat("Members".tr, '${t.memberIds.length}/${t.membersLimit}'),
@@ -675,19 +1381,18 @@ String _nameOf(List<Map<String, dynamic>> members, String? uid, [List<String> id
   final String name = (m?['displayName'] ?? m?['email'] ?? '').toString().trim();
   if (name.isNotEmpty) return name;
   if (uid == null || uid.isEmpty) return '-';
+  // F33: no name kept and the account is gone.
+  if (FinanceMarks.known(uid) == AccountMark.deleted) return 'Deleted account'.tr;
   final int i = ids.indexOf(uid);
   return i < 0 ? "Member".tr : '${"Member".tr} ${i + 1}';
 }
 
-/// [build] given the green "Verified" badge (client point 111) of member
-/// [uid]: their account's Finance KYC, read once per session
-/// ([FinancePeople]). Never for the user themself (shown as "You") nor
-/// without an id.
-Widget _withMemberBadge(String? uid, Widget Function(bool verified) build) {
-  final String id = (uid ?? '').trim();
-  if (id.isEmpty || id == FinanceService.uid) return build(false);
-  return FinancePersonName(uid: id, builder: (context, _, verified) => build(verified));
-}
+/// [build] given the badge of member [uid] (client point 111, F33: green
+/// verified, grey not verified, black deleted): their account's Finance
+/// KYC, read once per session ([FinanceMarks]; the tontine screen asks for
+/// all its members at once). None for the user themself (shown as "You"),
+/// without an id, and while unknown.
+Widget _withMemberBadge(String? uid, Widget Function(AccountMark mark) build) => FinanceMarkOf(uid: uid, builder: (context, mark) => build(mark));
 
 /// A name with a status chip (who has paid, member statuses).
 class _StatusLine extends StatelessWidget {
@@ -695,10 +1400,13 @@ class _StatusLine extends StatelessWidget {
   final String status;
   final String statusLabel;
 
-  /// [label] names a verified person: the green "Verified" badge follows it.
-  final bool labelVerified;
+  /// [label] names a person: their badge follows it (client point 111, F33).
+  final AccountMark labelMark;
 
-  const _StatusLine({required this.label, required this.status, required this.statusLabel, this.labelVerified = false});
+  /// A badge under [label].
+  final String? note;
+
+  const _StatusLine({required this.label, required this.status, required this.statusLabel, this.labelMark = AccountMark.none, this.note});
 
   @override
   Widget build(BuildContext context) {
@@ -708,10 +1416,19 @@ class _StatusLine extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: VerifiedName(
-                verified: labelVerified,
-                size: 14,
-                child: Text(label, style: DsTypography.body.copyWith(color: DsColors.of(context).textPrimary)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AccountName(
+                    mark: labelMark,
+                    size: 14,
+                    child: Text(label, style: DsTypography.body.copyWith(color: DsColors.of(context).textPrimary)),
+                  ),
+                  if (note != null) ...[
+                    const DsGap(DsSpace.xxs),
+                    DsBadge(label: note!, tone: DsTone.info, small: true, icon: Icons.autorenew_rounded),
+                  ],
+                ],
               ),
             ),
             const DsGap(DsSpace.sm),
@@ -750,7 +1467,10 @@ class _Overview extends StatelessWidget {
   final bool configFailed;
   final VoidCallback onRetryConfig;
 
-  const _Overview({required this.tontine, required this.members, required this.config, required this.configFailed, required this.onRetryConfig});
+  /// F31: the fund of a tontine with a pot.
+  final Stream<int?>? fund;
+
+  const _Overview({required this.tontine, required this.members, required this.config, required this.configFailed, required this.onRetryConfig, this.fund});
 
   @override
   Widget build(BuildContext context) {
@@ -760,8 +1480,13 @@ class _Overview extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _MyPenalties(tontineId: t.id, owedOnly: true),
+        // F31: "Restart of ...", "Restarted as ...", and Restart for the creator of a finished tontine.
+        _RestartLinks(tontine: t, members: members),
         if (t.isForming) ...[
           _formingActions(context),
+          if (t.hasPot) _PotSummary(tontine: t, cycles: const [], fund: fund),
+          TontineAutopaySection(tontine: t, members: members, cycles: const []),
           if (schedule.isNotEmpty) _schedule(context, schedule, const []),
         ] else
           FinReload(
@@ -779,6 +1504,9 @@ class _Overview extends StatelessWidget {
                       FinNotice("The first cycle starts on the first contribution date.".tr)
                     else
                       _CurrentCycle(tontine: t, cycle: current, members: members, config: config),
+                    if (t.hasPot) _PotSummary(tontine: t, cycles: cycles, fund: fund),
+                    // F29: the member's automatic payment.
+                    TontineAutopaySection(tontine: t, members: members, cycles: cycles),
                     // Members see their payout; admins approve them, a professional
                     // tontine's HR administrator too, who is not a member (F12).
                     if (t.isActive && (t.memberIds.contains(uid) || t.isAdmin(uid))) _PendingPayouts(tontine: t, members: members),
@@ -803,6 +1531,10 @@ class _Overview extends StatelessWidget {
             FinRow("Who receives the pot first".tr, _orderLabel(t.payoutOrderMethod).tr),
             if (t.startDate != null) FinRow("First contribution date".tr, _date(t.startDate)),
             FinRow("Spideli commission".tr, _commissionText(t.commissionPercent)),
+            if (t.penaltyTerms case final p?) ...[
+              FinRow("Penalty for a late contribution".tr, FinanceMoney.format(p.amount, p.currency)),
+              _quiet(context, _penaltyNotice(p)),
+            ],
           ],
         ),
         if (t.rules.isNotEmpty)
@@ -824,14 +1556,25 @@ class _Overview extends StatelessWidget {
     return m.isEmpty ? null : m.first['userId']?.toString();
   }
 
-  /// One cycle per member: where the rotation is, then who receives the pot
-  /// when, and what became of each cycle opened at the start ([cycles]).
+  /// F31: who receives in cycle [i] (0-based) of a tontine with a pot: the
+  /// cycle's own list once started; before, how many the plan pays.
+  String _potBeneficiaries(int i, List<Map<String, dynamic>> cycles) {
+    final t = tontine;
+    final c = cycles.where((c) => c['number'] == i + 1).firstOrNull;
+    if (c != null) return [for (final uid in TontineWrites.beneficiariesOf(c)) _nameOf(members, uid, t.memberIds)].join(', ');
+    final counts = TontinePlan.counts(math.max(t.memberIds.length, t.durationCycles), t.durationCycles);
+    return i < counts.length ? FinanceUi.count(counts[i], "member", "members") : '-';
+  }
+
+  /// One cycle per member (F31: per cycle of the duration): where the
+  /// rotation is, then who receives the pot when, and what became of each
+  /// cycle opened at the start ([cycles]).
   Widget _schedule(BuildContext context, List<DateTime> schedule, List<Map<String, dynamic>> cycles) {
     final t = tontine;
     final int n = schedule.length;
     final bool started = !t.isForming;
     final int current = t.status == 'completed' ? n - 1 : (t.currentCycle - 1).clamp(0, n - 1).toInt();
-    String beneficiary(int i) => _nameOf(members, _beneficiaryAt(i + 1), t.memberIds);
+    String beneficiary(int i) => t.hasPot ? _potBeneficiaries(i, cycles) : _nameOf(members, _beneficiaryAt(i + 1), t.memberIds);
     String? cycleStatus(int i) {
       final c = cycles.where((c) => c['number'] == i + 1).firstOrNull;
       return c == null ? null : GroupLabels.cycle(c['status']?.toString()).tr;
@@ -853,9 +1596,9 @@ class _Overview extends StatelessWidget {
           ),
         for (final (i, d) in schedule.indexed)
           _withMemberBadge(
-            _beneficiaryAt(i + 1),
-            (verified) => FinRow('${"Cycle".tr} ${i + 1} · ${_date(d)}', beneficiary(i),
-                sub: cycleStatus(i), strong: t.isActive && i == current, trailing: verified ? const VerifiedBadge(size: 14) : null),
+            t.hasPot ? null : _beneficiaryAt(i + 1),
+            (mark) => FinRow('${"Cycle".tr} ${i + 1} · ${_date(d)}', beneficiary(i),
+                sub: cycleStatus(i), strong: t.isActive && i == current, trailing: financeBadge(mark)),
           ),
       ],
     );
@@ -889,7 +1632,7 @@ class _Overview extends StatelessWidget {
           if (cfg == null && configFailed)
             FinNotice("Could not load the tontine settings.".tr, tone: DsTone.danger, actionLabel: "Try again".tr, onAction: onRetryConfig)
           else if (blocker != null)
-            FinNotice(blocker.tr, tone: DsTone.warning),
+            FinNotice(blocker.trParams({'n': '${t.durationCycles}', 'most': '${TontinePlan.maxPerCycle}'}), tone: DsTone.warning),
           const DsGap(DsSpace.md),
           DsButton.primary(
             label: "Start the tontine".tr,
@@ -900,21 +1643,71 @@ class _Overview extends StatelessWidget {
                 : () async {
                     final ok = await finConfirm(
                       title: "Start the tontine?".tr,
-                      message: "Members, amount and payout order are then fixed for every cycle.".tr,
+                      message: [
+                        "Members, amount and payout order are then fixed for every cycle.".tr,
+                        // F31 (spec 8.2): the amounts were agreed for these members.
+                        if (t.hasPot) "Nobody can leave or be removed once it has started.".tr,
+                      ].join('\n\n'),
                       lines: [
+                        if (t.hasPot) ("Duration".tr, FinanceUi.count(t.durationCycles, "cycle", "cycles")),
                         ("Amount per member, per cycle".tr, FinanceMoney.format(t.contributionAmount, t.currency)),
                         ("Frequency".tr, Frequency.label(t.frequency).tr),
                         ("Members".tr, '${t.memberIds.length}'),
                       ],
-                      total: ("Pot per cycle".tr, FinanceMoney.format(t.potPerCycle, t.currency)),
+                      total: ((t.hasPot ? "Pot" : "Pot per cycle").tr, FinanceMoney.format(t.potPerCycle, t.currency)),
                       confirmLabel: "Start".tr,
                     );
-                    if (ok) await FinanceUi.run(() => FinanceGroupService.start(t.id), success: "The tontine has started");
+                    if (ok) await FinanceUi.run(() => FinanceGroupService.start(t.id), success: "The tontine has started", refusal: _refusal);
                   },
+          ),
+        ],
+        // F32: its creator may still change it or delete it, until it starts.
+        if (t.editableBy(uid)) ...[
+          const DsGap(DsSpace.sm),
+          Row(
+            children: [
+              Expanded(
+                child: DsButton.secondary(
+                  label: "Modify".tr,
+                  icon: Icons.edit_outlined,
+                  expand: true,
+                  onPressed: () => _modify(t),
+                ),
+              ),
+              const DsGap(DsSpace.sm),
+              Expanded(
+                child: DsButton.ghost(
+                  label: "Delete".tr,
+                  icon: Icons.delete_outline_rounded,
+                  expand: true,
+                  color: DsColors.of(context).dangerStrong,
+                  onPressed: () => _delete(t),
+                ),
+              ),
+            ],
           ),
         ],
       ],
     );
+  }
+
+  /// F32: the creation screen filled in, with the settings of the tontine's own region.
+  Future<void> _modify(Tontine t) async {
+    TontineConfig? cfg;
+    if (!await FinanceUi.run(() async => cfg = await FinanceGroupService.tontineConfig(regionId: t.regionId.isEmpty ? null : t.regionId), read: true)) return;
+    final c = cfg;
+    if (c == null) {
+      FinanceUi.showError(const FinanceException('service_unavailable'));
+      return;
+    }
+    await Get.to(() => TontineFormScreen(config: c, modify: t, previousMembers: members));
+  }
+
+  /// F32: deleted after a confirmation, with an optional reason.
+  Future<void> _delete(Tontine t) async {
+    final String? reason = await finSheet<String>(title: "Delete this tontine?".tr, child: const _DeleteSheet());
+    if (reason == null) return;
+    await FinanceUi.run(() => FinanceGroupService.cancelTontine(t.id, reason: reason), success: "Tontine deleted", refusal: _refusal);
   }
 }
 
@@ -928,29 +1721,30 @@ class _CurrentCycle extends StatelessWidget {
 
   const _CurrentCycle({required this.tontine, required this.cycle, required this.members, required this.config});
 
-  /// A payment the user has started and the provider has not confirmed yet:
-  /// `processing`, or `pending` with a payment attached (a pending record
-  /// without one is only a contribution still to pay).
-  static bool _started(Map<String, dynamic> x) {
-    final String status = x['status']?.toString() ?? '';
-    if (status == 'processing') return true;
-    return status == 'pending' && ((x['paymentId'] ?? '').toString().isNotEmpty || (x['reference'] ?? '').toString().isNotEmpty);
-  }
-
-  Future<void> _pay(BuildContext context, String cycleId) {
+  Future<void> _pay(BuildContext context, String cycleId) async {
     final t = tontine;
     final int amount = t.contributionAmount;
-    return FinancePaySheet.show(
+    final String route = Get.currentRoute;
+    final int mark = TransactionGuard.mark();
+    bool paid = false;
+    await FinancePaySheet.show(
       context,
       title: '${t.name} · ${"Cycle".tr} ${cycle['number']}',
       amount: amount,
       currency: t.currency,
+      intent: 'tontine.contribute:${FinanceService.uid}/$cycleId',
       methods: config?.paymentMethods ?? const ['wallet'],
       // F17: a pocket of the wallet can pay too.
       pockets: true,
       // One contribution per cycle and member (`{cycleId}_{uid}`): a retry finds it instead of paying twice.
-      submit: (FinanceFunding funding) => FinanceGroupService.contributeToTontine(t.id, cycleId, funding),
+      submit: (FinanceFunding funding) async {
+        final reply = await FinanceGroupService.contributeToTontine(t.id, cycleId, funding);
+        paid = true;
+        return reply;
+      },
     );
+    // F29: the next ones can be paid automatically (proposed once).
+    if (paid && !TransactionGuard.leftSince(mark)) await TontineAutopayOffer.show(t.id, route: route);
   }
 
   @override
@@ -970,8 +1764,10 @@ class _CurrentCycle extends StatelessWidget {
           final contributions = snap.data!;
           final summary = CycleSummary.of(contributions, t.memberIds, t.contributionAmount, due, DateTime.now());
           final String mine = summary.statusByMember[me] ?? 'pending';
-          final bool inProgress = mine != 'paid' && contributions.any((x) => x['userId'] == me && _started(x));
+          final bool inProgress = mine != 'paid' && contributions.any((x) => x['userId'] == me && TontineWrites.contributionStarted(x));
           final bool canPay = cycle['status'] == 'collecting' && t.memberIds.contains(me) && mine != 'paid';
+          // F29: paid by the daily job.
+          final automatic = {for (final x in contributions) if (x['autopay'] == true && x['status'] == 'paid') x['userId']};
           final int processing = summary.statusByMember.values.where((s) => s == 'processing').length;
           final double collected = summary.expected == 0 ? 0 : (summary.collected / summary.expected).clamp(0, 1).toDouble();
           final counts = [
@@ -999,13 +1795,23 @@ class _CurrentCycle extends StatelessWidget {
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
+                                children: t.hasPot
+                                    ? [
+                                        // F31: the beneficiaries of the cycle, with their payouts below.
+                                        Text(
+                                          TontineWrites.beneficiariesOf(cycle).length == 1
+                                              ? "1 member receives this cycle".tr
+                                              : "@n members receive this cycle".trParams({'n': '${TontineWrites.beneficiariesOf(cycle).length}'}),
+                                          style: DsTypography.titleSm.copyWith(color: c.textPrimary),
+                                        ),
+                                      ]
+                                    : [
                                   Text("Receives the pot".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
                                   const DsGap(DsSpace.xxs),
                                   _withMemberBadge(
                                     cycle['beneficiaryUserId']?.toString(),
-                                    (verified) => VerifiedName(
-                                      verified: verified,
+                                    (mark) => AccountName(
+                                      mark: mark,
                                       child: Text(_nameOf(members, cycle['beneficiaryUserId']?.toString(), t.memberIds), style: DsTypography.titleSm.copyWith(color: c.textPrimary)),
                                     ),
                                   ),
@@ -1016,6 +1822,7 @@ class _CurrentCycle extends StatelessWidget {
                             FinStatusChip(status: _st(cycle['status']?.toString()), label: GroupLabels.cycle(cycle['status']?.toString()).tr, icon: true),
                           ],
                         ),
+                        if (t.hasPot) _CycleBeneficiaries(tontine: t, cycle: cycle, members: members),
                         const DsGap(DsSpace.lg),
                         FinProgress(
                           value: collected,
@@ -1053,11 +1860,12 @@ class _CurrentCycle extends StatelessWidget {
                   for (final uid in t.memberIds)
                     _withMemberBadge(
                       uid,
-                      (verified) => _StatusLine(
+                      (mark) => _StatusLine(
                         label: _nameOf(members, uid, t.memberIds),
-                        labelVerified: verified,
+                        labelMark: mark,
                         status: _st(summary.statusByMember[uid]),
                         statusLabel: GroupLabels.contribution(summary.statusByMember[uid]).tr,
+                        note: automatic.contains(uid) ? "Automatic".tr : null,
                       ),
                     ),
                 ],
@@ -1065,6 +1873,385 @@ class _CurrentCycle extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// F31: a tontine with a pot: pot, duration, the cycle it is at, the fund
+/// (the pot account, which every member may read: spec 8.3) and the cycle
+/// in which the user receives.
+class _PotSummary extends StatelessWidget {
+  final Tontine tontine;
+  final List<Map<String, dynamic>> cycles;
+  final Stream<int?>? fund;
+
+  const _PotSummary({required this.tontine, required this.cycles, required this.fund});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tontine;
+    final String me = FinanceService.uid;
+    final int? mine = cycles.where((c) => TontineWrites.beneficiariesOf(c).contains(me)).map((c) => FinanceSummary.intOf(c['number'])).firstOrNull;
+    return StreamBuilder<int?>(
+      stream: fund,
+      builder: (context, snap) => FinSection(
+        title: "Pot and duration".tr,
+        divided: true,
+        children: [
+          FinRow("Pot".tr, FinanceMoney.format(t.potAmount, t.currency), strong: true),
+          FinRow("Duration".tr, FinanceUi.count(t.durationCycles, "cycle", "cycles")),
+          FinRow("Amount per member, per cycle".tr, FinanceMoney.format(t.contributionAmount, t.currency)),
+          if (!t.isForming) ...[
+            FinRow("Cycle".tr, "@k of @n".trParams({'k': '${t.currentCycle}', 'n': '${t.durationCycles}'})),
+            FinRow("Fund".tr, snap.data == null ? '-' : FinanceMoney.format(snap.data!, t.currency), sub: "What the pot holds now".tr),
+          ],
+          if (mine != null) FinRow("You receive in cycle @k".trParams({'k': '$mine'}), FinanceMoney.format(t.potAmount, t.currency), strong: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// F31: the members who receive [cycle] and whether each has been paid.
+class _CycleBeneficiaries extends StatelessWidget {
+  final Tontine tontine;
+  final Map<String, dynamic> cycle;
+  final List<Map<String, dynamic>> members;
+
+  const _CycleBeneficiaries({required this.tontine, required this.cycle, required this.members});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tontine;
+    final String cycleId = cycle['id'].toString();
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: FinanceGroupService.payouts(t.id),
+      builder: (context, snap) {
+        final byId = {for (final p in snap.data ?? const <Map<String, dynamic>>[]) p['id']: p};
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final uid in TontineWrites.beneficiariesOf(cycle))
+              if (byId[TontineWrites.potPayoutId(cycleId, uid)]?['status']?.toString() case final String? status)
+                _withMemberBadge(
+                  uid,
+                  (mark) => _StatusLine(
+                    label: _nameOf(members, uid, t.memberIds),
+                    labelMark: mark,
+                    // No payout yet: the cycle still collects.
+                    status: _st(status ?? 'upcoming'),
+                    statusLabel: status == null ? GroupLabels.cycle(cycle['status']?.toString()).tr : GroupLabels.payout(status).tr,
+                  ),
+                ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// F31 (spec 5.6): "Restart of ..." and "Restarted as ...", and "Restart
+/// this tontine" for the creator of a finished one, where its region offers
+/// it and nothing restarted it yet.
+class _RestartLinks extends StatefulWidget {
+  final Tontine tontine;
+  final List<Map<String, dynamic>> members;
+
+  const _RestartLinks({required this.tontine, required this.members});
+
+  @override
+  State<_RestartLinks> createState() => _RestartLinksState();
+}
+
+class _RestartLinksState extends State<_RestartLinks> {
+  Future<Tontine?>? _previous;
+  Stream<Tontine?>? _next;
+  Future<TontineConfig?>? _config;
+  String _loaded = '';
+
+  /// Opened once per tontine and status (a tontine that completes gains its restart link).
+  void _load() {
+    final t = widget.tontine;
+    final String key = '${t.id}/${t.status}';
+    if (key == _loaded) return;
+    _loaded = key;
+    final String? previous = t.previousTontineId;
+    _previous = previous == null ? null : FinanceGroupService.previousOf(previous).catchError((Object _) => null);
+    _next = t.isCompleted ? FinanceGroupService.restartOf(t.id) : null;
+    // The settings of the tontine's own region, as a restart uses them.
+    _config = t.isCompleted && t.isCreator(FinanceService.uid)
+        ? FinanceGroupService.tontineConfig(regionId: t.regionId.isEmpty ? null : t.regionId).catchError((Object _) => null)
+        : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _load();
+    final t = widget.tontine;
+    final previous = _previous, next = _next;
+    if (previous == null && next == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (previous != null)
+          FutureBuilder<Tontine?>(
+            future: previous,
+            builder: (context, snap) {
+              final p = snap.data;
+              return FinListTile(
+                icon: Icons.history_rounded,
+                title: "Restart of @name".trParams({'name': p?.name ?? "a finished tontine".tr}),
+                chevron: p != null,
+                onTap: p == null ? null : () => Get.to(() => TontineScreen(tontineId: p.id), preventDuplicates: false),
+              );
+            },
+          ),
+        if (next != null)
+          StreamBuilder<Tontine?>(
+            stream: next,
+            builder: (context, snap) {
+              final n = snap.data;
+              if (n != null) {
+                return FinListTile(
+                  icon: Icons.restart_alt_rounded,
+                  iconTone: DsTone.brand,
+                  title: "Restarted as @name".trParams({'name': n.name}),
+                  status: _st(n.status),
+                  statusLabel: Tontine.statusLabel(n.status).tr,
+                  chevron: true,
+                  onTap: () => Get.to(() => TontineScreen(tontineId: n.id), preventDuplicates: false),
+                );
+              }
+              // Not known yet, or not readable: nothing is offered.
+              if (snap.connectionState != ConnectionState.active || snap.hasError) return const SizedBox.shrink();
+              return FutureBuilder<TontineConfig?>(
+                future: _config,
+                builder: (context, c) {
+                  final cfg = c.data;
+                  if (cfg == null || !TontineRestart.offered(t, FinanceService.uid, cfg, restarted: false)) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: DsSpace.lg),
+                    child: DsButton.primary(
+                      label: "Restart this tontine".tr,
+                      icon: Icons.restart_alt_rounded,
+                      expand: true,
+                      // F36: a restart, refused while tontines are switched off in its region.
+                      onPressed: () => FinanceServiceSwitch.openNew(FinanceModules.tontines, () => TontineFormScreen(config: cfg, restartOf: t, previousMembers: widget.members),
+                          regionId: t.regionId),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+/// The user's late contribution penalties (F23): all of them, or those of one
+/// tontine ([tontineId]), or only those still owed ([owedOnly]). An owed one
+/// is paid here from the Finance wallet, also after its cycle or tontine has
+/// ended. Nothing when there is none.
+class _MyPenalties extends StatefulWidget {
+  final String? tontineId;
+  final bool owedOnly;
+
+  const _MyPenalties({this.tontineId, this.owedOnly = false});
+
+  @override
+  State<_MyPenalties> createState() => _MyPenaltiesState();
+}
+
+class _MyPenaltiesState extends State<_MyPenalties> {
+  late Stream<List<TontinePenalty>> _penalties = FinanceGroupService.myPenalties(widget.tontineId);
+
+  /// F31: penalties being paid one after the other (one tap).
+  bool _paying = false;
+
+  /// F31: the penalties of one late contribution shared between the cycle's
+  /// beneficiaries, paid one after the other (each its own payment); stops
+  /// at the first that fails and says what was paid.
+  Future<void> _payAll(List<TontinePenalty> g) async {
+    if (_paying) return;
+    _paying = true;
+    try {
+      final String cur = g.first.currency;
+      String to(TontinePenalty p) =>
+          "To @name".trParams({'name': financeNameOf(FinancePeople.cachedName(p.beneficiaryUserId), FinanceMarks.known(p.beneficiaryUserId) ?? AccountMark.none, "Member".tr)});
+      // F33: still owed to a deleted account: said first, then paid if the user goes on.
+      if (!await financeGoOnIfDeleted([for (final p in g) p.beneficiaryUserId], message: _penaltyToDeleted.tr, confirmLabel: "Pay".tr)) return;
+      final ok = await finConfirm(
+        title: "Pay these penalties?".tr,
+        message: "They are paid one after the other from your Finance wallet, each to the member it is owed to.".tr,
+        lines: [for (final p in g) (to(p), FinanceMoney.format(p.amount, cur))],
+        total: ("Total".tr, FinanceMoney.format(g.fold<int>(0, (a, p) => a + p.amount), cur)),
+        confirmLabel: "Pay".tr,
+      );
+      if (!ok) return;
+      final int mark = TransactionGuard.mark();
+      ShowToastDialog.showLoader("Please wait...".tr);
+      final r = await FinanceGroupService.payPenaltiesInTurn([for (final p in g) p.id]);
+      if (TransactionGuard.leftSince(mark)) return;
+      ShowToastDialog.closeLoader();
+      final Object? error = r.error;
+      if (error == null) {
+        ShowToastDialog.showToast("Penalties paid".tr);
+        return;
+      }
+      if (TransactionGuard.failureOf(error) == TransactionFailure.busy) return;
+      final String why = (TransactionGuard.messageOf(error) ?? _refusal(error)).tr;
+      final List<String> paid = [for (final p in g) if (r.paid.contains(p.id)) '${to(p)}: ${FinanceMoney.format(p.amount, cur)}'];
+      await Get.dialog<void>(AlertDialog(
+        content: Text([
+          if (paid.isNotEmpty) "Paid: @list".trParams({'list': paid.join(', ')}),
+          "Not paid: @n".trParams({'n': '${g.length - r.paid.length}'}),
+          why,
+        ].join('\n\n')),
+        actions: [TextButton(onPressed: () => Get.back(), child: Text("OK".tr))],
+      ));
+    } finally {
+      _paying = false;
+    }
+  }
+
+  /// F31: one late contribution's penalties, owed to several beneficiaries.
+  Widget _group(List<TontinePenalty> g, bool canPay) {
+    final first = g.first;
+    final bool inTontine = widget.tontineId != null;
+    final String cycle = '${"Cycle".tr} ${first.cycleNumber}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FinListTile(
+          icon: Icons.event_busy_outlined,
+          iconTone: DsTone.warning,
+          title: inTontine || first.tontineName.isEmpty ? cycle : first.tontineName,
+          subtitle: [
+            if (!inTontine && first.tontineName.isNotEmpty) cycle,
+            "Shared between @n members".trParams({'n': '${g.length}'}),
+            if (first.dueDate != null) '${"Due date".tr}: ${_date(first.dueDate)}',
+          ].join(' · '),
+          amount: FinanceMoney.format(g.fold<int>(0, (a, p) => a + p.amount), first.currency),
+          status: first.chip,
+          statusLabel: GroupLabels.penalty(first.status).tr,
+          onTap: inTontine || first.tontineId.isEmpty ? null : () => Get.to(() => TontineScreen(tontineId: first.tontineId)),
+        ),
+        for (final p in g)
+          FinancePersonName(
+            uid: p.beneficiaryUserId,
+            builder: (context, name, mark) => FinRow(
+              "To @name".trParams({'name': financeNameOf(name, mark, "Member".tr)}),
+              FinanceMoney.format(p.amount, p.currency),
+              trailing: financeBadge(mark),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: DsSpace.md),
+          child: DsButton.primary(
+            label: "Pay penalty".tr,
+            icon: Icons.payments_outlined,
+            expand: true,
+            onPressed: canPay ? () => _payAll(g) : null,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// F33: what is said before paying a penalty owed to a deleted account.
+  static const String _penaltyToDeleted = "This penalty goes to a deleted account's Finance wallet. Pay anyway?";
+
+  Future<void> _pay(TontinePenalty p) async {
+    // F33: still owed to a deleted account: said first, then paid if the user goes on.
+    if (!await financeGoOnIfDeleted([p.beneficiaryUserId], message: _penaltyToDeleted.tr, confirmLabel: "Pay".tr) || !mounted) return;
+    await FinancePaySheet.show(
+      context,
+      title: '${p.tontineName} · ${"Tontine penalty".tr}',
+      amount: p.amount,
+      currency: p.currency,
+      // The Finance wallet only: no gateway, no pocket.
+      methods: const ['wallet'],
+      doneTitle: "Penalty paid".tr,
+      doneMessage: "The whole penalty was sent to the member who receives this cycle.".tr,
+      // One payment per penalty: a retry finds it instead of paying twice.
+      submit: (_) => FinanceGroupService.payPenalty(p.id),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<TontinePenalty>>(
+      stream: _penalties,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return FinNotice(
+            "Could not load your penalties.".tr,
+            tone: DsTone.danger,
+            actionLabel: "Try again".tr,
+            onAction: () => setState(() => _penalties = FinanceGroupService.myPenalties(widget.tontineId)),
+          );
+        }
+        final list = [
+          for (final p in snap.data ?? const <TontinePenalty>[])
+            if (!widget.owedOnly || p.isOwed) p,
+        ];
+        if (list.isEmpty) return const SizedBox.shrink();
+        Widget section(bool canPay) => FinSection(
+              title: "Late contribution penalties".tr,
+              top: widget.tontineId == null ? FinSpace.section : DsSpace.lg,
+              divided: true,
+              children: [for (final g in TontinePenalty.grouped(list)) g.length == 1 ? _row(g.single, canPay) : _group(g, canPay)],
+            );
+        // Paying needs a verified identity, as a contribution does.
+        return list.any((p) => p.isOwed) ? FinanceKycGate(builder: (context, verified) => section(verified)) : section(false);
+      },
+    );
+  }
+
+  Widget _row(TontinePenalty p, bool canPay) {
+    final c = DsColors.of(context);
+    final bool inTontine = widget.tontineId != null;
+    final String cycle = '${"Cycle".tr} ${p.cycleNumber}';
+    return FinancePersonName(
+      uid: p.beneficiaryUserId,
+      builder: (context, name, mark) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FinListTile(
+            icon: Icons.event_busy_outlined,
+            iconTone: p.isOwed ? DsTone.warning : DsTone.neutral,
+            title: inTontine || p.tontineName.isEmpty ? cycle : p.tontineName,
+            subtitleBadge: ("To @name".trParams({'name': financeNameOf(name, mark, '')}), mark),
+            subtitle: [
+              if (!inTontine && p.tontineName.isNotEmpty) cycle,
+              if (financeNameOf(name, mark, '').isNotEmpty) "To @name".trParams({'name': financeNameOf(name, mark, '')}),
+              if (p.dueDate != null) '${"Due date".tr}: ${_date(p.dueDate)}',
+              if (p.reference.isNotEmpty) ltrRef(p.reference),
+            ].join(' · '),
+            amount: FinanceMoney.format(p.amount, p.currency),
+            status: p.chip,
+            statusLabel: GroupLabels.penalty(p.status).tr,
+            onTap: inTontine || p.tontineId.isEmpty ? null : () => Get.to(() => TontineScreen(tontineId: p.tontineId)),
+          ),
+          if (p.isWaived && p.waivedReason.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: DsSpace.md),
+              child: Text('${"Reason".tr}: ${p.waivedReason}', style: DsTypography.caption.copyWith(color: c.textSecondary)),
+            ),
+          // F33: still payable when the account it is owed to was deleted (a warning first).
+          if (p.isOwed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: DsSpace.md),
+              child: DsButton.primary(
+                label: "Pay penalty".tr,
+                icon: Icons.payments_outlined,
+                expand: true,
+                onPressed: canPay ? () => _pay(p) : null,
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1113,11 +2300,11 @@ class _PendingPayouts extends StatelessWidget {
       children: [
         _withMemberBadge(
           p['beneficiaryUserId']?.toString(),
-          (verified) => FinListTile(
+          (mark) => FinListTile(
             icon: Icons.north_east_rounded,
             iconTone: DsTone.warning,
             title: name,
-            titleVerified: verified,
+            titleMark: mark,
             subtitle: [
               '${"Cycle".tr} $cycle',
               if (split.commission > 0) "@amount commission".trParams({'amount': commission}),
@@ -1156,14 +2343,24 @@ class _PendingPayouts extends StatelessWidget {
                       ("Receives the pot".tr, name),
                       ("Cycle".tr, cycle),
                       if (split.commission > 0) ...[
-                        ("Total collected".tr, amount),
+                        ((tontine.hasPot ? "Pot" : "Total collected").tr, amount),
                         ('${"Spideli commission".tr} (${ltr(TontineCommission.label(tontine.commissionPercent))} %)', commission),
                       ],
                     ],
                     total: ((split.commission > 0 ? "Amount received" : "Amount").tr, split.commission > 0 ? received : amount),
                     confirmLabel: "Approve".tr,
                   );
-                  if (ok) await FinanceUi.run(() => FinanceGroupService.approvePayout(p['id'].toString()), success: "Payout approved");
+                  if (!ok) return;
+                  // F33: the tontine keeps running (only an approval opens the next
+                  // cycle): a deleted beneficiary is said first, then approved anyway.
+                  if (!await financeGoOnIfDeleted(
+                    [p['beneficiaryUserId']?.toString()],
+                    message: "This member's account was deleted. The payout still goes to their Finance wallet, which is kept in the records. Approve anyway?".tr,
+                    confirmLabel: "Approve".tr,
+                  )) {
+                    return;
+                  }
+                  await FinanceUi.run(() => FinanceGroupService.approvePayout(p['id'].toString()), success: "Payout approved");
                 },
               ),
             ],
@@ -1185,6 +2382,58 @@ class _Members extends StatelessWidget {
   final ValueChanged<List<String>?> onOrderChanged;
 
   const _Members({required this.tontine, required this.members, required this.order, required this.onOrderChanged});
+
+  /// The name of the member [id], and whether they are an administrator
+  /// (`adminIds`, the list every permission is checked against).
+  Widget _nameAndRole(BuildContext context, String id) {
+    final c = DsColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _withMemberBadge(
+          id,
+          (mark) => AccountName(
+            mark: mark,
+            size: 14,
+            child: Text(_nameOf(members, id, tontine.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+          ),
+        ),
+        if (tontine.isAdmin(id)) Text("Administrator".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
+      ],
+    );
+  }
+
+  /// F23: the tontine's creator makes an active member an administrator, or
+  /// removes that role; nobody else sees it.
+  Widget? _adminButton(BuildContext context, String id) {
+    final t = tontine;
+    final bool admin = t.isAdmin(id);
+    if (TontineWrites.adminBlocker(t, FinanceService.uid, id, !admin, members) != null) return null;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: DsButton.ghost(
+        label: (admin ? "Remove administrator" : "Make administrator").tr,
+        icon: admin ? Icons.remove_moderator_outlined : Icons.add_moderator_outlined,
+        size: DsButtonSize.sm,
+        onPressed: () async {
+          final String name = _nameOf(members, id, t.memberIds);
+          final ok = await finConfirm(
+            title: (admin ? "Remove @name as an administrator?" : "Make @name an administrator?").trParams({'name': name}),
+            message: (admin
+                    ? "They stay a member of the tontine."
+                    : "An administrator can invite members, start the tontine, set the payout order and approve payouts. Only you can change the administrators.")
+                .tr,
+            confirmLabel: (admin ? "Remove administrator" : "Make administrator").tr,
+            cancelLabel: "Not now".tr,
+            destructive: admin,
+          );
+          if (ok) {
+            await FinanceUi.run(() => FinanceGroupService.setAdministrator(t.id, id, !admin), success: admin ? "Administrator removed" : "Administrator added");
+          }
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1214,6 +2463,8 @@ class _Members extends StatelessWidget {
               icon: Icons.person_add_alt_outlined,
               expand: true,
               onPressed: () async {
+                // F36: inviting, refused while tontines are switched off in its region.
+                if (!await FinanceUi.serviceOn(FinanceModules.tontines, regionId: t.regionId) || !context.mounted) return;
                 final email = await askInviteEmail(context);
                 if (email != null) await runInvite(() => FinanceGroupService.invite(t.id, email), success: "Invitation sent");
               },
@@ -1247,28 +2498,25 @@ class _Members extends StatelessWidget {
                           index: i,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _Position(i + 1),
-                                const DsGap(DsSpace.md),
-                                Expanded(
-                                  child: _withMemberBadge(
-                                    id,
-                                    (verified) => VerifiedName(
-                                      verified: verified,
-                                      size: 14,
-                                      child: Text(_nameOf(members, id, t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                                Row(
+                                  children: [
+                                    _Position(i + 1),
+                                    const DsGap(DsSpace.md),
+                                    Expanded(child: _nameAndRole(context, id)),
+                                    ReorderableDragStartListener(
+                                      index: i,
+                                      child: SizedBox(
+                                        width: 48,
+                                        height: 48,
+                                        child: Icon(Icons.drag_handle_rounded, color: c.textMuted, semanticLabel: "Drag to change the order".tr),
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                                ReorderableDragStartListener(
-                                  index: i,
-                                  child: SizedBox(
-                                    width: 48,
-                                    height: 48,
-                                    child: Icon(Icons.drag_handle_rounded, color: c.textMuted, semanticLabel: "Drag to change the order".tr),
-                                  ),
-                                ),
+                                ?_adminButton(context, id),
                               ],
                             ),
                           ),
@@ -1278,49 +2526,52 @@ class _Members extends StatelessWidget {
                 )
               else
                 for (final m in active)
-                  MergeSemantics(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
-                      child: Row(
-                        children: [
-                          _Position(m['payoutPosition']),
-                          const DsGap(DsSpace.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _withMemberBadge(
-                                  m['userId']?.toString(),
-                                  (verified) => VerifiedName(
-                                    verified: verified,
-                                    size: 14,
-                                    child: Text(_nameOf(members, m['userId']?.toString(), t.memberIds), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
-                                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: MergeSemantics(
+                                child: Row(
+                                  children: [
+                                    _Position(m['payoutPosition']),
+                                    const DsGap(DsSpace.md),
+                                    Expanded(child: _nameAndRole(context, (m['userId'] ?? '').toString())),
+                                  ],
                                 ),
-                                if (m['role'] == 'admin') Text("Administrator".tr, style: DsTypography.caption.copyWith(color: c.textSecondary)),
-                              ],
-                            ),
-                          ),
-                          if (t.isAssociation && t.isAdmin(uid) && m['userId'] != uid)
-                            DsButton.ghost(
-                              label: "Remove".tr,
-                              icon: Icons.person_remove_outlined,
-                              size: DsButtonSize.sm,
-                              color: c.dangerStrong,
-                              onPressed: () => _confirmRemoveMember(context, t.id, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds)),
-                            ),
-                          // A direct conversation with another member.
-                          if (m['userId'] != uid && (m['userId'] ?? '').toString().isNotEmpty)
-                            DsButton.ghost(
-                              label: "Message".tr,
-                              icon: Icons.chat_bubble_outline_rounded,
-                              size: DsButtonSize.sm,
-                              onPressed: () => Get.to(
-                                () => FinanceChatScreen(target: FinanceChatTarget.direct(uid, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds))),
                               ),
                             ),
-                        ],
-                      ),
+                            if (t.isAssociation && TontineWrites.removeBlocker(t, uid, (m['userId'] ?? '').toString()) == null)
+                              DsButton.ghost(
+                                label: "Remove".tr,
+                                icon: Icons.person_remove_outlined,
+                                size: DsButtonSize.sm,
+                                color: c.dangerStrong,
+                                onPressed: () => _confirmRemoveMember(context, t.id, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds)),
+                              ),
+                            // A direct conversation with another member; none
+                            // with a deleted account (F33).
+                            if (m['userId'] != uid && (m['userId'] ?? '').toString().isNotEmpty)
+                              _withMemberBadge(
+                                m['userId'].toString(),
+                                (mark) => mark.isDeleted
+                                    ? const SizedBox.shrink()
+                                    : DsButton.ghost(
+                                        label: "Message".tr,
+                                        icon: Icons.chat_bubble_outline_rounded,
+                                        size: DsButtonSize.sm,
+                                        onPressed: () => Get.to(
+                                          () => FinanceChatScreen(target: FinanceChatTarget.direct(uid, m['userId'].toString(), _nameOf(members, m['userId']?.toString(), t.memberIds))),
+                                        ),
+                                      ),
+                              ),
+                          ],
+                        ),
+                        ?_adminButton(context, (m['userId'] ?? '').toString()),
+                      ],
                     ),
                   ),
               if (editOrder && (draftValid || incomplete))
@@ -1350,10 +2601,10 @@ class _Members extends StatelessWidget {
               for (final m in staff)
                 _withMemberBadge(
                   m['userId']?.toString(),
-                  (verified) => FinListTile(
+                  (mark) => FinListTile(
                     icon: Icons.admin_panel_settings_outlined,
                     title: _nameOf(members, m['userId']?.toString(), t.memberIds),
-                    titleVerified: verified,
+                    titleMark: mark,
                     subtitle: "Manages the tontine; does not contribute or receive the pot.".tr,
                   ),
                 ),
@@ -1367,10 +2618,10 @@ class _Members extends StatelessWidget {
               for (final m in others)
                 _withMemberBadge(
                   m['userId']?.toString(),
-                  (verified) => FinListTile(
+                  (mark) => FinListTile(
                     icon: Icons.person_outline_rounded,
                     title: m['displayName']?.toString() ?? m['email']?.toString() ?? "Member".tr,
-                    titleVerified: verified,
+                    titleMark: mark,
                     status: _st(m['status']?.toString()),
                     statusLabel: GroupLabels.member(m['status']?.toString()).tr,
                   ),
@@ -1393,6 +2644,7 @@ class _History extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _MyPenalties(tontineId: tontine.id),
         FinReload(
           builder: (context, retry) => StreamBuilder<List<Map<String, dynamic>>>(
             stream: FinanceGroupService.cycles(tontine.id),
@@ -1412,7 +2664,7 @@ class _History extends StatelessWidget {
                       iconTone: tontine.isActive && cy['number'] == tontine.currentCycle ? DsTone.brand : DsTone.neutral,
                       title: '${"Cycle".tr} ${cy['number']}',
                       subtitle:
-                          '${_date(FinanceGroupService.toDate(cy['dueDate']))} · ${"Receives the pot".tr}: ${_nameOf(members, cy['beneficiaryUserId']?.toString(), tontine.memberIds)}',
+                          '${_date(FinanceGroupService.toDate(cy['dueDate']))} · ${"Receives the pot".tr}: ${[for (final uid in TontineWrites.beneficiariesOf(cy)) _nameOf(members, uid, tontine.memberIds)].join(', ')}',
                       status: _st(cy['status']?.toString()),
                       statusLabel: GroupLabels.cycle(cy['status']?.toString()).tr,
                     ),
@@ -1439,10 +2691,10 @@ class _History extends StatelessWidget {
                     if (TontineCommission.ofPayout(p, tontine.commissionPercent) case final split)
                       _withMemberBadge(
                         p['beneficiaryUserId']?.toString(),
-                        (verified) => FinListTile(
+                        (mark) => FinListTile(
                           icon: Icons.north_east_rounded,
                           title: _nameOf(members, p['beneficiaryUserId']?.toString(), tontine.memberIds),
-                          titleVerified: verified,
+                          titleMark: mark,
                           subtitle: [
                             '${"Cycle".tr} ${p['cycleNumber'] ?? '-'}',
                             if (split.commission > 0) "@amount commission".trParams({'amount': FinanceMoney.format(split.commission, tontine.currency)}),
@@ -1726,7 +2978,8 @@ class _ProfessionalSalaryCard extends StatelessWidget {
                           ),
                           if (s.isConfirmed)
                             FinStatusChip(status: 'completed', label: "Confirmed".tr)
-                          else
+                          // Nobody confirms their own (an employee can be an administrator, F23).
+                          else if (s.userId != uid)
                             DsButton.primary(
                               label: "Confirm".tr,
                               size: DsButtonSize.sm,
@@ -1808,11 +3061,11 @@ class _TontineBlacklistCard extends StatelessWidget {
             for (final b in list)
               _withMemberBadge(
                 b.userId,
-                (verified) => FinListTile(
+                (mark) => FinListTile(
                   icon: Icons.block_rounded,
                   iconTone: DsTone.danger,
                   title: b.displayName.isNotEmpty ? b.displayName : "Member".tr,
-                  titleVerified: verified,
+                  titleMark: mark,
                   subtitle: "Defaulted loan · restricted since @date".trParams({'date': _date(b.since)}),
                   status: 'restricted',
                   statusLabel: "Blacklisted".tr,

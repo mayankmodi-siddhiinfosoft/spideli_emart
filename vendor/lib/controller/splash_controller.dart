@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:developer';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:get/get.dart';
 import 'package:vendor/app/auth_screen/login_screen.dart';
 import 'package:vendor/app/dash_board_screens/app_not_access_screen.dart';
 import 'package:vendor/app/dash_board_screens/dash_board_screen.dart';
-import 'package:vendor/app/maintenance_mode_screen/maintenance_mode_screen.dart';
+import 'package:vendor/utils/maintenance_mode.dart';
 import 'package:vendor/app/on_boarding_screen.dart';
 import 'package:vendor/app/subscription_plan_screen/subscription_plan_screen.dart';
+import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/models/vendor_model.dart';
@@ -19,7 +21,18 @@ import 'package:vendor/utils/preferences.dart';
 
 class SplashController extends GetxController {
   static const Duration _retryDelay = Duration(seconds: 5);
-  bool _offlineToastShown = false;
+
+  /// Shown instead of the logo while the app cannot open without a
+  /// connection; the app keeps trying by itself.
+  bool offline = false;
+
+  /// Why, when it is known.
+  Object? error;
+
+  /// A try is running.
+  bool get redirecting => _redirecting;
+  bool _redirecting = false;
+  Timer? _retry;
 
   @override
   void onInit() {
@@ -30,6 +43,10 @@ class SplashController extends GetxController {
   /// A read that failed says nothing about the account, so it never signs
   /// anyone out: the session stays and the app tries again.
   Future<void> redirectScreen() async {
+    if (_redirecting) return;
+    _redirecting = true;
+    _retry?.cancel();
+    if (offline) update();
     try {
       await _redirect();
     } catch (e) {
@@ -38,11 +55,13 @@ class SplashController extends GetxController {
         await _toLogin();
         return;
       }
-      if (!_offlineToastShown) {
-        _offlineToastShown = true;
-        ShowToastDialog.showToast("No internet connection. Please check your connection and try again.".tr);
-      }
-      if (!isClosed) Timer(_retryDelay, () => redirectScreen());
+      offline = true;
+      error = e;
+      update();
+      if (!isClosed) _retry = Timer(_retryDelay, () => redirectScreen());
+    } finally {
+      _redirecting = false;
+      if (offline && !isClosed) update();
     }
   }
 
@@ -52,109 +71,118 @@ class SplashController extends GetxController {
   }
 
   Future<void> _redirect() async {
-    if (await FireStoreUtils.isMaintenanceMode() == true) {
-      Get.offAll(() => MaintenanceModeScreen());
-      return;
+    // Closed by the admin: the maintenance screen covers this one until it is
+    // over (spec F28).
+    await MaintenanceMode.passed();
+    if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
+      Get.offAll(const OnboardingScreen());
     } else {
-      if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
-        Get.offAll(const OnboardingScreen());
-      } else {
-        final String uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-        if (uid.isNotEmpty) {
-          // Throws when it could not be read (redirectScreen tries again).
-          await FireStoreUtils.getUserProfile(uid).then((value) async {
-            if (value != null) {
-              Constant.userModel = value;
-              if (Constant.userModel?.role == Constant.userRoleVendor) {
-                if (Constant.userModel?.active == true) {
-                  // The token is saved field by field and never as '' (it used to be
-                  // written here as '' on iOS, before the APNs token existed).
-                  unawaited(NotificationService.syncToken());
-                  // Bounded: offline the write waits in its queue and must not hold the dashboard back.
-                  await FireStoreUtils.updateUser(Constant.userModel!).timeout(const Duration(seconds: 8), onTimeout: () => false);
-                  // VendorModel? vendor = await FireStoreUtils.getVendorById(Constant.userModel!.vendorID!);
-                  bool isPlanExpire = false;
+      final String uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      if (uid.isNotEmpty) {
+        // Throws when it could not be read (redirectScreen tries again).
+        await FireStoreUtils.getUserProfile(uid).then((value) async {
+          if (value != null) {
+            Constant.userModel = value;
+            if (Constant.userModel?.role == Constant.userRoleVendor) {
+              if (Constant.userModel?.active == true) {
+                // The token is saved field by field and never as '' (it used to be
+                // written here as '' on iOS, before the APNs token existed).
+                unawaited(NotificationService.syncToken());
+                // Bounded: offline the write waits in its queue and must not hold the dashboard back.
+                await FireStoreUtils.updateUser(Constant.userModel!).timeout(const Duration(seconds: 8), onTimeout: () => false);
+                // VendorModel? vendor = await FireStoreUtils.getVendorById(Constant.userModel!.vendorID!);
+                bool isPlanExpire = false;
 
-                  if (Constant.userModel?.subscriptionPlan?.id != null) {
-                    if (Constant.userModel?.subscriptionExpiryDate == null) {
-                      if (Constant.userModel?.subscriptionPlan?.expiryDay == '-1') {
-                        isPlanExpire = false;
-                      } else {
-                        isPlanExpire = true;
-                      }
+                if (Constant.userModel?.subscriptionPlan?.id != null) {
+                  if (Constant.userModel?.subscriptionExpiryDate == null) {
+                    if (Constant.userModel?.subscriptionPlan?.expiryDay == '-1') {
+                      isPlanExpire = false;
                     } else {
-                      DateTime expiryDate = Constant.userModel!.subscriptionExpiryDate!.toDate();
-                      isPlanExpire = expiryDate.isBefore(DateTime.now());
+                      isPlanExpire = true;
                     }
                   } else {
-                    isPlanExpire = true;
-                  }
-
-                  if (value.sectionId != null || value.sectionId!.isNotEmpty) {
-                    await FireStoreUtils.getSectionById(value.sectionId.toString()).then((value) {
-                      if (value != null) {
-                        Constant.selectedSection = value;
-                      }
-                    });
-                  }
-
-                  if (Constant.userModel?.subscriptionPlanId == null || isPlanExpire == true) {
-                    if (Constant.userModel!.sectionId!.isEmpty && Constant.isSubscriptionModelApplied == false) {
-                      Get.offAll(const DashBoardScreen());
-                    } else {
-                      Get.offAll(const SubscriptionPlanScreen());
-                    }
-                  } else if (Constant.userModel!.subscriptionPlan?.features?.ownerMobileApp == true) {
-                    Get.offAll(const DashBoardScreen());
-                  } else {
-                    Get.offAll(const AppNotAccessScreen());
+                    DateTime expiryDate = Constant.userModel!.subscriptionExpiryDate!.toDate();
+                    isPlanExpire = expiryDate.isBefore(DateTime.now());
                   }
                 } else {
-                  await _toLogin();
+                  isPlanExpire = true;
                 }
-              } else if (Constant.userModel?.role == Constant.userRoleEmployee) {
-                if (Constant.userModel?.active == true) {
-                  // The token is saved field by field and never as '' (it used to be
-                  // written here as '' on iOS, before the APNs token existed).
-                  unawaited(NotificationService.syncToken());
-                  // Bounded: offline the write waits in its queue and must not hold the dashboard back.
-                  await FireStoreUtils.updateUser(Constant.userModel!).timeout(const Duration(seconds: 8), onTimeout: () => false);
-                  VendorModel? vendor = await FireStoreUtils.getVendorById(Constant.userModel!.vendorID!);
-                  bool isPlanExpire = false;
-                  if (vendor?.subscriptionPlan?.id != null) {
-                    if (vendor?.subscriptionExpiryDate == null) {
-                      if (vendor?.subscriptionPlan?.expiryDay == '-1') {
-                        isPlanExpire = false;
-                      } else {
-                        isPlanExpire = true;
-                      }
-                    } else {
-                      DateTime expiryDate = vendor!.subscriptionExpiryDate!.toDate();
-                      isPlanExpire = expiryDate.isBefore(DateTime.now());
-                    }
-                  } else {
-                    isPlanExpire = true;
-                  }
 
-                  if (value.sectionId != null || value.sectionId!.isNotEmpty) {
-                    await FireStoreUtils.getSectionById(value.sectionId.toString()).then((value) {
-                      if (value != null) {
-                        Constant.selectedSection = value;
-                      }
-                    });
-                  }
-
-                  if (vendor?.subscriptionPlanId == null || isPlanExpire == true) {
-                    if (vendor!.sectionId!.isEmpty && Constant.isSubscriptionModelApplied == false) {
-                      Get.offAll(const DashBoardScreen());
+                if ((value.sectionId ?? '').isNotEmpty) {
+                  await FireStoreUtils.getSectionById(value.sectionId.toString()).then((value) {
+                    if (value != null) {
+                      Constant.selectedSection = value;
                     }
-                  } else if (vendor!.subscriptionPlan?.features?.ownerMobileApp == true) {
+                  });
+                }
+
+                if (Constant.userModel?.subscriptionPlanId == null || isPlanExpire == true) {
+                  if (Constant.userModel!.sectionId!.isEmpty && Constant.isSubscriptionModelApplied == false) {
                     Get.offAll(const DashBoardScreen());
                   } else {
-                    Get.offAll(const AppNotAccessScreen());
+                    Get.offAll(const SubscriptionPlanScreen());
+                  }
+                } else if (Constant.userModel!.subscriptionPlan?.features?.ownerMobileApp == true) {
+                  Get.offAll(const DashBoardScreen());
+                } else {
+                  Get.offAll(const AppNotAccessScreen());
+                }
+              } else {
+                await _toLogin();
+              }
+            } else if (Constant.userModel?.role == Constant.userRoleEmployee) {
+              if (Constant.userModel?.active == true) {
+                // The token is saved field by field and never as '' (it used to be
+                // written here as '' on iOS, before the APNs token existed).
+                unawaited(NotificationService.syncToken());
+                // Bounded: offline the write waits in its queue and must not hold the dashboard back.
+                await FireStoreUtils.updateUser(Constant.userModel!).timeout(const Duration(seconds: 8), onTimeout: () => false);
+                // From the server: a copy in the cache may say "missing" offline.
+                // Throws when it could not be read (redirectScreen tries again).
+                final String storeId = (value.vendorID ?? '').trim();
+                final Map<String, dynamic>? store = storeId.isEmpty ? null : (await FireStoreUtils.fireStore.collection(CollectionName.vendors).doc(storeId).get(const GetOptions(source: Source.server))).data();
+                if (store == null) {
+                  // The store is gone: there is nothing to open (it threw here).
+                  await _toLogin();
+                  ShowToastDialog.showToast("Your store is no longer available.".tr);
+                  return;
+                }
+                final VendorModel vendor = VendorModel.fromJson(store);
+                bool isPlanExpire = false;
+                if (vendor.subscriptionPlan?.id != null) {
+                  if (vendor.subscriptionExpiryDate == null) {
+                    if (vendor.subscriptionPlan?.expiryDay == '-1') {
+                      isPlanExpire = false;
+                    } else {
+                      isPlanExpire = true;
+                    }
+                  } else {
+                    DateTime expiryDate = vendor.subscriptionExpiryDate!.toDate();
+                    isPlanExpire = expiryDate.isBefore(DateTime.now());
                   }
                 } else {
-                  await _toLogin();
+                  isPlanExpire = true;
+                }
+
+                if ((value.sectionId ?? '').isNotEmpty) {
+                  await FireStoreUtils.getSectionById(value.sectionId.toString()).then((value) {
+                    if (value != null) {
+                      Constant.selectedSection = value;
+                    }
+                  });
+                }
+
+                if (vendor.subscriptionPlanId == null || isPlanExpire == true) {
+                  if ((vendor.sectionId ?? '').isEmpty && Constant.isSubscriptionModelApplied == false) {
+                    Get.offAll(const DashBoardScreen());
+                  } else {
+                    // No plan: it stayed on the splash screen for ever.
+                    Get.offAll(const AppNotAccessScreen());
+                  }
+                } else if (vendor.subscriptionPlan?.features?.ownerMobileApp == true) {
+                  Get.offAll(const DashBoardScreen());
+                } else {
+                  Get.offAll(const AppNotAccessScreen());
                 }
               } else {
                 await _toLogin();
@@ -162,10 +190,12 @@ class SplashController extends GetxController {
             } else {
               await _toLogin();
             }
-          });
-        } else {
-          await _toLogin();
-        }
+          } else {
+            await _toLogin();
+          }
+        });
+      } else {
+        await _toLogin();
       }
     }
   }

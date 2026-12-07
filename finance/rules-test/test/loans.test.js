@@ -7,7 +7,7 @@
 
 import { describe, it, beforeEach } from 'node:test';
 import {
-  setUp, as, ALICE, BOB, CAROL, EVE, MALLORY, plan, batchOf, create, update, patch, without, read, newKey,
+  setUp, as, ALICE, BOB, CAROL, EVE, MALLORY, Client, plan, batchOf, create, update, patch, without, read, newKey,
   walletId, platformId, poolFields, gateway, SERVER_TIME, inc, WALLET, seed, union, later, day, dbl, admin, REGION,
 } from '../lib/fixtures.js';
 import { allowed, denied, assert } from '../lib/expect.js';
@@ -186,6 +186,26 @@ describe('member loans', () => {
     denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { status: 'funding' })])), 'skipping the review');
   });
 
+  // Client point 41: a Professional tontine's loans are capped at a third of
+  // the salary its administrator confirmed, in that salary's currency.
+  it('a Professional tontine: at most a third of the confirmed salary, none without one', async () => {
+    const pro = (extra = {}) => ({ groupId: 'pro', groupName: 'Staff', eligibleVoterIds: [BOB, CAROL], ...extra });
+    const salary = (extra = {}) => ({ tontineId: 'pro', userId: ALICE, monthlySalary: 90000, currency: 'XAF', declaredAt: new Date(), confirmedBy: BOB, confirmedAt: new Date(), ...extra });
+    await seed({ 'tontines/pro': { id: 'pro', name: 'Staff', type: 'professional', currency: 'XAF', contributionAmount: 5000, status: 'active', adminIds: [BOB], memberIds: [ALICE, BOB, CAROL], membersLimit: 10, currentCycle: 1, createdBy: BOB, createdAt: new Date() } });
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), pro())])), 'no salary declared');
+    await seed({ 'member_salaries/pro_alice': salary({ confirmedBy: null, confirmedAt: null }) });
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), pro())])), 'salary not confirmed yet');
+    await seed({ 'member_salaries/pro_alice': salary({ currency: 'EUR' }) });
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), pro())])), 'salary in another currency');
+    await seed({ 'member_salaries/pro_alice': salary() });
+    allowed(await as(ALICE).commit(batchOf([application(ALICE, newKey(), pro({ amount: 30000 }))])), 'exactly a third');
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), pro({ amount: 30001 }))])), 'above a third');
+    await seed({ 'member_salaries/pro_alice': salary({ monthlySalary: 90002 }) });
+    denied(await as(ALICE).commit(batchOf([application(ALICE, newKey(), pro({ amount: 30001 }))])), 'floor(90002 / 3) = 30000');
+    // Another type of tontine has no cap.
+    allowed(await as(ALICE).commit(batchOf([application(ALICE, newKey(), { amount: 30001 })])), 'a Group tontine');
+  });
+
   it('readable by the borrower, voters and lenders; the credit assessment by the borrower only', async () => {
     await seedLoan('voting');
     await seed({ [`credit_assessments/${L}`]: { loanId: L, borrowerId: ALICE, score: 700 } });
@@ -322,11 +342,19 @@ describe('member loans', () => {
     allowed(await as(BOB).commit(batchOf(close('funding'))));
   });
 
-  it('the Loan Centre: any member but the borrower reads and lists a request while it is being funded, and only then', async () => {
+  it('the Loan Centre: any member but the borrower reads a request while it is being funded, and only then; its list is the published copies', async () => {
     const open = [['visibility', '==', 'public'], ['status', '==', 'funding']];
     await seedLoan('funding', { visibility: 'public', groupId: '', eligibleVoterIds: [] });
     allowed(await as(MALLORY).get(`loan_applications/${L}`));
-    allowed(await as(MALLORY).query('loan_applications', { where: open }));
+    // A list would give the borrower, the guarantor's note and the documents.
+    denied(await as(MALLORY).query('loan_applications', { where: open }), 'a stranger\'s list, though published');
+    denied(await as(MALLORY).query('loan_applications', { where: open, limit: 1 }), 'nor one at a time');
+    allowed(await as(ALICE).query('loan_applications', { where: [...open, ['borrowerId', '==', ALICE]] }), 'the borrower\'s own');
+    await seed({ [`loan_offers/${L}`]: { loanId: L, groupId: '', visibility: 'public', amount: 20000, currency: 'XAF', status: 'funding', fundedAmount: 0, publishedAt: new Date(), updatedAt: new Date() } });
+    const listed = await as(MALLORY).query('loan_offers', { where: open });
+    allowed(listed, 'the published copy');
+    assert.deepEqual(listed.docs.map((d) => d.id), [L]);
+    allowed(await new Client('panel', { admin: true }).query('loan_applications', { where: open }), 'the admin');
     denied(await as(MALLORY).query('loan_applications', { where: [['visibility', '==', 'public']] }), 'every status');
     denied(await as(MALLORY).query('loan_applications', { where: [['status', '==', 'funding']] }), 'group requests too');
     for (const status of ['guarantor_pending', 'submitted', 'under_review', 'agreement_pending', 'active', 'rejected', 'cancelled']) {
@@ -431,6 +459,31 @@ describe('member loans', () => {
     allowed(await as(BOB).commit(batchOf(await collect(BOB, `${L}_${BOB}_1`, 2000))));
     allowed(await as(CAROL).commit(batchOf(await collect(CAROL, `${L}_${CAROL}_1`, 2000))));
     assert.equal((await read(`financial_accounts/loan_${L}`)).balance, 0);
+  });
+
+  it('the borrower adds supporting documents one at a time, while waiting for the guarantor too, until it is approved', async () => {
+    const path = `loan_applications/${L}`;
+    const doc = (n) => ({ name: `Bill ${n}`, storagePath: `loan_documents/${ALICE}/${L}/bill_${n}.pdf` });
+    const add = (n, extra = {}) => batchOf([update(path, { documents: union(doc(n)), updatedAt: SERVER_TIME, ...extra })]);
+    await seedLoan('guarantor_pending', { guarantor: { userId: CAROL, status: 'invited' } });
+    denied(await as(CAROL).commit(add(1)), 'the guarantor');
+    denied(await as(MALLORY).commit(add(1)), 'a stranger');
+    denied(await as(ALICE).commit(add(1, { status: 'submitted' })), 'answering for the guarantor with it');
+    denied(await as(ALICE).commit(add(1, { 'guarantor.status': 'accepted' })), 'accepting for the guarantor with it');
+    allowed(await as(ALICE).commit(add(1)), 'waiting for the guarantor');
+    allowed(await as(ALICE).commit(add(2)), 'a second one');
+    denied(await as(ALICE).commit(batchOf([update(path, { documents: union(doc(3), doc(4)), updatedAt: SERVER_TIME })])), 'two at once');
+    denied(await as(ALICE).commit(batchOf([update(path, { documents: [], updatedAt: SERVER_TIME })])), 'taken away');
+    const l = await read(path);
+    assert.deepEqual([l.status, l.guarantor.status, l.documents.length], ['guarantor_pending', 'invited', 2]);
+    for (const status of ['submitted', 'under_review', 'voting']) {
+      await seedLoan(status);
+      allowed(await as(ALICE).commit(add(1)), status);
+    }
+    for (const status of ['funding', 'agreement_pending', 'active', 'repaid', 'rejected', 'cancelled']) {
+      await seedLoan(status);
+      denied(await as(ALICE).commit(add(1)), status);
+    }
   });
 
   it('the borrower cancels before money is committed, not after', async () => {

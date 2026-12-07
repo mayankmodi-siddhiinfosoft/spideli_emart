@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:spideliprovider/utils/maintenance_mode.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_checkout.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_direct.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:spideliprovider/payment/payment_page.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -77,7 +80,15 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    // The maintenance screen waits until the payment page is closed (F28).
+    MaintenanceMode.hold();
+  }
+
+  @override
   void dispose() {
+    MaintenanceMode.release();
     // Its light icons would stay over a screen that sets none of its own
     // (the cab booking and intercity maps): back to the theme's.
     SystemChrome.setSystemUIOverlayStyle(_brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);
@@ -112,6 +123,12 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
       _error = null;
     });
     try {
+      if (!await NetworkMonitor.check()) {
+        if (mounted) setState(() => _error = TransactionGuard.offlineMessage.tr);
+        return;
+      }
+      // Left meanwhile: nothing was sent.
+      if (!mounted || _done || _leaving) return;
       final Map<String, dynamic> customer = Map<String, dynamic>.from((widget.request['customer'] as Map?) ?? const {});
       final Future<HostedPayinStart> opening = widget.backend.startPayin({...widget.request, 'customer': {...customer, 'alias': ?alias, 'phone': ?phone}});
       _opening = opening;
@@ -181,7 +198,7 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
     if (p == null || _done || (_asking && !abandon)) return null;
     _asking = true;
     try {
-      final HostedPaymentState s = await HostedGatewayService.backend.status(p.paymentId, abandon: abandon);
+      final HostedPaymentState s = await HostedGatewayService.backend.status(p.paymentId, abandon: abandon).timeout(abandon ? PaymentPage.askLimit : TransactionGuard.gatewayLimit);
       if (s.isSettled) _finish(s);
       return s;
     } catch (_) {
@@ -212,8 +229,8 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
   /// cannot be withdrawn and can still be accepted in the bank app until its
   /// deadline (#92). Else it is cancelled.
   Future<void> _leave() async {
-    if (_leaving) return;
-    _leaving = true;
+    if (_leaving || _done) return;
+    setState(() => _leaving = true);
     _timer?.cancel();
     // Still being sent: its answer decides (refused: cancelled; opened: asked).
     final Future<HostedPayinStart>? opening = _opening;
@@ -232,7 +249,7 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
   }
 
   Future<void> _confirmLeave() async {
-    if (_done) return;
+    if (_done || _leaving) return;
     // A request on its way may open the payment: it is not left unasked.
     if (_step == _Step.phone && !_busy) return _finish(HostedPaymentState.cancelled);
     await showDialog<void>(
@@ -373,6 +390,7 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
             padding: const EdgeInsets.all(24),
             children: [
               _content(context),
+              if (_leaving) const Padding(padding: EdgeInsets.only(top: 16), child: Center(child: CircularProgressIndicator())),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),

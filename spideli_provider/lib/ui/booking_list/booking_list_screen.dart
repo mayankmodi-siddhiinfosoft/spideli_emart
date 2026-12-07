@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:spideliprovider/widgets/cancellation_block.dart';
-import 'package:spideliprovider/widgets/cancel_reason_sheet.dart';
 import 'package:spideliprovider/services/provider_verification_gate.dart';
 import 'package:bottom_picker/bottom_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -13,20 +10,16 @@ import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/region_service.dart';
-import 'package:spideliprovider/services/booking_notifier.dart';
-import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/assign_worker_list.dart';
+import 'package:spideliprovider/ui/booking_list/booking_actions.dart';
 import 'package:spideliprovider/ui/booking_list/booking_details_screen.dart';
-import 'package:spideliprovider/ui/booking_list/verify_otp_screen.dart';
-import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/utils/task_job_rules.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/widgets/common_ui.dart';
 import 'package:spideliprovider/widgets/order_ui.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -363,6 +356,8 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                   icon: Icons.person_outline_rounded,
                   label: "Customer".tr,
                   value: onProviderOrder.author.fullName().toString(),
+                  // F33: the customer's badge (KYC rule), black once deleted.
+                  mark: AccountMarks.customer(onProviderOrder.customerId),
                 ),
                 if (onProviderOrder.hasTasks) ...[
                   _detailDivider(context),
@@ -405,7 +400,9 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                           } else if (strictWorkerCheck && snapshot.data == null) {
                             return const SizedBox();
                           } else {
-                            User model = snapshot.data!;
+                            // Null: a worker whose account was deleted.
+                            final User? model = snapshot.data;
+                            final String saved = onProviderOrder.savedWorkerName;
                             return Column(
                               children: [
                                 _detailDivider(context),
@@ -413,8 +410,11 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                                   context,
                                   icon: Icons.engineering_outlined,
                                   label: "Worker".tr,
-                                  value: model.fullName().toString(),
-                                  verified: VerifiedRules.worker(flag: model.isDocumentVerify),
+                                  value: model?.fullName() ?? (saved.isNotEmpty ? saved : 'Deleted account'.tr),
+                                  // F33: green or grey from the record read;
+                                  // none read: black once the server says so.
+                                  known: model == null ? null : AccountMarks.workerRule(known: true, flag: model.isDocumentVerify),
+                                  mark: model == null ? AccountMarks.worker(onProviderOrder.workerId) : null,
                                 ),
                               ],
                             );
@@ -436,7 +436,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
 
           if (actions != null) ...[
             const DsGap(DsSpace.md),
-            actions,
+            BookingBusy(orderId: onProviderOrder.id, child: actions),
           ],
         ],
       ),
@@ -472,36 +472,40 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
 
   /// Label left, value right — the same row the booking detail uses, so both
   /// surfaces align identically.
-  /// [verified]: the value is a verified person's name, followed by the
-  /// client point 111 green badge (the same text otherwise).
-  Widget _detailRow(BuildContext context, {required IconData icon, required String label, required String value, bool verified = false}) {
+  /// [known] / [mark]: the value is a person's name, followed by their badge
+  /// (client point 111 green, F33 grey or black); with no saved name and a
+  /// deleted account, "Deleted account".
+  Widget _detailRow(BuildContext context, {required IconData icon, required String label, required String value, AccountMark? known, Future<AccountMark>? mark}) {
     final c = context.dsColors;
     final t = context.dsText;
+    Widget person(AccountMark m) => Flexible(
+          child: AccountName(
+            mark: m,
+            size: 14,
+            child: Text(
+              AccountMarks.nameOr(value, m),
+              textAlign: TextAlign.end,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodyStrong.tabular.copyWith(color: c.textPrimary),
+            ),
+          ),
+        );
     return OrderMoneyRow(
       icon: icon,
       label: label,
       value: value,
-      valueWidget: verified
-          ? Flexible(
-              child: VerifiedName(
-                verified: true,
-                size: 14,
-                child: Text(
-                  value,
-                  textAlign: TextAlign.end,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.bodyStrong.tabular.copyWith(color: c.textPrimary),
-                ),
-              ),
-            )
-          : null,
+      valueWidget: known != null
+          ? person(known)
+          : mark != null
+              ? FutureBuilder<AccountMark>(future: mark, builder: (context, snapshot) => person(snapshot.data ?? AccountMark.none))
+              : null,
       padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
     );
   }
 
   // ---------------------------------------------------------------------------
-  // Actions — every condition and handler is the original one, verbatim.
+  // Actions — every condition is the original one; the handlers are BookingActions.
   // ---------------------------------------------------------------------------
 
   Widget? _actionsFor({
@@ -552,46 +556,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
             child: DsButton.dangerTonal(
               label: 'Decline'.tr,
               expand: true,
-              onPressed: () async {
-                // A reason is mandatory; backing out changes nothing (no
-                // status, refund or notification).
-                final reason = await CancelReasonSheet.show(title: "Why are you declining this booking?".tr);
-                if (reason == null) return;
-                ShowToastDialog.showLoader('Please wait...');
-                // Only while the booking is still "Order Placed": a customer
-                // who cancelled while the sheet was open keeps their status
-                // and reason, and is not refunded twice.
-                final String? foundStatus;
-                try {
-                  foundStatus = await FireStoreUtils.updatePlacedBooking(onProviderOrder.id, {
-                    'status': ORDER_STATUS_REJECTED,
-                    ...reason.toFields(action: 'rejected', byName: MyAppState.currentUser?.fullName()),
-                  });
-                } catch (e) {
-                  ShowToastDialog.closeLoader();
-                  ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-                  return;
-                }
-                if (foundStatus != null) {
-                  ShowToastDialog.closeLoader();
-                  ShowToastDialog.showToast(bookingNoLongerPendingMessage(foundStatus).tr);
-                  return;
-                }
-                onProviderOrder.status = ORDER_STATUS_REJECTED;
-
-                // The write is done: the push never blocks or undoes it.
-                unawaited(BookingNotifier.notify(ProviderBookingAction.reject, onProviderOrder));
-
-                if (onProviderOrder.provider.priceUnit == "Fixed") {
-                  if (onProviderOrder.payment_method.toLowerCase() != 'cod') {
-                    FireStoreUtils.topUpWalletAmount(userId: onProviderOrder.author.id, amount: total.toDouble()).then((value) {
-                      FireStoreUtils.updateWalletAmount(userId: onProviderOrder.author.id, amount: total.toDouble());
-                    });
-                  }
-                }
-
-                ShowToastDialog.closeLoader();
-              },
+              onPressed: () => BookingActions.decline(onProviderOrder, total: total.toDouble()),
             ),
           ),
         ],
@@ -603,27 +568,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
         label: 'On Going'.tr,
         icon: Icons.play_arrow_rounded,
         expand: true,
-        onPressed: () async {
-          if (onProviderOrder.newScheduleDateTime!.toDate().isBefore(Timestamp.now().toDate())) {
-            if (await ProviderVerificationGate.blocks()) return;
-            ShowToastDialog.showLoader('Please wait...');
-            onProviderOrder.status = ORDER_STATUS_ONGOING;
-            if (onProviderOrder.provider.priceUnit == "Hourly") {
-              onProviderOrder.startTime = Timestamp.now();
-            }
-            await FireStoreUtils.updateOrder(onProviderOrder);
-            // The write is done: the push never blocks or undoes it.
-            unawaited(BookingNotifier.notify(ProviderBookingAction.start, onProviderOrder));
-
-            ShowToastDialog.closeLoader();
-          } else {
-            Get.showSnackbar(
-              GetSnackBar(
-                  message: ('${"You can start booking on".tr} ${DateFormat("EEE dd MMMM , hh:mm a").format(onProviderOrder.newScheduleDateTime!.toDate())}.'),
-                  duration: 5.seconds),
-            );
-          }
-        },
+        onPressed: () => BookingActions.start(onProviderOrder),
       );
     }
 
@@ -635,34 +580,13 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
               label: 'Stop Time'.tr,
               icon: Icons.timer_off_outlined,
               expand: true,
-              onPressed: () async {
-                ShowToastDialog.showLoader('Please wait...');
-                if (onProviderOrder.provider.priceUnit == "Hourly") {
-                  onProviderOrder.endTime = Timestamp.now();
-                  onProviderOrder.paymentStatus = false;
-                  int minutes = onProviderOrder.endTime!.toDate().difference(onProviderOrder.startTime!.toDate()).inMinutes;
-                  onProviderOrder.quantity = minutes > 60 ? double.parse(durationToString(minutes)) : double.parse(durationToString(60));
-                }
-                await FireStoreUtils.updateOrder(onProviderOrder);
-                // The write is done: the push never blocks or undoes it.
-                unawaited(BookingNotifier.notify(ProviderBookingAction.stopTime, onProviderOrder));
-                ShowToastDialog.closeLoader();
-              },
+              onPressed: () => BookingActions.stopTime(onProviderOrder),
             )
           : DsButton.primary(
               label: completeLabel,
               icon: Icons.check_circle_outline_rounded,
               expand: true,
-              onPressed: () async {
-                final String? taskProblem = TaskJob.completionProblem(onProviderOrder.stored);
-                if (taskProblem != null) {
-                  ShowToastDialog.showToast(taskProblem.tr);
-                } else if ((onProviderOrder.extraPaymentStatus == false || (onProviderOrder.paymentStatus == false && onProviderOrder.payment_method != "cod"))) {
-                  ShowToastDialog.showToast('Payment is pending.'.tr);
-                } else {
-                  completePickUp(onProviderOrder);
-                }
-              },
+              onPressed: () => BookingActions.complete(context, onProviderOrder, payReferral: false),
             );
 
       return Row(
@@ -693,14 +617,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
             child: DsButton.primary(
               label: 'Assign to Myself'.tr,
               expand: true,
-              onPressed: () async {
-                if (await ProviderVerificationGate.blocks()) return;
-                ShowToastDialog.showLoader('Please wait...');
-                onProviderOrder.status = ORDER_STATUS_ASSIGNED;
-                await FireStoreUtils.updateOrder(onProviderOrder);
-                unawaited(BookingNotifier.notify(ProviderBookingAction.assignSelf, onProviderOrder));
-                ShowToastDialog.closeLoader();
-              },
+              onPressed: () => BookingActions.assignSelf(onProviderOrder),
             ),
           ),
           const DsGap(DsSpace.md),
@@ -777,72 +694,10 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
         );
       }),
       primaryLabel: 'Accept'.tr,
-      onPrimary: () async {
+      onPrimary: () {
         Navigator.of(context).pop();
-        ShowToastDialog.showLoader('Please wait...');
-        final Timestamp newScheduleDateTime = Timestamp.fromDate(selectedDateTime);
-        // Only while the booking is still "Order Placed": a booking the
-        // customer cancelled (and was refunded for) while this dialog was open
-        // is never flipped back to accepted, and the provider is not paid.
-        final String? foundStatus;
-        try {
-          foundStatus = await FireStoreUtils.updatePlacedBooking(onProviderOrder.id, {
-            'status': ORDER_STATUS_ACCEPTED,
-            'newScheduleDateTime': newScheduleDateTime,
-          });
-        } catch (e) {
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-          return;
-        }
-        if (foundStatus != null) {
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast(bookingNoLongerPendingMessage(foundStatus).tr);
-          return;
-        }
-        onProviderOrder.status = ORDER_STATUS_ACCEPTED;
-        onProviderOrder.newScheduleDateTime = newScheduleDateTime;
-
-        await FireStoreUtils.providerWalletSet(onProviderOrder, onProviderOrder.provider.priceUnit == "Fixed" ? true : false);
-        MyAppState.currentUser = await FireStoreUtils.getCurrentUser(FireStoreUtils.getCurrentUid());
-        if ((isSubscriptionModelApplied == true || selectedSectionModel?.adminCommision?.enable == true) && MyAppState.currentUser?.subscriptionPlan != null) {
-          if (MyAppState.currentUser?.subscriptionTotalOrders != '-1' && MyAppState.currentUser?.subscriptionTotalOrders != null) {
-            String subscriptionTotalOrders = (int.parse(MyAppState.currentUser?.subscriptionTotalOrders ?? '1') - 1).toString();
-            await FireStoreUtils.getProviderServices().then((value) async {
-              for (var element in value) {
-                element.subscriptionTotalOrders = subscriptionTotalOrders;
-                await FireStoreUtils.firebaseAddOrUpdateProvider(element);
-              }
-            });
-            MyAppState.currentUser?.subscriptionTotalOrders = subscriptionTotalOrders;
-            await FireStoreUtils.updateCurrentUser(MyAppState.currentUser!);
-          }
-        }
-        // The write is done: the push never blocks or undoes it.
-        unawaited(BookingNotifier.notify(ProviderBookingAction.accept, onProviderOrder));
-        ShowToastDialog.closeLoader();
+        BookingActions.accept(onProviderOrder, selectedDateTime);
       },
     );
-  }
-
-  completePickUp(OnProviderOrderModel onProviderOrder) async {
-    final isComplete = await Navigator.of(context).push(MaterialPageRoute(
-        builder: (context) => VerifyOtpScreen(
-              otp: onProviderOrder.otp,
-            )));
-    if (isComplete != null) {
-      if (isComplete == true) {
-        ShowToastDialog.showLoader('Please wait...');
-        onProviderOrder.status = ORDER_STATUS_COMPLETED;
-        await FireStoreUtils.creditCompletedBooking(onProviderOrder);
-
-        await FireStoreUtils.updateOrder(onProviderOrder);
-        // The write is done: the push never blocks or undoes it.
-        unawaited(BookingNotifier.notify(ProviderBookingAction.complete, onProviderOrder));
-
-        ShowToastDialog.closeLoader();
-        setState(() {});
-      }
-    }
   }
 }

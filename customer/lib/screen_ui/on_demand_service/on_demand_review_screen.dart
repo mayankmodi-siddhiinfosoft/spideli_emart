@@ -1,6 +1,5 @@
 import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:get/get.dart';
@@ -24,7 +23,7 @@ class OnDemandReviewScreen extends StatelessWidget {
           maxContentWidth: DsLayout.contentMax,
           body: Obx(
             () =>
-                (controller.reviewFor.value == "Worker" && controller.workerModel.value == null) || (controller.reviewFor.value == "Provider" && controller.provider.value == null)
+                controller.isLoading.value
                     ? const Padding(padding: EdgeInsets.all(DsSpace.lg), child: DsSkeletonForm(fields: 3))
                     : SingleChildScrollView(
                       padding: EdgeInsets.fromLTRB(context.dsLayout.gutter, DsSpace.xl, context.dsLayout.gutter, DsSpace.xxxl),
@@ -37,21 +36,20 @@ class OnDemandReviewScreen extends StatelessWidget {
                               children: [
                                 DsAvatar(
                                   imageUrl: controller.reviewFor.value == "Provider" ? controller.order.value?.provider.authorProfilePic ?? '' : controller.workerModel.value?.profilePictureURL ?? '',
-                                  name: controller.reviewFor.value == "Provider" ? controller.order.value!.provider.authorName ?? "" : controller.workerModel.value!.fullName(),
+                                  name: controller.personName,
                                   size: 100,
                                   ring: true,
                                 ),
                                 const DsGap(DsSpace.lg),
                                 Text('Rate for'.tr, textAlign: TextAlign.center, style: t.caption),
                                 const DsGap(DsSpace.xxs),
-                                ServiceVerified.nameText(
-                                  controller.reviewFor.value == "Provider" ? controller.order.value!.provider.authorName ?? "" : controller.workerModel.value!.fullName(),
-                                  verified: VerifiedRules.documents(
-                                    controller.reviewFor.value == "Provider" ? controller.provider.value?.isDocumentVerify : controller.workerModel.value?.isDocumentVerify,
-                                  ),
-                                  textAlign: TextAlign.center,
-                                  style: t.title,
-                                  size: 18,
+                                // The person's badge (F33), read from the server: black
+                                // when the account was deleted.
+                                MarkBuilder(
+                                  future: controller.reviewFor.value == "Provider"
+                                      ? AccountMarks.documents(controller.order.value?.provider.author)
+                                      : AccountMarks.worker(controller.order.value?.workerId),
+                                  builder: (context, mark) => ServiceVerified.nameText(controller.personName, mark: mark, textAlign: TextAlign.center, style: t.title, size: 18),
                                 ),
                                 const DsGap(DsSpace.lg),
                                 RatingBar.builder(

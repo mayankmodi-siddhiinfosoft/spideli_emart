@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vendor/models/order_model.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/product_service_commission.dart';
+import 'package:vendor/utils/store_order_transaction.dart';
 
 /// The Admin Product & Service Commission on a store's credit (client point 87):
 /// placing an order records the rule, the credit works out the amount and takes
@@ -40,6 +41,13 @@ void main() {
 
   Future<num> store() async => (await db.collection('vendors').doc('v1').get()).data()!['wallet_amount'] as num;
 
+  Future<bool> credit(OrderModel order) async {
+    final part = StoreCreditPart.of(order, await OrderMoney.rowsOf(order.id));
+    if (part == null) return false;
+    await OrderMoney.settle(part, order.id!);
+    return part.credited;
+  }
+
   setUp(() async {
     db = FakeFirebaseFirestore();
     FireStoreUtils.fireStore = db;
@@ -48,7 +56,7 @@ void main() {
   });
 
   test('it comes off the credit, for the owner and the store alike, with its own row', () async {
-    expect(await FireStoreUtils.restaurantVendorWalletSet(await seed(order())), isTrue);
+    expect(await credit(await seed(order())), isTrue);
     expect(await owner(), closeTo(1000 + 200 + 20 - 10, 0.001));
     expect(await store(), closeTo(500 + 200 + 20 - 10, 0.001));
     final row = (await db.collection('wallet').doc('pscommission_o1').get()).data()!;
@@ -61,25 +69,25 @@ void main() {
 
   test('credited once, whatever calls it again', () async {
     final o = await seed(order());
-    await FireStoreUtils.restaurantVendorWalletSet(o);
-    expect(await FireStoreUtils.restaurantVendorWalletSet(o), isFalse);
+    await credit(o);
+    expect(await credit(o), isFalse);
     expect(await store(), closeTo(710, 0.001));
   });
 
   test('the credit row and the order stay as they were, so a re-credit is still seen', () async {
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order()));
+    await credit(await seed(order()));
     expect((await db.collection('wallet').doc('vendorcredit_o1').get()).data()!['amount'], 200);
     expect((await db.collection('vendor_orders').doc('o1').get()).data()!['vendorCredited'], isTrue);
   });
 
   test('the amount it worked out is written on the order', () async {
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order()));
+    await credit(await seed(order()));
     expect((await db.collection('vendor_orders').doc('o1').get()).data()![ProductServiceCommission.amountField], 10);
   });
 
   test('a rule of none: nothing extra moves, and no rate is looked up', () async {
     await db.collection('vendors').doc('v1').set({'productServiceCommission': {'enable': true, 'type': 'fixed', 'commission': 99}}, SetOptions(merge: true));
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order(extra: const {'productServiceCommissionType': null, 'productServiceCommissionValue': 0.0})));
+    await credit(await seed(order(extra: const {'productServiceCommissionType': null, 'productServiceCommissionValue': 0.0})));
     expect(await store(), closeTo(720, 0.001));
     expect((await db.collection('wallet').doc('pscommission_o1').get()).exists, isFalse);
   });
@@ -87,25 +95,25 @@ void main() {
   test('an order that records no rule is not charged, whatever is set now', () async {
     await db.collection('settings').doc('AdminProductServiceCommission').set({'isEnabled': true});
     await db.collection('vendors').doc('v1').set({'productServiceCommission': {'enable': true, 'type': 'percentage', 'commission': 10}}, SetOptions(merge: true));
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order(extra: const {})));
+    await credit(await seed(order(extra: const {})));
     expect(await store(), closeTo(720, 0.001));
     expect((await db.collection('vendor_orders').doc('o1').get()).data()!.containsKey(ProductServiceCommission.amountField), isFalse);
   });
 
   test('a panel took it first: not again', () async {
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order(extra: const {'productServiceCommission': 10.0, 'productServiceCommissionType': 'percentage', 'productServiceCommissionValue': 5.0})));
+    await credit(await seed(order(extra: const {'productServiceCommission': 10.0, 'productServiceCommissionType': 'percentage', 'productServiceCommissionValue': 5.0})));
     expect(await store(), closeTo(720, 0.001));
     expect((await db.collection('wallet').doc('pscommission_o1').get()).exists, isFalse);
     expect((await db.collection('vendor_orders').doc('o1').get()).data()![ProductServiceCommission.amountField], 10);
   });
 
   test('a fixed amount is for each product ordered', () async {
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0})));
+    await credit(await seed(order(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0})));
     expect(await store(), closeTo(720 - 30, 0.001));
   });
 
   test('a percentage is of the price after the coupon and special discount, no tax', () async {
-    await FireStoreUtils.restaurantVendorWalletSet(
+    await credit(
       await seed(order(extra: const {
         'productServiceCommissionType': 'percentage',
         'productServiceCommissionValue': 10.0,
@@ -117,17 +125,18 @@ void main() {
   });
 
   test('never more than the base', () async {
-    await FireStoreUtils.restaurantVendorWalletSet(await seed(order(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 900.0})));
+    await credit(await seed(order(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 900.0})));
     expect(await store(), closeTo(500 + 200 + 20 - 200, 0.001));
   });
 
   test('a refund takes back what the store really received: the commission is not charged twice', () async {
     final o = await seed(order());
-    await FireStoreUtils.restaurantVendorWalletSet(o);
-    final credited = await FireStoreUtils.netVendorCreditForOrder('o1');
+    await credit(o);
+    final rows = await OrderMoney.rowsOf('o1');
+    final credited = CreditReversalPart.netCredit(rows.map((r) => r.$2));
     expect(credited.orderAmount, 190);
     expect(credited.total, 210);
-    await FireStoreUtils.reverseVendorCreditForOrder(o);
+    await OrderMoney.settle(CreditReversalPart.of(o, rows)!, 'o1');
     expect(await owner(), closeTo(1000, 0.001));
     expect(await store(), closeTo(500, 0.001));
   });

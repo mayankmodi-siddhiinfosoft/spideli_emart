@@ -29,35 +29,39 @@ class SelectGiftPaymentScreen extends StatelessWidget {
               icon: Icons.lock_outline_rounded,
               size: DsButtonSize.lg,
               expand: true,
-              onPressed: () async {
+              loading: controller.isPaying.value,
+              onPressed: () => controller.oneTap(() async {
+                final String method = controller.selectedPaymentMethod.value;
+                if (method != '' && method != PaymentGateway.wallet.name && !await controller.prepareOrder()) return;
+                if (!context.mounted) return;
                 if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
-                  controller.stripeMakePayment(amount: controller.amountController.value.text);
+                  await controller.stripeMakePayment(amount: controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
-                  controller.paypalPaymentSheet(controller.amountController.value.text, context);
+                  await controller.paypalPaymentSheet(controller.amountController.value.text, context);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
-                  controller.payStackPayment(controller.amountController.value.text);
+                  await controller.payStackPayment(controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
-                  controller.mercadoPagoMakePayment(context: context, amount: controller.amountController.value.text);
+                  await controller.mercadoPagoMakePayment(context: context, amount: controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
-                  controller.flutterWaveInitiatePayment(context: context, amount: controller.amountController.value.text);
+                  await controller.flutterWaveInitiatePayment(context: context, amount: controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
-                  controller.payFastPayment(context: context, amount: controller.amountController.value.text);
+                  await controller.payFastPayment(context: context, amount: controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
-                  controller.midtransMakePayment(context: context, amount: controller.amountController.value.text);
+                  await controller.midtransMakePayment(context: context, amount: controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
-                  controller.orangeMakePayment(context: context, amount: controller.amountController.value.text);
+                  await controller.orangeMakePayment(context: context, amount: controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
-                  controller.xenditPayment(context, controller.amountController.value.text);
+                  await controller.xenditPayment(context, controller.amountController.value.text);
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-                  controller.placeOrder();
+                  await controller.placeOrder();
                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                  controller.razorpayMakePayment(amount: controller.amountController.value.text);
+                  await controller.razorpayMakePayment(amount: controller.amountController.value.text);
                 } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
-                  controller.hostedGatewayPayment(amount: controller.amountController.value.text);
+                  await controller.hostedGatewayPayment(amount: controller.amountController.value.text);
                 } else {
                   ShowToastDialog.showToast("Please select payment method".tr);
                 }
-              },
+              }),
             ),
           ),
           body: SingleChildScrollView(

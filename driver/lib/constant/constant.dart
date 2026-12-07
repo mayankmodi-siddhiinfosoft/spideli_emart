@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -6,7 +5,6 @@ import 'dart:ui' as ui;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/currency_model.dart';
-import 'package:driver/models/language_model.dart';
 import 'package:driver/models/mail_setting.dart';
 import 'package:driver/models/section_model.dart';
 import 'package:driver/models/tax_model.dart';
@@ -14,7 +12,6 @@ import 'package:driver/models/user_model.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/themes/ds/components/ds_feedback.dart';
 import 'package:driver/themes/ds/loading/ds_loaders.dart';
-import 'package:driver/utils/preferences.dart';
 import 'package:driver/widget/permission_dialog.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
@@ -403,12 +400,6 @@ class Constant {
 
   static DateTime stringToDate(String openDineTime) {
     return DateFormat('HH:mm').parse(DateFormat('HH:mm').format(DateFormat("hh:mm a").parse((Intl.getCurrentLocale() == "en_US") ? openDineTime : openDineTime.toLowerCase())));
-  }
-
-  static LanguageModel getLanguage() {
-    final String user = Preferences.getString(Preferences.languageCodeKey);
-    Map<String, dynamic> userMap = jsonDecode(user);
-    return LanguageModel.fromJson(userMap);
   }
 
   static String orderId({String orderId = ''}) {

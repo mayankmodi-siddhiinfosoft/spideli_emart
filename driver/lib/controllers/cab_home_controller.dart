@@ -19,12 +19,14 @@ import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/dispatch_navigation.dart';
 import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/dispatch_offer_service.dart';
+import 'package:driver/services/order_settlement.dart';
 import 'package:driver/services/wallet_once.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/services/driver_document_status_service.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:driver/widget/cancel_reason_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -70,6 +72,9 @@ class CabHomeController extends GetxController {
   @override
   void onInit() {
     getData();
+    // The money of rides ended without signal: now, and when it is back.
+    _resumeCredits();
+    NetworkMonitor.offline.addListener(_resumeCredits);
     super.onInit();
   }
 
@@ -181,6 +186,7 @@ class CabHomeController extends GetxController {
 
   @override
   void onClose() {
+    NetworkMonitor.offline.removeListener(_resumeCredits);
     _driverSub?.cancel();
     _ownerSub?.cancel();
     _orderDocSub?.cancel();
@@ -532,15 +538,41 @@ class CabHomeController extends GetxController {
     update();
   }
 
+  bool _startingRide = false;
+
   Future<void> onRideStatus() async {
-    await _stopAlert();
-    ShowToastDialog.showLoader("Please wait".tr);
-    currentOrder.value.status = Constant.orderInTransit;
-    // The real trip time starts here (client point 103).
-    if (currentOrder.value.trafficPricing != null) currentOrder.value.tripStartedAt = Timestamp.now();
-    await FireStoreUtils.setCabOrder(currentOrder.value);
-    ShowToastDialog.closeLoader();
+    if (_startingRide) return;
+    _startingRide = true;
+    final String? previousStatus = currentOrder.value.status;
+    Object? failure;
+    bool sent = true;
+    try {
+      await _stopAlert();
+      ShowToastDialog.showLoader("Please wait".tr);
+      currentOrder.value.status = Constant.orderInTransit;
+      // The real trip time starts here (client point 103).
+      if (currentOrder.value.trafficPricing != null) currentOrder.value.tripStartedAt = Timestamp.now();
+      // Without signal it waits on the phone: a trip can start anywhere. Only
+      // these fields, never the whole ride from this copy.
+      final CabOrderModel order = currentOrder.value;
+      sent = await FireStoreUtils.sendOrQueue(FireStoreUtils.fireStore.collection(CollectionName.ridesBooking).doc(order.id).setKnownFields({
+        'status': order.status,
+        if (order.tripStartedAt != null) 'tripStartedAt': order.tripStartedAt,
+      }));
+    } catch (e) {
+      log("onRideStatus: $e");
+      failure = e;
+    } finally {
+      ShowToastDialog.closeLoader();
+      _startingRide = false;
+    }
+    if (failure != null) {
+      currentOrder.value.status = previousStatus;
+      TransactionGuard.show(failure);
+      return;
+    }
     Get.back();
+    if (!sent) ShowToastDialog.showToast(FireStoreUtils.queuedMessage.tr);
   }
 
   /// A trip end the server could not take yet (no connection): the ride and
@@ -637,6 +669,7 @@ class CabHomeController extends GetxController {
     if (pending == null || pending.id != id) return;
     final CabOrderModel order = currentOrder.value;
     try {
+      await TransactionGuard.requireOnline();
       final stored = await FireStoreUtils.updateRideFromStored(id, (ride) => tripEndFields(CabOrderModel.fromJson(ride), pending.endedAt));
       _takeStored(order, written: stored.written, stored: stored.stored);
     } catch (e) {
@@ -680,125 +713,146 @@ class CabHomeController extends GetxController {
   /// its money moves once.
   bool _completingRide = false;
 
+  /// Ends the ride (spec F27). Its money and its `Order Completed` go together
+  /// ([OrderSettlement]): a credit that did not go through never shows the ride
+  /// as ended, and a retry never pays twice.
+  ///
+  /// Without signal a CASH ride still ends, as the driver has the money: its
+  /// status waits on the phone with `creditPending`, and the commission and
+  /// the platform fee follow when the connection is back ([_resumeCredits]).
+  /// A ride paid online stays open: its credit needs the server.
   Future<void> completeRide() async {
     final CabOrderModel completed = currentOrder.value;
     final String? id = completed.id;
     if (id == null || _completingRide) return;
     _completingRide = true;
+    bool owed = false;
+    bool queued = false;
+    Object? failure;
+    ShowToastDialog.showLoader("Please wait".tr);
     try {
-      ShowToastDialog.showLoader("Please wait".tr);
       await _settlePendingTripEnd(id);
-      await updateCabWalletAmount(completed);
-
-      await FireStoreUtils.getFirestOrderOrNOtCabService(completed).then((value) async {
-        if (value == true) {
-          await FireStoreUtils.updateReferralAmountCabService(completed);
-        }
-      });
-
+      try {
+        await settleRide(completed);
+      } on OfflineException {
+        if ((completed.paymentMethod ?? '').toLowerCase() != PaymentGateway.cod.name) rethrow;
+        queued = !await OrderSettlement.queueEnd(collection: CollectionName.ridesBooking, orderId: id, onSent: () => _resumeCredits(sent: true));
+        owed = true;
+      }
       // The ride's snapshot may have replaced [currentOrder] with a fresher
-      // copy of the same ride meanwhile; that one is written. Never another ride.
-      final CabOrderModel order = currentOrder.value.id == id ? currentOrder.value : completed;
-      order.status = Constant.orderCompleted;
-      await FireStoreUtils.setCabOrder(order);
-      // This ride id (and its request) only, field-level. `inProgressOrderID
-      // = []` with the whole user document also wiped a delivery order held
-      // in the same array, and rolled back concurrent assignments and offers.
-      await _releaseRide(id, clearRequest: true);
-
-      ShowToastDialog.closeLoader();
+      // copy of the same ride meanwhile. Never another ride.
+      (currentOrder.value.id == id ? currentOrder.value : completed).status = Constant.orderCompleted;
+      unawaited(TransactionGuard.after(() => _afterRide(completed, referral: !owed)));
     } catch (e) {
-      ShowToastDialog.closeLoader();
       log("Error in completeRide(): $e");
+      failure = e;
     } finally {
+      ShowToastDialog.closeLoader();
       _completingRide = false;
+    }
+    // After the loader is closed: closing it dismisses whatever is on screen.
+    if (failure != null) {
+      TransactionGuard.show(failure, refused: failure is OrderCancelledException ? "Ride cancelled" : null);
+    } else if (queued) {
+      ShowToastDialog.showToast(FireStoreUtils.queuedMessage.tr);
     }
   }
 
-  Future<void> updateCabWalletAmount(CabOrderModel orderModel) async {
-    try {
-      double discount = 0.0;
-      double subTotal = 0.0;
-      double adminComm = 0.0;
-      double totalAmount = 0.0;
+  /// What follows a completed ride: it leaves the driver's record, and the
+  /// referrer of a first ride is paid (once, `WalletOnce`; with its money when
+  /// that is still to come).
+  Future<void> _afterRide(CabOrderModel order, {bool referral = true}) async {
+    // This ride id (and its request) only, field-level. `inProgressOrderID
+    // = []` with the whole user document also wiped a delivery order held
+    // in the same array, and rolled back concurrent assignments and offers.
+    unawaited(_releaseRide(order.id!, clearRequest: true));
+    if (referral) await _payReferral(order);
+  }
 
-      subTotal = double.tryParse(orderModel.subTotal ?? '0.0') ?? 0.0;
-      discount = double.tryParse(orderModel.discount ?? '0.0') ?? 0.0;
-
-      if ((orderModel.adminCommission ?? '').isNotEmpty) {
-        adminComm = Constant.calculateAdminCommission(
-            amount: (subTotal - discount).toString(), adminCommissionType: orderModel.adminCommissionType.toString(), adminCommission: orderModel.adminCommission ?? '0');
-      }
-      // The fare less the coupon and its taxes, the taxes on the fare less the
-      // coupon as the customer paid them ([CabRideBill.driverCredit]). It
-      // used to tax the whole fare, crediting more than was collected.
-      totalAmount = CabRideBill.driverCredit(orderModel);
-
-      final ownerId = orderModel.driver?.ownerId;
-      final userIdForWallet = (ownerId != null && ownerId.isNotEmpty) ? ownerId : FireStoreUtils.getCurrentUid();
-
-      if (orderModel.paymentMethod.toString() != PaymentGateway.cod.name) {
-        WalletTransactionModel transactionModel = WalletTransactionModel(
-            id: Constant.getUuid(),
-            amount: totalAmount,
-            date: Timestamp.now(),
-            paymentMethod: orderModel.paymentMethod ?? '',
-            transactionUser: "driver",
-            userId: userIdForWallet,
-            isTopup: true,
-            orderId: orderModel.id,
-            note: "Booking amount credited",
-            paymentStatus: "success");
-
-        final setTx = await FireStoreUtils.setWalletTransaction(transactionModel);
-        if (setTx == true) {
-          await FireStoreUtils.updateUserWallet(amount: totalAmount.toString(), userId: userIdForWallet);
-        }
-      }
-
-      WalletTransactionModel adminTx = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: adminComm,
-          date: Timestamp.now(),
-          paymentMethod: orderModel.paymentMethod ?? '',
-          transactionUser: "driver",
-          userId: userIdForWallet,
-          isTopup: false,
-          orderId: orderModel.id,
-          note: "Admin commission deducted",
-          paymentStatus: "success");
-
-      final setAdmin = await FireStoreUtils.setWalletTransaction(adminTx);
-      if (setAdmin == true) {
-        await FireStoreUtils.updateUserWallet(amount: "-${adminComm.toString()}", userId: userIdForWallet);
-      }
-
-      // A cash ride: the driver collected the platform fee and its taxes with
-      // the fare (the cash total is the customer's bill, CabRideBill.total).
-      // They are the platform's, so they come off the wallet, as for a parcel
-      // or a delivery paid in cash. A ride paid online never credited them.
-      // Once per ride (a fixed row id, the row and the balance in one
-      // transaction), however often the ride is completed again.
-      final double platformShare = CabRideBill.platformShareOfCash(orderModel);
-      final String? rideId = orderModel.id;
-      if (orderModel.paymentMethod.toString() == PaymentGateway.cod.name && platformShare > 0 && rideId != null) {
-        final String rowId = WalletOnce.cabPlatformFeeRowId(rideId);
-        WalletTransactionModel feeTx = WalletTransactionModel(
-            id: rowId,
-            amount: platformShare,
-            date: Timestamp.now(),
-            paymentMethod: orderModel.paymentMethod ?? '',
-            transactionUser: "driver",
-            userId: userIdForWallet,
-            isTopup: false,
-            orderId: rideId,
-            note: "Platform fee deducted",
-            paymentStatus: "success");
-        await WalletOnce.pay(rowId: rowId, row: feeTx.toJson(), userId: userIdForWallet, amount: -platformShare);
-      }
-    } catch (e) {
-      log("Error in updateCabWalletAmount(): $e");
+  Future<void> _payReferral(CabOrderModel order) async {
+    if (await FireStoreUtils.getFirestOrderOrNOtCabService(order)) {
+      await FireStoreUtils.updateReferralAmountCabService(order);
     }
+  }
+
+  /// Pays what rides ended without signal still owe ([OrderSettlement]).
+  /// [sent]: such a ride has just reached the server.
+  void _resumeCredits({bool sent = false}) {
+    if (NetworkMonitor.offline.value && !sent) return;
+    unawaited(OrderSettlement.resume(
+      collection: CollectionName.ridesBooking,
+      driverId: TransactionGuard.uid(),
+      movementsOf: (ride) => rideMovements(CabOrderModel.fromJson(ride)),
+      onPaid: (ride) => _payReferral(CabOrderModel.fromJson(ride)),
+    ));
+  }
+
+  /// The ride's wallet rows, the balance and its `Order Completed`, together.
+  Future<bool> settleRide(CabOrderModel orderModel) {
+    final due = rideMovements(orderModel);
+    return OrderSettlement.complete(
+      collection: CollectionName.ridesBooking,
+      orderId: orderModel.id!,
+      label: 'Ride',
+      userId: due.userId,
+      movements: due.movements,
+      onLate: () => _afterRide(orderModel),
+    );
+  }
+
+  /// What the end of [orderModel] moves on the driver's (or their company's) wallet.
+  static ({String? userId, List<WalletMovement> movements}) rideMovements(CabOrderModel orderModel) {
+    final String rideId = orderModel.id!;
+    double discount = 0.0;
+    double subTotal = 0.0;
+    double adminComm = 0.0;
+    double totalAmount = 0.0;
+
+    subTotal = double.tryParse(orderModel.subTotal ?? '0.0') ?? 0.0;
+    discount = double.tryParse(orderModel.discount ?? '0.0') ?? 0.0;
+
+    if ((orderModel.adminCommission ?? '').isNotEmpty) {
+      adminComm = Constant.calculateAdminCommission(
+          amount: (subTotal - discount).toString(), adminCommissionType: orderModel.adminCommissionType.toString(), adminCommission: orderModel.adminCommission ?? '0');
+    }
+    // The fare less the coupon and its taxes, the taxes on the fare less the
+    // coupon as the customer paid them ([CabRideBill.driverCredit]). It
+    // used to tax the whole fare, crediting more than was collected.
+    totalAmount = CabRideBill.driverCredit(orderModel);
+
+    final ownerId = orderModel.driver?.ownerId;
+    final userIdForWallet = (ownerId != null && ownerId.isNotEmpty) ? ownerId : FireStoreUtils.getCurrentUid();
+
+    WalletMovement movement({required String rowId, required double amount, required bool isTopup, required String note}) => WalletMovement(
+        WalletTransactionModel(
+            id: rowId,
+            amount: amount,
+            date: Timestamp.now(),
+            paymentMethod: orderModel.paymentMethod ?? '',
+            transactionUser: "driver",
+            userId: userIdForWallet,
+            isTopup: isTopup,
+            orderId: rideId,
+            note: note,
+            paymentStatus: "success"),
+        isTopup ? amount : -amount);
+
+    final bool cash = orderModel.paymentMethod.toString() == PaymentGateway.cod.name;
+    // A cash ride: the driver collected the platform fee and its taxes with
+    // the fare (the cash total is the customer's bill, CabRideBill.total).
+    // They are the platform's, so they come off the wallet, as for a parcel
+    // or a delivery paid in cash. A ride paid online never credited them.
+    final double platformShare = CabRideBill.platformShareOfCash(orderModel);
+
+    return (
+      userId: userIdForWallet,
+      movements: [
+        if (!cash) movement(rowId: OrderSettlement.creditRowId('cab', rideId), amount: totalAmount, isTopup: true, note: "Booking amount credited"),
+        movement(rowId: OrderSettlement.commissionRowId('cab', rideId), amount: adminComm, isTopup: false, note: "Admin commission deducted"),
+        if (cash && platformShare > 0)
+          movement(rowId: WalletOnce.cabPlatformFeeRowId(rideId), amount: platformShare, isTopup: false, note: "Platform fee deducted"),
+      ],
+    );
   }
 
   /// A pending ride dispatched to this driver: named (`driverId` /

@@ -327,6 +327,13 @@ class UserModel {
 
   bool get isCompany => driverType == 'company' || isOwner == true || legacyIsCompany == true;
 
+  /// Spec F30: an independent driver and a company owner delete their own
+  /// account. A company's driver is deleted by the company, a store's
+  /// delivery man by the store (the server refuses them too). False until the
+  /// account is loaded.
+  bool get canDeleteOwnAccount =>
+      role == Constant.userRoleDriver && (vendorID ?? '').trim().isEmpty && (isOwner == true || (ownerId ?? '').trim().isEmpty);
+
   /// [serviceTypes] with the dispatch spec's aliases read as the module they
   /// name (`parcel-service` -> `parcel_delivery`, `ecommerce-service` ->
   /// `delivery-service`), each module once. For routing and watching only:

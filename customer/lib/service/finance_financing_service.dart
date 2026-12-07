@@ -8,7 +8,9 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_financing_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Project financing for the customer app (.claude/FINANCE-DIRECT-FIRESTORE.md
 /// section 3.11). The owner writes their projects, applications and
@@ -19,7 +21,11 @@ import 'package:firebase_storage/firebase_storage.dart';
 ///
 /// A refusal of the rules becomes `FinanceException('permission_denied')`.
 abstract final class FinanceFinancingService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
   static String get _uid => FinanceService.uid;
 
   static Stream<List<Map<String, dynamic>>> _list(Query<Map<String, dynamic>> q) => q.snapshots().map((s) => s.docs.map((d) => {...d.data(), 'id': d.id}).toList());
@@ -74,6 +80,9 @@ abstract final class FinanceFinancingService {
         final bool exists = isNew && await _existing('financing_projects/$projectId') != null;
         // A new project is made in the customer's Finance region (its sectors and stages).
         final String? regionId = isNew && !exists ? await FinanceRegion.require() : null;
+        // F36: a project is never refused while financing is switched off
+        // (neither the spec nor the security rules list it): a new
+        // application is ([createApplication]).
         await _commit(FinanceRegion.stamp(FinancingPlans.saveProject(projectId: projectId, uid: uid, isNew: isNew && !exists, fields: fields), regionId));
       });
 
@@ -83,9 +92,11 @@ abstract final class FinanceFinancingService {
         final String uid = _signedIn();
         if (await _existing('financing_applications/$applicationId') != null) return;
         final String projectId = fields['projectId'].toString();
-        final project = (await _db.collection('financing_projects').doc(projectId).get()).data();
+        final project = (await _db.collection('financing_projects').doc(projectId).get().timeout(FinanceLedger.readLimit)).data();
         if (project == null || project['ownerId'] != uid) throw const FinanceException('permission_denied');
         final String regionId = await FinanceRegion.require();
+        // F36: a new application, refused while financing is switched off.
+        await FinanceRegion.requireOn(FinanceModules.financing, regionId: regionId);
         await _commit(FinanceRegion.stamp(FinancingPlans.createApplication(
           applicationId: applicationId,
           uid: uid,
@@ -96,7 +107,7 @@ abstract final class FinanceFinancingService {
       });
 
   static Future<Map<String, dynamic>> _application(String applicationId) async {
-    final a = (await _db.collection('financing_applications').doc(applicationId).get()).data();
+    final a = (await _db.collection('financing_applications').doc(applicationId).get().timeout(FinanceLedger.readLimit)).data();
     if (a == null) throw const FinanceException('financing_not_editable');
     return a;
   }
@@ -129,9 +140,9 @@ abstract final class FinanceFinancingService {
         final ref = FirebaseStorage.instance.ref(storagePath);
         final meta = SettableMetadata(contentType: contentType);
         if (path != null) {
-          await ref.putFile(File(path), meta);
+          await ref.putFile(File(path), meta).timeout(TransactionGuard.gatewayLimit);
         } else {
-          await ref.putData(bytes!, meta);
+          await ref.putData(bytes!, meta).timeout(TransactionGuard.gatewayLimit);
         }
         await _commit(FinancingPlans.addDocument(
           documentId: _db.collection('financing_documents').doc().id,
@@ -157,7 +168,7 @@ abstract final class FinanceFinancingService {
         final String path = (d['storagePath'] ?? '').toString();
         if (path.isNotEmpty) {
           try {
-            await FirebaseStorage.instance.ref(path).delete();
+            await FirebaseStorage.instance.ref(path).delete().timeout(FinanceLedger.readLimit);
           } catch (_) {
             // The file stays for the admin to clean up; the document is gone.
           }
@@ -169,10 +180,13 @@ abstract final class FinanceFinancingService {
   static Future<void> submit(String applicationId, String message, FinancingConfig config) => _guard(() async {
         _signedIn();
         final a = await _application(applicationId);
-        final docs = (await _documents(applicationId).get()).docs.map((d) => d.data()).toList();
+        final docs = (await _documents(applicationId).get().timeout(FinanceLedger.readLimit)).docs.map((d) => d.data()).toList();
         final missing = missingDocuments(config.requiredFor(a['financingType']?.toString() ?? ''), docs);
         final String? problem = FinancingChecks.submit(a['status']?.toString(), missing);
         if (problem != null) throw FinanceException(problem);
+        // F36: sending a new application (a draft) is refused while financing
+        // is switched off in its region; one under review going on never is.
+        if (a['status'] == 'draft') await FinanceRegion.requireOn(FinanceModules.financing, regionId: FinanceRegionRules.regionOf(a, null));
         await _commit(FinancingPlans.submit(applicationId, message: message));
       });
 
@@ -203,31 +217,16 @@ abstract final class FinanceFinancingService {
   /// cannot let its owner read a document before it exists).
   static Future<Map<String, dynamic>?> _existing(String path) async {
     try {
-      return (await _db.doc(path).get()).data();
+      return (await _db.doc(path).get().timeout(FinanceLedger.readLimit)).data();
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return null;
       rethrow;
     }
   }
 
-  /// [writes] in one batch (`delete` included).
-  static Future<void> _commit(List<FinanceWrite> writes) async {
-    final batch = _db.batch();
-    for (final w in writes) {
-      final ref = _db.doc(w.path);
-      switch (w.op) {
-        case 'create':
-          batch.set(ref, w.data);
-        case 'update':
-          batch.update(ref, w.data);
-        case 'delete':
-          batch.delete(ref);
-        default:
-          batch.set(ref, w.data, SetOptions(merge: true));
-      }
-    }
-    await batch.commit();
-  }
+  /// [writes] all or nothing, online only: never a batch, which would be
+  /// queued offline and sent later (F27).
+  static Future<void> _commit(List<FinanceWrite> writes) => FinanceLedger.commit(writes, db: _db);
 
   static Future<T> _guard<T>(Future<T> Function() action) async {
     try {

@@ -23,7 +23,6 @@ import 'package:customer/utils/network_image_widget.dart';
 import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
 import 'package:customer/widget/place_picker/selected_location_model.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' as flutterMap;
 import 'package:flutter_svg/flutter_svg.dart';
@@ -661,7 +660,7 @@ class NewArrival extends StatelessWidget {
                         ),
                       ),
                       const DsGap(DsSpace.sm),
-                      StoreVerifiedName(
+                      StoreAccountName(
                         vendor: vendorModel,
                         onDark: true,
                         child: Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white).w600),
@@ -872,7 +871,7 @@ class OfferView extends StatelessWidget {
                         ),
                       ),
                       const DsGap(DsSpace.sm),
-                      StoreVerifiedName(
+                      StoreAccountName(
                         vendor: vendorModel,
                         size: 14,
                         child: Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
@@ -1258,7 +1257,7 @@ class _StoryVendorTag extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StoreVerifiedName(
+                      StoreAccountName(
                         vendor: vendorModel,
                         size: 14,
                         onDark: true,

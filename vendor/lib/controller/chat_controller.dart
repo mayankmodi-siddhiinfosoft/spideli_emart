@@ -10,6 +10,8 @@ import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/send_notification.dart';
 import 'package:vendor/models/conversation_model.dart';
 import 'package:vendor/models/inbox_model.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/push_payload.dart';
@@ -43,6 +45,10 @@ class ChatController extends GetxController {
   RxString chatType = "".obs;
   RxString sectionType = "".obs;
   Rx<UserModel?> receiverUser = UserModel().obs;
+
+  /// The badge of the customer this chat is with (F33, KYC rule): none for
+  /// the admin and while loading. A deleted account: no composer.
+  Rx<AccountMark> receiverMark = AccountMark.none.obs;
 
   /// The store side of this chat for the signed-in user (lib/utils/store_chat.dart).
   /// For an employee it replaces [senderId] / [senderName] /
@@ -86,6 +92,10 @@ class ChatController extends GetxController {
         return;
       }
       if (receivedId.value != 'admin') {
+        final String person = receivedId.value;
+        AccountMarks.of(PersonRule.customer, person).then((AccountMark mark) {
+          if (!isClosed && receivedId.value == person) receiverMark.value = mark;
+        });
         // getUserById, not getUserProfile: getUserProfile also makes the user
         // it reads the session's user (Constant.userModel), so after opening
         // a chat the store was signed in as the customer - and sign-out then
@@ -140,6 +150,12 @@ class ChatController extends GetxController {
   Future<void> sendMessage(String message, Url? url, String videoThumbnail, String messageType) async {
     if (_employeeBlocked) {
       ShowToastDialog.showToast("You don’t have permission to view chats.".tr);
+      return;
+    }
+    // F33: no message to a deleted account (a send started before the
+    // answer came, or from a media picker still open).
+    if (receiverMark.value.isDeleted) {
+      ShowToastDialog.showToast("This account was deleted".tr);
       return;
     }
     List<String> senderReceiverId = [receivedId.value, senderId.value];

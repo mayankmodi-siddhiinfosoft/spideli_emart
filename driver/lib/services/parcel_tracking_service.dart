@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
@@ -8,6 +10,7 @@ import 'package:driver/models/wallet_transaction_model.dart';
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/parcel_amounts.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:driver/services/company_cash_service.dart';
 import 'package:driver/services/parcel_flow_rules.dart';
 import 'package:driver/services/wallet_once.dart';
@@ -136,12 +139,12 @@ class ParcelTrackingService {
   static String? myCompanyId() {
     final user = Constant.userModel;
     if (user == null) return null;
-    if (user.isOwner == true) return FireStoreUtils.getCurrentUid();
+    if (user.isOwner == true) return TransactionGuard.uid();
     if (user.ownerId != null && user.ownerId!.isNotEmpty) return user.ownerId;
     return null;
   }
 
-  static bool isAssignedToMe(ParcelOrderModel o) => o.driverId != null && o.driverId == FireStoreUtils.getCurrentUid();
+  static bool isAssignedToMe(ParcelOrderModel o) => o.driverId != null && o.driverId == TransactionGuard.uid();
 
   /// Assigned to me, or to a driver of my company (hand-over scans only).
   static bool isInMyFleet(ParcelOrderModel o) {
@@ -242,7 +245,7 @@ class ParcelTrackingService {
     return {
       'status': status,
       'at': Timestamp.now(),
-      'by': FireStoreUtils.getCurrentUid(),
+      'by': TransactionGuard.uid(),
       'role': 'driver',
       if (pickupPointId != null && pickupPointId.isNotEmpty) 'pickupPointId': pickupPointId,
       if (note != null && note.isNotEmpty) 'note': note,
@@ -252,29 +255,46 @@ class ParcelTrackingService {
   }
 
   /// Appends a tracking event and sets `parcelStatus` (field updates only). Re-reads the order first so a
-  /// status is never written backwards. Returns the refreshed order, or throws a user-facing message.
-  static Future<ParcelOrderModel> recordStatus(ParcelOrderModel order, String status, {Map<String, dynamic>? deliveryProof, String? note}) async {
+  /// status is never written backwards. Returns the refreshed order and whether the server has the status
+  /// ([_writeStatus]), or throws a user-facing message.
+  static Future<({ParcelOrderModel order, bool sent})> recordStatus(ParcelOrderModel order, String status, {Map<String, dynamic>? deliveryProof, String? note}) async {
     final fresh = await getById(order.id ?? '');
     if (fresh == null) throw 'Parcel not found.';
     if (!nextActions(fresh).statuses.contains(status)) {
       throw 'This parcel is already at "${currentStatus(fresh) ?? fresh.status}". Scan again to refresh.';
     }
-    await _applyStatus(fresh, status, deliveryProof: deliveryProof, note: note);
-    return (await getById(fresh.id!)) ?? fresh;
+    final bool sent = await _applyStatus(fresh, status, deliveryProof: deliveryProof, note: note);
+    return (order: (await getById(fresh.id!)) ?? fresh, sent: sent);
   }
+
+  /// Parcels whose final step is being sent: not resumed meanwhile.
+  static final Set<String> _applying = {};
 
   /// Writes [status] unless it is already recorded (a completion retry), then completes the order on the
-  /// driver's final step. The completion itself is idempotent ([completeOrder]).
-  static Future<void> _applyStatus(ParcelOrderModel fresh, String status, {Map<String, dynamic>? deliveryProof, String? note}) async {
-    if (ParcelTrackingStatus.rank(currentStatus(fresh)) < ParcelTrackingStatus.rank(status) || fresh.parcelStatus == null) {
-      await _writeStatus(fresh, status, deliveryProof: deliveryProof, note: note);
-    }
-    if (isDriverFinalStep(fresh, status) && isAssignedToMe(fresh) && (fresh.status != Constant.orderCompleted || fresh.creditPending == true)) {
-      await completeOrder(fresh);
+  /// driver's final step. The completion itself is idempotent ([completeOrder]). False when the status waits on
+  /// the phone: the completion, which needs the server, then follows by itself ([resumeCompletion]).
+  static Future<bool> _applyStatus(ParcelOrderModel fresh, String status, {Map<String, dynamic>? deliveryProof, String? note}) async {
+    final String id = fresh.id!;
+    _applying.add(id);
+    try {
+      if (ParcelTrackingStatus.rank(currentStatus(fresh)) < ParcelTrackingStatus.rank(status) || fresh.parcelStatus == null) {
+        final bool sent = await _writeStatus(fresh, status,
+            deliveryProof: deliveryProof, note: note, onLateSent: isDriverFinalStep(fresh, status) ? () => resumeCompletion(id) : null);
+        if (!sent) return false;
+      }
+      if (isDriverFinalStep(fresh, status) && isAssignedToMe(fresh) && (fresh.status != Constant.orderCompleted || fresh.creditPending == true)) {
+        await completeOrder(fresh);
+      }
+      return true;
+    } finally {
+      _applying.remove(id);
     }
   }
 
-  static Future<void> _writeStatus(ParcelOrderModel o, String status, {Map<String, dynamic>? deliveryProof, String? note}) async {
+  /// A parcel moves through places without signal: the write then waits on the phone (false), and the spinner
+  /// does not wait for it (spec F27); [onLateSent] runs when the server has it. It moves no money.
+  static Future<bool> _writeStatus(ParcelOrderModel o, String status,
+      {Map<String, dynamic>? deliveryProof, String? note, FutureOr<void> Function()? onLateSent}) async {
     String? pointId;
     if (status == ParcelTrackingStatus.atDestinationPoint) pointId = o.destinationPickupPointId;
     if (status == ParcelTrackingStatus.atOriginPoint) pointId = o.originPickupPointId;
@@ -291,22 +311,30 @@ class ParcelTrackingService {
     // `parcel_orders` (sendReceiverSms / smsSent / settings/SMSGateway
     // templates, decision D5). The app never composes SMS wording, never
     // queues a message and never writes `smsSent`.
-    await _doc(o.id!).update(data);
+    final Future<void> write = _doc(o.id!).update(data);
+    final String? newStatus = data['status'] ?? o.status;
+    // Told when the server has it, however late.
+    unawaited(write.then((_) => _tellStatus(o, status, newStatus)).catchError((Object e) => debugPrint('ParcelTrackingService._writeStatus $e')));
+    final bool sent = await FireStoreUtils.sendOrQueue(write);
     o.parcelStatus = status;
-    if (data['status'] != null) o.status = data['status'];
+    o.status = newStatus;
+    if (!sent && onLateSent != null) {
+      unawaited(write.then((_) => onLateSent()).catchError((Object e) => debugPrint('ParcelTrackingService._writeStatus $e')));
+    }
+    return sent;
+  }
 
+  static Future<void> _tellStatus(ParcelOrderModel o, String status, String? orderStatus) {
     // The customer (and, on pickup, the company owner) are told by template
     // (ParcelStatusPush): no notification text lives in the app.
-    try {
+    return TransactionGuard.after(() async {
       final String? template = ParcelStatusPush.customerTemplate(status);
       if (template != null) {
         await SendNotification.notifyCustomer(template,
-            customerId: o.authorID ?? o.author?.id, embeddedToken: o.author?.fcmToken, payload: {'type': 'parcel_order', 'orderId': o.id ?? '', 'parcelStatus': status}, status: o.status);
+            customerId: o.authorID ?? o.author?.id, embeddedToken: o.author?.fcmToken, payload: {'type': 'parcel_order', 'orderId': o.id ?? '', 'parcelStatus': status}, status: orderStatus);
       }
       if (status == ParcelTrackingStatus.collected) await _notifyOwner(o, ParcelStatusPush.ownerPickedUpTemplate);
-    } catch (e) {
-      debugPrint('ParcelTrackingService._writeStatus notification error: $e');
-    }
+    });
   }
 
   /// The templated progress push to the parcel's company owner
@@ -315,7 +343,7 @@ class ParcelTrackingService {
   static Future<void> _notifyOwner(ParcelOrderModel o, String template) async {
     try {
       final String ownerUid = ParcelStatusPush.ownerToNotify(carrierOwnerId: o.carrierOwnerId, driverOwnerId: o.driver?.ownerId ?? Constant.userModel?.ownerId);
-      if (ownerUid.isEmpty || ownerUid == FireStoreUtils.getCurrentUid()) return;
+      if (ownerUid.isEmpty || ownerUid == TransactionGuard.uid()) return;
       final UserModel? owner = await FireStoreUtils.getUserProfile(ownerUid);
       await SendNotification.sendFcmMessage(template, (owner?.fcmToken ?? '').trim(), {'type': ParcelStatusPush.ownerPushType, 'orderId': o.id ?? ''},
           recipient: PushRecipient.driver);
@@ -334,14 +362,15 @@ class ParcelTrackingService {
     // In a transaction on the live order: only this driver's accepted job
     // moves to In Transit (ParcelPickupRules), never a cancelled / completed
     // / reassigned one.
-    final String uid = FireStoreUtils.getCurrentUid();
+    final String uid = TransactionGuard.uid();
+    await TransactionGuard.requireOnline();
     final bool allowed = await FireStoreUtils.fireStore.runTransaction<bool>((tx) async {
       final snap = await tx.get(_doc(o.id!));
       final Map<String, dynamic>? fields = ParcelPickupRules.pickupFields(snap.data(), uid);
       if (fields == null) return false;
       if (fields.isNotEmpty) tx.update(_doc(o.id!), fields);
       return true;
-    });
+    }).timeout(TransactionGuard.firestoreLimit);
     if (!allowed) return 'This parcel can no longer be picked up.';
     o.status = Constant.orderInTransit;
     try {
@@ -375,16 +404,43 @@ class ParcelTrackingService {
 
   /// Hook for the existing "Deliver Parcel" button: records the driver's final tracking step
   /// (`Delivered` with proof, or the hand-over at the destination pickup point) and completes the order.
-  static Future<void> onLegacyDeliver(ParcelOrderModel o, {Map<String, dynamic>? deliveryProof}) async {
+  /// False when it waits on the phone for the connection ([_applyStatus]).
+  static Future<bool> onLegacyDeliver(ParcelOrderModel o, {Map<String, dynamic>? deliveryProof}) async {
     final fresh = await prepareLegacyDeliver(o);
-    await _applyStatus(fresh, driverFinalStatus(fresh), deliveryProof: deliveryProof);
+    return _applyStatus(fresh, driverFinalStatus(fresh), deliveryProof: deliveryProof);
   }
 
   /// Sets `Order Completed` with `creditPending: true` in one transaction ([ParcelCompletionRules]): `claim` =
   /// this call completed the order and must credit the earnings; `resume` = it was completed earlier and its
-  /// earnings are still owed; `refused` = nothing to do.
-  static Future<ParcelCompletionClaim> _claimCompletion(String orderId) async {
-    final String uid = FireStoreUtils.getCurrentUid();
+  /// earnings are still owed; `refused` = nothing to do. An attempt without an answer is looked for before
+  /// another one (spec F27).
+  static Future<ParcelCompletionClaim> _claimCompletion(ParcelOrderModel o) async {
+    final String orderId = o.id!;
+    await TransactionGuard.requireOnline();
+    // A pickup still queued on this phone ("In Transit") goes first: landing after the claim it would reopen the order.
+    if (!await FireStoreUtils.queuedWritesSent()) {
+      FireStoreUtils.whenQueueSent(() => resumeCompletion(orderId));
+      throw const OfflineException();
+    }
+    final String path = '${CollectionName.parcelOrders}/$orderId';
+    return TransactionGuard.run<ParcelCompletionClaim>(
+      () => _claim(orderId),
+      scope: 'parcel:complete:$orderId',
+      id: orderId,
+      label: 'Delivery',
+      checks: [GuardCheck(path, field: 'creditPending', values: const ['true']), GuardCheck(path, field: 'driverCredited', values: const ['true'])],
+      // The lost answer was this completion's own: nobody has been told yet.
+      readBack: () async {
+        final ParcelCompletionClaim claim = await _claim(orderId).timeout(TransactionGuard.firestoreLimit);
+        return claim == ParcelCompletionClaim.resume ? ParcelCompletionClaim.claim : claim;
+      },
+      precheck: false,
+      onLate: () => _finishCompletion(o, tell: true),
+    );
+  }
+
+  static Future<ParcelCompletionClaim> _claim(String orderId) async {
+    final String uid = TransactionGuard.uid();
     return FireStoreUtils.fireStore.runTransaction<ParcelCompletionClaim>((transaction) async {
       final ref = _doc(orderId);
       final snap = await transaction.get(ref);
@@ -398,7 +454,7 @@ class ParcelTrackingService {
   /// accepted and active only; the dispatch Cloud Function reads it as
   /// "busy"). Field-level, never fatal.
   static Future<void> _releaseFromDriver(String orderId) async {
-    final String uid = FireStoreUtils.getCurrentUid();
+    final String uid = TransactionGuard.uid();
     await FireStoreUtils.updateUserFields(uid, {
       'inProgressOrderID': FieldValue.arrayRemove([orderId]),
     });
@@ -408,41 +464,41 @@ class ParcelTrackingService {
   /// referral — at most once per order (a stale list, a second screen or a retry cannot pay twice), and never
   /// lost: the earnings are owed (`creditPending`) until every wallet movement is done ([_creditCompletion]).
   static Future<void> completeOrder(ParcelOrderModel o) async {
-    final ParcelCompletionClaim claim = await _claimCompletion(o.id!);
+    final ParcelCompletionClaim claim = await _claimCompletion(o);
     if (claim == ParcelCompletionClaim.refused) {
       final fresh = await getById(o.id!);
       if (fresh?.status == Constant.orderCompleted) {
         o.status = Constant.orderCompleted;
-        await _releaseFromDriver(o.id!);
+        await TransactionGuard.after(() => _releaseFromDriver(o.id!));
         return;
       }
       // Cancelled or returned meanwhile: not this driver's active job either.
       if (fresh == null || _isCancelled(fresh) || fresh.parcelStatus == ParcelTrackingStatus.returned) {
-        await _releaseFromDriver(o.id!);
+        await TransactionGuard.after(() => _releaseFromDriver(o.id!));
       }
       throw 'This parcel can no longer be completed.';
     }
+    // A resumed completion already told the customer and the owner the first time.
+    await _finishCompletion(o, tell: claim == ParcelCompletionClaim.claim);
+  }
+
+  /// What follows the claim: the earnings, and who is told.
+  static Future<void> _finishCompletion(ParcelOrderModel o, {required bool tell}) async {
     o.status = Constant.orderCompleted;
     o.creditPending = true;
-    await _releaseFromDriver(o.id!);
-    // The earnings: a failure here leaves the order `creditPending`, finished later ([resumePendingCredits]).
-    try {
-      await _creditCompletion(o);
-    } catch (e) {
-      debugPrint('ParcelTrackingService.completeOrder credit pending $e');
-    }
-    // A resumed completion already told the customer and the owner the first time.
-    if (claim == ParcelCompletionClaim.resume) return;
-    try {
+    unawaited(TransactionGuard.after(() => _releaseFromDriver(o.id!)));
+    // The earnings: a failure here (or no answer in time) leaves the order `creditPending`, finished later
+    // ([resumePendingCredits]).
+    await TransactionGuard.after(() => _creditCompletion(o), limit: const Duration(seconds: 10));
+    if (!tell) return;
+    unawaited(TransactionGuard.after(() async {
       final Map<String, dynamic> payLoad = <String, dynamic>{"type": "parcel_order", "orderId": o.id};
       await SendNotification.notifyCustomer(Constant.parcelCompleted,
           customerId: o.authorID ?? o.author?.id, embeddedToken: o.author?.fcmToken, payload: payLoad, status: o.status);
 
       // The company owner of a carrier / fleet parcel (template).
       await _notifyOwner(o, ParcelStatusPush.ownerDeliveredTemplate);
-    } catch (e) {
-      debugPrint('ParcelTrackingService.completeOrder notification $e');
-    }
+    }));
   }
 
   /// Everything the completion owes, each part once per order so a retry pays only what is missing: the wallet
@@ -477,7 +533,7 @@ class ParcelTrackingService {
   /// Completions of this driver whose earnings were not finished (the app stopped, or a write failed, between
   /// the claim and the credit): finish them now. Called when the parcel home opens. Never throws.
   static Future<void> resumePendingCredits() async {
-    final String uid = FireStoreUtils.getCurrentUid();
+    final String uid = TransactionGuard.uid();
     if (uid.isEmpty) return;
     try {
       final snap = await FireStoreUtils.fireStore
@@ -489,7 +545,7 @@ class ParcelTrackingService {
         try {
           final ParcelOrderModel o = ParcelOrderModel.fromJson(doc.data());
           if (o.id == null) continue;
-          if (await _claimCompletion(o.id!) != ParcelCompletionClaim.resume) continue;
+          if (await _claim(o.id!) != ParcelCompletionClaim.resume) continue;
           await _creditCompletion(o);
         } catch (e) {
           debugPrint('ParcelTrackingService.resumePendingCredits ${doc.id} $e');
@@ -497,6 +553,36 @@ class ParcelTrackingService {
       }
     } catch (e) {
       debugPrint('ParcelTrackingService.resumePendingCredits $e');
+    }
+  }
+
+  /// Whether the final step of [o] was recorded by this driver (not by a pickup point).
+  static bool _finalStepByMe(ParcelOrderModel o) =>
+      o.trackingEvents.any((e) => e.status == driverFinalStatus(o) && e.by != null && e.by == TransactionGuard.uid());
+
+  /// The parcels of [assigned] whose final step this driver confirmed and whose completion has not gone through
+  /// (no signal, no answer, the app closed): completes them now. Never throws.
+  static Future<void> resumeCompletions(List<ParcelOrderModel> assigned) async {
+    for (final ParcelOrderModel o in assigned) {
+      if (o.id == null || _applying.contains(o.id) || !awaitingCompletion(o) || !_finalStepByMe(o)) continue;
+      _applying.add(o.id!);
+      try {
+        await completeOrder(o);
+      } catch (e) {
+        debugPrint('ParcelTrackingService.resumeCompletions ${o.id} $e');
+      } finally {
+        _applying.remove(o.id);
+      }
+    }
+  }
+
+  /// [resumeCompletions] of one parcel, as it is stored. Never throws.
+  static Future<void> resumeCompletion(String orderId) async {
+    try {
+      final ParcelOrderModel? o = await getById(orderId);
+      if (o != null) await resumeCompletions([o]);
+    } catch (e) {
+      debugPrint('ParcelTrackingService.resumeCompletion $orderId $e');
     }
   }
 
@@ -535,7 +621,7 @@ class ParcelTrackingService {
     }
 
     final String walletUserId = ParcelAmounts.walletUserFor(
-        snapshotOwnerId: orderModel.driver?.ownerId, myOwnerId: Constant.userModel?.ownerId, myUid: FireStoreUtils.getCurrentUid());
+        snapshotOwnerId: orderModel.driver?.ownerId, myOwnerId: Constant.userModel?.ownerId, myUid: TransactionGuard.uid());
 
     // Fixed intercity / intercountry tax: platform revenue, outside subTotal (never credited to the driver).
     final double scopeTax = (orderModel.parcelScopeTax ?? 0).toDouble();
@@ -643,7 +729,7 @@ class ParcelTrackingService {
 
   /// Driver ids whose parcels this account sees on its manifest: itself, plus its company fleet.
   static Future<Map<String, String>> manifestDrivers() async {
-    final me = FireStoreUtils.getCurrentUid();
+    final me = TransactionGuard.uid();
     final names = <String, String>{me: Constant.userModel?.fullName() ?? ''};
     final company = myCompanyId();
     if (company == null) return names;

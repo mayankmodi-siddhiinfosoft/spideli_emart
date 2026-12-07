@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_group_service.dart' show FinanceRequestKeys;
@@ -10,6 +8,8 @@ import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_main_wallet_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// F6: money between the customer's main wallet and their Finance wallet
 /// (APP-SPEC-F6-MAIN-WALLET-TRANSFER), written by the app in ONE Firestore
@@ -20,8 +20,12 @@ import 'package:customer/utils/region_service.dart';
 /// first, so a retry after a lost answer finds the move made instead of
 /// moving the money twice.
 abstract final class FinanceMainWalletService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
   static String get _uid => FinanceService.uid;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
 
   /// The currency the main wallet is shown in (the customer's region's).
   static String? get appCurrency => RegionService.customerCurrency?.code;
@@ -62,7 +66,15 @@ abstract final class FinanceMainWalletService {
     final String region = await FinanceRegion.require();
     if (region != offer.regionId) throw const FinanceException('state_changed');
     final String intent = 'wallet.main:$uid:${direction.key}:$cur:$amount';
-    final String moveId = FinanceRequestKeys.of(intent);
+    return FinanceRequestKeys.run(
+      intent,
+      (moveId) => _move(moveId, uid: uid, region: region, direction: direction, cur: cur, amount: amount),
+      checks: (moveId) => [GuardCheck('${MainWalletRules.collection}/$moveId')],
+    );
+  }
+
+  static Future<Map<String, dynamic>> _move(String moveId,
+      {required String uid, required String region, required MainWalletDirection direction, required String cur, required int amount}) async {
     final String path = '${MainWalletRules.collection}/$moveId';
     // The Finance wallet as spec 97 finds it (an older active wallet keeps
     // its id): a query, so before the transaction, which reads it again.
@@ -78,13 +90,16 @@ abstract final class FinanceMainWalletService {
     final m = MainWalletRules.move(direction, cur, amount);
     Map<String, dynamic> done;
     try {
-      done = await _db.runTransaction<Map<String, dynamic>>((t) async {
+      done = await FinanceLedger.transaction<Map<String, dynamic>>((t) async {
         // Every read first (a transaction writes only after its reads).
         final moved = await t.get(_db.doc(path));
         final user = await t.get(_db.collection('users').doc(uid));
         final settings = await t.get(_db.collection(FinanceRegionRules.settingsCollection).doc(FinanceRegionRules.settingsId(region, FinanceModules.wallet)));
         final account = await t.get(_db.collection('financial_accounts').doc(wallet.id));
         if (moved.exists) return {...?moved.data(), 'already': true};
+        // F36: a new move (either way), refused while the wallet is switched
+        // off, as this transaction reads its settings.
+        FinanceRegion.refuseIfOff(FinanceModules.wallet, FinanceServiceState.of(settings.data()));
         // The limits as saved now, not as the screen last saw them.
         final config = MainWalletConfig.parse(settings.data());
         final problem = MainWalletRules.problem(d: direction, config: config, currency: cur, amount: amount);
@@ -112,10 +127,9 @@ abstract final class FinanceMainWalletService {
           'reference': writes.firstWhere((w) => w.path == path).data['reference'],
           'mainAfter': MainWalletRules.mainAfter(m, before),
         };
-      }, timeout: const Duration(seconds: 30), maxAttempts: 3).timeout(const Duration(seconds: 45));
+      }, db: _db);
     } on FinanceException {
-      // A clear refusal: nothing was written, the next try is a new move.
-      FinanceRequestKeys.done(intent);
+      // A clear refusal: nothing was written.
       rethrow;
     } catch (e) {
       // The answer was lost: the move may be made. Read it back.
@@ -123,7 +137,6 @@ abstract final class FinanceMainWalletService {
       if (made == null) throw FinancePaymentService.mapError(e);
       done = {...made, 'already': true};
     }
-    FinanceRequestKeys.done(intent);
     final double? after = (done['mainAfter'] as num?)?.toDouble();
     if (after != null && Constant.userModel?.id == uid) Constant.userModel!.walletAmount = after;
     return {'status': 'succeeded', 'reference': done['reference'] ?? '', 'moveId': moveId, 'mainAfter': ?after};
@@ -132,7 +145,7 @@ abstract final class FinanceMainWalletService {
   /// The move at [path] when it was made by [uid], else null.
   static Future<Map<String, dynamic>?> _made(String path, String uid) async {
     try {
-      final snap = await _db.doc(path).get(const GetOptions(source: Source.server));
+      final snap = await _db.doc(path).get(const GetOptions(source: Source.server)).timeout(TransactionGuard.readLimit);
       final data = snap.data();
       return snap.exists && data != null && data['userId'] == uid ? data : null;
     } catch (_) {
@@ -142,7 +155,7 @@ abstract final class FinanceMainWalletService {
 
   static Future<bool> _platformExists(String currency) async {
     try {
-      return (await _db.doc('financial_accounts/${FinanceLedger.platformId(currency)}').get()).exists;
+      return await FinanceLedger.exists(FinanceLedger.platformId(currency), db: _db);
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return true;
       rethrow;

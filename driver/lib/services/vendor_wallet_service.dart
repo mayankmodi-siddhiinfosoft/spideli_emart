@@ -8,6 +8,7 @@ import 'package:driver/models/section_model.dart';
 import 'package:driver/services/product_service_commission.dart';
 import 'package:driver/services/store_credit_once.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 
 /// Credits the STORE for an order the DRIVER completes.
 ///
@@ -255,6 +256,9 @@ class VendorWalletService {
         }, SetOptions(merge: true));
       });
     } catch (e, s) {
+      // No answer: the delivery is not completed yet, its retry credits the
+      // store (once). Completed without it, nothing would (spec F27).
+      if (TransactionGuard.failureOf(e) == TransactionFailure.unconfirmed) rethrow;
       // Never block the driver from finishing a delivery over a wallet write.
       log("VendorWalletService.creditStoreForCompletedOrder failed for $orderId: $e", stackTrace: s);
     }

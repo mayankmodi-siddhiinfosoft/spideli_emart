@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:customer/utils/maintenance_mode.dart';
 import 'package:customer/payment/create_razor_pay_order_model.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
 import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
@@ -73,8 +75,23 @@ import '../service/push_message.dart';
 import '../service/send_notification.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/platform_fee_charge.dart';
+import '../utils/cart_attempt.dart';
+import '../utils/gateway_request.dart';
+import '../utils/transaction_guard.dart';
 import '../utils/wallet_checkout.dart';
 import '../utils/external_wallet.dart';
+
+/// An order as it was when Pay was tapped: what a gateway was paid for is what
+/// is saved, whatever the connection does meanwhile.
+class _CartOrder {
+  const _CartOrder({required this.order, required this.write, required this.lines, required this.scheduledForLater, required this.total});
+
+  final OrderModel order;
+  final WalletOrderWrite write;
+  final List<CartProductModel> lines;
+  final bool scheduledForLater;
+  final double total;
+}
 
 class CartController extends GetxController {
   RxBool isCashbackApply = false.obs;
@@ -594,8 +611,6 @@ class CartController extends GetxController {
   /// "Add more"), and works the bill out again through the cart listener.
   Future<void> reloadCart() => cartProvider.reload();
 
-  List<CartProductModel> tempProduc = [];
-
   /// Switches Delivery / TakeAway at checkout (the app-wide order type).
   Future<void> setFoodType(String value) async {
     final String type = OrderTypeMode.normalise(value);
@@ -627,17 +642,21 @@ class CartController extends GetxController {
     final double shownDeliveryCharge = deliveryCharges.value;
     ShowToastDialog.showLoader("Please wait...".tr);
     try {
+      // Its owner deleted their account since (spec F30): a cart filled
+      // earlier, or from a past order, cannot be ordered.
+      final VendorModel? store = await FireStoreUtils.getVendorById(vendorModel.value.id ?? '').timeout(_readLimit);
+      if (store?.ownerDeleted ?? vendorModel.value.ownerDeleted) problems.add("This store is no longer available.".tr);
       final String? sectionId = _cartSectionId;
-      final bool? customDelivery = await FireStoreUtils.getSectionDeliveryChargeCustomization(sectionId);
+      final bool? customDelivery = await FireStoreUtils.getSectionDeliveryChargeCustomization(sectionId).timeout(_readLimit);
       if (customDelivery != null) productDeliveryChargeMode.value = customDelivery;
       // Turned off since the cart opened: today's charge needs its setting.
-      if (!productDeliveryChargeMode.value) await _loadDeliveryCharge();
+      if (!productDeliveryChargeMode.value) await _loadDeliveryCharge().timeout(_readLimit);
       if (_productDeliverySectionId != sectionId) _productDeliveryTiers.clear();
       _productDeliverySectionId = sectionId;
       for (final CartProductModel line in cartItem.toList()) {
         final String productId = (line.id ?? '').split('~').first;
         final String? variantId = (line.id ?? '').contains('~') ? line.id!.split('~').last : null;
-        final ProductModel? product = await FireStoreUtils.getProductById(productId);
+        final ProductModel? product = await FireStoreUtils.getProductById(productId).timeout(_readLimit);
         if (product == null) {
           problems.add("${'"'}${line.name ?? ''}${'"'} ${'is no longer available'.tr}");
           continue;
@@ -671,7 +690,7 @@ class CartController extends GetxController {
       // Fail closed: an unchecked cart must not reach payment.
       log("validateCartBeforePayment: $e");
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Could not check your cart. Please try again.".tr);
+      ShowToastDialog.showToast(cartNotCheckedMessage.tr);
       return false;
     }
     ShowToastDialog.closeLoader();
@@ -697,37 +716,117 @@ class CartController extends GetxController {
   }
 
   static const String billFailedMessage = "We could not work out your total. Please try again.";
+  static const String cartNotCheckedMessage = "Could not check your cart. Please try again.";
 
-  Future<void> placeOrder() async {
-    if (!billWorkedOut) {
+  /// A read before the payment, on a connection that answers nothing.
+  static const Duration _readLimit = Duration(seconds: 15);
+
+  /// One tap on Pay Now: another one does nothing until [pay], and the order
+  /// it places, are finished.
+  Future<void> oneTap(Future<void> Function() pay) async {
+    if (isOrderPlaced.value) return;
+    isOrderPlaced.value = true;
+    _prepared = null;
+    try {
+      await pay();
+      await _placing;
+    } finally {
       isOrderPlaced.value = false;
-      ShowToastDialog.showToast(billFailedMessage.tr);
-      return;
-    }
-    if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-      if (double.parse(userModel.value.walletAmount.toString()) >= totalAmount.value) {
-        setOrder();
-      } else {
-        ShowToastDialog.showToast("You don't have sufficient wallet balance to place order".tr);
-      }
-    } else {
-      setOrder();
     }
   }
 
-  Future<void> setOrder() async {
-    ShowToastDialog.showLoader("Please wait...".tr);
+  Future<void>? _placing;
+  _CartOrder? _prepared;
 
+  /// Before a gateway is opened: online, no order of this cart still to be
+  /// confirmed, and the order itself, with its id. False when the customer was
+  /// told why not.
+  Future<bool> prepareOrder() async {
+    if (!await GatewayRequest.ready(CartAttempt.scope)) return false;
+    _prepared = await _prepare();
+    ShowToastDialog.closeLoader();
+    return _prepared != null;
+  }
+
+  /// Places the order: the one a gateway was paid for ([prepareOrder]), else
+  /// the cart as it is.
+  Future<void> placeOrder() {
+    isOrderPlaced.value = true;
+    return _placing ??= _placeOrder().whenComplete(() {
+      _placing = null;
+      isOrderPlaced.value = false;
+    });
+  }
+
+  Future<void> _placeOrder() async {
+    final _CartOrder? prepared = _prepared;
+    _prepared = null;
+    if (prepared == null && !billWorkedOut) {
+      ShowToastDialog.showToast(billFailedMessage.tr);
+      return;
+    }
+    if (prepared == null && selectedPaymentMethod.value == PaymentGateway.wallet.name) {
+      if (double.parse(userModel.value.walletAmount.toString()) < totalAmount.value) {
+        ShowToastDialog.showToast("You don't have sufficient wallet balance to place order".tr);
+        return;
+      }
+    }
+    if (prepared == null && !await GatewayRequest.ready(CartAttempt.scope, paidOnly: true)) return;
+    // An earlier order, of another cart, has no answer yet: its result first,
+    // or this cart would be taken for that order. (The same one sent again is
+    // recognised by its ids.)
+    final String? earlier = AttemptIds.open(CartAttempt.scope);
+    if (prepared == null && TransactionGuard.pendingOf(CartAttempt.scope) != null && (earlier == null || !await CartAttempt.isFor(earlier, how: how))) {
+      if (!await GatewayRequest.ready(CartAttempt.scope)) return;
+    }
+    final _CartOrder? cartOrder = prepared ?? await _prepare();
+    if (cartOrder != null) await setOrder(cartOrder);
+  }
+
+  Future<_CartOrder?> _prepare() async {
+    if (!billWorkedOut) {
+      ShowToastDialog.showToast(billFailedMessage.tr);
+      return null;
+    }
+    ShowToastDialog.showLoader("Please wait...".tr);
+    try {
+      return await _buildOrder();
+    } catch (e, s) {
+      log("CartController._prepare: $e", stackTrace: s);
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast(cartNotCheckedMessage.tr);
+      return null;
+    }
+  }
+
+  /// What an order of the same cart may still differ by.
+  @visibleForTesting
+  String get how {
+    final ShippingAddress to = selectedAddress.value;
+    return jsonEncode([
+      selectedPaymentMethod.value,
+      selectedFoodType.value,
+      totalAmount.value,
+      to.id, to.address, to.locality, to.landmark, to.location?.latitude, to.location?.longitude,
+      deliveryType.value,
+      if (deliveryType.value == 'schedule') scheduleDateTime.value.millisecondsSinceEpoch,
+      reMarkController.value.text,
+      selectedCouponModel.value.id,
+      deliveryTips.value,
+    ]);
+  }
+
+  Future<_CartOrder?> _buildOrder() async {
     if ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) && vendorModel.value.subscriptionPlan != null) {
-      await FireStoreUtils.getVendorById(vendorModel.value.id!).then((vender) async {
-        if (vender?.subscriptionTotalOrders == '0' || vender?.subscriptionTotalOrders == null) {
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast("This vendor has reached their maximum order capacity. Please select a different vendor or try again later.".tr);
-          return;
-        }
-      });
+      final VendorModel? vendor = await FireStoreUtils.getVendorById(vendorModel.value.id!).timeout(_readLimit);
+      if (vendor?.subscriptionTotalOrders == '0') {
+        ShowToastDialog.closeLoader();
+        ShowToastDialog.showToast("This vendor has reached their maximum order capacity. Please select a different vendor or try again later.".tr);
+        return null;
+      }
     }
 
+    final List<CartProductModel> lines = [];
     for (CartProductModel cartProduct in cartItem) {
       CartProductModel tempCart = cartProduct;
       // A legacy line's names without a price were never charged; a line with
@@ -735,13 +834,14 @@ class CartController extends GetxController {
       if (cartProduct.addons == null && cartProduct.extrasPrice == '0') {
         tempCart.extras = [];
       }
-      tempProduc.add(tempCart);
+      lines.add(tempCart);
     }
 
     Map<String, dynamic> specialDiscountMap = {'special_discount': specialDiscountAmount.value, 'special_discount_label': specialDiscount.value, 'specialType': specialType.value};
 
     OrderModel orderModel = OrderModel();
-    orderModel.id = Constant.getUuid();
+    // One id per order, whatever the number of attempts (spec F27).
+    orderModel.id = AttemptIds.of(CartAttempt.scope, Constant.getUuid);
     orderModel.address = selectedAddress.value;
     orderModel.authorID = FireStoreUtils.getCurrentUid();
     orderModel.author = userModel.value;
@@ -810,86 +910,132 @@ class CartController extends GetxController {
       ),
     };
 
-    if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
-      // Wallet: the debit, its wallet row and the order in ONE transaction
-      // (WalletCheckout): the money is never taken without the saved order.
-      // Stock, cashback, the store's push and the email only after it.
-      WalletTransactionModel transactionModel = WalletTransactionModel(
-        id: Constant.getUuid(),
-        amount: double.parse(totalAmount.value.toString()),
-        date: Timestamp.now(),
-        paymentMethod: PaymentGateway.wallet.name,
-        transactionUser: "customer",
-        userId: FireStoreUtils.getCurrentUid(),
-        isTopup: false,
-        orderId: orderModel.id,
-        note: "Order Amount debited".tr,
-        paymentStatus: "success",
-        regionId: orderModel.regionId,
-      );
-      final WalletPayOutcome outcome = await WalletCheckout.pay(
-        commit: () async => FireStoreUtils.payFromWallet(
-          amount: totalAmount.value,
-          userId: FireStoreUtils.getCurrentUid(),
-          walletTransaction: transactionModel,
-          orderWrites: [await FireStoreUtils.vendorOrderWrite(orderModel, extraFields: orderFields)],
-        ),
-        afterPaid: () async {
-          await FireStoreUtils.addCustomerRegion(orderModel.regionId);
-          await _afterOrderSaved(orderModel, scheduledForLater: scheduledForLater);
-        },
-      );
-      tempProduc.clear();
-      ShowToastDialog.closeLoader();
-      if (outcome != WalletPayOutcome.paid) {
-        ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
-        return;
-      }
-      Get.off(const OrderPlacingScreen(), arguments: {"orderModel": orderModel});
-      return;
+    final WalletOrderWrite write = await FireStoreUtils.vendorOrderWrite(orderModel, extraFields: orderFields).timeout(_readLimit);
+    await CartAttempt.remember([orderModel.id!, _walletRowId], how: how);
+    return _CartOrder(order: orderModel, write: write, lines: lines, scheduledForLater: scheduledForLater, total: totalAmount.value);
+  }
+
+  String get _walletRowId => AttemptIds.of('${CartAttempt.scope}#wallet', Constant.getUuid);
+
+  /// Saves the order, and by wallet takes its money in the same transaction.
+  /// Paid through a gateway, the order is kept on the device until saved.
+  Future<void> setOrder(_CartOrder cartOrder) async {
+    final OrderModel orderModel = cartOrder.order;
+    final String orderId = orderModel.id!;
+    Future<void> afterSaved() async {
+      await FireStoreUtils.addCustomerRegion(orderModel.regionId);
+      await _afterOrderSaved(orderModel, lines: cartOrder.lines, scheduledForLater: cartOrder.scheduledForLater);
     }
 
-    await FireStoreUtils.setOrder(orderModel, extraFields: orderFields);
-    await _afterOrderSaved(orderModel, scheduledForLater: scheduledForLater);
-    tempProduc.clear();
+    ShowToastDialog.showLoader("Please wait...".tr);
+    final int mark = TransactionGuard.mark();
+    try {
+      if (orderModel.paymentMethod == PaymentGateway.wallet.name) {
+        // Wallet: the debit, its wallet row and the order in ONE transaction
+        // (WalletCheckout): the money is never taken without the saved order.
+        // Stock, cashback, the store's push and the email only after it.
+        WalletTransactionModel transactionModel = WalletTransactionModel(
+          id: _walletRowId,
+          amount: double.parse(cartOrder.total.toString()),
+          date: Timestamp.now(),
+          paymentMethod: PaymentGateway.wallet.name,
+          transactionUser: "customer",
+          userId: FireStoreUtils.getCurrentUid(),
+          isTopup: false,
+          orderId: orderId,
+          note: "Order Amount debited".tr,
+          paymentStatus: "success",
+          regionId: orderModel.regionId,
+        );
+        final WalletPayOutcome outcome = await WalletCheckout.pay(
+          commit: () => FireStoreUtils.payFromWallet(
+            amount: cartOrder.total,
+            userId: FireStoreUtils.getCurrentUid(),
+            walletTransaction: transactionModel,
+            orderWrites: [cartOrder.write],
+            scope: CartAttempt.scope,
+            label: 'Order',
+            onLate: afterSaved,
+          ),
+          afterPaid: afterSaved,
+        );
+        if (outcome != WalletPayOutcome.paid) {
+          ShowToastDialog.closeLoader();
+          WalletCheckout.showFailure(outcome);
+          return;
+        }
+      } else if (orderModel.paymentMethod == PaymentGateway.cod.name) {
+        await FireStoreUtils.saveOnline([cartOrder.write], scope: CartAttempt.scope, id: orderId, label: 'Order', onLate: afterSaved);
+        await TransactionGuard.after(afterSaved, limit: WalletCheckout.afterLimit);
+      } else {
+        CartAttempt.late[orderId] = afterSaved;
+        await TransactionGuard.record(
+          scope: CartAttempt.scope,
+          id: orderId,
+          label: 'Order',
+          guard: cartOrder.write.ref.path,
+          writes: [GuardWrite.set(cartOrder.write.ref.path, {...cartOrder.write.data, 'createdAt': Timestamp.now()})],
+        );
+        CartAttempt.late.remove(orderId);
+        await TransactionGuard.after(afterSaved, limit: WalletCheckout.afterLimit);
+      }
+    } catch (e) {
+      log("CartController.setOrder: $e");
+      ShowToastDialog.closeLoader();
+      if (orderModel.paymentMethod == PaymentGateway.cod.name) {
+        TransactionGuard.show(e);
+      } else if (TransactionGuard.failureOf(e) != TransactionFailure.busy) {
+        // Paid, and kept on the device until it is saved: the cart it was for
+        // must not be paid again.
+        AttemptIds.done(CartAttempt.scope);
+        await CartAttempt.empty();
+        TransactionGuard.show(const UnconfirmedException(paid: true));
+      }
+      return;
+    }
     ShowToastDialog.closeLoader();
+    if (TransactionGuard.leftSince(mark)) {
+      await CartAttempt.emptyFor(orderId);
+      ShowToastDialog.showToast("Order Placed".tr);
+      return;
+    }
     Get.off(const OrderPlacingScreen(), arguments: {"orderModel": orderModel});
   }
 
   /// After the order is saved (and, by wallet, paid): the stock of each line,
   /// the cashback redemption, the store owner's new-order push (not for an
   /// order scheduled for later) and the order email.
-  Future<void> _afterOrderSaved(OrderModel orderModel, {required bool scheduledForLater}) async {
-    for (int i = 0; i < tempProduc.length; i++) {
-      await FireStoreUtils.getProductById(tempProduc[i].id!.split('~').first).then((value) async {
+  Future<void> _afterOrderSaved(OrderModel orderModel, {required List<CartProductModel> lines, required bool scheduledForLater}) async {
+    for (int i = 0; i < lines.length; i++) {
+      await FireStoreUtils.getProductById(lines[i].id!.split('~').first).then((value) async {
         ProductModel? productModel = value;
-        if (tempProduc[i].variantInfo != null) {
+        if (lines[i].variantInfo != null) {
           if (productModel!.itemAttribute != null) {
             for (int j = 0; j < productModel.itemAttribute!.variants!.length; j++) {
-              if (productModel.itemAttribute!.variants![j].variantId == tempProduc[i].id!.split('~').last) {
+              if (productModel.itemAttribute!.variants![j].variantId == lines[i].id!.split('~').last) {
                 if (productModel.itemAttribute!.variants![j].variantQuantity != "-1") {
-                  productModel.itemAttribute!.variants![j].variantQuantity = (int.parse(productModel.itemAttribute!.variants![j].variantQuantity.toString()) - tempProduc[i].quantity!).toString();
+                  productModel.itemAttribute!.variants![j].variantQuantity = (int.parse(productModel.itemAttribute!.variants![j].variantQuantity.toString()) - lines[i].quantity!).toString();
                 }
               }
             }
           } else {
             if (productModel.quantity != -1) {
-              productModel.quantity = (productModel.quantity! - tempProduc[i].quantity!);
+              productModel.quantity = (productModel.quantity! - lines[i].quantity!);
             }
           }
         } else {
           if (productModel!.quantity != -1) {
-            productModel.quantity = (productModel.quantity! - tempProduc[i].quantity!);
+            productModel.quantity = (productModel.quantity! - lines[i].quantity!);
           }
         }
 
         await FireStoreUtils.setProduct(productModel);
       });
     }
-    if (Constant.isCashbackActive == true && bestCashback.value.id != null) {
+    if (Constant.isCashbackActive == true && orderModel.cashback?.id != null) {
       CashbackRedeemModel cashbackRedeemModel = CashbackRedeemModel(
         id: Constant.getUuid(),
-        cashbackId: bestCashback.value.id,
+        cashbackId: orderModel.cashback!.id,
         userId: FireStoreUtils.getCurrentUid(),
         orderId: orderModel.id,
         createdAt: Timestamp.now(),
@@ -1008,12 +1154,10 @@ class CartController extends GetxController {
   Future<void> razorpayMakePayment({required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
     if (charge == null) return;
-    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
-    if (order == null) {
-      Get.back();
-      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      return;
-    }
+    final CreateRazorPayOrderModel? order = await GatewayRequest.send(
+      () => RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency),
+    );
+    if (order == null) return;
     openCheckout(amount: amount, orderId: order.id);
   }
 
@@ -1022,8 +1166,9 @@ class CartController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.stripe.name, amount);
     if (charge == null) return;
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
-      if (paymentIntentData!.containsKey("error")) {
+      final Map<String, dynamic>? paymentIntentData = await GatewayRequest.send(() => createStripeIntent(charge: charge));
+      if (paymentIntentData == null) return;
+      if (paymentIntentData.containsKey("error")) {
         Get.back();
         ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       } else {
@@ -1038,7 +1183,7 @@ class CartController extends GetxController {
             merchantDisplayName: 'GoRide',
           ),
         );
-        displayStripePaymentSheet(amount: amount);
+        await displayStripePaymentSheet(amount: amount);
       }
     } catch (e, s) {
       log("$e \n$s");
@@ -1048,10 +1193,10 @@ class CartController extends GetxController {
 
   Future<void> displayStripePaymentSheet({required String amount}) async {
     try {
-      await Stripe.instance.presentPaymentSheet().then((value) {
-        ShowToastDialog.showToast("Payment successfully".tr);
-        placeOrder();
-      });
+      MaintenanceMode.holdBriefly();
+      await Stripe.instance.presentPaymentSheet();
+      ShowToastDialog.showToast("Payment successfully".tr);
+      await placeOrder();
     } on StripeException catch (e) {
       var lo1 = jsonEncode(e);
       var lo2 = jsonDecode(lo1);
@@ -1062,31 +1207,27 @@ class CartController extends GetxController {
     }
   }
 
-  Future createStripeIntent({required GatewayCharge charge}) async {
-    try {
-      Map<String, dynamic> body = {
-        'amount': charge.units.toString(),
-        'currency': charge.currency,
-        'payment_method_types[]': 'card',
-        "description": "Strip Payment",
-        "shipping[name]": userModel.value.fullName(),
-        "shipping[address][line1]": "510 Townsend St",
-        "shipping[address][postal_code]": "98140",
-        "shipping[address][city]": "San Francisco",
-        "shipping[address][state]": "CA",
-        "shipping[address][country]": "US",
-      };
-      var stripeSecret = stripeModel.value.stripeSecret;
-      var response = await http.post(
-        Uri.parse('https://api.stripe.com/v1/payment_intents'),
-        body: body,
-        headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'},
-      );
+  Future<Map<String, dynamic>?> createStripeIntent({required GatewayCharge charge}) async {
+    Map<String, dynamic> body = {
+      'amount': charge.units.toString(),
+      'currency': charge.currency,
+      'payment_method_types[]': 'card',
+      "description": "Strip Payment",
+      "shipping[name]": userModel.value.fullName(),
+      "shipping[address][line1]": "510 Townsend St",
+      "shipping[address][postal_code]": "98140",
+      "shipping[address][city]": "San Francisco",
+      "shipping[address][state]": "CA",
+      "shipping[address][country]": "US",
+    };
+    var stripeSecret = stripeModel.value.stripeSecret;
+    var response = await http.post(
+      Uri.parse('https://api.stripe.com/v1/payment_intents'),
+      body: body,
+      headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'},
+    );
 
-      return jsonDecode(response.body);
-    } catch (e) {
-      log(e.toString());
-    }
+    return jsonDecode(response.body);
   }
 
   //mercadoo
@@ -1112,20 +1253,15 @@ class CartController extends GetxController {
       // Automatically return after payment is approved
     });
 
-    final response = await http.post(Uri.parse("https://api.mercadopago.com/checkout/preferences"), headers: headers, body: body);
+    final response = await GatewayRequest.send(() => http.post(Uri.parse("https://api.mercadopago.com/checkout/preferences"), headers: headers, body: body));
+    if (response == null) return null;
     final data = jsonDecode(response.body);
 
     if (response.statusCode == 200 || response.statusCode == 201) {
       print("MercadoPago Preference Created: $data");
       ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['init_point']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          placeOrder();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
-      });
+      final value = await Get.to(MercadoPagoScreen(initialURl: data['init_point']));
+      if (GatewayRequest.paid(value)) await placeOrder();
     } else {
       ShowToastDialog.closeLoader();
       ShowToastDialog.showToast("${data['message']}".tr);
@@ -1135,10 +1271,11 @@ class CartController extends GetxController {
   }
 
   //Paypal
-  void paypalPaymentSheet(String amount, context) {
+  Future<void> paypalPaymentSheet(String amount, context) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
     if (charge == null) return;
-    Navigator.of(context).push(
+    MaintenanceMode.holdBriefly();
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder:
             (BuildContext context) => UsePaypal(
@@ -1158,10 +1295,11 @@ class CartController extends GetxController {
               ],
               note: "Contact us for any questions on your order.",
               onSuccess: (Map params) async {
-                placeOrder();
+                unawaited(GatewayRequest.afterPage(placeOrder));
                 ShowToastDialog.showToast("Payment Successful!!".tr);
               },
               onError: (error) {
+                if (GatewayRequest.payPalUnanswered(error)) return;
                 Get.back();
                 ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
               },
@@ -1179,36 +1317,26 @@ class CartController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await PayStackURLGen.payStackURLGen(
-      amount: charge.units.toString(),
-      currency: charge.currency,
-      secretKey: payStackModel.value.secretKey.toString(),
-      userModel: userModel.value,
-    ).then((value) async {
-      if (value != null) {
-        PayStackUrlModel payStackModel0 = value;
-        ShowToastDialog.closeLoader();
-        Get.to(
-          PayStackScreen(
-            secretKey: payStackModel.value.secretKey.toString(),
-            callBackUrl: payStackModel.value.callbackURL.toString(),
-            initialURl: payStackModel0.data.authorizationUrl,
-            amount: totalAmount,
-            reference: payStackModel0.data.reference,
-          ),
-        )!.then((value) {
-          if (value) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            placeOrder();
-          } else {
-            ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-          }
-        });
-      } else {
-        ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      }
-    });
+    final PayStackUrlModel? payStackModel0 = await GatewayRequest.send(
+      () async => await PayStackURLGen.payStackURLGen(
+        amount: charge.units.toString(),
+        currency: charge.currency,
+        secretKey: payStackModel.value.secretKey.toString(),
+        userModel: userModel.value,
+      ),
+    );
+    if (payStackModel0 == null) return;
+    ShowToastDialog.closeLoader();
+    final value = await Get.to(
+      PayStackScreen(
+        secretKey: payStackModel.value.secretKey.toString(),
+        callBackUrl: payStackModel.value.callbackURL.toString(),
+        initialURl: payStackModel0.data.authorizationUrl,
+        amount: totalAmount,
+        reference: payStackModel0.data.reference,
+      ),
+    );
+    if (GatewayRequest.paid(value)) await placeOrder();
   }
 
   //flutter wave Payment Method
@@ -1233,19 +1361,14 @@ class CartController extends GetxController {
       "customizations": {"title": "Payment for Services", "description": "Payment for XYZ services"},
     });
 
-    final response = await http.post(url, headers: headers, body: body);
+    final response = await GatewayRequest.send(() => http.post(url, headers: headers, body: body));
+    if (response == null) return null;
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
       ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['data']['link']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          placeOrder();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
-      });
+      final value = await Get.to(MercadoPagoScreen(initialURl: data['data']['link']));
+      if (GatewayRequest.paid(value)) await placeOrder();
     } else {
       ShowToastDialog.closeLoader();
       print('Payment initialization failed: ${response.body}');
@@ -1267,20 +1390,15 @@ class CartController extends GetxController {
   }
 
   // payFast
-  void payFastPayment({required BuildContext context, required String amount}) {
+  Future<void> payFastPayment({required BuildContext context, required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.payFast.name, amount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value).then((String? value) async {
-      ShowToastDialog.closeLoader();
-      bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
-      if (isDone) {
-        ShowToastDialog.showToast("Payment successfully".tr);
-        placeOrder();
-      } else {
-        ShowToastDialog.showToast("Payment Failed".tr);
-      }
-    });
+    final String? html = await GatewayRequest.send(() => PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: userModel.value));
+    if (html == null) return;
+    ShowToastDialog.closeLoader();
+    final isDone = await Get.to(PayFastScreen(htmlData: html, payFastSettingData: payFastModel.value));
+    if (GatewayRequest.paid(isDone, paid: "Payment successfully", notPaid: "Payment Failed")) await placeOrder();
   }
 
   ///Paytm payment function
@@ -1409,6 +1527,7 @@ class CartController extends GetxController {
     };
 
     try {
+      MaintenanceMode.holdBriefly();
       razorPay.open(options);
     } catch (e) {
       debugPrint('Error: $e');
@@ -1438,19 +1557,13 @@ class CartController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.midTrans.name, amount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: charge.units).then((url) {
-      ShowToastDialog.closeLoader();
-      if (url != '') {
-        Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            placeOrder();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
-    });
+    final String? url = await GatewayRequest.send(() => createPaymentLink(amount: charge.units));
+    if (url == null) return;
+    ShowToastDialog.closeLoader();
+    if (url != '') {
+      final value = await Get.to(() => MidtransScreen(initialURl: url));
+      if (GatewayRequest.paid(value, notPaid: "Payment Unsuccessful!!")) await placeOrder();
+    }
   }
 
   Future<String> createPaymentLink({required dynamic amount}) async {
@@ -1494,16 +1607,14 @@ class CartController extends GetxController {
     ShowToastDialog.showLoader("Please wait".tr);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
+    final Object? paymentURL = await GatewayRequest.send<Object>(() async => await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency));
+    if (paymentURL == null) return;
     ShowToastDialog.closeLoader();
     if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
-        if (value == true) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          placeOrder();
-          ();
-        }
-      });
+      final value = await Get.to(
+        () => OrangeMoneyScreen(initialURl: paymentURL.toString(), accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken),
+      );
+      if (GatewayRequest.paid(value, notPaid: null)) await placeOrder();
     } else {
       ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
     }
@@ -1582,20 +1693,13 @@ class CartController extends GetxController {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.xendit.name, amount);
     if (charge == null) return;
     ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
-      ShowToastDialog.closeLoader();
-      if (model.id != null) {
-        Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            placeOrder();
-            ();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
-    });
+    final XenditModel? model = await GatewayRequest.send(() => createXenditInvoice(amount: charge.amountNum, currency: charge.currency));
+    if (model == null) return;
+    ShowToastDialog.closeLoader();
+    if (model.id != null) {
+      final value = await Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()));
+      if (GatewayRequest.paid(value, notPaid: "Payment Unsuccessful!!")) await placeOrder();
+    }
   }
 
   Future<XenditModel> createXenditInvoice({required dynamic amount, required String currency}) async {
@@ -1614,16 +1718,12 @@ class CartController extends GetxController {
       'currency': currency,
     });
 
-    try {
-      final response = await http.post(Uri.parse(url), headers: headers, body: body);
+    final response = await http.post(Uri.parse(url), headers: headers, body: body);
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        XenditModel model = XenditModel.fromJson(jsonDecode(response.body));
-        return model;
-      } else {
-        return XenditModel();
-      }
-    } catch (e) {
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      XenditModel model = XenditModel.fromJson(jsonDecode(response.body));
+      return model;
+    } else {
       return XenditModel();
     }
   }
@@ -1650,6 +1750,7 @@ class CartController extends GetxController {
 
   bool isSelectedDateRestaurantOpen({required DateTime selectedDateTime}) {
     bool isOpen = false;
+    if (vendorModel.value.ownerDeleted) return false;
     final now = selectedDateTime;
     var day = DateFormat('EEEE', 'en_US').format(now);
     var date = DateFormat('dd-MM-yyyy').format(now);

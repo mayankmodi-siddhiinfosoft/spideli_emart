@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/service/finance_region_service.dart';
@@ -9,6 +10,7 @@ import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_kyc_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules, FinanceRegionRules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/tax_country.dart';
 import 'package:flutter/material.dart';
@@ -136,6 +138,8 @@ class _StartViewState extends State<_StartView> {
     final bool hasBusiness = widget.accountType == null && widget.settings.levelsFor('business').isNotEmpty;
     return FinBody(
       children: [
+        // F36: switched off: the status stays, a new verification is refused.
+        const FinanceServiceNotice(FinanceModules.kyc),
         // Verified: only an upgrade's own outcome replaces saying so.
         if (latest != null && (!verified || (latest['status'] != KycStatus.approved && KycLevels.isUpgrade(latest['level']?.toString() ?? '', widget.held))))
           _StatusHeader(app: latest)
@@ -381,6 +385,10 @@ class _ApplicationViewState extends State<_ApplicationView> {
                 ),
           body: FinBody(
             children: [
+              // F36: switched off in the application's region: a sent one goes
+              // on; new documents and sending a draft are refused. Nothing is
+              // said while the reviewer waits for documents (they stay open).
+              if (!KycStatus.reviewerAsked(app['status']?.toString())) FinanceServiceNotice(FinanceModules.kyc, regionId: FinanceRegionRules.regionOf(app, null)),
               _StatusHeader(app: app, documentsAccepted: !editable && settings.allAccepted(app['level'].toString(), refs)),
               if (!editable) _DocumentsDecided(settings: settings, docs: docs),
               if (editable) ...[
@@ -497,15 +505,15 @@ class _DetailsFormState extends State<_DetailsForm> with AutomaticKeepAliveClien
       };
 
   Future<void> save({bool silent = false}) async {
-    final call = FinanceService.updateApplication(
+    Future<void> call() => FinanceService.updateApplication(
       widget.app['id'].toString(),
       personal: _values(_p),
       business: _isBusiness ? _values(_b) : null,
     );
     if (silent) {
-      await call;
+      await call();
     } else {
-      await FinanceUi.run(() => call, success: "Saved");
+      await FinanceUi.run(call, success: "Saved");
     }
   }
 
@@ -663,6 +671,12 @@ class _DocumentsSection extends StatelessWidget {
   }
 
   Future<void> _upload(BuildContext context, String type, String side) async {
+    // F36: a new document, refused while KYC is switched off (before the
+    // photo is taken); the documents the reviewer asked for never are.
+    if (!KycStatus.reviewerAsked(app['status']?.toString()) &&
+        (!await FinanceUi.serviceOn(FinanceModules.kyc, regionId: FinanceRegionRules.regionOf(app, null)) || !context.mounted)) {
+      return;
+    }
     final ImageSource? source = await finSheet<ImageSource>(
       title: "Add a photo".tr,
       child: Column(
@@ -686,7 +700,7 @@ class _DocumentsSection extends StatelessWidget {
       ShowToastDialog.showToast(FinanceErrors.messageKey('kyc_file_size').tr);
       return;
     }
-    await FinanceUi.run(() => FinanceService.uploadDocument(applicationId: app['id'].toString(), type: type, side: side, file: file), success: "Document added");
+    await FinanceUi.run(() => FinanceService.uploadDocument(applicationId: app['id'].toString(), type: type, side: side, file: file), success: "Document added", limit: FinanceUi.uploadLimit);
   }
 
   @override

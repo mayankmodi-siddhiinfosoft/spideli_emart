@@ -157,7 +157,7 @@ class MyStoresController extends GetxController {
   /// Switches to [store] and restarts from the splash screen, so every screen
   /// and cached value (store, currency, taxes, permissions) reloads for it.
   Future<void> switchTo(VendorModel store) async {
-    if (store.id == null || store.id == currentStoreId) return;
+    if (store.id == null || store.id == currentStoreId || store.ownerDeleted) return;
     ShowToastDialog.showLoader("Please wait".tr);
     try {
       await StoreService.selectStore(store.id!);

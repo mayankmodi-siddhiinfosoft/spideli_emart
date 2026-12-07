@@ -1,18 +1,16 @@
-import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/all_workers_controller.dart';
 import 'package:spideliprovider/controller/worker_verification_controller.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/model/user.dart';
-import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/add_worker/add_or_update_worker.dart';
 import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
 import 'package:spideliprovider/ui/worker/worker_document_review_screen.dart';
 import 'package:spideliprovider/ui/worker/worker_verification_screen.dart';
+import 'package:spideliprovider/utils/account_removal.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/utils/worker_removal.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
@@ -105,14 +103,18 @@ class AllWorkersScreen extends StatelessWidget {
     final c = context.dsColors;
     final t = context.dsText;
     final bool isOnline = model.online == true;
-    return DsCard.outlined(
+    // F33: a worker whose document is gone (black) is neither edited nor
+    // reviewed; only its delete stays, so the provider can tidy up.
+    return Obx(() {
+      final bool gone = verification.markOf(model).isDeleted;
+      return DsCard.outlined(
       padding: const EdgeInsets.all(DsSpace.md),
       semanticLabel: model.fullName(),
-      onTap: () async {
+      onTap: gone ? null : () async {
         Get.to(const AddOrUpdateWorkerScreen(), arguments: {
           "User": model,
-          // Client point 111: the badge decision shown on this card.
-          "verified": verification.verifiedBadgeOf(model),
+          // Client point 111 / F33: the badge decision shown on this card.
+          "mark": verification.markOf(model),
         })!
             .then((value) {
           if (value != null) {
@@ -135,11 +137,12 @@ class AllWorkersScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Client point 111: the green badge after a verified worker's
-                // name (live flag and the documents status shown on this row).
+                // Client point 111 / F33: green after a verified worker's
+                // name (live flag and the documents status shown on this
+                // row), grey otherwise, black once its document is gone.
                 Obx(
-                  () => VerifiedName(
-                    verified: verification.verifiedBadgeOf(model),
+                  () => AccountName(
+                    mark: verification.markOf(model),
                     child: Text(
                       model.firstName + ' ' + model.lastName,
                       maxLines: 1,
@@ -177,7 +180,7 @@ class AllWorkersScreen extends StatelessWidget {
               ],
             ),
           ),
-          Obx(() {
+          if (!gone) Obx(() {
             final WorkerOverallStatus status = verification.stateOf(verification.liveOf(model));
             return DsIconButton(
               icon: status.icon,
@@ -188,7 +191,7 @@ class AllWorkersScreen extends StatelessWidget {
               onPressed: () => Get.to(() => WorkerDocumentReviewScreen(workerId: model.id))!.then((_) => controller.getData()),
             );
           }),
-          const DsGap(DsSpace.xs),
+          if (!gone) const DsGap(DsSpace.xs),
           DsIconButton(
             icon: Icons.delete_outline_rounded,
             semanticLabel: 'Delete'.tr,
@@ -196,42 +199,24 @@ class AllWorkersScreen extends StatelessWidget {
             color: c.dangerStrong,
             size: 36,
             onPressed: () {
-              showWorkerDeleteDialog(model, context, controller);
+              _deleteWorker(model, controller);
             },
           ),
         ],
       ),
     );
+    });
   }
 
-  showWorkerDeleteDialog(User User, BuildContext context, controller) {
-    // show the dialog
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return DsDialog(
-          title: User.fullName(),
-          message: 'Are you sure you want to delete this worker?'.tr,
-          icon: Icons.person_remove_alt_1_outlined,
-          tone: DsTone.danger,
-          destructive: true,
-          primaryLabel: "Ok".tr,
-          onPrimary: () async {
-            ShowToastDialog.showLoader("Please wait".tr);
-            final bool deleted = await FireStoreUtils.deleteWorker(User.id);
-            ShowToastDialog.closeLoader();
-            Get.back();
-            ShowToastDialog.showToast((deleted ? WorkerRemoval.deleted : WorkerRemoval.failed).tr);
-            // The list refreshes in place: it used to open another dashboard
-            // on top of this one for every worker deleted.
-            if (deleted) controller.getData();
-          },
-          secondaryLabel: "Cancel".tr,
-          onSecondary: () {
-            Get.back();
-          },
-        );
-      },
+  /// Spec F30: the website deletes the worker's sign-in and profile. The list
+  /// refreshes in place.
+  Future<void> _deleteWorker(User model, AllWorkersController controller) {
+    final String name = model.fullName().trim().isNotEmpty ? model.fullName().trim() : model.email;
+    return AccountRemovalFlow.staff(
+      uuid: model.id,
+      title: 'Delete worker',
+      question: 'Are you sure you want to delete the worker {0}? They will no longer be able to sign in.'.tr.replaceAll('{0}', name),
+      done: () async => controller.getData(),
     );
   }
 }

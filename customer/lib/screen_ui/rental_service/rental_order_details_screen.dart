@@ -1,3 +1,4 @@
+import 'package:customer/utils/booking_payment.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/utils/rental_days.dart';
@@ -182,11 +183,11 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      ServiceVerified.nameText(
-                                        controller.order.value.driver?.fullName() ?? '',
-                                        verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value.driver, driverId: controller.order.value.driverId),
-                                        style: t.title,
-                                        size: 18,
+                                      DriverMarkBuilder(
+                                        fresh: controller.driverUser.value,
+                                        snapshot: controller.order.value.driver,
+                                        driverId: controller.order.value.driverId,
+                                        builder: (context, mark) => ServiceVerified.nameText(controller.order.value.driver?.fullName() ?? '', mark: mark, style: t.title, size: 18),
                                       ),
                                       if (vType.isNotEmpty) Text(vType, style: t.bodySecondary),
                                       if (brand.isNotEmpty || carModel.isNotEmpty) Text("$brand $carModel".trim(), style: t.bodySecondary),
@@ -225,54 +226,62 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                             ),
                             controller.order.value.status == Constant.orderCompleted || controller.order.value.status == Constant.orderCancelled
                                 ? const SizedBox()
-                                : Padding(
-                                    padding: const EdgeInsets.only(top: DsSpace.lg),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: DsButton.secondary(
-                                            label: "Call".tr,
-                                            icon: Icons.call_outlined,
-                                            expand: true,
-                                            onPressed: () {
-                                              Constant.makePhoneCall(controller.order.value.driver!.phoneNumber ?? '');
-                                            },
+                                : DriverMarkBuilder(
+                                    fresh: controller.driverUser.value,
+                                    snapshot: controller.order.value.driver,
+                                    driverId: controller.order.value.driverId,
+                                    // No call or chat with a deleted account (F33).
+                                    builder: (context, mark) => mark.isDeleted
+                                        ? const SizedBox()
+                                        : Padding(
+                                            padding: const EdgeInsets.only(top: DsSpace.lg),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: DsButton.secondary(
+                                                    label: "Call".tr,
+                                                    icon: Icons.call_outlined,
+                                                    expand: true,
+                                                    onPressed: () {
+                                                      Constant.makePhoneCall(controller.order.value.driver!.phoneNumber ?? '');
+                                                    },
+                                                  ),
+                                                ),
+                                                const DsGap(DsSpace.md),
+                                                Expanded(
+                                                  child: DsButton.secondary(
+                                                    label: "Chat".tr,
+                                                    icon: Icons.chat_bubble_outline_rounded,
+                                                    expand: true,
+                                                    onPressed: () async {
+                                                      ShowToastDialog.showLoader("Please wait...".tr);
+
+                                                      UserModel? customer = await FireStoreUtils.getUserProfile(controller.order.value.authorID ?? '');
+                                                      UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.order.value.driverId ?? '');
+
+                                                      ShowToastDialog.closeLoader();
+
+                                                      Get.to(
+                                                        const ChatScreen(),
+                                                        arguments: {
+                                                          "senderName": customer?.fullName(),
+                                                          "receivedName": driverUser?.fullName(),
+                                                          "orderId": controller.order.value.id,
+                                                          "receivedId": driverUser?.id,
+                                                          "senderId": customer?.id,
+                                                          "senderProfileUrl": customer?.profilePictureURL,
+                                                          "receivedProfileUrl": driverUser?.profilePictureURL,
+                                                          "token": driverUser?.fcmToken,
+                                                          "chatType": Constant.userRoleDriver,
+                                                          "receivedMark": mark,
+                                                        },
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                        const DsGap(DsSpace.md),
-                                        Expanded(
-                                          child: DsButton.secondary(
-                                            label: "Chat".tr,
-                                            icon: Icons.chat_bubble_outline_rounded,
-                                            expand: true,
-                                            onPressed: () async {
-                                              ShowToastDialog.showLoader("Please wait...".tr);
-
-                                              UserModel? customer = await FireStoreUtils.getUserProfile(controller.order.value.authorID ?? '');
-                                              UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.order.value.driverId ?? '');
-
-                                              ShowToastDialog.closeLoader();
-
-                                              Get.to(
-                                                const ChatScreen(),
-                                                arguments: {
-                                                  "senderName": customer?.fullName(),
-                                                  "receivedName": driverUser?.fullName(),
-                                                  "orderId": controller.order.value.id,
-                                                  "receivedId": driverUser?.id,
-                                                  "senderId": customer?.id,
-                                                  "senderProfileUrl": customer?.profilePictureURL,
-                                                  "receivedProfileUrl": driverUser?.profilePictureURL,
-                                                  "token": driverUser?.fcmToken,
-                                                  "chatType": Constant.userRoleDriver,
-                                                  "receivedVerified": driverUser?.isDocumentVerify == true,
-                                                },
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      ],
-                                    ),
                                   ),
                           ],
                         ),
@@ -464,6 +473,8 @@ class RentalOrderDetailsScreen extends StatelessWidget {
               size: DsButtonSize.lg,
               expand: true,
               onPressed: () async {
+                // A payment being recorded, or taken and still to be saved.
+                if (controller.paying.value || BookingPayment.blocked(BookingPayment.rentalScope(controller.order.value.id))) return;
                 if (controller.selectedPaymentMethod.value.isEmpty) {
                   ShowToastDialog.showToast("Please select a payment method".tr);
                 } else {

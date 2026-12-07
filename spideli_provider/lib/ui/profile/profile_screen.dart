@@ -1,6 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:developer';
+
 import 'package:http/http.dart' as http;
 import 'package:spideliprovider/constant/constants.dart';
-import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/dashboard_controller.dart';
 import 'package:spideliprovider/controller/profile_controller.dart';
 import 'package:spideliprovider/main.dart';
@@ -9,12 +12,13 @@ import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/language_screen/language_screen.dart';
 import 'package:spideliprovider/ui/profile/edit_profile_screen.dart';
 import 'package:spideliprovider/ui/theme_change_screen/theme_change_screen.dart';
-import 'package:spideliprovider/utils/account_deletion.dart';
+import 'package:spideliprovider/utils/account_reauth.dart';
+import 'package:spideliprovider/utils/account_removal.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
-import 'package:spideliprovider/utils/worker_removal.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
@@ -34,7 +38,7 @@ class ProfileScreen extends StatelessWidget {
         // Read the observables here so the GetX observer tracks them.
         final String firstName = controller.user.value.firstName.toString();
         final String email = controller.user.value.email.toString();
-        final bool verified = VerifiedRules.documents(controller.user.value.isDocumentVerify);
+        final AccountMark mark = AccountMarks.own(controller.user.value);
         return Scaffold(
           backgroundColor: c.background,
           body: SingleChildScrollView(
@@ -52,7 +56,7 @@ class ProfileScreen extends StatelessWidget {
                     child: Column(
                       children: [
                         DsAvatar(
-                          imageUrl: MyAppState.currentUser!.profilePictureURL.toString(),
+                          imageUrl: MyAppState.currentUser?.profilePictureURL.toString(),
                           name: firstName,
                           size: 104,
                           ring: true,
@@ -61,12 +65,13 @@ class ProfileScreen extends StatelessWidget {
                           },
                         ),
                         const DsGap(DsSpace.lg),
-                        // Client point 111: the green badge after the
-                        // provider's own name (centred, so inline in the text).
+                        // Client point 111 / F33: green or grey after the
+                        // provider's own name (centred, so inline in the
+                        // text); nothing until the profile is read.
                         Text.rich(
                           TextSpan(children: [
                             TextSpan(text: firstName),
-                            if (verified) VerifiedBadge.span(size: 18, onDark: true),
+                            AccountBadge.span(mark, size: 18, onDark: true),
                           ]),
                           textAlign: TextAlign.center,
                           style: DsTypography.title.copyWith(color: Colors.white),
@@ -125,9 +130,7 @@ class ProfileScreen extends StatelessWidget {
                         leadingTone: DsTone.danger,
                         destructive: true,
                         showChevron: true,
-                        onTap: () {
-                          showDeleteAccountAlertDialog(context);
-                        },
+                        onTap: _deleteAccount,
                       ),
                     ],
                   ),
@@ -143,92 +146,38 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  Future<bool> deleteUserFromServer() async {
-    var url = '${providerUrl}/api/delete-user';
-    try {
-      var response = await http.post(Uri.parse(url), body: {'uuid': auth.FirebaseAuth.instance.currentUser!.uid});
-      if (response.statusCode == 200) {
-        return true;
-      } else {
-        return false;
-      }
-    } catch (e) {
-      return false;
-    }
-  }
-
-  /// Firebase removes only a recent sign-in, so a deletion starts from one:
-  /// nothing is deleted, and the provider signs in again, then deletes from
-  /// there.
-  void _askToSignInAgain() {
-    DsDialog.show(
-      DsDialog(
-        title: "Sign in again to delete your account".tr,
-        message: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
-        icon: Icons.lock_outline_rounded,
-        primaryLabel: "Sign in again".tr,
-        onPrimary: () => DashBoardController.signOutToAuth(),
-        secondaryLabel: "Cancel".tr,
-        onSecondary: () {
-          Get.back();
-        },
-      ),
-    );
-  }
-
-  void showDeleteAccountAlertDialog(BuildContext context) {
-    // set up the AlertDialog
-    final alert = DsDialog(
-      title: "Account delete".tr,
-      message: "Are you sure want to delete Account.".tr,
-      // Deleting the account deletes its workers too, sign-ins and all.
-      content: DsInlineAlert(tone: DsTone.warning, message: WorkerRemoval.alsoDeleted.tr),
-      icon: Icons.person_remove_outlined,
-      tone: DsTone.danger,
-      destructive: true,
-      primaryLabel: "Ok".tr,
-      onPrimary: () async {
-        ShowToastDialog.showLoader("Please wait".tr);
-        // Checked before anything is deleted, here or on the website's
-        // server: an account must never lose its data and keep its sign-in
-        // ([AccountDeletion]).
-        if (!await AccountDeletion.signInIsRecent()) {
-          ShowToastDialog.closeLoader();
-          Get.back();
-          _askToSignInAgain();
-          return;
-        }
-        // Its workers first, sign-ins and all: only the server can delete a
-        // worker's sign-in, and the account is kept while one of them stays.
-        if (!await FireStoreUtils.deleteWorkersOf(FireStoreUtils.getCurrentUid())) {
-          ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast(WorkerRemoval.workersKept.tr);
-          Get.back();
-          return;
-        }
-        await deleteUserFromServer();
-        final AccountDeletionOutcome outcome = await FireStoreUtils.deleteUser();
-        ShowToastDialog.closeLoader();
-        if (!AccountDeletion.accountGone(outcome)) {
-          ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
-          Get.back();
-          return;
-        }
+  /// Spec F30: the website checks and deletes the account. Its workers are
+  /// deleted first, one by one (it answers `has_workers` until then).
+  Future<void> _deleteAccount() async {
+    final String uid = auth.FirebaseAuth.instance.currentUser?.uid ?? '';
+    await AccountRemovalFlow.own(
+      reauth: AccountReauth.confirm,
+      done: () async {
+        // Nothing of this phone touches the profile once it is gone.
+        FireStoreUtils.stopSeenChatForOrder();
+        FireStoreUtils.stopSeenListener();
+        unawaited(EasyLoading.show(status: 'Please wait...'.tr, dismissOnTap: false, maskType: EasyLoadingMaskType.clear).catchError((Object e) => log('account removal: $e')));
+        await removePanelLogin(uid);
         MyAppState.currentUser = null;
-        await DashBoardController.signOutToAuth(clearToken: false, done: AccountDeletion.messageFor(outcome).tr);
-      },
-      secondaryLabel: "Cancel".tr,
-      onSecondary: () {
-        Get.back();
+        await DashBoardController.signOutToAuth(clearToken: false, done: AccountRemovalFlow.deletedText.tr);
       },
     );
+  }
 
-    // show the dialog
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return alert;
-      },
-    );
+  /// The provider panel's own login of the deleted account [uid]: no token,
+  /// and only after the website deleted it. A failure keeps nothing from the
+  /// user: that login opens nothing any more.
+  @visibleForTesting
+  static Future<void> removePanelLogin(String uid) async {
+    final String url = providerUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (uid.isEmpty || !url.startsWith('http')) return;
+    try {
+      final http.Response r = await http
+          .post(Uri.parse('$url/api/delete-user'), headers: {'Accept': 'application/json', 'Content-Type': 'application/json'}, body: jsonEncode({'uuid': uid}))
+          .timeout(const Duration(seconds: 20));
+      log('account removal: panel ${r.statusCode}');
+    } catch (e) {
+      log('account removal: panel ${e.runtimeType}');
+    }
   }
 }

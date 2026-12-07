@@ -74,7 +74,7 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
         // Repeated where the money moves, on a fresh read of the customer
         // document: a plan already held in date is refused there too.
         preCharge: () => CustomerPlanService.purchaseBlockedReason(plan),
-        onPaid: (method) => CustomerPlanService.recordPurchase(plan, paymentType: method),
+        purchase: CustomerPlanService.purchase(plan),
       ),
     );
     if (result == true) {

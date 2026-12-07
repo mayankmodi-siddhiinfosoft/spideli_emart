@@ -1,7 +1,7 @@
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/chat_scroll.dart';
 import 'package:customer/widget/live_unread_badge.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -386,6 +386,29 @@ class ChatComposer extends StatelessWidget {
   }
 }
 
+/// In place of the [ChatComposer] when nothing more can be sent (the other
+/// side's account was deleted, F33): one muted line in the same sticky bar.
+class ChatClosedNote extends StatelessWidget {
+  final String text;
+
+  const ChatClosedNote({super.key, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    return DsStickyBar(
+      child: Row(
+        children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: c.textMuted),
+          const DsGap(DsSpace.sm),
+          Expanded(child: Text(text, style: t.bodySm)),
+        ],
+      ),
+    );
+  }
+}
+
 /// Inbox row: avatar, name, order id and the last-activity time.
 class ChatInboxRow extends StatelessWidget {
   final String name;
@@ -402,10 +425,11 @@ class ChatInboxRow extends StatelessWidget {
   /// (the thread is shared with the order's other chat).
   final String? peerId;
 
-  /// The other party is verified: the green badge after [name] (client point
-  /// 111). [verifiedFuture], when given, decides instead once it answers.
-  final bool verified;
-  final Future<bool>? verifiedFuture;
+  /// The other party's badge after [name] (client point 111, F33: green,
+  /// grey, black for a deleted account). [markFuture], when given, decides
+  /// instead once it answers.
+  final AccountMark mark;
+  final Future<AccountMark>? markFuture;
 
   const ChatInboxRow({
     super.key,
@@ -416,8 +440,8 @@ class ChatInboxRow extends StatelessWidget {
     this.imageUrl,
     this.threadId,
     this.peerId,
-    this.verified = false,
-    this.verifiedFuture,
+    this.mark = AccountMark.none,
+    this.markFuture,
   });
 
   @override
@@ -440,9 +464,9 @@ class ChatInboxRow extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: verifiedFuture != null
-                          ? FutureVerifiedName(future: verifiedFuture, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm))
-                          : VerifiedName(verified: verified, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                      child: markFuture != null
+                          ? FutureAccountName(future: markFuture, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm))
+                          : AccountName(mark: mark, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
                     ),
                     const DsGap(DsSpace.sm),
                     Text(time, style: t.caption.tabular),

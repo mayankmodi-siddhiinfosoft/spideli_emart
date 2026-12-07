@@ -7,8 +7,8 @@ import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/worker/worker_document_review_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 
 /// Label, tone and icon of a worker's overall status (Not submitted /
 /// Pending / Action required / Verified).
@@ -178,10 +178,11 @@ class _WorkerRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Client point 111: the green badge after a verified worker's
-                // name (the live flag and the status chip below agree).
-                VerifiedName(
-                  verified: VerifiedRules.worker(flag: worker.isDocumentVerify, overall: state),
+                // Client point 111 / F33: green after a verified worker's
+                // name (the live flag and the status chip below agree), grey
+                // otherwise.
+                AccountName(
+                  mark: AccountMarks.workerRule(known: true, flag: worker.isDocumentVerify, overall: state),
                   child: Text(worker.fullName(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
                 ),
                 const DsGap(DsSpace.xs),

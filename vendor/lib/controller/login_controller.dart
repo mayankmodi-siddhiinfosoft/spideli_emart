@@ -4,6 +4,7 @@ import 'dart:developer';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:get/get.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
@@ -11,6 +12,7 @@ import 'package:vendor/app/auth_screen/signup_screen.dart';
 import 'package:vendor/app/dash_board_screens/app_not_access_screen.dart';
 import 'package:vendor/app/dash_board_screens/dash_board_screen.dart';
 import 'package:vendor/app/subscription_plan_screen/subscription_plan_screen.dart';
+import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/store_selector_controller.dart';
@@ -174,7 +176,11 @@ class LoginController extends GetxController {
             // The token is saved on its own, field by field (and never as ''),
             // so a slow APNs token on iOS cannot hold up the sign-in.
             unawaited(NotificationService.syncToken());
-            VendorModel? vendor = await FireStoreUtils.getVendorById(userModel.vendorID!);
+            // Throws when it could not be read; a store that is gone has nothing
+            // to open (the screen stayed as it was, without a word).
+            final String storeId = (userModel.vendorID ?? '').trim();
+            final Map<String, dynamic>? store = storeId.isEmpty ? null : (await FireStoreUtils.fireStore.collection(CollectionName.vendors).doc(storeId).get(const GetOptions(source: Source.server))).data();
+            final VendorModel? vendor = store == null ? null : VendorModel.fromJson(store);
             bool isPlanExpire = false;
             if (vendor?.subscriptionPlan?.id != null) {
               if (vendor?.subscriptionExpiryDate == null) {
@@ -198,11 +204,14 @@ class LoginController extends GetxController {
               });
             }
 
-            if (vendor?.subscriptionPlanId == null || isPlanExpire == true) {
+            if (vendor == null) {
+              await FirebaseAuth.instance.signOut();
+              message = "Your store is no longer available.";
+            } else if (vendor.subscriptionPlanId == null || isPlanExpire == true) {
               if (userModel.sectionId!.isEmpty && Constant.isSubscriptionModelApplied == false) {
                 Get.offAll(const DashBoardScreen());
               }
-            } else if (vendor?.subscriptionPlan?.features?.ownerMobileApp == true) {
+            } else if (vendor.subscriptionPlan?.features?.ownerMobileApp == true) {
               Get.offAll(const DashBoardScreen());
             } else {
               Get.offAll(const AppNotAccessScreen());

@@ -7,8 +7,10 @@ import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:customer/screen_ui/subscriptions/gateway_checkout_screen.dart';
 import 'package:customer/screen_ui/subscriptions/my_store_subscriptions_screen.dart';
 import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
+import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/gateway_purchase.dart';
 import 'package:customer/utils/network_image_widget.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/store_subscription_service.dart';
@@ -261,7 +263,7 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
   }
 
   /// The plan as re-read where the money moves, with the commission computed
-  /// from that reading. Both are what [StoreSubscriptionService.recordPurchase]
+  /// from that reading. Both are what [StoreSubscriptionService.purchaseWrites]
   /// then stores, so nothing is taken from the copy the screen loaded.
   VendorSubscriptionPlanModel? _charged;
   SubscriptionCommission? _chargedCommission;
@@ -273,7 +275,8 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
   Future<String?> _preCharge(double agreedPrice, DateTime startDate) async {
     final String planId = widget.plan.id ?? '';
     final fresh = await StoreSubscriptionService.planById(planId);
-    if (fresh == null || fresh.isEnable != true) {
+    // Nor once the store's owner deleted their account (spec F30).
+    if (fresh == null || fresh.isEnable != true || (await FireStoreUtils.getVendorById(widget.vendor.id ?? ''))?.ownerDeleted == true) {
       return "This subscription is no longer offered. Nothing was charged.".tr;
     }
     if (!StoreSubscriptionService.offeredInCustomerRegion(fresh)) {
@@ -326,13 +329,17 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
         currency: RegionService.currencyForVendor(vendor),
         regionId: regionId,
         preCharge: () => _preCharge(agreedPrice, startDate),
-        onPaid: (method) async => StoreSubscriptionService.recordPurchase(
-          plan: _charged ?? plan,
-          vendor: vendor,
-          address: _address!,
-          startDate: startDate,
-          paymentMethod: method,
-          commission: _chargedCommission ?? await StoreSubscriptionService.commissionFor(vendor.id ?? '', agreedPrice),
+        purchase: GatewayPurchase(
+          scope: 'storeplan:${plan.id}',
+          writes: (method, idOf) async => StoreSubscriptionService.purchaseWrites(
+            plan: _charged ?? plan,
+            vendor: vendor,
+            address: _address!,
+            startDate: startDate,
+            paymentMethod: method,
+            commission: _chargedCommission ?? await StoreSubscriptionService.commissionFor(vendor.id ?? '', agreedPrice),
+            idOf: idOf,
+          ),
         ),
       ),
     );

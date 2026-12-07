@@ -12,7 +12,11 @@ class HostedPaymentStart {
   /// stops there and asks payStatus.
   final String returnUrl;
 
-  const HostedPaymentStart({required this.paymentId, required this.checkoutUrl, required this.returnUrl});
+  /// An earlier attempt of the same purchase, whose answer was lost, turns out
+  /// to be paid: nothing is left to pay.
+  final bool paid;
+
+  const HostedPaymentStart({required this.paymentId, required this.checkoutUrl, required this.returnUrl, this.paid = false});
 }
 
 /// A payment's state as the server tells it.
@@ -79,6 +83,13 @@ abstract class HostedPaymentBackend {
   Future<HostedPaymentStart> start(Map<String, dynamic> request);
 
   Future<HostedPaymentState> status(String paymentId, {bool abandon = false});
+}
+
+/// A backend that remembers the payments it opened (spec F27): a purchase
+/// whose result is not known is asked about before it is paid again.
+abstract class HostedPaymentMemory {
+  /// The caller of the checkout has the payment's result, [state].
+  void ended(String paymentId, HostedPaymentState state);
 }
 
 abstract final class HostedGatewayService {

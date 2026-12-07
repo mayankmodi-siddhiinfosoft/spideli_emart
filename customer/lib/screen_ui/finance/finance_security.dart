@@ -23,34 +23,44 @@ abstract final class FinanceReauth {
   /// The window the server accepts; the app asks again a little earlier.
   static const Duration fresh = Duration(minutes: 4);
 
+  /// The signed-in user. Replaced by tests.
+  static User? Function() currentUser = () => FirebaseAuth.instance.currentUser;
+
   /// True when the user signed in recently or confirmed their identity now.
   /// [force]: ask even after a recent sign-in (Firebase answered
-  /// `requires-recent-login`).
+  /// `requires-recent-login`, or the account is being deleted: the website
+  /// said to sign in again). Once confirmed, the ID token is a new one.
   static Future<bool> confirm({bool force = false}) async {
-    final user = FirebaseAuth.instance.currentUser;
+    final user = currentUser();
     if (user == null) return false;
-    if (!force) {
-      try {
-        final DateTime? authTime = (await user.getIdTokenResult()).authTime;
-        if (authTime != null && DateTime.now().difference(authTime) < fresh) return true;
-      } catch (_) {
-        // Unknown: ask.
-      }
+    String? signedInWith;
+    try {
+      final IdTokenResult token = await user.getIdTokenResult();
+      signedInWith = token.signInProvider;
+      final DateTime? authTime = token.authTime;
+      if (!force && authTime != null && DateTime.now().difference(authTime) < fresh) return true;
+    } catch (_) {
+      // Unknown: ask.
     }
-    final providers = user.providerData.map((p) => p.providerId).toSet();
+    final String? how = method(
+      signedInWith: signedInWith,
+      providers: user.providerData.map((p) => p.providerId).toSet(),
+      hasEmail: (user.email ?? '').isNotEmpty,
+      hasPhone: (user.phoneNumber ?? '').isNotEmpty,
+    );
     try {
       final bool ok;
-      if (providers.contains('password') && (user.email ?? '').isNotEmpty) {
+      if (how == 'password') {
         ok = await _password(user);
-      } else if (providers.contains('phone') && (user.phoneNumber ?? '').isNotEmpty) {
+      } else if (how == 'phone') {
         ok = await _phone(user);
-      } else if (providers.contains('google.com')) {
+      } else if (how == 'google.com') {
         ok = await _google(user);
-      } else if (providers.contains('apple.com')) {
+      } else if (how == 'apple.com') {
         ok = await _apple(user);
-      } else if (providers.any((p) => p.startsWith('oidc.'))) {
+      } else if (how != null) {
         // LinkedIn (an OpenID Connect provider of Firebase).
-        ok = await _provider(user, providers.firstWhere((p) => p.startsWith('oidc.')));
+        ok = await _provider(user, how);
       } else {
         ShowToastDialog.showToast("Sign in again to continue.".tr);
         return false;
@@ -66,6 +76,28 @@ abstract final class FinanceReauth {
       ShowToastDialog.showToast("Could not confirm your identity.".tr);
       return false;
     }
+  }
+
+  /// How the user confirms: the way they signed in this time when the
+  /// account still has it (a customer with a password and Google who signed
+  /// in with Google may not remember the password), else the first of
+  /// password, phone, Google, Apple, LinkedIn the account has. Null: none.
+  @visibleForTesting
+  static String? method({String? signedInWith, required Set<String> providers, required bool hasEmail, required bool hasPhone}) {
+    bool usable(String? p) =>
+        p != null &&
+        providers.contains(p) &&
+        switch (p) {
+          'password' => hasEmail,
+          'phone' => hasPhone,
+          'google.com' || 'apple.com' => true,
+          _ => p.startsWith('oidc.'),
+        };
+    if (usable(signedInWith)) return signedInWith;
+    for (final String p in ['password', 'phone', 'google.com', 'apple.com', ...providers.where((p) => p.startsWith('oidc.'))]) {
+      if (usable(p)) return p;
+    }
+    return null;
   }
 
   static String _message(String code) => switch (code) {
@@ -109,7 +141,8 @@ abstract final class FinanceReauth {
           Text("For your security, enter your password.".tr, style: DsTypography.body),
           const DsGap(DsSpace.md),
           DsTextField(label: "Password".tr, controller: ctrl, obscurable: true, obscureText: true, autofocus: true),
-          DsButton.primary(label: "Confirm".tr, expand: true, onPressed: () => Get.back(result: ctrl.text)),
+          // Trimmed, as the login screen does.
+          DsButton.primary(label: "Confirm".tr, expand: true, onPressed: () => Get.back(result: ctrl.text.trim())),
         ],
       ),
     );
@@ -137,6 +170,7 @@ abstract final class FinanceReauth {
   static Future<bool> _phone(User user) async {
     final done = Completer<bool>();
     bool asking = false;
+    bool sent = false;
     void finish(bool ok) {
       if (done.isCompleted) return;
       done.complete(ok);
@@ -151,8 +185,12 @@ abstract final class FinanceReauth {
           final bool ok = await MfaChallenge.signIn(() => user.reauthenticateWithCredential(credential), sheet: _financeSheet) != null;
           if (asking) Get.back();
           finish(ok);
-        } catch (_) {
-          // The user can still type the code.
+        } catch (e) {
+          // The user can still type the code, when one was sent.
+          if (!sent && !done.isCompleted) done.completeError(e);
+        } finally {
+          // Verified without a code: the sheet that would close it never opens.
+          ShowToastDialog.closeLoader();
         }
       },
       verificationFailed: (e) {
@@ -160,7 +198,9 @@ abstract final class FinanceReauth {
         if (!done.isCompleted) done.completeError(e);
       },
       codeSent: (verificationId, _) async {
+        sent = true;
         ShowToastDialog.closeLoader();
+        if (done.isCompleted) return;
         asking = true;
         final code = await _askCode(user.phoneNumber!);
         asking = false;

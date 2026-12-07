@@ -13,6 +13,7 @@ import '../../themes/ds/ds.dart';
 import 'package:flutter_map/flutter_map.dart' as fm;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmap;
 import 'package:latlong2/latlong.dart' as osm;
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype J (detail) – static map header, route, trip metrics and the fare
 /// breakdown as info rows.
@@ -199,7 +200,13 @@ class CabOrderDetails extends StatelessWidget {
               ),
               const DsGap(DsSpace.lg),
               Expanded(
-                child: Text(controller.cabOrder.value.author?.fullName() ?? '', style: t.title),
+                child: RecordName(
+                  id: controller.cabOrder.value.authorID,
+                  name: controller.cabOrder.value.author?.fullName() ?? '',
+                  maxLines: 2,
+                  size: 18,
+                  style: t.title,
+                ),
               ),
             ],
           ),

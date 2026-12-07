@@ -1,10 +1,10 @@
-import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// The writes of paying the platform (.claude/FINANCE-DIRECT-FIRESTORE.md
 /// section 2.3), as data: unit tested in test/finance_direct_test.dart.
@@ -111,13 +111,16 @@ abstract final class FinancePay {
 /// (`FinanceRequestKeys`), are created once (create-only), and a retry reads
 /// them back first: an existing request is a request already made.
 abstract final class FinanceDirect {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
 
   /// A lost connection (offline, timed out) as the finance `network` error.
   static Object _connection(Object e) {
-    if (e is TimeoutException) return const FinanceException('network');
-    if (e is FirebaseException && (e.code == 'unavailable' || e.code == 'deadline-exceeded')) return const FinanceException('network');
-    return e;
+    if (e is OfflineException) return e;
+    return TransactionGuard.failureOf(e) == TransactionFailure.unconfirmed ? const FinanceException('network') : e;
   }
 
   /// A refusal of the security rules, as the finance error the screens show.
@@ -137,9 +140,9 @@ abstract final class FinanceDirect {
   /// The document at [path], or null when it does not exist.
   static Future<Map<String, dynamic>?> get(String path) async {
     try {
-      return (await _db.doc(path).get()).data();
+      return (await _db.doc(path).get().timeout(FinanceLedger.readLimit)).data();
     } catch (e) {
-      throw _mapped(e);
+      throw _connection(_mapped(e));
     }
   }
 
@@ -148,7 +151,7 @@ abstract final class FinanceDirect {
   /// that does not exist yet.
   static Future<Map<String, dynamic>?> existing(String path) async {
     try {
-      return (await _db.doc(path).get()).data();
+      return (await _db.doc(path).get().timeout(FinanceLedger.readLimit)).data();
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return null;
       rethrow;
@@ -162,7 +165,7 @@ abstract final class FinanceDirect {
     try {
       w = await FinanceLedger.wallet(uid, currency, db: _db);
     } catch (e) {
-      throw _mapped(e);
+      throw _connection(_mapped(e));
     }
     if (!w.exists || w.balance < amount) throw const FinanceException('insufficient_funds');
     return w.id;
@@ -174,7 +177,8 @@ abstract final class FinanceDirect {
   /// gateway payment). When [existing] finds the request already made (a
   /// retry after a lost answer), nothing more is written. The request, its
   /// posting and the deposit carry [regionId] (the region the request is
-  /// made in). Returns the reply of the payment sheet: `{status: succeeded, reference}`.
+  /// made in). [txId]: the posting's id, the same on every try of the
+  /// request. Returns the reply of the payment sheet: `{status: succeeded, reference}`.
   static Future<Map<String, dynamic>> payPlatform({
     required FinanceFunding funding,
     required String type,
@@ -187,6 +191,8 @@ abstract final class FinanceDirect {
     required List<FinanceWrite> Function(FinancePosting posting) writes,
     required String regionId,
     int? postingAmount,
+    String? txId,
+    Future<void> Function()? gate,
   }) async {
     final String uid = FinanceService.uid;
     if (uid.isEmpty) throw const FinanceException('sign_in_required');
@@ -194,6 +200,10 @@ abstract final class FinanceDirect {
     if (funding.isGateway) await _deposit(uid, funding, currency, amount, sourceKind, sourceId, regionId);
     final done = await existing();
     if (done != null) return {'status': 'succeeded', 'reference': done['reference'] ?? ''};
+    // F36: a NEW request of a service switched off is refused here: after a
+    // gateway payment already taken went to the wallet (never lost), before
+    // anything is paid from it.
+    if (gate != null) await gate();
     // The wallet (or the pocket chosen, F17) must hold [amount]; this
     // posting moves [postingAmount] of it (F8: a commission then goes as its
     // own posting, see [settleOnce]).
@@ -207,8 +217,17 @@ abstract final class FinanceDirect {
       sourceKind: sourceKind,
       sourceId: sourceId,
       description: description,
+      txId: txId,
     );
-    await commit(FinanceRegion.stamp(withFundingSource(writes(posting), '$sourceKind/$sourceId', source.fundingSource), regionId));
+    try {
+      await commit(FinanceRegion.stamp(withFundingSource(writes(posting), '$sourceKind/$sourceId', source.fundingSource), regionId));
+    } catch (_) {
+      // Made by an earlier try that reached the server (or by this one, its
+      // answer lost): that request is the result.
+      final made = await existing().catchError((Object _) => null);
+      if (made == null) rethrow;
+      return {'status': 'succeeded', 'reference': made['reference'] ?? posting.reference};
+    }
     return {'status': 'succeeded', 'reference': posting.reference};
   }
 
@@ -237,14 +256,14 @@ abstract final class FinanceDirect {
   /// also writes [txField] on the request. Returns whether it posted.
   static Future<bool> settleOnce(String path, String txField, List<FinanceWrite>? Function(Map<String, dynamic> record) plan, {String? regionId}) async {
     try {
-      return await _db.runTransaction<bool>((t) async {
+      return await FinanceLedger.transaction<bool>((t) async {
         final record = (await t.get(_db.doc(path))).data();
         if (record == null || (record[txField] ?? '').toString().isNotEmpty) return false;
         final writes = plan(record);
         if (writes == null || writes.isEmpty) return false;
         FinanceLedger.applyTx(t, regionId == null ? writes : FinanceRegion.stamp(writes, regionId), db: _db);
         return true;
-      }, timeout: const Duration(seconds: 30), maxAttempts: 1).timeout(const Duration(seconds: 40));
+      }, db: _db, maxAttempts: 1);
     } catch (e) {
       throw _connection(_mapped(e));
     }
@@ -254,7 +273,7 @@ abstract final class FinanceDirect {
   /// the rules do not let this user read is refused, so it exists.
   static Future<bool> accountExists(String id) async {
     try {
-      return (await _db.doc('financial_accounts/$id').get()).exists;
+      return await FinanceLedger.exists(id, db: _db);
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return true;
       throw _connection(e);
@@ -271,7 +290,7 @@ abstract final class FinanceDirect {
     try {
       w = await FinanceLedger.wallet(uid, currency, db: _db);
     } catch (e) {
-      throw _mapped(e);
+      throw _connection(_mapped(e));
     }
     await commit(FinanceRegion.stamp(
         FinancePay.gatewayDeposit(

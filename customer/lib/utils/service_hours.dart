@@ -13,8 +13,10 @@ abstract final class ServiceHours {
 
   /// Whether [service] is open at [now] (the phone's time, as on the
   /// website), to the minute. Hours that are missing or cannot be read count
-  /// as closed, as they always have on the details screen.
+  /// as closed, as they always have on the details screen; so does a service
+  /// its provider no longer offers (opened from a favourite).
   static bool isOpenAt(ProviderServiceModel service, DateTime now) {
+    if (!service.isOffered) return false;
     final String today = _weekdays[now.weekday - 1].toLowerCase();
     if (!service.days.any((day) => '$day'.trim().toLowerCase() == today)) return false;
     final Duration? start = _timeOfDay(service.startTime);

@@ -1,6 +1,7 @@
 import 'package:customer/utils/finance_group_rules.dart';
 import 'package:customer/utils/finance_lending_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
+import 'package:get/get.dart' show Trans;
 
 /// What the user has to answer in Spideli Finance - the "Needs your action"
 /// list of the dashboard - worked out from records the app already reads
@@ -74,6 +75,10 @@ class FinanceAction {
 }
 
 abstract final class FinanceActions {
+  /// The group of a loan, "Loan Centre" in the user's language for one of the
+  /// Loan Centre (its stored name is English).
+  static String _groupOf(Loan l) => l.isLoanCentre ? "Loan Centre".tr : l.groupName;
+
   /// Every action, urgent ones first, then the soonest due.
   static List<FinanceAction> collect({
     required String uid,
@@ -96,14 +101,14 @@ abstract final class FinanceActions {
       for (final g in goalInvitations) FinanceAction(FinanceActionKind.goalInvitation, g.id, detail: g.name),
       for (final l in groupLoans)
         if (LoanActions.canVote(l, uid, alreadyVoted: votedLoanIds.contains(l.id), now: now))
-          FinanceAction(FinanceActionKind.loanVote, l.id, detail: l.groupName, dueAt: l.votingEndsAt)
+          FinanceAction(FinanceActionKind.loanVote, l.id, detail: _groupOf(l), dueAt: l.votingEndsAt)
         else if (LoanActions.canFund(l, uid))
-          FinanceAction(FinanceActionKind.loanFunding, l.id, detail: l.groupName),
+          FinanceAction(FinanceActionKind.loanFunding, l.id, detail: _groupOf(l)),
       for (final l in borrowed)
         if (LoanActions.canAcceptAgreement(l, uid))
-          FinanceAction(FinanceActionKind.loanAgreement, l.id, detail: l.groupName, urgent: true)
+          FinanceAction(FinanceActionKind.loanAgreement, l.id, detail: _groupOf(l), urgent: true)
         else if (l.status == 'overdue')
-          FinanceAction(FinanceActionKind.loanOverdue, l.id, detail: l.groupName, urgent: true),
+          FinanceAction(FinanceActionKind.loanOverdue, l.id, detail: _groupOf(l), urgent: true),
       for (final q in quotes)
         if (q['status'] == 'quoted' && (toDate(q['validUntil']) == null || now.isBefore(toDate(q['validUntil'])!)))
           FinanceAction(FinanceActionKind.insuranceQuote, text(q['id']), detail: text(q['productName']), dueAt: toDate(q['validUntil'])),

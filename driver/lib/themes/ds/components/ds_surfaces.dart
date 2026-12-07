@@ -377,6 +377,9 @@ class _Delta extends StatelessWidget {
 /// ```
 class DsListTile extends StatelessWidget {
   final String title;
+
+  /// After the title (F33: the account badge after a name).
+  final Widget? titleBadge;
   final String? subtitle;
   final Widget? leading;
   final IconData? leadingIcon;
@@ -393,6 +396,7 @@ class DsListTile extends StatelessWidget {
   const DsListTile({
     super.key,
     required this.title,
+    this.titleBadge,
     this.subtitle,
     this.leading,
     this.leadingIcon,
@@ -425,7 +429,17 @@ class DsListTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(title, style: DsTypography.bodyStrong.copyWith(color: titleColor)),
+                  if (titleBadge == null)
+                    Text(title, style: DsTypography.bodyStrong.copyWith(color: titleColor))
+                  else
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: Text(title, style: DsTypography.bodyStrong.copyWith(color: titleColor))),
+                        const SizedBox(width: 4),
+                        titleBadge!,
+                      ],
+                    ),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[
                     const DsGap(DsSpace.xxs),
                     Text(subtitle!, maxLines: subtitleMaxLines, overflow: TextOverflow.ellipsis, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),

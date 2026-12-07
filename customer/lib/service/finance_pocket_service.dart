@@ -1,17 +1,20 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
-import 'package:customer/service/finance_group_service.dart' show FinanceRequestKeys;
+import 'package:customer/service/finance_group_service.dart' show FinanceRequestKeys, FinanceTontineAutopay;
 import 'package:customer/service/finance_investment_service.dart';
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
+import 'package:customer/utils/finance_group_rules.dart' show TontineAutopayRules;
 import 'package:customer/utils/finance_investment_rules.dart' show InvestmentOrders;
 import 'package:customer/utils/finance_pocket_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart' show FinanceSummary;
 import 'package:customer/utils/finance_wallet_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// F17: the customer's wallet pockets (APP-SPEC-F17-WALLET-POCKETS), each
 /// step written by the app in ONE Firestore transaction (reads first, then
@@ -22,10 +25,12 @@ import 'package:customer/utils/finance_wallet_rules.dart';
 /// by the pocket's `lastTxId`, and after a lost answer the posting is read
 /// back, so a retry never moves the money twice.
 abstract final class FinancePocketService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
   static String get _uid => FinanceService.uid;
 
-  static const Duration _timeout = Duration(seconds: 30);
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
 
   /// The pockets settings of the customer's Finance region ([regionId]: a
   /// pocket's own), off when there are none.
@@ -88,7 +93,7 @@ abstract final class FinancePocketService {
     final uid = _uid;
     if (uid.isEmpty) return const {};
     try {
-      final s = await _db.collection(PocketRules.collection).where('userId', isEqualTo: uid).get();
+      final s = await _db.collection(PocketRules.collection).where('userId', isEqualTo: uid).get().timeout(FinanceLedger.readLimit);
       return {for (final d in s.docs) FinanceLedger.pocketAccountId(d.id): (d.data()['name'] ?? '').toString()};
     } catch (_) {
       return const {};
@@ -103,7 +108,7 @@ abstract final class FinancePocketService {
     final results = await Future.wait([
       _db.collection(PocketRules.collection).where('userId', isEqualTo: uid).get(),
       _db.collection('financial_accounts').where('userId', isEqualTo: uid).get(),
-    ]);
+    ]).timeout(FinanceLedger.readLimit);
     List<Map<String, dynamic>> rows(QuerySnapshot<Map<String, dynamic>> s) => [for (final d in s.docs) {...d.data(), 'id': d.id}];
     return WalletPocket.activeIn(WalletPocket.join(rows(results[0]), rows(results[1])), currency);
   }
@@ -122,34 +127,43 @@ abstract final class FinancePocketService {
     final String region = await FinanceRegion.require();
     final int active;
     try {
-      final own = await _db.collection(PocketRules.collection).where('userId', isEqualTo: uid).get();
+      final own = await _db.collection(PocketRules.collection).where('userId', isEqualTo: uid).get().timeout(FinanceLedger.readLimit);
       active = own.docs.where((d) => d.data()['status'] == 'active').length;
     } catch (e) {
       throw FinancePaymentService.mapError(e);
     }
     final String intent = 'wallet.pocket.create:$uid:$clean:$currency';
-    final String pocketId = PocketRules.newId(uid, FinanceRequestKeys.of(intent));
+    return FinanceRequestKeys.run(
+      intent,
+      (key) => _create(PocketRules.newId(uid, key), uid: uid, region: region, active: active, name: clean, purpose: why, currency: currency),
+      checks: (key) => [GuardCheck('${PocketRules.collection}/${PocketRules.newId(uid, key)}')],
+      label: 'Request',
+    );
+  }
+
+  static Future<String> _create(String pocketId,
+      {required String uid, required String region, required int active, required String name, required String? purpose, required String currency}) async {
     final String path = '${PocketRules.collection}/$pocketId';
     try {
-      await _db.runTransaction<void>((t) async {
+      await FinanceLedger.transaction<void>((t) async {
         final made = await t.get(_db.doc(path));
         final settings = await t.get(_settings(region));
         if (made.exists) return;
+        // F36: a new pocket, refused while the wallet is switched off.
+        FinanceRegion.refuseIfOff(FinanceModules.wallet, FinanceServiceState.of(settings.data()));
         final cfg = PocketsConfig.parse(settings.data());
         if (!cfg.enabled) throw const FinanceException('service_unavailable');
         if (!cfg.allowsAnother(active)) throw const FinanceException('pockets_full');
         if (!(WalletConfig.parse(settings.data())?.currencies.contains(currency) ?? false)) throw const FinanceException('service_unavailable');
-        FinanceLedger.applyTx(t, PocketRules.create(uid: uid, regionId: region, pocketId: pocketId, name: clean, purpose: why, currency: currency), db: _db);
-      }, timeout: _timeout, maxAttempts: 3).timeout(_timeout + const Duration(seconds: 15));
+        FinanceLedger.applyTx(t, PocketRules.create(uid: uid, regionId: region, pocketId: pocketId, name: name, purpose: purpose, currency: currency), db: _db);
+      }, db: _db);
     } on FinanceException {
-      FinanceRequestKeys.done(intent);
       rethrow;
     } catch (e) {
       // The answer was lost: the pocket may be made. Read it back.
       final made = await _serverRead(path);
       if (made == null || made['userId'] != uid) throw FinancePaymentService.mapError(e);
     }
-    FinanceRequestKeys.done(intent);
     return pocketId;
   }
 
@@ -172,16 +186,24 @@ abstract final class FinancePocketService {
       throw FinancePaymentService.mapError(e);
     }
     final String intent = 'wallet.pocket:$uid:${pocket.id}:${direction.name}:$cur:$amount';
-    final String txId = FinancePaymentService.txIdOf(FinanceRequestKeys.of(intent));
+    return FinanceRequestKeys.run(intent, (key) => _move(FinancePaymentService.txIdOf(key), pocket, direction, uid: uid, region: region, wallet: wallet, amount: amount));
+  }
+
+  static Future<Map<String, dynamic>> _move(String txId, WalletPocket pocket, PocketDirection direction,
+      {required String uid, required String region, required ({String id, bool exists, int balance}) wallet, required int amount}) async {
+    final String cur = pocket.currency;
     String reference;
     try {
-      reference = await _db.runTransaction<String>((t) async {
+      reference = await FinanceLedger.transaction<String>((t) async {
         final account = await t.get(_db.doc('financial_accounts/${pocket.accountId}'));
         final name = await t.get(_db.doc('${PocketRules.collection}/${pocket.id}'));
         final settings = await t.get(_settings(region));
         final w = await t.get(_db.doc('financial_accounts/${wallet.id}'));
         // Made already (a retry after a lost answer).
         if (account.data()?['lastTxId'] == txId) return (await t.get(_db.doc('ledger_transactions/$txId'))).data()?['reference']?.toString() ?? '';
+        // F36: money into a pocket is a new use of the wallet, refused while
+        // it is switched off (in the pocket's region); out of one never is.
+        if (direction == PocketDirection.toPocket) FinanceRegion.refuseIfOff(FinanceModules.wallet, FinanceServiceState.of(settings.data()));
         // The limits as saved now, not as the screen last saw them.
         final problem = PocketRules.moveProblem(d: direction, config: PocketsConfig.parse(settings.data()), currency: cur, amount: amount);
         if (problem != null) {
@@ -208,10 +230,9 @@ abstract final class FinancePocketService {
         );
         FinanceLedger.applyTx(t, posting.writes, db: _db);
         return posting.reference;
-      }, timeout: _timeout, maxAttempts: 3).timeout(_timeout + const Duration(seconds: 15));
+      }, db: _db);
     } on FinanceException {
-      // A clear refusal: nothing was written, the next try is a new move.
-      FinanceRequestKeys.done(intent);
+      // A clear refusal: nothing was written.
       rethrow;
     } catch (e) {
       // The answer was lost: the move may be made. Read its posting back.
@@ -219,7 +240,6 @@ abstract final class FinancePocketService {
       if (made == null || made['createdBy'] != uid) throw FinancePaymentService.mapError(e);
       reference = made['reference']?.toString() ?? '';
     }
-    FinanceRequestKeys.done(intent);
     return {'status': 'succeeded', 'reference': reference, 'txId': txId};
   }
 
@@ -240,15 +260,36 @@ abstract final class FinancePocketService {
     // An investment's commission (F8) still owed by an order this pocket
     // paid comes only out of this pocket: posted first, or the pocket waits.
     await _settleCommissions(uid, pocket.id);
+    // F29: the automatic tontine payments it makes stop with it.
+    final List<String> autopays;
+    try {
+      autopays = [for (final a in await FinanceTontineAutopay.paidFromPocket(pocket.id)) a.id];
+    } catch (e) {
+      throw FinancePaymentService.mapError(e);
+    }
     final String intent = 'wallet.pocket.close:$uid:${pocket.id}';
-    final String txId = FinancePaymentService.txIdOf(FinanceRequestKeys.of(intent));
+    return FinanceRequestKeys.run(
+      intent,
+      (key) => _close(FinancePaymentService.txIdOf(key), pocket, uid: uid, region: region, wallet: wallet, autopays: autopays),
+      checks: (_) => [GuardCheck('${PocketRules.collection}/${pocket.id}', field: 'status', values: const ['closed'])],
+      label: 'Request',
+    );
+  }
+
+  static Future<Map<String, dynamic>> _close(String txId, WalletPocket pocket,
+      {required String uid,
+      required String region,
+      required ({String id, bool exists, int balance}) wallet,
+      required List<String> autopays}) async {
+    final String cur = pocket.currency;
     final String namePath = '${PocketRules.collection}/${pocket.id}';
     String reference = '';
     try {
-      reference = await _db.runTransaction<String>((t) async {
+      reference = await FinanceLedger.transaction<String>((t) async {
         final account = await t.get(_db.doc('financial_accounts/${pocket.accountId}'));
         final name = await t.get(_db.doc(namePath));
         final w = await t.get(_db.doc('financial_accounts/${wallet.id}'));
+        final paying = [for (final id in autopays) await t.get(_db.doc('${TontineAutopayRules.collection}/$id'))];
         final a = account.data();
         final n = name.data();
         // Closed already (a retry after a lost answer).
@@ -267,17 +308,23 @@ abstract final class FinancePocketService {
           walletExists: w.exists,
           txId: txId,
         );
-        FinanceLedger.applyTx(t, plan.writes, db: _db);
+        FinanceLedger.applyTx(
+            t,
+            [
+              ...plan.writes,
+              for (final p in paying)
+                // Changed to another account meanwhile: it goes on.
+                if (p.data() case {'enabled': true, 'source': {'pocketId': final String id}} when id == pocket.id) TontineAutopayRules.stop(p.id),
+            ],
+            db: _db);
         return plan.reference ?? '';
-      }, timeout: _timeout, maxAttempts: 3).timeout(_timeout + const Duration(seconds: 15));
+      }, db: _db);
     } on FinanceException {
-      FinanceRequestKeys.done(intent);
       rethrow;
     } catch (e) {
       final made = await _serverRead(namePath);
       if (made == null || made['userId'] != uid || made['status'] != 'closed') throw FinancePaymentService.mapError(e);
     }
-    FinanceRequestKeys.done(intent);
     return {'status': 'succeeded', 'reference': reference};
   }
 
@@ -286,7 +333,7 @@ abstract final class FinancePocketService {
   static Future<void> _settleCommissions(String uid, String pocketId) async {
     final QuerySnapshot<Map<String, dynamic>> orders;
     try {
-      orders = await _db.collection('investment_subscriptions').where('userId', isEqualTo: uid).get();
+      orders = await _db.collection('investment_subscriptions').where('userId', isEqualTo: uid).get().timeout(FinanceLedger.readLimit);
     } catch (e) {
       throw FinancePaymentService.mapError(e);
     }
@@ -311,7 +358,7 @@ abstract final class FinancePocketService {
   /// The document at [path] as the server has it now, or null.
   static Future<Map<String, dynamic>?> _serverRead(String path) async {
     try {
-      final snap = await _db.doc(path).get(const GetOptions(source: Source.server));
+      final snap = await _db.doc(path).get(const GetOptions(source: Source.server)).timeout(TransactionGuard.readLimit);
       return snap.exists ? snap.data() : null;
     } catch (_) {
       return null;

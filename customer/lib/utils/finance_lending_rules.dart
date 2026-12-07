@@ -7,7 +7,8 @@
 /// by the security rules); money moves only as ledger postings
 /// ([FinanceLedger]). The ADMIN reviews the request (`under_review`), writes
 /// the credit assessment, opens the vote (`voting` with `votingEndsAt`) or
-/// rejects it, applies penalties, decides defaults and restrictions.
+/// rejects it, applies penalties, decides defaults and restrictions. A Loan
+/// Centre request has no vote (F25): the admin publishes it (`funding`).
 ///
 /// The schedule estimated before applying is labelled an estimate; the
 /// binding amounts are the agreement's (written by the last funder from
@@ -83,9 +84,18 @@ class LendingConfig {
   final double? lateFeeCapPercent;
 
   /// The note a guarantor reads and signs (F15: `guarantor.noteText`, with
-  /// the placeholders {guarantor}, {borrower}, {amount}); empty: the default
-  /// ([GuarantorNote.defaultText]).
+  /// the placeholders {guarantor}, {borrower}, {amount} and, F35,
+  /// {chargeRules}); empty: the default ([GuarantorNote.defaultText]).
   final String guarantorNoteText;
+
+  /// When the admin's daily job takes a late instalment from the guarantor
+  /// (F35: `guarantor.autoCharge`, `chargeAfterDays`, `warnDaysBefore`).
+  final GuarantorCharge guarantorCharge;
+
+  /// Whether, and within which limits, a borrower chooses a loan's terms
+  /// themselves (F38: `borrowerTerms`). On: [durationsMonths] and
+  /// [repaymentFrequencies] are not used, and may be empty.
+  final BorrowerTerms borrowerTerms;
 
   const LendingConfig({
     required this.currencies,
@@ -120,11 +130,18 @@ class LendingConfig {
     this.lateFeePlatformSharePercent = 0.0,
     this.lateFeeCapPercent,
     this.guarantorNoteText = '',
+    this.guarantorCharge = const GuarantorCharge(),
+    this.borrowerTerms = BorrowerTerms.off,
   });
 
   static Map<String, int> _amounts(dynamic v) => v is Map ? {for (final e in v.entries) e.key.toString(): _int(e.value)} : const {};
 
-  static LendingConfig? parse(Map<String, dynamic>? raw) {
+  /// The region's settings, or null where no new request can be made.
+  /// [underWay]: for the steps of a loan already requested (closing the vote,
+  /// the agreement, the guarantor's note): the region's durations and
+  /// frequencies are not needed then, so a region that stopped listing them
+  /// (or turned the borrower's terms off: F38) does not stop its loans.
+  static LendingConfig? parse(Map<String, dynamic>? raw, {bool underWay = false}) {
     if (raw == null) return null;
     final currencies = _strings(raw['currencies']).where((c) => RegExp(r'^[A-Z]{3}$').hasMatch(c)).toList();
     final durations = (raw['durationsMonths'] is List ? (raw['durationsMonths'] as List).map(_int).where((d) => d > 0).toList() : <int>[])..sort();
@@ -142,7 +159,11 @@ class LendingConfig {
     final method = interest['method']?.toString();
     final quorum = _int(voting['quorumPercent']);
     final approval = _int(voting['approvalPercent']);
-    if (currencies.isEmpty || durations.isEmpty || freqs.isEmpty || methods.isEmpty) return null;
+    final terms = BorrowerTerms.parse(raw['borrowerTerms']);
+    if (currencies.isEmpty || methods.isEmpty) return null;
+    // F38: where the borrower chooses the terms, the region's durations and
+    // frequencies are not asked: it may have none.
+    if (!underWay && !terms.enabled && (durations.isEmpty || freqs.isEmpty)) return null;
     if (method != 'flat' && method != 'declining') return null;
     if (quorum < 1 || quorum > 100 || approval < 1 || approval > 100 || _int(voting['durationHours']) < 1) return null;
     return LendingConfig(
@@ -177,11 +198,169 @@ class LendingConfig {
       lateFeePlatformSharePercent: LoanFees.percentOf(late['platformSharePercent']),
       lateFeeCapPercent: late['capPercent'] == null || '${late['capPercent']}'.trim().isEmpty ? null : LoanFees.percentOf(late['capPercent']),
       guarantorNoteText: (raw['guarantor'] is Map ? (raw['guarantor'] as Map)['noteText'] : null)?.toString().trim() ?? '',
+      guarantorCharge: GuarantorCharge.parse(raw['guarantor']),
+      borrowerTerms: terms,
     );
   }
 
   int minFor(String c) => minAmount[c] ?? 1;
   int? maxFor(String c) => maxAmount[c];
+}
+
+// ------------------------------- F38: the borrower chooses the loan's terms
+
+/// The limits within which a borrower chooses a loan's terms themselves
+/// (F38, APP-SPEC-F38-BORROWER-LOAN-TERMS section 2.1:
+/// `finance_settings/{regionId}_lending.borrowerTerms`, the admin's): the
+/// rate they propose, the number of installments and the date of the last
+/// one. Off: the request form asks the region's durations and frequencies,
+/// as before.
+class BorrowerTerms {
+  /// The region lets the borrower choose: `enabled` is true, the highest
+  /// rate is a number and nothing stored is unusable ([parse]).
+  final bool enabled;
+
+  /// The lowest and the highest rate a borrower may propose, in % a year.
+  final double minInterestPercent;
+  final double maxInterestPercent;
+
+  /// The most installments (1: repaid in one go).
+  final int maxInstallments;
+
+  /// The last installment is at most this many months after the request.
+  final int maxMonths;
+
+  /// The fewest days between two installments, and from the pay-out to the
+  /// first one.
+  final int minDaysBetween;
+
+  const BorrowerTerms({
+    this.enabled = false,
+    this.minInterestPercent = 0,
+    this.maxInterestPercent = 0,
+    this.maxInstallments = defaultMaxInstallments,
+    this.maxMonths = defaultMaxMonths,
+    this.minDaysBetween = defaultMinDaysBetween,
+  });
+
+  /// A region that does not let the borrower choose.
+  static const BorrowerTerms off = BorrowerTerms();
+
+  /// What a limit the admin left out is (spec section 2.1).
+  static const int defaultMaxInstallments = 12;
+  static const int defaultMaxMonths = 12;
+  static const int defaultMinDaysBetween = 7;
+
+  /// `repaymentFrequency` of a loan with the borrower's terms: it has its
+  /// own dates, never a period ([Frequency]).
+  static const String frequency = 'custom';
+
+  /// From the region's `borrowerTerms` map. A limit left out takes its
+  /// default (no lowest rate: 0); one outside its range is brought into it
+  /// when that only makes the app stricter (a lowest rate below 0: 0; a
+  /// highest rate above 100: 100; more than 120 installments or months:
+  /// 120). Anything else that cannot be used (a limit that is not a number,
+  /// a highest rate below 0 or below the lowest, fewer than 1 installment or
+  /// month, days between installments that are not a whole number from 1 to
+  /// 90, or more of them than [maxMonths] months hold: no date would do)
+  /// turns the choice off: the security rules read the limits as they are
+  /// stored, and the app never asks for what they would refuse. The limits
+  /// are read even when it is off: a loan requested with the borrower's
+  /// terms keeps them, and is still worked out with [minDaysBetween].
+  static BorrowerTerms parse(Object? raw) {
+    if (raw is! Map) return off;
+    // A limit as stored: null when left out, NaN when it is not a number.
+    double? stored(String key) {
+      final Object? v = raw[key];
+      if (v == null) return null;
+      return v is num && v.isFinite ? v.toDouble() : double.nan;
+    }
+
+    final double? lo = stored('minInterestPercent'), hi = stored('maxInterestPercent');
+    final double? count = stored('maxInstallments'), months = stored('maxMonths'), gap = stored('minDaysBetween');
+    // What a limit is used as; an unusable one as if it were left out.
+    double used(double? v, double fallback) => v == null || v.isNaN ? fallback : v;
+    final double minRate = used(lo, 0).clamp(0, 100).toDouble();
+    final double maxRate = math.max(minRate, used(hi, 0).clamp(0, 100).toDouble());
+    final int maxMonths = used(months, defaultMaxMonths.toDouble()).clamp(1, 120).floor();
+    final int minDays = used(gap, defaultMinDaysBetween.toDouble()).clamp(1, 90).floor();
+    final bool usable = hi != null &&
+        hi >= 0 &&
+        (lo == null || lo <= 100) &&
+        used(lo, 0) <= math.min(hi, 100) &&
+        (count == null || count >= 1) &&
+        (months == null || months >= 1) &&
+        (gap == null || (gap >= 1 && gap <= 90 && gap == gap.roundToDouble())) &&
+        minDays <= maxMonths * 31;
+    return BorrowerTerms(
+      enabled: raw['enabled'] == true && usable,
+      minInterestPercent: minRate,
+      maxInterestPercent: maxRate,
+      maxInstallments: used(count, defaultMaxInstallments.toDouble()).clamp(1, 120).floor(),
+      maxMonths: maxMonths,
+      minDaysBetween: minDays,
+    );
+  }
+
+  /// The earliest day of the last installment of a request made on [now]
+  /// in [count] installments: [count] x [minDaysBetween] days later.
+  DateTime earliestFinalDay(DateTime now, int count) => LoanCalculator.daysAfter(now, math.max(1, count) * minDaysBetween);
+
+  /// The latest one: [maxMonths] months after [now], and at most
+  /// [maxMonths] x 31 - 1 days (the rules allow [maxMonths] x 31 days and one
+  /// more from the time the request reaches them; the day kept here leaves
+  /// room for a clock change or a phone clock a little ahead); never before
+  /// the earliest day of a loan repaid in one go (a short month, with as
+  /// many days between installments as a month has), so that one always has
+  /// a day.
+  DateTime latestFinalDay(DateTime now) {
+    final DateTime calendar = LoanCalculator.monthsAfter(now, maxMonths), most = LoanCalculator.daysAfter(now, maxMonths * 31 - 1);
+    final DateTime byMonths = calendar.isAfter(most) ? most : calendar, one = earliestFinalDay(now, 1);
+    return one.isAfter(byMonths) ? one : byMonths;
+  }
+
+  /// The most installments a request made on [now] may ask for:
+  /// [maxInstallments], or fewer when that many, [minDaysBetween] days
+  /// apart, do not fit before [latestFinalDay]. At least 1.
+  int mostInstallments(DateTime now) =>
+      math.max(1, math.min(maxInstallments, LoanCalculator.daysBetween(now, latestFinalDay(now)) ~/ minDaysBetween));
+
+  /// Why a request made on [now] cannot ask for [terms], as a
+  /// `FinanceException` reason; null when they are within the limits.
+  /// [sending]: the request is being sent, so the earliest day is the one of
+  /// the day before (the form may have checked it just before midnight; the
+  /// rules allow the same day).
+  String? problem(BorrowerLoanTerms terms, DateTime now, {bool sending = false}) {
+    if (!enabled) return 'loan_terms_unavailable';
+    final double rate = terms.interestPercent;
+    if (!rate.isFinite || rate < minInterestPercent || rate > maxInterestPercent) return 'loan_rate_out_of_range';
+    final int count = terms.installmentCount;
+    if (count < 1 || count > maxInstallments) return 'loan_installments_out_of_range';
+    final DateTime day = LoanCalculator.dayOf(terms.finalDate);
+    if (day.isBefore(earliestFinalDay(sending ? now.subtract(const Duration(days: 1)) : now, count))) return 'loan_date_too_early';
+    if (day.isAfter(latestFinalDay(now))) return 'loan_date_too_late';
+    return null;
+  }
+}
+
+/// The terms a borrower chose for a request (F38): the rate they propose,
+/// in % a year, in how many installments they repay, and the day of the
+/// last one.
+class BorrowerLoanTerms {
+  final double interestPercent;
+  final int installmentCount;
+
+  /// The day of the last installment, as picked on the borrower's phone.
+  final DateTime finalDate;
+
+  const BorrowerLoanTerms({required this.interestPercent, required this.installmentCount, required this.finalDate});
+
+  /// `finalRepaymentDate` of the request: the end of that day, in the
+  /// phone's local time.
+  DateTime get finalRepaymentDate {
+    final DateTime d = finalDate.toLocal();
+    return DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+  }
 }
 
 /// One installment of a schedule.
@@ -200,7 +379,11 @@ class LoanEstimate {
   final List<Installment> installments;
   final int fee;
 
-  const LoanEstimate(this.installments, this.fee);
+  /// F38, a loan with the borrower's terms: the last installment comes later
+  /// than the day the borrower chose ([LoanCalculator.customDates]).
+  final bool movedLater;
+
+  const LoanEstimate(this.installments, this.fee, {this.movedLater = false});
 
   int get totalInterest => installments.fold(0, (s, i) => s + i.interest);
   int get totalRepaid => installments.fold(0, (s, i) => s + i.total);
@@ -268,6 +451,125 @@ abstract final class LoanCalculator {
     }
     return dates;
   }
+
+  // ---- F38: a loan whose borrower chose the terms (APP-SPEC-F38 section 2.3).
+  // Its days are calendar days on the phone, never 24 hours.
+
+  /// The day of [d] on the phone, without its time.
+  static DateTime dayOf(DateTime d) {
+    final DateTime l = d.toLocal();
+    return DateTime(l.year, l.month, l.day);
+  }
+
+  /// The day [days] days after the day of [from].
+  static DateTime daysAfter(DateTime from, int days) {
+    final DateTime l = from.toLocal();
+    return DateTime(l.year, l.month, l.day + days);
+  }
+
+  /// The days from the day of [from] to the day of [to] (below 0 when [to]
+  /// is before).
+  static int daysBetween(DateTime from, DateTime to) {
+    final DateTime a = from.toLocal(), b = to.toLocal();
+    return DateTime.utc(b.year, b.month, b.day).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
+  }
+
+  /// The day [months] months after the day of [from], kept in its month
+  /// (31 January and 1 month: 28 or 29 February).
+  static DateTime monthsAfter(DateTime from, int months) {
+    final DateTime l = from.toLocal();
+    final int index = l.year * 12 + (l.month - 1) + months;
+    final int y = index ~/ 12, m = index % 12 + 1;
+    return DateTime(y, m, math.min(l.day, DateTime(y, m + 1, 0).day));
+  }
+
+  /// The months from the day of [from] to the day of [to], a month begun
+  /// counting as one, at least 1: `durationMonths` of a loan with the
+  /// borrower's terms.
+  static int monthsUntil(DateTime from, DateTime to) {
+    final DateTime a = dayOf(from), b = dayOf(to);
+    int months = (b.year - a.year) * 12 + b.month - a.month;
+    if (monthsAfter(a, months).isBefore(b)) months++;
+    return math.max(1, months);
+  }
+
+  /// The [count] due dates of a loan with the borrower's terms, from the day
+  /// of [start] (the request for the estimate, the funding for the
+  /// agreement, the pay-out for the schedule) to [finalDate]: evenly spaced
+  /// in whole days, the last one [finalDate] itself. When that would leave
+  /// fewer than [minDaysBetween] days between two of them, or before the
+  /// first, they are [minDaysBetween] days apart from [start] instead: the
+  /// last one then comes later than the borrower chose ([movedLater]), never
+  /// earlier. Each is at [finalDate]'s time of day. [days]: the days from
+  /// [start] to the last one, which the interest is counted on.
+  static ({List<DateTime> dates, int days, bool movedLater}) customDates({
+    required DateTime start,
+    required DateTime finalDate,
+    required int count,
+    required int minDaysBetween,
+  }) {
+    final int n = math.max(1, count);
+    final int gap = math.max(1, minDaysBetween);
+    final DateTime s = start.toLocal(), f = finalDate.toLocal();
+    final int span = daysBetween(s, f);
+    final bool moved = span < n * gap;
+    final int days = moved ? n * gap : span;
+    return (
+      dates: [
+        for (int k = 1; k <= n; k++)
+          k == n && !moved ? f : DateTime(s.year, s.month, s.day + (moved ? k * gap : (k * days) ~/ n), f.hour, f.minute, f.second, f.millisecond, f.microsecond),
+      ],
+      days: days,
+      movedLater: moved,
+    );
+  }
+
+  /// The schedule of [principal] (minor units) for a loan with the
+  /// borrower's terms: [count] installments on the dates of [customDates],
+  /// at [annualPercent] a year (the borrower's rate) over the real number of
+  /// days to the last one, with the region's [method]. `flat`: the interest
+  /// is `principal x rate x days / 365`, spread evenly. `declining`: equal
+  /// installments (annuity) at `rate x (days / count) / 365` a period, the
+  /// interest of each on what is left. Whole minor units; the last
+  /// installment takes the rounding rest, so the principal parts add up to
+  /// exactly [principal]. One installment: the principal and its interest in
+  /// one payment, the same with both methods.
+  static LoanEstimate custom({
+    required int principal,
+    required int count,
+    required DateTime start,
+    required DateTime finalDate,
+    required int minDaysBetween,
+    required String method,
+    required double annualPercent,
+    double feePercent = 0,
+  }) {
+    final plan = customDates(start: start, finalDate: finalDate, count: count, minDaysBetween: minDaysBetween);
+    final int n = plan.dates.length;
+    final double rate = annualPercent.isFinite && annualPercent > 0 ? annualPercent : 0;
+    final List<Installment> out = [];
+    if (method == 'flat') {
+      final int totalInterest = (principal * rate / 100 * plan.days / 365).round();
+      final int p = principal ~/ n;
+      final int i = totalInterest ~/ n;
+      for (int k = 1; k <= n; k++) {
+        final bool last = k == n;
+        out.add(Installment(k, plan.dates[k - 1], last ? principal - p * (n - 1) : p, last ? totalInterest - i * (n - 1) : i));
+      }
+    } else {
+      final double r = rate / 100 * (plan.days / n) / 365;
+      final double payment = r == 0 ? principal / n : principal * r / (1 - math.pow(1 + r, -n));
+      int balance = principal;
+      for (int k = 1; k <= n; k++) {
+        final int interest = (balance * r).round();
+        int p = (payment - interest).round();
+        if (k == n || p > balance) p = balance;
+        balance -= p;
+        out.add(Installment(k, plan.dates[k - 1], p, interest));
+      }
+    }
+    return LoanEstimate(out, (principal * feePercent / 100).round(), movedLater: plan.movedLater);
+  }
 }
 
 /// A loan application (`loan_applications/{id}`).
@@ -323,6 +625,22 @@ class Loan {
 
   final DateTime? createdAt;
 
+  /// The borrower's name when the loan keeps one (`borrowerName`), else ''.
+  final String borrowerName;
+
+  /// What the guarantor paid of the late instalments (F35,
+  /// `guarantorPaidAmount`, the admin's only).
+  final int guarantorPaidAmount;
+
+  /// F38: the borrower chose the terms themselves (`termsChosenByBorrower`,
+  /// true on such a loan only): [interestPercent] is the rate they proposed,
+  /// a year; they repay in [installmentCount] installments, the last one on
+  /// [finalRepaymentDate]; [frequency] is [BorrowerTerms.frequency], which
+  /// is no period, and [durationMonths] is only the months to that date.
+  final bool termsChosenByBorrower;
+  final int installmentCount;
+  final DateTime? finalRepaymentDate;
+
   const Loan({
     required this.id,
     required this.borrowerId,
@@ -354,6 +672,11 @@ class Loan {
     this.scoreBand,
     this.fees,
     this.createdAt,
+    this.borrowerName = '',
+    this.guarantorPaidAmount = 0,
+    this.termsChosenByBorrower = false,
+    this.installmentCount = 0,
+    this.finalRepaymentDate,
   });
 
   /// The region it was requested in (`regionId`): its lending settings apply.
@@ -383,7 +706,7 @@ class Loan {
       votingEndsAt: toDate(m['votingEndsAt']),
       reason: m['reason']?.toString(),
       regionId: m['regionId']?.toString() ?? '',
-      visibility: m['visibility']?.toString() ?? 'group',
+      visibility: _visibilityOf(m),
       anonymous: m['anonymous'] != false,
       interestPercent: _num(m['interestPercent']),
       salaryCap: m['salaryCap'] != null ? _int(m['salaryCap']) : null,
@@ -392,11 +715,30 @@ class Loan {
       scoreBand: m['scoreBand']?.toString(),
       fees: LoanFees.fromMap(m['fees']),
       createdAt: toDate(m['createdAt']),
+      borrowerName: m['borrowerName']?.toString().trim() ?? '',
+      guarantorPaidAmount: math.max(0, _int(m['guarantorPaidAmount'])),
+      termsChosenByBorrower: m['termsChosenByBorrower'] == true,
+      installmentCount: math.max(0, _int(m['installmentCount'])),
+      finalRepaymentDate: toDate(m['finalRepaymentDate']),
     );
+  }
+
+  /// An older loan without `visibility` is its group's; one without a group
+  /// or voters either belongs to the Loan Centre.
+  static String _visibilityOf(Map<String, dynamic> m) {
+    final String stored = m['visibility']?.toString() ?? '';
+    if (stored.isNotEmpty) return stored;
+    final bool grouped = (m['groupId']?.toString() ?? '').isNotEmpty || _strings(m['eligibleVoterIds']).isNotEmpty;
+    return grouped ? 'group' : 'public';
   }
 
   bool get isPublic => visibility == 'public';
   bool get isGroup => visibility == 'group';
+
+  /// A Loan Centre request (F25, APP-SPEC-F25-LOAN-CENTRE-NO-VOTE, as the
+  /// admin panel decides it): public, or without a group and not a group's.
+  /// The admin approves and publishes it; nobody votes on it.
+  bool get isLoanCentre => isPublic || (groupId.isEmpty && !isGroup);
   String? get guarantorUserId => guarantor?['userId']?.toString();
   String? get guarantorStatus => guarantor?['status']?.toString();
   bool get hasGuarantor => guarantorUserId != null && guarantorUserId!.isNotEmpty;
@@ -405,7 +747,22 @@ class Loan {
 
   int get fundingRemaining => amount - fundedAmount > 0 ? amount - fundedAmount : 0;
   double get fundingProgress => amount <= 0 ? 0 : (fundedAmount / amount).clamp(0, 1).toDouble();
+
+  /// The yearly interest its agreement will use, from [cfg], the lending
+  /// settings of its own region; null when it is not known. F38: with the
+  /// borrower's terms it is the rate they proposed, whatever the region's.
+  double? annualInterest(LendingConfig? cfg) => termsChosenByBorrower ? interestPercent : _regionInterest(cfg, regionId, currency);
+
+  /// F38: the installments of a loan with the borrower's terms (at least 1,
+  /// whatever is stored).
+  int get borrowerInstallments => math.max(1, installmentCount);
 }
+
+/// The yearly interest of [cfg], the lending settings of [regionId], for a loan
+/// in [currency]; null unless the region and the currency are known and
+/// covered: never another region's rate.
+double? _regionInterest(LendingConfig? cfg, String regionId, String currency) =>
+    cfg != null && regionId.isNotEmpty && currency.isNotEmpty && cfg.currencies.contains(currency) ? cfg.annualInterestPercent : null;
 
 /// The risk band of a credit score (F18): Excellent >= 750, Good >= 670,
 /// Fair >= 580, Poor below; an unknown band is Poor.
@@ -552,12 +909,44 @@ abstract final class GuarantorNote {
       'repay what is still due on it. I have read this note and I sign it freely.';
 
   /// The note shown and kept (`guarantor.noteText`): [template] (the
-  /// region's, else [defaultText]) with its placeholders replaced.
-  static String fill(String template, {required String guarantor, required String borrower, required String amount}) =>
-      (template.trim().isEmpty ? defaultText : template.trim())
-          .replaceAll('{guarantor}', guarantor.trim())
-          .replaceAll('{borrower}', borrower.trim())
-          .replaceAll('{amount}', amount);
+  /// region's, else [defaultText]) with its placeholders replaced. F35: the
+  /// guarantor signs the region's charge rule too ([chargeRule]): where the
+  /// admin's text has `{chargeRules}`, else after the text, a blank line
+  /// between.
+  static String fill(String template, {required String guarantor, required String borrower, required String amount, String chargeRule = ''}) {
+    final String text = (template.trim().isEmpty ? defaultText : template.trim())
+        .replaceAll('{guarantor}', guarantor.trim())
+        .replaceAll('{borrower}', borrower.trim())
+        .replaceAll('{amount}', amount);
+    final String rule = chargeRule.trim();
+    if (text.contains(rulesPlaceholder)) return text.replaceAll(rulesPlaceholder, rule).trim();
+    return rule.isEmpty ? text : '$text\n\n$rule';
+  }
+
+  /// Where the admin's note puts the charge rule (F35).
+  static const String rulesPlaceholder = '{chargeRules}';
+
+  /// The charge rule's sentences (translation keys; @borrower, @days and
+  /// @currency are replaced).
+  static const String ruleAutomatic =
+      'If @borrower does not pay an instalment within @days days of its due date, Spideli takes it, with its late penalty, from your Finance wallet in @currency.';
+  static const String ruleWarnedOneDay = 'You are warned 1 day before.';
+  static const String ruleWarnedDays = 'You are warned @days days before.';
+  static const String ruleManual = 'If @borrower does not pay an instalment, Spideli may take it, with its late penalty, from your Finance wallet in @currency.';
+
+  /// What the guarantor of [borrower]'s loan in [currency] agrees to (F35):
+  /// when [charge] says the admin's daily job takes a late instalment, and
+  /// whether they are warned first. Each sentence goes through [tr] (the
+  /// app's translation with its parameters); without it, as written.
+  static String chargeRule(GuarantorCharge charge, {required String borrower, required String currency, String Function(String key, Map<String, String> params)? tr}) {
+    String say(String key, Map<String, String> params) => tr != null ? tr(key, params) : params.entries.fold(key, (s, e) => s.replaceAll('@${e.key}', e.value));
+    final String who = borrower.trim();
+    if (!charge.autoCharge) return say(ruleManual, {'borrower': who, 'currency': currency});
+    final String rule = say(ruleAutomatic, {'borrower': who, 'days': '${charge.chargeAfterDays}', 'currency': currency});
+    if (charge.warnDaysBefore <= 0) return rule;
+    final String warned = charge.warnDaysBefore == 1 ? say(ruleWarnedOneDay, const {}) : say(ruleWarnedDays, {'days': '${charge.warnDaysBefore}'});
+    return '$rule $warned';
+  }
 
   /// A name with its case and extra spaces ignored.
   static String normalized(String name) => name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
@@ -571,6 +960,179 @@ abstract final class GuarantorNote {
 
   /// Where the drawn signature is stored.
   static String signaturePath(String loanId, String uid) => 'loan_guarantors/$loanId/$uid/signature.png';
+}
+
+// ----------------------------------------------- F35: the guarantor pays
+
+/// When the admin's daily job takes a late instalment from the guarantor's
+/// Finance wallet (F35, APP-SPEC-F35-GUARANTOR-PAYS section 2.1:
+/// `finance_settings/{regionId}_lending.guarantor`). Off: the job takes
+/// nothing (the admin may still charge the guarantor from the loan).
+class GuarantorCharge {
+  final bool autoCharge;
+
+  /// Days after the due date (an instalment is late [graceDays] after it:
+  /// never fewer; 7 when the admin left it blank, 90 at most).
+  final int chargeAfterDays;
+
+  /// Days before the charge the guarantor and the borrower are warned
+  /// (3 when blank, 0: no warning, 30 at most).
+  final int warnDaysBefore;
+
+  const GuarantorCharge({this.autoCharge = false, this.chargeAfterDays = 7, this.warnDaysBefore = 3});
+
+  /// An instalment is late this many days after its due date.
+  static const int graceDays = 3;
+
+  /// From the region's `guarantor` map; anything missing or malformed takes
+  /// its default.
+  static GuarantorCharge parse(Object? raw) {
+    final Map m = raw is Map ? raw : const {};
+    int? days(Object? v) {
+      if (v is num) return v.round();
+      final String s = '${v ?? ''}'.trim();
+      return s.isEmpty ? null : (int.tryParse(s) ?? double.tryParse(s)?.round());
+    }
+
+    return GuarantorCharge(
+      autoCharge: m['autoCharge'] == true || '${m['autoCharge']}'.trim().toLowerCase() == 'true',
+      chargeAfterDays: (days(m['chargeAfterDays']) ?? 7).clamp(graceDays, 90),
+      warnDaysBefore: (days(m['warnDaysBefore']) ?? 3).clamp(0, 30),
+    );
+  }
+}
+
+/// What a borrower owes their guarantor (F35, `loan_guarantor_debts/{loanId}`,
+/// written by the admin when the guarantor paid a late instalment): the
+/// borrower pays it back; nothing else of it is the app's.
+class GuarantorDebt {
+  /// The loan's id (the document's).
+  final String id;
+  final String borrowerId;
+  final String guarantorId;
+  final String currency;
+  final String regionId;
+
+  /// Everything the guarantor paid for the loan.
+  final int amount;
+  final int repaidAmount;
+
+  /// `owed` or `repaid`.
+  final String status;
+
+  /// The posting of the borrower's last payment back (the app's).
+  final String lastReimbursementTxId;
+
+  const GuarantorDebt({
+    required this.id,
+    required this.borrowerId,
+    required this.guarantorId,
+    required this.currency,
+    this.regionId = '',
+    required this.amount,
+    this.repaidAmount = 0,
+    required this.status,
+    this.lastReimbursementTxId = '',
+  });
+
+  /// Null when there is none.
+  static GuarantorDebt? fromMap(Map<String, dynamic>? m, String id) => m == null
+      ? null
+      : GuarantorDebt(
+          id: id,
+          borrowerId: m['borrowerId']?.toString() ?? '',
+          guarantorId: m['guarantorId']?.toString() ?? '',
+          currency: m['currency']?.toString() ?? '',
+          regionId: m['regionId']?.toString() ?? '',
+          amount: math.max(0, _int(m['amount'])),
+          repaidAmount: math.max(0, _int(m['repaidAmount'])),
+          status: m['status']?.toString() ?? '',
+          lastReimbursementTxId: m['lastReimbursementTxId']?.toString() ?? '',
+        );
+
+  bool get isOwed => status == 'owed';
+  bool get isRepaid => status == 'repaid';
+
+  /// What is still to pay back (0 once repaid).
+  int get owed => isOwed ? math.max(0, amount - repaidAmount) : 0;
+
+  /// The debt as a payment back of [paid] leaves it: `repaid` once it
+  /// reaches [amount].
+  GuarantorDebt after(int paid) {
+    final int repaid = repaidAmount + paid;
+    return GuarantorDebt(
+      id: id,
+      borrowerId: borrowerId,
+      guarantorId: guarantorId,
+      currency: currency,
+      regionId: regionId,
+      amount: amount,
+      repaidAmount: repaid,
+      status: repaid >= amount ? 'repaid' : 'owed',
+      lastReimbursementTxId: lastReimbursementTxId,
+    );
+  }
+
+  /// What [debts] still owe, per currency (nothing for one paid back).
+  static Map<String, int> owedByCurrency(Iterable<GuarantorDebt> debts) {
+    final out = <String, int>{};
+    for (final d in debts) {
+      if (d.owed > 0) out[d.currency] = (out[d.currency] ?? 0) + d.owed;
+    }
+    return out;
+  }
+}
+
+/// What is late on a loan as the admin's daily job sees it (F35): an
+/// instalment is late from the [GuarantorCharge.graceDays]th day after its
+/// due date (or once the admin marked it `overdue`), for its unpaid rest
+/// with its late penalty. Days are calendar days on the phone, never hours.
+abstract final class GuarantorLate {
+  /// The day, on the phone, of a schedule date: a Timestamp, a DateTime, ISO
+  /// text or milliseconds since 1970; null when it is none of them.
+  static DateTime? dayOf(Object? v) {
+    final DateTime? at = switch (v) {
+      Timestamp t => t.toDate(),
+      DateTime d => d,
+      num ms when ms.isFinite && ms.abs() <= 8.64e15 => DateTime.fromMillisecondsSinceEpoch(ms.round()),
+      String text => DateTime.tryParse(text.trim()),
+      _ => null,
+    };
+    return at == null ? null : _day(at.toLocal());
+  }
+
+  static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// [days] calendar days after the day [d].
+  static DateTime _plus(DateTime d, int days) => DateTime(d.year, d.month, d.day + days);
+
+  static bool isLate(Map<String, dynamic> installment, DateTime now) {
+    if (installment['status'] == 'paid' || installmentRemaining(installment) <= 0) return false;
+    if (installment['status'] == 'overdue') return true;
+    final DateTime? due = dayOf(installment['dueDate']);
+    return due != null && !_day(now).isBefore(_plus(due, GuarantorCharge.graceDays));
+  }
+
+  /// What is overdue now on the schedule [installments].
+  static int overdue(List<Map<String, dynamic>> installments, DateTime now) =>
+      installments.where((i) => isLate(i, now)).fold(0, (s, i) => s + installmentRemaining(i));
+
+  /// The day the oldest late instalment may be taken from the guarantor:
+  /// [charge]'s days after its due date, today once that day has passed (the
+  /// job tries again each day). Null when nothing dated is late or when the
+  /// region does not charge automatically.
+  static DateTime? nextCharge(List<Map<String, dynamic>> installments, GuarantorCharge charge, DateTime now) {
+    if (!charge.autoCharge) return null;
+    DateTime? oldest;
+    for (final i in installments) {
+      final DateTime? due = isLate(i, now) ? dayOf(i['dueDate']) : null;
+      if (due != null && (oldest == null || due.isBefore(oldest))) oldest = due;
+    }
+    if (oldest == null) return null;
+    final DateTime at = _plus(oldest, charge.chargeAfterDays);
+    final DateTime today = _day(now);
+    return at.isBefore(today) ? today : at;
+  }
 }
 
 /// A member's credit score (`credit_scores/{uid}`, spec section 5).
@@ -687,19 +1249,145 @@ class VoteTally {
   bool get everyoneVoted => eligible > 0 && cast >= eligible;
 }
 
+/// One published request of the Loan Centre (`loan_offers/{id}`, F25): the
+/// anonymous copy of a loan, which says nothing of its borrower.
+class LoanOffer {
+  final String id;
+  final String visibility;
+  final String status;
+  final String currency;
+  final int amount;
+  final int fundedAmount;
+  final int durationMonths;
+  final String frequency;
+  final double interestPercent;
+  final String purpose;
+
+  /// The borrower's risk band, '' when the copy has none.
+  final String scoreBand;
+
+  /// The region of the loan, whose lending settings apply; '' on a copy made
+  /// before it was kept.
+  final String regionId;
+
+  /// When the admin published it; null on a copy published before F25.
+  final DateTime? publishedAt;
+  final DateTime? createdAt;
+
+  /// F38: the terms are the borrower's own, as on the loan ([Loan]):
+  /// [interestPercent] is the rate they proposed, a year.
+  final bool termsChosenByBorrower;
+  final int installmentCount;
+  final DateTime? finalRepaymentDate;
+
+  const LoanOffer({
+    required this.id,
+    required this.visibility,
+    required this.status,
+    required this.currency,
+    required this.amount,
+    required this.durationMonths,
+    required this.frequency,
+    required this.purpose,
+    this.fundedAmount = 0,
+    this.interestPercent = 0,
+    this.scoreBand = '',
+    this.regionId = '',
+    this.publishedAt,
+    this.createdAt,
+    this.termsChosenByBorrower = false,
+    this.installmentCount = 0,
+    this.finalRepaymentDate,
+  });
+
+  static LoanOffer fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) => LoanOffer(
+        id: (m['id'] ?? m['loanId'] ?? '').toString(),
+        visibility: m['visibility']?.toString() ?? '',
+        status: m['status']?.toString() ?? '',
+        currency: m['currency']?.toString() ?? '',
+        amount: _int(m['amount']),
+        fundedAmount: _int(m['fundedAmount']),
+        durationMonths: _int(m['durationMonths']),
+        frequency: m['repaymentFrequency']?.toString() ?? Frequency.monthly,
+        interestPercent: _num(m['interestPercent']),
+        purpose: m['purpose']?.toString() ?? 'other',
+        scoreBand: m['scoreBand']?.toString().trim().toLowerCase() ?? '',
+        regionId: m['regionId']?.toString() ?? '',
+        publishedAt: toDate(m['publishedAt']),
+        createdAt: toDate(m['createdAt']),
+        termsChosenByBorrower: m['termsChosenByBorrower'] == true,
+        installmentCount: math.max(0, _int(m['installmentCount'])),
+        finalRepaymentDate: toDate(m['finalRepaymentDate']),
+      );
+
+  bool get isPublished => visibility == 'public' && status == 'funding';
+
+  double get fundingProgress => amount <= 0 ? 0 : (fundedAmount / amount).clamp(0, 1).toDouble();
+
+  /// What the list sorts by.
+  DateTime? get listedAt => publishedAt ?? createdAt;
+
+  /// The yearly interest to show: the offer's own, else the one of [cfg], the
+  /// lending settings of the offer's own region (what the agreement will use),
+  /// when they cover its currency; null when neither is known. F38: the
+  /// rate the borrower proposed is the offer's own, 0 included.
+  double? annualInterest(LendingConfig? cfg) {
+    if (termsChosenByBorrower || interestPercent > 0) return interestPercent;
+    return _regionInterest(cfg, regionId, currency);
+  }
+
+  /// F38: the installments of an offer with the borrower's terms (at least 1,
+  /// whatever is stored).
+  int get borrowerInstallments => math.max(1, installmentCount);
+
+  /// The Loan Centre's list: the published ones only, the last published
+  /// first (a copy without `publishedAt` by its `createdAt`, one without
+  /// either last).
+  static List<LoanOffer> published(Iterable<LoanOffer> offers) {
+    int at(LoanOffer o) => o.listedAt?.microsecondsSinceEpoch ?? -(1 << 52);
+    return offers.where((o) => o.isPublished).toList()..sort((a, b) => at(b).compareTo(at(a)));
+  }
+}
+
 /// What the app offers (the security rules check every one again).
 abstract final class LoanActions {
+  /// The group is voting on the request. Never a Loan Centre request (F25):
+  /// it has no group, so nobody to vote.
+  static bool hasVote(Loan l) => l.status == 'voting' && !l.isLoanCentre;
+
+  /// Who may see [l] (F25): a Loan Centre request is its borrower's and its
+  /// guarantor's until the admin publishes it, everyone's while it is being
+  /// funded, and theirs and its lenders' afterwards. A group's loan is seen
+  /// as before (the security rules decide).
+  static bool canSee(Loan l, String uid) {
+    if (!l.isLoanCentre || l.status == 'funding') return true;
+    return uid.isNotEmpty && (uid == l.borrowerId || uid == l.guarantorUserId || l.lenderIds.contains(uid));
+  }
+
+  /// The guarantor of a Loan Centre request cannot lend on it (F25): they
+  /// would carry the same loan twice. A group's loan is unchanged.
+  static bool isBarredGuarantor(Loan l, String uid) => l.isLoanCentre && uid.isNotEmpty && uid == l.guarantorUserId;
+
+  /// [uid] guarantees [l] (they accepted): the admin may take its late
+  /// instalments from their Finance wallet (F35). Never its borrower.
+  static bool isAcceptedGuarantor(Loan l, String uid) => uid.isNotEmpty && uid != l.borrowerId && uid == l.guarantorUserId && l.isGuarantorAccepted;
+
   static bool canVote(Loan l, String uid, {required bool alreadyVoted, required DateTime now}) =>
-      l.status == 'voting' &&
+      hasVote(l) &&
       uid != l.borrowerId &&
       l.eligibleVoterIds.contains(uid) &&
       !alreadyVoted &&
       (l.votingEndsAt == null || now.isBefore(l.votingEndsAt!));
 
   /// The group's voters lend to a group's request; a Loan Centre request has no
-  /// voters and is open to every member but the borrower.
+  /// voters and is open to every member but the borrower and the guarantor (F25).
   static bool canFund(Loan l, String uid) =>
-      l.status == 'funding' && uid.isNotEmpty && uid != l.borrowerId && (l.isPublic || l.eligibleVoterIds.contains(uid)) && l.fundingRemaining > 0;
+      l.status == 'funding' &&
+      uid.isNotEmpty &&
+      uid != l.borrowerId &&
+      !isBarredGuarantor(l, uid) &&
+      (l.isLoanCentre || l.eligibleVoterIds.contains(uid)) &&
+      l.fundingRemaining > 0;
 
   static bool canAcceptAgreement(Loan l, String uid) => l.status == 'agreement_pending' && uid == l.borrowerId;
 
@@ -722,7 +1410,7 @@ abstract final class LoanActions {
   /// Any participant (the borrower or an eligible voter) may close the vote
   /// once it ended or everyone voted: funding or rejected per [VoteTally].
   static bool canCloseVote(Loan l, String uid, {required DateTime now}) {
-    if (l.status != 'voting' || uid.isEmpty) return false;
+    if (!hasVote(l) || uid.isEmpty) return false;
     if (uid != l.borrowerId && !l.eligibleVoterIds.contains(uid)) return false;
     final bool all = l.eligibleVoterIds.isNotEmpty && l.votesYes + l.votesNo >= l.eligibleVoterIds.length;
     return votingEnded(l, now) || all;
@@ -766,8 +1454,37 @@ abstract final class LoanActions {
       }[s] ??
       (s ?? '-');
 
-  /// The steps of a loan, for the timeline (rejected / cancelled end it early).
+  /// The label of [l]'s status. A Loan Centre request the panel put to the
+  /// vote before F25 is under review: nobody votes on it.
+  static String labelOf(Loan l) => statusLabel(l.status == 'voting' && l.isLoanCentre ? 'under_review' : l.status);
+
+  /// The steps of a group's loan, for the timeline (rejected / cancelled end it early).
   static const List<String> steps = ['submitted', 'under_review', 'voting', 'funding', 'agreement_pending', 'disbursing', 'active', 'repaid'];
+
+  /// The steps of a Loan Centre loan (F25): no vote. "Loan review" reads
+  /// "Review" ("Review" alone is a customer's review of a store).
+  static const List<String> loanCentreSteps = ['Guarantor', 'Loan review', 'Published', 'Funded', 'Active'];
+
+  /// The step of [loanCentreSteps] a status is at; -1 for one that ended the
+  /// request (rejected, cancelled).
+  static int loanCentreStep(String status) => switch (status) {
+        'guarantor_pending' => 0,
+        'submitted' || 'under_review' || 'voting' => 1,
+        'funding' => 2,
+        'agreement_pending' || 'disbursing' => 3,
+        'active' || 'overdue' || 'defaulted' || 'repaid' => 4,
+        _ => -1,
+      };
+
+  /// The timeline of [l]: the labels of its steps (translation keys) and
+  /// the one it is at. "overdue" is the active step running late;
+  /// "defaulted" ended after the pay-out.
+  static ({List<String> labels, int current}) timeline(Loan l) => l.isLoanCentre
+      ? (labels: loanCentreSteps, current: loanCentreStep(l.status))
+      : (
+          labels: [for (final s in steps) statusLabel(s)],
+          current: steps.indexOf(l.status == 'overdue' || l.status == 'defaulted' ? 'active' : l.status),
+        );
 
   static String installmentLabel(String? s) => const {
         'upcoming': 'Upcoming',
@@ -949,26 +1666,61 @@ abstract final class LoanCoverage {
 /// Why a step cannot be written, as a `FinanceException` reason (null when
 /// it can). Mirrors the security rules so the user hears why.
 abstract final class LoanChecks {
+  /// Whether a new request must name a guarantor (client point 41). In the
+  /// Loan Centre ([isPublic]): the region's setting. In a tontine: the
+  /// region's setting, except in a Professional or an Association tontine,
+  /// which asks for none (any other type, or none on an older tontine, asks
+  /// as a Group one does): its company or
+  /// its association answers for an unpaid debt. The form and the request
+  /// both ask here, so the form never hides a field the request then misses.
+  static bool guarantorRequired(LendingConfig config, {required bool isPublic, String? tontineType}) {
+    if (isPublic) return config.loanCentreGuarantorRequired;
+    final String type = (tontineType ?? '').trim();
+    // A type this app does not know asks for one, as a Group tontine does.
+    return config.groupGuarantorRequired && type != 'professional' && type != 'association';
+  }
+
+  /// Client point 41: why a request in a Professional tontine is refused
+  /// because of the member's [salary] (`member_salaries`): none, or not
+  /// confirmed yet by the tontine's administrator, or in another currency
+  /// than the request's. Null: the cap is [MemberSalary.loanCap].
+  static String? salaryProblem(MemberSalary? salary, String currency) {
+    if (salary == null || !salary.isConfirmed || salary.monthlySalary <= 0) return 'salary_not_confirmed';
+    if (salary.currency != currency) return 'salary_currency_mismatch';
+    return null;
+  }
+
+  /// F38: with [terms] (the borrower chose them) the request is checked
+  /// against the region's limits ([BorrowerTerms.problem], on [now]) and
+  /// [durationMonths] and [frequency] are not asked; without, they are one
+  /// of the region's durations and frequencies, as before.
   static String? apply({
     required LendingConfig config,
     required String uid,
     required List<String> memberIds,
     required int amount,
     required String currency,
-    required int durationMonths,
-    required String frequency,
+    int durationMonths = 0,
+    String frequency = '',
     required bool restricted,
     int? salaryCap,
     bool guarantorRequired = false,
     String? guarantorUserId,
     bool isPublic = false,
+    bool owesGuarantor = false,
+    BorrowerLoanTerms? terms,
+    DateTime? now,
   }) {
-    if (restricted) return 'finance_restricted';
+    if (restricted) return restriction(owesGuarantor: owesGuarantor);
     if (!isPublic) {
       if (uid.isEmpty || !memberIds.contains(uid)) return 'permission_denied';
       if (LoanPlans.voters(memberIds, uid).isEmpty) return 'loan_no_voters';
     }
-    if (!config.currencies.contains(currency) || !config.durationsMonths.contains(durationMonths) || !config.repaymentFrequencies.contains(frequency)) {
+    if (!config.currencies.contains(currency)) return 'state_changed';
+    if (terms != null) {
+      final String? problem = config.borrowerTerms.problem(terms, now ?? DateTime.now(), sending: true);
+      if (problem != null) return problem;
+    } else if (!config.durationsMonths.contains(durationMonths) || !config.repaymentFrequencies.contains(frequency)) {
       return 'state_changed';
     }
     final int? max = isPublic && config.loanCentreMaxAmount.containsKey(currency) ? config.loanCentreMaxAmount[currency] : config.maxFor(currency);
@@ -979,24 +1731,30 @@ abstract final class LoanChecks {
     return null;
   }
 
-  static String? vote(Loan l, String uid, {required DateTime now, required bool restricted}) {
-    if (restricted) return 'finance_restricted';
+  /// Why the admin's restriction refuses a loan step (apply, vote, lend,
+  /// accept the agreement). F35: set because a guarantor paid for the user
+  /// ([owesGuarantor]), they pay them back first.
+  static String restriction({bool owesGuarantor = false}) => owesGuarantor ? 'guarantor_debt_owed' : 'finance_restricted';
+
+  static String? vote(Loan l, String uid, {required DateTime now, required bool restricted, bool owesGuarantor = false}) {
+    if (restricted) return restriction(owesGuarantor: owesGuarantor);
     return LoanActions.canVote(l, uid, alreadyVoted: false, now: now) ? null : 'state_changed';
   }
 
   static String? closeVote(Loan l, String uid, {required DateTime now}) => LoanActions.canCloseVote(l, uid, now: now) ? null : 'state_changed';
 
   /// [walletBalance] is null for a gateway payment.
-  static String? fund(Loan l, String uid, int amount, {required bool restricted, int? walletBalance}) {
-    if (restricted) return 'finance_restricted';
+  static String? fund(Loan l, String uid, int amount, {required bool restricted, bool owesGuarantor = false, int? walletBalance}) {
+    if (restricted) return restriction(owesGuarantor: owesGuarantor);
+    if (l.status == 'funding' && LoanActions.isBarredGuarantor(l, uid)) return 'guarantor_cannot_lend';
     if (!LoanActions.canFund(l, uid)) return 'state_changed';
     if (amount <= 0 || amount > l.fundingRemaining) return 'amount_out_of_range';
     if (walletBalance != null && walletBalance < amount) return 'insufficient_funds';
     return null;
   }
 
-  static String? accept(Loan l, String uid, Map<String, dynamic>? agreement, int version, {required bool restricted, required int loanBalance}) {
-    if (restricted) return 'finance_restricted';
+  static String? accept(Loan l, String uid, Map<String, dynamic>? agreement, int version, {required bool restricted, bool owesGuarantor = false, required int loanBalance}) {
+    if (restricted) return restriction(owesGuarantor: owesGuarantor);
     if (!LoanActions.canAcceptAgreement(l, uid) || agreement == null || agreement['acceptedAt'] != null) return 'state_changed';
     if (_int(agreement['version']) != version) return 'agreement_outdated';
     if (l.fundedAmount <= 0 || l.fundedAmount < l.amount || loanBalance < l.fundedAmount) return 'state_changed';
@@ -1012,6 +1770,22 @@ abstract final class LoanChecks {
   }
 
   static String? cancel(Loan l, String uid) => LoanActions.canCancel(l, uid) ? null : 'state_changed';
+
+  /// The borrower pays their guarantor back [amount] of [debt] (F35): their
+  /// own debt, while it is owed, more than 0 and at most what is owed. The
+  /// wallet is checked apart ([reimbursementWallet]).
+  static String? reimburseGuarantor(GuarantorDebt? debt, String uid, int amount) {
+    if (debt == null) return 'state_changed';
+    if (uid.isEmpty || debt.borrowerId != uid) return 'permission_denied';
+    if (!debt.isOwed || debt.owed <= 0) return 'guarantor_debt_repaid';
+    if (amount <= 0 || amount > debt.owed) return 'amount_out_of_range';
+    return null;
+  }
+
+  /// The wallet that pays a guarantor back (F35, `wallet_{uid}_{CUR}`): the
+  /// borrower's own, active, in the debt's [currency], holding [amount].
+  static String? reimbursementWallet(Map<String, dynamic>? wallet, {required String uid, required String currency, required int amount}) =>
+      TontineWrites.penaltyWalletBlocker(wallet, uid: uid, currency: currency, amount: amount);
 
   /// Only the invited guarantor answers, once, while the request waits for them
   /// (the borrower may have withdrawn it since).
@@ -1050,6 +1824,15 @@ abstract final class LoanPlans {
   static String extensionId(String loanId, int installmentNumber) => '${loanId}_$installmentNumber';
 
   /// A new request in [groupId] (a tontine the borrower belongs to) or Loan Centre (visibility: "public").
+  ///
+  /// F38: with [terms] (the borrower chose them, where the region allows it)
+  /// the request carries `termsChosenByBorrower`, `installmentCount` and
+  /// `finalRepaymentDate` (the end of the chosen day on the phone), its
+  /// `interestPercent` is the rate they proposed, its `repaymentFrequency`
+  /// is [BorrowerTerms.frequency] and its `durationMonths` the months from
+  /// [now] to that day, a month begun counting as one. Without [terms],
+  /// nothing of this is written: [durationMonths] and [repaymentFrequency]
+  /// are the region's, as before.
   static List<FinanceWrite> apply({
     required String loanId,
     required String uid,
@@ -1059,8 +1842,8 @@ abstract final class LoanPlans {
     required int amount,
     required String currency,
     required String purpose,
-    required int durationMonths,
-    required String repaymentFrequency,
+    int durationMonths = 0,
+    String repaymentFrequency = '',
     required String description,
     String visibility = 'group',
     bool anonymous = true,
@@ -1070,6 +1853,8 @@ abstract final class LoanPlans {
     String? liablePartyId,
     String? scoreBand,
     LoanFees? fees,
+    BorrowerLoanTerms? terms,
+    DateTime? now,
   }) {
     final bool hasGuarantor = guarantorUserId != null && guarantorUserId.isNotEmpty;
     final String initialStatus = hasGuarantor ? 'guarantor_pending' : 'submitted';
@@ -1081,7 +1866,7 @@ abstract final class LoanPlans {
         'groupName': groupName,
         'visibility': visibility,
         'anonymous': anonymous,
-        'interestPercent': interestPercent,
+        'interestPercent': terms?.interestPercent ?? interestPercent,
         if (salaryCap != null) 'salaryCap': salaryCap,
         if (hasGuarantor)
           'guarantor': {
@@ -1099,8 +1884,13 @@ abstract final class LoanPlans {
         'fundedAmount': 0,
         'outstandingAmount': 0,
         'repaidAmount': 0,
-        'durationMonths': durationMonths,
-        'repaymentFrequency': repaymentFrequency,
+        'durationMonths': terms == null ? durationMonths : LoanCalculator.monthsUntil(now ?? DateTime.now(), terms.finalDate),
+        'repaymentFrequency': terms == null ? repaymentFrequency : BorrowerTerms.frequency,
+        if (terms != null) ...{
+          'termsChosenByBorrower': true,
+          'installmentCount': terms.installmentCount,
+          'finalRepaymentDate': Timestamp.fromDate(terms.finalRepaymentDate),
+        },
         'purpose': purpose,
         'description': description,
         'eligibleVoterIds': voters(memberIds, uid),
@@ -1122,13 +1912,22 @@ abstract final class LoanPlans {
         'loanId': l.id,
         'groupId': l.groupId,
         'visibility': l.visibility,
+        ..._offerRegion(l),
         'amount': l.amount,
         'currency': l.currency,
         'durationMonths': l.durationMonths,
         'repaymentFrequency': l.frequency,
         'interestPercent': l.interestPercent,
+        // F38: the borrower's own terms, as on the loan, so that voters and
+        // lenders see them; nothing on any other loan.
+        if (l.termsChosenByBorrower) ...{
+          'termsChosenByBorrower': true,
+          'installmentCount': l.installmentCount,
+          if (l.finalRepaymentDate != null) 'finalRepaymentDate': Timestamp.fromDate(l.finalRepaymentDate!),
+        },
         'purpose': l.purpose,
-        'scoreBand': l.scoreBand ?? 'fair',
+        // A Loan Centre lender is shown the band the request was made with (F18).
+        'scoreBand': l.scoreBand ?? (l.isLoanCentre ? l.fees?.riskBand : null) ?? 'fair',
         'status': l.status,
         'fundedAmount': l.fundedAmount,
         'votes': {'yes': l.votesYes, 'no': l.votesNo},
@@ -1136,6 +1935,27 @@ abstract final class LoanPlans {
         'createdAt': l.createdAt == null ? _now : Timestamp.fromDate(l.createdAt!),
         'updatedAt': _now,
       };
+
+  /// The loan's own region on its copy: its lending settings give the interest
+  /// shown. A loan that names none (an older one) leaves the copy without it.
+  static Map<String, dynamic> _offerRegion(Loan l) => {if (l.regionId.isNotEmpty) 'regionId': l.regionId};
+
+  /// The write that brings `loan_offers/{id}` up to date with [l] after one of
+  /// the app's steps. A group's loan, or a Loan Centre request the admin has
+  /// not published: the whole copy, merged. Once published (F25) the copy is the
+  /// admin's: only what the app's own steps change is updated, so the app
+  /// never sets `funding` (a lender's step never changes it) nor
+  /// `publishedAt`, and a copy that is not there is not made again. Each of
+  /// them carries the loan's region, which a copy the panel made may lack.
+  static FinanceWrite offerSync(Loan l) {
+    final String path = 'loan_offers/${l.id}';
+    if (!l.isLoanCentre) return FinanceWrite(path, 'merge', offerCopy(l));
+    if (l.status == 'funding') return FinanceWrite(path, 'update', {..._offerRegion(l), 'fundedAmount': l.fundedAmount, 'updatedAt': _now});
+    if (LoanActions.loanCentreStep(l.status) > LoanActions.loanCentreStep('funding')) {
+      return FinanceWrite(path, 'update', {..._offerRegion(l), 'status': l.status, 'fundedAmount': l.fundedAmount, 'updatedAt': _now});
+    }
+    return FinanceWrite(path, 'merge', offerCopy(l));
+  }
 
   /// A supporting document already uploaded to [storagePath]
   /// (`loan_documents/{uid}/{loanId}/…`).
@@ -1254,16 +2074,35 @@ abstract final class LoanPlans {
   /// The agreement the last funder issues (version 1): the terms of
   /// `finance_settings/{regionId}_lending` and the installments of [LoanCalculator]
   /// (amounts only: the dates are set at the pay-out).
+  ///
+  /// F38, a loan with the borrower's terms: the rate is the loan's own (the
+  /// one the borrower proposed), never the region's; the method stays the
+  /// region's. Its `installmentCount` installments are worked out from [now]
+  /// to its `finalRepaymentDate` ([LoanCalculator.custom], with the region's
+  /// `minDaysBetween`: a funding that ends late counts the days the schedule
+  /// will really take).
   static Map<String, dynamic> agreement(Loan l, LendingConfig cfg, DateTime now) {
-    final e = LoanCalculator.estimate(
-      principal: l.amount,
-      months: l.durationMonths,
-      frequency: l.frequency,
-      method: cfg.interestMethod,
-      annualPercent: cfg.annualInterestPercent,
-      feePercent: cfg.feePercent,
-      firstDue: Frequency.next(now, l.frequency),
-    );
+    final bool own = l.termsChosenByBorrower;
+    final LoanEstimate e = own
+        ? LoanCalculator.custom(
+            principal: l.amount,
+            count: l.borrowerInstallments,
+            start: now,
+            finalDate: l.finalRepaymentDate ?? now,
+            minDaysBetween: cfg.borrowerTerms.minDaysBetween,
+            method: cfg.interestMethod,
+            annualPercent: l.interestPercent,
+            feePercent: cfg.feePercent,
+          )
+        : LoanCalculator.estimate(
+            principal: l.amount,
+            months: l.durationMonths,
+            frequency: l.frequency,
+            method: cfg.interestMethod,
+            annualPercent: cfg.annualInterestPercent,
+            feePercent: cfg.feePercent,
+            firstDue: Frequency.next(now, l.frequency),
+          );
     // The fee is taken from the pay-out: never all of it. A loan with its own
     // fees (F18) keeps the origination fee it was requested with.
     final int fee = l.fees != null ? l.fees!.disbursement(l.amount).origination : math.min(e.fee, math.max(0, l.amount - 1));
@@ -1274,12 +2113,12 @@ abstract final class LoanPlans {
       'principal': l.amount,
       'currency': l.currency,
       'interestMethod': cfg.interestMethod,
-      'annualInterestPercent': cfg.annualInterestPercent,
+      'annualInterestPercent': own ? l.interestPercent : cfg.annualInterestPercent,
       'fee': fee,
       'totalRepayable': e.totalRepaid,
       'latePenaltyPercent': cfg.latePenaltyPercent,
       'durationMonths': l.durationMonths,
-      'repaymentFrequency': l.frequency,
+      'repaymentFrequency': own ? BorrowerTerms.frequency : l.frequency,
       'terms': cfg.agreementTerms,
       'installments': [
         for (final i in e.installments) {'number': i.number, 'amount': i.total, 'principal': i.principal, 'interest': i.interest},
@@ -1359,21 +2198,48 @@ abstract final class LoanPlans {
 
   /// The binding schedule from the agreement's installments, the first due
   /// one period after [disbursedAt].
-  static List<Map<String, dynamic>> schedule(Map<String, dynamic> agreement, String frequency, DateTime disbursedAt) {
+  ///
+  /// F38, [loan] with the borrower's terms: it has no period. Its
+  /// installments fall on the dates of [LoanCalculator.customDates], from
+  /// [disbursedAt] to its `finalRepaymentDate`: evenly spaced, the last one
+  /// on the day the borrower chose; when the pay-out leaves fewer than
+  /// [minDaysBetween] days (the region's) between two of them, they are
+  /// that far apart from the pay-out and the last one comes later. The
+  /// amounts stay the agreement's.
+  static List<Map<String, dynamic>> schedule(
+    Map<String, dynamic> agreement,
+    String frequency,
+    DateTime disbursedAt, {
+    Loan? loan,
+    int minDaysBetween = BorrowerTerms.defaultMinDaysBetween,
+  }) {
+    final Loan? own = loan != null && loan.termsChosenByBorrower ? loan : null;
     var list = agreement['installments'] is List ? (agreement['installments'] as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList() : <Map<String, dynamic>>[];
     if (list.isEmpty) {
       final String method = agreement['interestMethod']?.toString() == 'flat' ? 'flat' : 'declining';
-      final e = LoanCalculator.estimate(
-        principal: _int(agreement['principal']),
-        months: _int(agreement['durationMonths']),
-        frequency: frequency,
-        method: method,
-        annualPercent: _num(agreement['annualInterestPercent']),
-        firstDue: Frequency.next(disbursedAt, frequency),
-      );
+      final e = own != null
+          ? LoanCalculator.custom(
+              principal: _int(agreement['principal']),
+              count: own.borrowerInstallments,
+              start: disbursedAt,
+              finalDate: own.finalRepaymentDate ?? disbursedAt,
+              minDaysBetween: minDaysBetween,
+              method: method,
+              annualPercent: _num(agreement['annualInterestPercent']),
+            )
+          : LoanCalculator.estimate(
+              principal: _int(agreement['principal']),
+              months: _int(agreement['durationMonths']),
+              frequency: frequency,
+              method: method,
+              annualPercent: _num(agreement['annualInterestPercent']),
+              firstDue: Frequency.next(disbursedAt, frequency),
+            );
       list = [for (final i in e.installments) {'number': i.number, 'amount': i.total, 'principal': i.principal, 'interest': i.interest}];
     }
-    final dates = LoanCalculator.dueDates(Frequency.next(disbursedAt, frequency), frequency, list.length);
+    final List<DateTime> dates = own != null
+        ? LoanCalculator.customDates(start: disbursedAt, finalDate: own.finalRepaymentDate ?? disbursedAt, count: list.length, minDaysBetween: minDaysBetween).dates
+        : LoanCalculator.dueDates(Frequency.next(disbursedAt, frequency), frequency, list.length);
     return [
       for (final (k, i) in list.indexed)
         {
@@ -1395,7 +2261,8 @@ abstract final class LoanPlans {
   /// `loan_disbursement`: the whole funded amount leaves the loan account,
   /// the fee going to the platform), `loan_disbursements/{loanId}`, the
   /// loan `active` with `outstandingAmount = totalRepayable`, and
-  /// `loan_schedules/{loanId}`.
+  /// `loan_schedules/{loanId}`. F38: [minDaysBetween] is the region's, for
+  /// the dates of a loan with the borrower's terms ([schedule]).
   static FinancePosting accept({
     required Loan loan,
     required Map<String, dynamic> agreement,
@@ -1405,6 +2272,7 @@ abstract final class LoanPlans {
     required DateTime now,
     String? txId,
     String? reference,
+    int minDaysBetween = BorrowerTerms.defaultMinDaysBetween,
   }) {
     final int funded = loan.fundedAmount;
     final LoanDisbursementSplit? split = loan.fees?.disbursement(funded);
@@ -1465,7 +2333,7 @@ abstract final class LoanPlans {
         'loanId': loan.id,
         'borrowerId': uid,
         'currency': loan.currency,
-        'installments': schedule(agreement, loan.frequency, now),
+        'installments': schedule(agreement, loan.frequency, now, loan: loan, minDaysBetween: minDaysBetween),
         'createdAt': _now,
         'updatedAt': _now,
       }),
@@ -1704,6 +2572,64 @@ abstract final class LoanPlans {
   static List<FinanceWrite> cancel(Loan l) => [
         FinanceWrite(_loan(l.id), 'update', {'status': 'cancelled', 'cancelledAt': _now, 'updatedAt': _now}),
       ];
+
+  /// The borrower [uid] pays their guarantor back [amount] of [debt] (F35),
+  /// in ONE transaction: the posting `wallet_{uid}_{CUR}` ->
+  /// `wallet_{guarantorId}_{CUR}` (`guarantor_reimbursement`, opening the
+  /// guarantor's wallet when [guarantorWalletExists] is false), the debt
+  /// (`repaidAmount`, `status` `repaid` once it reaches its amount,
+  /// `updatedAt`, `lastReimbursementTxId` naming the posting) and, with
+  /// [liftRestriction] ([liftsGuarantorRestriction]), the restriction
+  /// deleted from `users/{uid}`. Nothing else: the rules accept only these.
+  static FinancePosting reimburseGuarantor({
+    required GuarantorDebt debt,
+    required String uid,
+    required int amount,
+    required bool guarantorWalletExists,
+    required bool liftRestriction,
+    String? txId,
+    String? reference,
+  }) {
+    final String guarantorWallet = FinanceLedger.walletId(debt.guarantorId, debt.currency);
+    final posting = FinanceLedger.plan(
+      type: 'guarantor_reimbursement',
+      currency: debt.currency,
+      from: FinanceLedger.walletId(uid, debt.currency),
+      to: guarantorWallet,
+      amount: amount,
+      newAccounts: guarantorWalletExists ? const {} : {guarantorWallet: FinanceLedger.walletFields(debt.guarantorId, debt.currency)},
+      userIds: [uid, debt.guarantorId],
+      sourceKind: 'loan_guarantor_debts',
+      sourceId: debt.id,
+      createdBy: uid,
+      description: 'Guarantor reimbursement',
+      txId: txId,
+      reference: reference,
+    );
+    final GuarantorDebt after = debt.after(amount);
+    return FinancePosting(posting.txId, posting.reference, [
+      ...posting.writes,
+      FinanceWrite('loan_guarantor_debts/${debt.id}', 'update', {
+        'repaidAmount': after.repaidAmount,
+        'status': after.status,
+        'updatedAt': _now,
+        'lastReimbursementTxId': posting.txId,
+      }),
+      if (liftRestriction) FinanceWrite('users/$uid', 'update', {'financeRestriction': FieldValue.delete()}),
+    ]);
+  }
+
+  /// Whether paying a guarantor back lifts the borrower's restriction (F35):
+  /// only the one the admin set because a guarantor paid ([source]
+  /// `guarantor_paid`, naming the debt of [restrictionLoanId]), and only when
+  /// that debt is repaid and none of [debtsAfter] (every debt of the
+  /// borrower, as this payment leaves them) is still owed. Never a
+  /// restriction from anything else.
+  static bool liftsGuarantorRestriction({required String source, required String restrictionLoanId, required List<GuarantorDebt> debtsAfter}) =>
+      source == 'guarantor_paid' &&
+      restrictionLoanId.isNotEmpty &&
+      debtsAfter.any((d) => d.id == restrictionLoanId && d.isRepaid) &&
+      debtsAfter.every((d) => !d.isOwed);
 }
 
 /// The message (translation key) of a loan step's refusal; other reasons
@@ -1717,13 +2643,23 @@ abstract final class LoanErrors {
     'agreement_outdated': 'The agreement changed. Please read the new version.',
     'nothing_to_collect': 'There is nothing to collect yet.',
     'salary_cap_exceeded': 'The requested amount exceeds your salary cap (1/3 of confirmed salary).',
+    'salary_not_confirmed': 'In a Professional tontine, your monthly salary must be declared and confirmed by the tontine\'s administrator before you can request a loan.',
+    'salary_currency_mismatch': 'In a Professional tontine, request your loan in the currency of your confirmed salary.',
     'guarantor_required': 'A guarantor is required for this loan request.',
     'invite_self': 'You cannot select yourself as a guarantor.',
+    // F25: a Loan Centre loan.
+    'guarantor_cannot_lend': 'You are the guarantor of this loan: you cannot lend on it.',
     // F15: the guarantor's signature.
     'signature_name_mismatch': 'Type your full name exactly as it is on your account.',
     'signature_missing': 'Read the note, type your name and sign before accepting.',
     'signature_upload_failed': 'Your signature could not be saved. Check your connection and try again.',
     'guarantor_note_unavailable': 'The note could not be prepared: a name is missing. Try again, or contact support.',
+    // F38: the terms the borrower chose ([BorrowerTerms.problem]).
+    'loan_terms_unavailable': 'Your region no longer lets borrowers choose the terms of a loan. Open the request form again.',
+    'loan_rate_out_of_range': 'This interest rate is outside the limits of your region.',
+    'loan_installments_out_of_range': 'This number of installments is outside the limits of your region.',
+    'loan_date_too_early': 'The last repayment date is too early for this number of installments.',
+    'loan_date_too_late': 'The last repayment date is too far away for your region.',
   };
 
   static String? message(String? reason) => messages[reason];

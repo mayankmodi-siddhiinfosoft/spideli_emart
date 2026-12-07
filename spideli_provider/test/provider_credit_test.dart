@@ -6,6 +6,7 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/task_job_service.dart';
 import 'package:spideliprovider/utils/product_service_commission.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 
 /// The provider's credit, with the Admin Product & Service Commission (point 87)
 /// and task jobs (point 88): one transaction, once per booking.
@@ -38,6 +39,12 @@ void main() {
     return OnProviderOrderModel.fromJson(data);
   }
 
+  /// Accepts [order], whatever it already is: the flags alone keep its credit to once.
+  Future<void> accept(OnProviderOrderModel order) async {
+    await db.collection('provider_orders').doc('b1').update({'status': 'Order Placed'});
+    await FireStoreUtils.acceptBooking(order, newScheduleDateTime: Timestamp.fromDate(DateTime(2026, 11, 5)), countOnPlan: false);
+  }
+
   Future<num> balance() async => (await db.collection('users').doc('p1').get()).data()!['wallet_amount'] as num;
 
   Future<List<Map<String, dynamic>>> rows() async => (await db.collection('wallet').where('order_id', isEqualTo: 'b1').get()).docs.map((d) => d.data()).toList();
@@ -50,12 +57,15 @@ void main() {
   setUp(() async {
     db = FakeFirebaseFirestore();
     FireStoreUtils.firestore = db;
+    TransactionGuard.reset();
+    TransactionGuard.db = () => db;
+    TransactionGuard.uid = () => 'p1';
     await db.collection('users').doc('p1').set({'id': 'p1', 'wallet_amount': 1000});
   });
 
   group('an ordinary booking', () {
     test('credited with both commissions and their rows, in one go', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       expect(await balance(), closeTo(1000 + 110 - 10 - 5, 0.001));
       final all = await rows();
       expect(all, hasLength(3));
@@ -75,21 +85,21 @@ void main() {
 
     test('a second call pays nothing', () async {
       final order = await seed(booking());
-      await FireStoreUtils.providerWalletSet(order, true);
+      await accept(order);
       final after = await balance();
-      await FireStoreUtils.providerWalletSet(order, true);
+      await accept(order);
       expect(await balance(), after);
       expect(await rows(), hasLength(3));
     });
 
     test('not sent: nothing happens (an hourly booking at Accept)', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking(unit: 'Hourly')), false);
+      await accept(await seed(booking(unit: 'Hourly')));
       expect(await balance(), 1000);
       expect(await rows(), isEmpty);
     });
 
     test('cash: no credit, the commissions are still taken', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking(method: 'cod')), true);
+      await accept(await seed(booking(method: 'cod')));
       expect(await balance(), closeTo(1000 - 10 - 5, 0.001));
       expect(rowWithNote(await rows(), 'Booking Amount'), isNull);
     });
@@ -97,53 +107,53 @@ void main() {
     test('a booking that records no rule is not charged, whatever is set now', () async {
       await db.collection('users').doc('p1').set({'productServiceCommission': {'enable': true, 'type': 'percentage', 'commission': 20}}, SetOptions(merge: true));
       await db.collection('settings').doc('AdminProductServiceCommission').set({'isEnabled': true});
-      await FireStoreUtils.providerWalletSet(await seed(booking(extra: const {})), true);
+      await accept(await seed(booking(extra: const {})));
       expect(await balance(), closeTo(1000 + 110 - 10, 0.001));
       expect((await db.collection('wallet').doc('pscommission_b1').get()).exists, isFalse);
       expect((await db.collection('provider_orders').doc('b1').get()).data()!.containsKey('productServiceCommission'), isFalse);
     });
 
     test('a rule of none: null and 0, nothing moves', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking(extra: const {'productServiceCommissionType': null, 'productServiceCommissionValue': 0.0})), true);
+      await accept(await seed(booking(extra: const {'productServiceCommissionType': null, 'productServiceCommissionValue': 0.0})));
       expect(await balance(), closeTo(1000 + 110 - 10, 0.001));
     });
 
     test('above 0 on the booking, a panel took it: it is not taken again', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking(extra: const {...fivePercent, 'productServiceCommission': 5.0})), true);
+      await accept(await seed(booking(extra: const {...fivePercent, 'productServiceCommission': 5.0})));
       expect(await balance(), closeTo(1000 + 110 - 10, 0.001));
       expect((await db.collection('wallet').doc('pscommission_b1').get()).exists, isFalse);
     });
 
     test('a fixed amount is for each service ordered, and never more than the base', () async {
       final data = booking(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0})..['quantity'] = 3;
-      await FireStoreUtils.providerWalletSet(await seed(data), true);
+      await accept(await seed(data));
       expect((await db.collection('provider_orders').doc('b1').get()).data()!['productServiceCommission'], 45);
       await db.collection('provider_orders').doc('b1').delete();
       await db.collection('wallet').doc('pscommission_b1').delete();
-      await FireStoreUtils.providerWalletSet(await seed(booking(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 150.0})), true);
+      await accept(await seed(booking(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 150.0})));
       expect((await db.collection('provider_orders').doc('b1').get()).data()!['productServiceCommission'], 100);
     });
 
     test('a fixed amount on an hourly booking is once, whatever its hours', () async {
       final data = booking(unit: 'Hourly', extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0})..['quantity'] = 3;
-      await FireStoreUtils.creditCompletedBooking(await seed(data));
+      await FireStoreUtils.completeBooking(await seed(data));
       expect((await db.collection('provider_orders').doc('b1').get()).data()!['productServiceCommission'], 15);
     });
 
     test('the commission on an hourly booking follows the final price', () async {
       final data = booking(unit: 'Hourly')..['quantity'] = 3;
-      await FireStoreUtils.creditCompletedBooking(await seed(data));
+      await FireStoreUtils.completeBooking(await seed(data));
       expect(await balance(), closeTo(1000 + 330 - 30 - 15, 0.001));
     });
 
     test('a balance stored as text reads as its number', () async {
       await db.collection('users').doc('p1').set({'wallet_amount': '1000.00'}, SetOptions(merge: true));
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       expect(await balance(), closeTo(1095, 0.001));
     });
 
     test('a completed fixed-price booking is not credited again', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking()));
+      await FireStoreUtils.completeBooking(await seed(booking()));
       expect(await balance(), 1000);
     });
   });
@@ -155,53 +165,53 @@ void main() {
     test('credited at Accept, the charges paid during the job reach the provider at completion, once', () async {
       final data = booking();
       final order = await seed(data);
-      await FireStoreUtils.providerWalletSet(order, true);
+      await accept(order);
       expect(await balance(), closeTo(1095, 0.001));
       await db.collection('provider_orders').doc('b1').update({
         'extraChargesList': [charge(40), charge(60)],
         'extraPaymentStatus': true,
       });
       final completed = OnProviderOrderModel.fromJson((await db.collection('provider_orders').doc('b1').get()).data()!);
-      await FireStoreUtils.creditCompletedBooking(completed);
+      await FireStoreUtils.completeBooking(completed);
       expect(await balance(), closeTo(1095 + 100, 0.001), reason: 'no commission on extra charges');
-      await FireStoreUtils.creditCompletedBooking(completed);
+      await FireStoreUtils.completeBooking(completed);
       expect(await balance(), closeTo(1195, 0.001), reason: 'once');
       expect(rowWithNote(await rows(), 'Booking Extra charges')!['amount'], 100);
       expect(rowWithNote(await rows(), 'Booking Extra charges')!['isTopUp'], isTrue);
     });
 
     test('none: nothing moves', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking(extra: {...fivePercent, 'providerCredited': true})));
+      await FireStoreUtils.completeBooking(await seed(booking(extra: {...fivePercent, 'providerCredited': true})));
       expect(await balance(), 1000);
       expect(await rows(), isEmpty);
     });
 
     test('a charge not paid is not credited', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking(extra: {...fivePercent, 'providerCredited': true, 'extraChargesList': [charge(40), charge(60, paid: false)]})));
+      await FireStoreUtils.completeBooking(await seed(booking(extra: {...fivePercent, 'providerCredited': true, 'extraChargesList': [charge(40), charge(60, paid: false)]})));
       expect(await balance(), 1040);
     });
 
     test('cash: the provider already holds it', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking(method: 'cod', extra: {...fivePercent, 'providerCredited': true, 'extraChargesList': [charge(40)]})));
+      await FireStoreUtils.completeBooking(await seed(booking(method: 'cod', extra: {...fivePercent, 'providerCredited': true, 'extraChargesList': [charge(40)]})));
       expect(await balance(), 1000);
     });
 
     test('an older booking with its one charge', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking(extra: {...fivePercent, 'providerCredited': true, 'extraCharges': '25', 'extraChargesDescription': 'Cable', 'extraPaymentStatus': true})));
+      await FireStoreUtils.completeBooking(await seed(booking(extra: {...fivePercent, 'providerCredited': true, 'extraCharges': '25', 'extraChargesDescription': 'Cable', 'extraPaymentStatus': true})));
       expect(await balance(), 1025);
     });
 
     test('charges already in the credit at Accept are not paid again', () async {
       final order = await seed(booking(extra: {...fivePercent, 'extraChargesList': [charge(40)]}));
-      await FireStoreUtils.providerWalletSet(order, true);
+      await accept(order);
       expect(await balance(), closeTo(1000 + 110 + 40 - 10 - 5, 0.001));
       final completed = OnProviderOrderModel.fromJson((await db.collection('provider_orders').doc('b1').get()).data()!);
-      await FireStoreUtils.creditCompletedBooking(completed);
+      await FireStoreUtils.completeBooking(completed);
       expect(await balance(), closeTo(1135, 0.001));
     });
 
     test('an hourly booking is credited its charges once, with the booking', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking(unit: 'Hourly', extra: {...fivePercent, 'extraChargesList': [charge(40)]})));
+      await FireStoreUtils.completeBooking(await seed(booking(unit: 'Hourly', extra: {...fivePercent, 'extraChargesList': [charge(40)]})));
       expect(await balance(), closeTo(1000 + 110 + 40 - 10 - 5, 0.001));
     });
   });
@@ -216,7 +226,7 @@ void main() {
     }
 
     test('the provider gives back the credit and gets both commissions back, once', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       expect(await balance(), closeTo(1095, 0.001));
       await cancel();
       await FireStoreUtils.reverseCancelledCredits('p1');
@@ -237,7 +247,7 @@ void main() {
     });
 
     test('cash: there was no credit, so only the commissions come back', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking(method: 'cod')), true);
+      await accept(await seed(booking(method: 'cod')));
       expect(await balance(), closeTo(985, 0.001));
       await cancel();
       await FireStoreUtils.reverseCancelledCredits('p1');
@@ -245,7 +255,7 @@ void main() {
     });
 
     test('rows that moved nothing (older customer builds) do not count', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       await db.collection('wallet').doc('phantom1').set({'order_id': 'b1', 'user_id': 'p1', 'transactionUser': 'provider', 'payment_method': 'wallet', 'isTopUp': false, 'amount': 115, 'note': 'Booking Amount Refund'});
       await db.collection('wallet').doc('phantom2').set({'order_id': 'b1', 'user_id': 'p1', 'transactionUser': 'provider', 'payment_method': 'wallet', 'isTopUp': true, 'amount': 11.5, 'note': 'Admin commission refund'});
       await cancel();
@@ -262,21 +272,21 @@ void main() {
     });
 
     test('a cancellation before the reversal existed stays as it is', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       await cancel(at: Timestamp.fromDate(DateTime.utc(2026, 11, 2, 23)));
       await FireStoreUtils.reverseCancelledCredits('p1');
       expect(await balance(), closeTo(1095, 0.001));
     });
 
     test("an admin's cancellation is the panel's to settle", () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       await cancel(by: 'admin');
       await FireStoreUtils.reverseCancelledCredits('p1');
       expect(await balance(), closeTo(1095, 0.001));
     });
 
     test('a booking that is not cancelled, or that a panel already settled, is left alone', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       await FireStoreUtils.reverseCancelledCredits('p1');
       expect(await balance(), closeTo(1095, 0.001));
       await cancel();
@@ -286,7 +296,7 @@ void main() {
     });
 
     test('another provider\'s booking is not touched', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       await cancel();
       await db.collection('users').doc('p2').set({'id': 'p2', 'wallet_amount': 50});
       await FireStoreUtils.reverseCancelledCredits('p2');
@@ -295,7 +305,7 @@ void main() {
     });
 
     test('a task job credited at Accept gives back the same: its tasks were not credited yet', () async {
-      await FireStoreUtils.providerWalletSet(await seed(booking()), true);
+      await accept(await seed(booking()));
       await TaskJobService.addTask('b1', const BookingTask(id: 'a', title: 'Walls', price: 300));
       await cancel();
       await FireStoreUtils.reverseCancelledCredits('p1');
@@ -322,14 +332,14 @@ void main() {
     }
 
     test('at Accept a fixed-price job is credited as any booking, on the service', () async {
-      await FireStoreUtils.providerWalletSet(await seedJob(job()), true);
+      await accept(await seedJob(job()));
       expect(await balance(), closeTo(1000 + 110 - 10 - 5, 0.001));
     });
 
     test('at completion: its paid tasks, at their price, with the commission on them, once', () async {
       final OnProviderOrderModel order = await seedJob(job());
-      await FireStoreUtils.providerWalletSet(order, true);
-      await FireStoreUtils.creditCompletedBooking(order);
+      await accept(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 95 + 300 - 15, 0.001), reason: 'no current commission on tasks, as for extra charges');
       final all = await rows();
       expect(rowWithNote(all, TaskJob.creditedNote)!['amount'], 300);
@@ -339,45 +349,45 @@ void main() {
       final stored = (await db.collection('provider_orders').doc('b1').get()).data()!;
       expect(stored[TaskJob.tasksCredited], isTrue);
       expect(stored['productServiceCommission'], 20, reason: 'the service and the tasks');
-      await FireStoreUtils.creditCompletedBooking(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 95 + 300 - 15, 0.001));
     });
 
     test('hourly: the service as ever at completion, its tasks with it', () async {
       final data = job(unit: 'Hourly')..['quantity'] = 2;
-      await FireStoreUtils.creditCompletedBooking(await seedJob(data));
+      await FireStoreUtils.completeBooking(await seedJob(data));
       expect(await balance(), closeTo(1000 + 220 - 20 - 10 + 300 - 15, 0.001));
     });
 
     test('tasks paid in cash stay with the provider; the commission is still on them', () async {
       const BookingTask wallsInCash = BookingTask(id: 'a', title: 'Walls', price: 100, status: BookingTask.done, paid: true, paidMethod: 'cod');
       final order = await seedJob(job(), [wallsInCash, doors]);
-      await FireStoreUtils.creditCompletedBooking(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 200 - 15, 0.001));
     });
 
     test('a cash booking: tasks paid through the app are still the provider\'s', () async {
       final order = await seedJob(job(method: 'cod'));
-      await FireStoreUtils.creditCompletedBooking(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 300 - 15, 0.001));
     });
 
     test('a fixed commission is for each service: the tasks add none', () async {
       final order = await seedJob(job(extra: const {'productServiceCommissionType': 'fixed', 'productServiceCommissionValue': 15.0}));
-      await FireStoreUtils.providerWalletSet(order, true);
-      await FireStoreUtils.creditCompletedBooking(order);
+      await accept(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 110 - 10 - 15 + 300, 0.001));
     });
 
     test('a panel took it at Accept: the tasks\' part is still taken', () async {
       final order = await seedJob(job(extra: const {'productServiceCommission': 5.0, 'providerCredited': true}));
-      await FireStoreUtils.creditCompletedBooking(order);
+      await FireStoreUtils.completeBooking(order);
       expect(await balance(), closeTo(1000 + 300 - 15, 0.001));
       expect((await db.collection('provider_orders').doc('b1').get()).data()!['productServiceCommission'], 20);
     });
 
     test('an ordinary booking has nothing to do with it', () async {
-      await FireStoreUtils.creditCompletedBooking(await seed(booking()));
+      await FireStoreUtils.completeBooking(await seed(booking()));
       expect((await db.collection('provider_orders').doc('b1').get()).data()!.containsKey(TaskJob.tasksCredited), isFalse);
     });
   });

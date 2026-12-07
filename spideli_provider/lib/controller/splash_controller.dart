@@ -2,14 +2,13 @@ import 'dart:async';
 import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:spideliprovider/constant/constants.dart';
-import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/preferences.dart';
 import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
-import 'package:spideliprovider/ui/maintenance_mode_screen/maintenance_mode_screen.dart';
+import 'package:spideliprovider/utils/maintenance_mode.dart';
 import 'package:spideliprovider/ui/on_boarding_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_plan_screen.dart';
@@ -28,86 +27,101 @@ class SplashController extends GetxController {
   /// ever: an unreachable Firestore (no network, DNS failing) used to throw
   /// out of the redirect, and nothing ever moved on.
   static const Duration _retryDelay = Duration(seconds: 5);
-  bool _offlineToastShown = false;
+
+  /// Shown instead of the logo while the app cannot open without a
+  /// connection; the app keeps trying by itself.
+  bool offline = false;
+
+  /// Why, when it is known.
+  Object? error;
+
+  /// A try is running.
+  bool get redirecting => _redirecting;
+  bool _redirecting = false;
+  Timer? _retry;
 
   Future<void> redirectScreen() async {
+    if (_redirecting) return;
+    _redirecting = true;
+    _retry?.cancel();
+    if (offline) update();
     try {
       await _redirect();
     } catch (e) {
       log("Splash redirect failed, retrying in ${_retryDelay.inSeconds}s: $e");
-      if (!_offlineToastShown) {
-        _offlineToastShown = true;
-        ShowToastDialog.showToast("No internet connection. Please check your connection and try again.".tr);
-      }
-      if (!isClosed) Timer(_retryDelay, () => redirectScreen());
+      offline = true;
+      error = e;
+      update();
+      if (!isClosed) _retry = Timer(_retryDelay, () => redirectScreen());
+    } finally {
+      _redirecting = false;
+      if (offline && !isClosed) update();
     }
   }
 
   Future<void> _redirect() async {
-    if (await FireStoreUtils.isMaintenanceMode() == true) {
-      Get.offAll(() => MaintenanceModeScreen());
-      return;
+    // Closed by the admin: the maintenance screen covers this one until it is
+    // over (spec F28).
+    await MaintenanceMode.passed();
+    if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
+      Get.offAll(const OnBoardingScreen());
     } else {
-      if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
-        Get.offAll(const OnBoardingScreen());
-      } else {
-        auth.User? firebaseUser = auth.FirebaseAuth.instance.currentUser;
-        if (firebaseUser != null) {
-          User? user = await FireStoreUtils.getCurrentUser(firebaseUser.uid);
+      auth.User? firebaseUser = auth.FirebaseAuth.instance.currentUser;
+      if (firebaseUser != null) {
+        User? user = await FireStoreUtils.getCurrentUser(firebaseUser.uid);
 
-          if (user != null && user.role == USER_ROLE_PROVIDER) {
-            if (user.active == true) {
-              user.active = true;
-              user.role = USER_ROLE_PROVIDER;
-              // `value!` threw when FCM had no token yet (iOS, before the APNS
-              // token arrives). The shared helper also registers the
-              // `onTokenRefresh` write, so the stored token stays current. Not
-              // awaited: on iOS it can wait seconds for the APNs token, and the
-              // splash must not.
-              unawaited(NotificationService.syncTokenToUserDoc());
-              MyAppState.currentUser = user;
-              if (MyAppState.currentUser!.sectionId.isNotEmpty) {
-                await FireStoreUtils.getSectionsById(MyAppState.currentUser!.sectionId).then(
-                  (value) {
-                    if (value != null) {
-                      selectedSectionModel = value;
-                    }
-                  },
-                );
-              }
+        if (user != null && user.role == USER_ROLE_PROVIDER) {
+          if (user.active == true) {
+            user.active = true;
+            user.role = USER_ROLE_PROVIDER;
+            // `value!` threw when FCM had no token yet (iOS, before the APNS
+            // token arrives). The shared helper also registers the
+            // `onTokenRefresh` write, so the stored token stays current. Not
+            // awaited: on iOS it can wait seconds for the APNs token, and the
+            // splash must not.
+            unawaited(NotificationService.syncTokenToUserDoc());
+            MyAppState.currentUser = user;
+            if (MyAppState.currentUser!.sectionId.isNotEmpty) {
+              await FireStoreUtils.getSectionsById(MyAppState.currentUser!.sectionId).then(
+                (value) {
+                  if (value != null) {
+                    selectedSectionModel = value;
+                  }
+                },
+              );
+            }
 
-              if ((isSubscriptionModelApplied == true || selectedSectionModel?.adminCommision?.enable == true) &&
-                  MyAppState.currentUser?.sectionId.isNotEmpty == true &&
-                  MyAppState.currentUser?.subscriptionPlanId == null) {
-                Get.offAll(const SubscriptionPlanScreen(), arguments: {"isShowAppBar": false, "isDropdownDisable": MyAppState.currentUser?.sectionId.isEmpty == true ? false : true});
-              } else if ((MyAppState.currentUser?.sectionId == null || MyAppState.currentUser?.sectionId == '' || MyAppState.currentUser?.subscriptionPlanId == null) &&
-                  isSubscriptionModelApplied == false) {
-                Get.offAll(const DashBoardScreen(), arguments: {'user': MyAppState.currentUser});
-              } else if (user.subscriptionPlanId == null || isExpire(user) == true) {
-                if ((selectedSectionModel?.adminCommision?.enable == false || selectedSectionModel?.id == null) && isSubscriptionModelApplied == false) {
-                  Get.offAll(const DashBoardScreen(), arguments: {'user': user});
-                } else {
-                  Get.offAll(const SubscriptionPlanScreen(), arguments: {"isShowAppBar": false, "isDropdownDisable": MyAppState.currentUser?.sectionId.isEmpty == true ? false : true});
-                }
-              } else if (user.subscriptionPlan?.features?.ownerMobileApp == true && isExpire(user) == false) {
+            if ((isSubscriptionModelApplied == true || selectedSectionModel?.adminCommision?.enable == true) &&
+                MyAppState.currentUser?.sectionId.isNotEmpty == true &&
+                MyAppState.currentUser?.subscriptionPlanId == null) {
+              Get.offAll(const SubscriptionPlanScreen(), arguments: {"isShowAppBar": false, "isDropdownDisable": MyAppState.currentUser?.sectionId.isEmpty == true ? false : true});
+            } else if ((MyAppState.currentUser?.sectionId == null || MyAppState.currentUser?.sectionId == '' || MyAppState.currentUser?.subscriptionPlanId == null) &&
+                isSubscriptionModelApplied == false) {
+              Get.offAll(const DashBoardScreen(), arguments: {'user': MyAppState.currentUser});
+            } else if (user.subscriptionPlanId == null || isExpire(user) == true) {
+              if ((selectedSectionModel?.adminCommision?.enable == false || selectedSectionModel?.id == null) && isSubscriptionModelApplied == false) {
                 Get.offAll(const DashBoardScreen(), arguments: {'user': user});
               } else {
-                Get.offAll(const AppNotAccessScreen());
+                Get.offAll(const SubscriptionPlanScreen(), arguments: {"isShowAppBar": false, "isDropdownDisable": MyAppState.currentUser?.sectionId.isEmpty == true ? false : true});
               }
+            } else if (user.subscriptionPlan?.features?.ownerMobileApp == true && isExpire(user) == false) {
+              Get.offAll(const DashBoardScreen(), arguments: {'user': user});
             } else {
-              user.lastOnlineTimestamp = Timestamp.now();
-              // Only while the stored token is still this device's (field-level).
-              await NotificationService.clearTokenOnSignOut(user.id);
-
-              MyAppState.currentUser = null;
-              Get.offAll(AuthScreen());
+              Get.offAll(const AppNotAccessScreen());
             }
           } else {
+            user.lastOnlineTimestamp = Timestamp.now();
+            // Only while the stored token is still this device's (field-level).
+            await NotificationService.clearTokenOnSignOut(user.id);
+
+            MyAppState.currentUser = null;
             Get.offAll(AuthScreen());
           }
         } else {
           Get.offAll(AuthScreen());
         }
+      } else {
+        Get.offAll(AuthScreen());
       }
     }
   }

@@ -865,6 +865,9 @@ class DsRouteStop {
 
   /// Small caption above the address ("Pickup", "Drop-off", store name).
   final String? label;
+
+  /// After the label (F33: the account badge after a name in it).
+  final Widget? labelBadge;
   final String address;
 
   /// Right side content (time, distance, a call / navigate button).
@@ -873,7 +876,7 @@ class DsRouteStop {
   /// Stop already reached (greyed / checked).
   final bool done;
 
-  const DsRouteStop({required this.kind, required this.address, this.label, this.trailing, this.done = false});
+  const DsRouteStop({required this.kind, required this.address, this.label, this.labelBadge, this.trailing, this.done = false});
 }
 
 /// Vertical pickup → drop list with connecting line. Addresses wrap (max 2
@@ -929,7 +932,16 @@ class DsRouteStops extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (stops[i].label != null) Text(stops[i].label!, style: DsTypography.caption.copyWith(color: c.textMuted)),
+                              if (stops[i].label != null && stops[i].labelBadge == null) Text(stops[i].label!, style: DsTypography.caption.copyWith(color: c.textMuted)),
+                              if (stops[i].label != null && stops[i].labelBadge != null)
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(child: Text(stops[i].label!, style: DsTypography.caption.copyWith(color: c.textMuted))),
+                                    const SizedBox(width: 4),
+                                    stops[i].labelBadge!,
+                                  ],
+                                ),
                               Text(
                                 stops[i].address,
                                 maxLines: addressMaxLines,
@@ -1311,6 +1323,9 @@ class _DsSlideToConfirmState extends State<DsSlideToConfirm> with SingleTickerPr
 /// ```
 class DsRequestCard extends StatelessWidget {
   final String title;
+
+  /// After the title (F33: the account badge after a customer's name).
+  final Widget? titleBadge;
   final String? subtitle;
   final DsSection? section;
   final String? sectionLabel;
@@ -1338,6 +1353,7 @@ class DsRequestCard extends StatelessWidget {
   const DsRequestCard({
     super.key,
     required this.title,
+    this.titleBadge,
     this.subtitle,
     this.section,
     this.sectionLabel,
@@ -1370,7 +1386,17 @@ class DsRequestCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (section != null && sectionLabel != null) ...[DsSectionBadge(section: section!, label: sectionLabel!), const DsGap(DsSpace.sm)],
-              Semantics(header: true, child: Text(title, style: DsTypography.title.copyWith(color: c.textPrimary))),
+              if (titleBadge == null)
+                Semantics(header: true, child: Text(title, style: DsTypography.title.copyWith(color: c.textPrimary)))
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: Semantics(header: true, child: Text(title, style: DsTypography.title.copyWith(color: c.textPrimary)))),
+                    const SizedBox(width: 4),
+                    titleBadge!,
+                  ],
+                ),
               if (subtitle != null) Text(subtitle!, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
             ],
           ),

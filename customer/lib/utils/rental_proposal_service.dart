@@ -3,8 +3,11 @@ import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
+import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
+import 'package:customer/utils/cancel_once.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:get/get.dart';
 
 /// Customer side of the RentalCar price proposal (spec 4.9 / 7.11,
@@ -86,31 +89,44 @@ class RentalProposalService {
     return history;
   }
 
-  /// Returns null on success, else a message for the customer.
+  /// Returns null on success, else a message for the customer. [becomes]: the
+  /// proposal's statuses that prove [action] went through (none when it does
+  /// not change the status).
   static Future<String?> _update(
     String orderId, {
+    required String action,
+    List<String> becomes = const [],
     required String expectedStatus,
     bool requireOpenBooking = false,
     String? Function(Map<String, dynamic> order, Map<String, dynamic> proposal)? refuse,
     required Map<String, dynamic> Function(Map<String, dynamic> order, Map<String, dynamic> proposal) build,
   }) async {
     try {
-      return await FireStoreUtils.fireStore.runTransaction<String?>((tx) async {
-        final snap = await tx.get(_ref(orderId));
-        final data = snap.data();
-        if (data == null) return "Booking not found".tr;
-        final raw = data['priceProposal'];
-        if (raw is! Map || raw['status']?.toString() != expectedStatus) return "This price proposal has changed. Please check the latest status.".tr;
-        if (requireOpenBooking && !isOpenBooking(data['status']?.toString())) return "This booking can no longer be negotiated".tr;
-        final Map<String, dynamic> proposal = Map<String, dynamic>.from(raw);
-        final String? refusal = refuse?.call(data, proposal);
-        if (refusal != null) return refusal;
-        tx.update(_ref(orderId), build(data, proposal));
-        return null;
-      });
+      return await TransactionGuard.run<String?>(
+        () => FireStoreUtils.fireStore.runTransaction<String?>((tx) async {
+          final snap = await tx.get(_ref(orderId));
+          final data = snap.data();
+          if (data == null) throw CancelRefused("Booking not found".tr);
+          final raw = data['priceProposal'];
+          if (raw is! Map || raw['status']?.toString() != expectedStatus) throw CancelRefused("This price proposal has changed. Please check the latest status.".tr);
+          if (requireOpenBooking && !isOpenBooking(data['status']?.toString())) throw CancelRefused("This booking can no longer be negotiated".tr);
+          final Map<String, dynamic> proposal = Map<String, dynamic>.from(raw);
+          final String? refusal = refuse?.call(data, proposal);
+          if (refusal != null) throw CancelRefused(refusal);
+          tx.update(_ref(orderId), build(data, proposal));
+          return null;
+        }, timeout: TransactionGuard.firestoreLimit),
+        scope: 'rental:$orderId:proposal:$action',
+        id: orderId,
+        label: 'Request',
+        checks: [if (becomes.isNotEmpty) GuardCheck(_ref(orderId).path, field: 'priceProposal.status', values: becomes)],
+      );
+    } on CancelRefused catch (e) {
+      return e.message;
     } catch (e) {
       log("RentalProposalService failed: $e");
-      return "Something went wrong. Please try again.".tr;
+      if (TransactionGuard.failureOf(e) == TransactionFailure.busy) return '';
+      return (TransactionGuard.messageOf(e) ?? "Something went wrong. Please try again.").tr;
     }
   }
 
@@ -121,6 +137,8 @@ class RentalProposalService {
   static Future<String?> acceptCounter(String orderId) {
     return _update(
       orderId,
+      action: 'accept',
+      becomes: const ['accepted'],
       expectedStatus: 'countered',
       // A cancelled booking must not have its price rewritten.
       requireOpenBooking: true,
@@ -152,6 +170,8 @@ class RentalProposalService {
   static Future<String?> rejectCounter(String orderId) {
     return _update(
       orderId,
+      action: 'reject',
+      becomes: const ['rejected'],
       expectedStatus: 'countered',
       // A cancelled booking must not have its price rewritten.
       requireOpenBooking: true,
@@ -169,6 +189,8 @@ class RentalProposalService {
   static Future<String?> proposeAgain(String orderId, {required num amount, String? message}) {
     return _update(
       orderId,
+      action: 'propose:$amount',
+      becomes: const ['pending', 'countered', 'accepted'],
       expectedStatus: 'rejected',
       requireOpenBooking: true,
       build: (order, proposal) {
@@ -192,6 +214,7 @@ class RentalProposalService {
   static Future<String?> keepListedPrice(String orderId) {
     return _update(
       orderId,
+      action: 'keep',
       expectedStatus: 'rejected',
       requireOpenBooking: true,
       build: (order, proposal) {
@@ -220,23 +243,56 @@ class RentalBookingCancellation {
 
   static bool isCancellable(String? status) => cancellableStatuses.contains(status);
 
-  /// Returns null on success, else a message for the customer.
-  static Future<String?> cancel(String orderId, Map<String, dynamic> reasonFields) async {
+  /// The refund of booking [orderId] as it is [stored]: only what was actually
+  /// paid (bookings are paid during the trip, so a cancellable booking is
+  /// normally unpaid), never cash. Null when nothing is given back.
+  static WalletTransactionModel? refundRow(Map<String, dynamic> stored, {required String orderId, required double amount, String? regionId, String note = "Refund for cancelled booking"}) {
+    if (stored['paymentStatus'] != true || stored['paymentMethod']?.toString().toLowerCase() == "cod" || amount <= 0) return null;
+    return WalletTransactionModel(
+      id: CancelOnce.refundId(orderId),
+      amount: amount,
+      date: Timestamp.now(),
+      paymentMethod: 'wallet',
+      transactionUser: "customer",
+      userId: FireStoreUtils.getCurrentUid(),
+      isTopup: true,
+      // refund
+      orderId: orderId,
+      regionId: regionId,
+      note: note,
+      paymentStatus: "success",
+      serviceType: Constant.parcelServiceType,
+    );
+  }
+
+  /// Returns null on success, else a message for the customer. Never throws,
+  /// always ends (spec F27). [refund]: the wallet row that gives back what was
+  /// paid on the booking as stored, null when nothing was; credited in the
+  /// same transaction, once per booking ([CancelOnce.refundId]).
+  static Future<String?> cancel(String orderId, Map<String, dynamic> reasonFields, {WalletTransactionModel? Function(Map<String, dynamic> stored)? refund}) async {
     final ref = FireStoreUtils.fireStore.collection(CollectionName.rentalOrders).doc(orderId);
-    try {
-      return await FireStoreUtils.fireStore.runTransaction<String?>((tx) async {
+    String? credited;
+    final String? error = await CancelOnce.run(
+      ref.path,
+      failed: "Failed to cancel booking",
+      (tx, readRow) async {
+        credited = null;
         final snap = await tx.get(ref);
         final data = snap.data();
-        if (data == null) return "Booking not found".tr;
-        if (!isCancellable(data['status']?.toString())) return "This booking can no longer be cancelled".tr;
+        if (data == null) throw CancelRefused("Booking not found".tr);
+        if (CancelOnce.isDone(data, Constant.orderCancelled)) return;
+        if (!isCancellable(data['status']?.toString())) throw CancelRefused("This booking can no longer be cancelled".tr);
+        final WalletTransactionModel? row = refund?.call(data);
+        if (row != null) {
+          if (!await FireStoreUtils.applyRefundTx(tx, row, row.amount ?? 0, row.userId ?? '', readRow: readRow)) return;
+          credited = row.userId;
+        }
         // Before any driver accepted: the driver the dispatch was only
         // offering it to comes off the booking. An accepted driver stays.
         tx.update(ref, {'status': Constant.orderCancelled, ...BookingStatusTabs.offeredDriverCleared(data['status']?.toString()), ...reasonFields});
-        return null;
-      });
-    } catch (e) {
-      log("RentalBookingCancellation failed: $e");
-      return "Failed to cancel booking".tr;
-    }
+      },
+    );
+    if (error == null && credited != null) await CancelOnce.walletChanged(credited!);
+    return error;
   }
 }

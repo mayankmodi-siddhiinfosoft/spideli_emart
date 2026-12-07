@@ -40,7 +40,8 @@ abstract final class ProviderRegion {
       for (final DocumentReference<Map<String, dynamic>> ref in stale.sublist(start, end)) {
         batch.update(ref, {'regionId': regionId});
       }
-      if (end == stale.length) batch.set(user, {'regionId': regionId}, SetOptions(merge: true));
+      // `update`: a deleted profile (spec F30) is not created again.
+      if (end == stale.length) batch.update(user, {'regionId': regionId});
       await batch.commit();
       start = end;
     } while (start < stale.length);

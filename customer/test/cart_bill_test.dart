@@ -2,6 +2,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/cart_controller.dart';
 import 'package:customer/lang/app_en.dart';
 import 'package:customer/models/cart_product_model.dart';
+import 'package:customer/models/coupon_model.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/models/vendor_model.dart';
@@ -85,6 +86,26 @@ void main() {
     await controller.calculatePrice();
     expect(controller.billWorkedOut, isFalse);
     expect(controller.totalAmount.value, 0);
+  });
+
+  test('an order of the same cart to another address, time, or with other notes, tip or coupon is another one (F27)', () async {
+    final CartController controller = cart();
+    final List<String> seen = [controller.how];
+    void changed(void Function() change) {
+      change();
+      expect(seen, isNot(contains(controller.how)));
+      seen.add(controller.how);
+    }
+
+    expect(cart().how, seen.single, reason: 'the same order');
+    changed(() => controller.selectedAddress.value = ShippingAddress(id: 'home', location: UserLocation(latitude: 4.05, longitude: 9.7)));
+    changed(() => controller.selectedAddress.value = ShippingAddress(id: 'home', location: UserLocation(latitude: 4.06, longitude: 9.7)));
+    changed(() => controller.deliveryType.value = 'schedule');
+    changed(() => controller.scheduleDateTime.value = DateTime(2026, 12, 24, 18));
+    changed(() => controller.reMarkController.value.text = 'No onions');
+    changed(() => controller.deliveryTips.value = 100);
+    changed(() => controller.selectedCouponModel.value = CouponModel(id: 'c1'));
+    changed(() => controller.selectedPaymentMethod.value = 'cod');
   });
 
   testWidgets('an order on a failed bill is refused: nothing is saved, no money moves', (tester) async {

@@ -1,6 +1,7 @@
 import 'package:customer/screen_ui/finance/bill_screens.dart';
 import 'package:customer/screen_ui/finance/card_screens.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/financing_screens.dart';
 import 'package:customer/screen_ui/finance/insurance_screens.dart';
@@ -19,6 +20,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_intel_rules.dart';
 import 'package:customer/utils/finance_investment_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -106,19 +108,27 @@ class AiAssistantScreen extends StatelessWidget {
     return FinScaffold(
       title: "AI assistant".tr,
       body: FinBody(children: [
-        FinSection(
-          title: "Coach".tr,
-          padding: _listPadding,
-          children: [
-            FinListTile(
-              icon: Icons.support_agent_rounded,
-              iconTone: DsTone.brand,
-              title: "Financial coach".tr,
-              subtitle: "Ask about budgeting, saving, borrowing, insurance or investing".tr,
-              chevron: true,
-              onTap: () => Get.to(() => const CoachScreen()),
-            ),
-          ],
+        // F36: greyed while intelligence (the coach's service) is off. It
+        // still opens: the coach's screen says why, and keeps the way to
+        // stop the coach and delete its conversations.
+        FinanceServiceStates(
+          builder: (context, states) {
+            final bool off = FinanceServiceSwitch.isOff(states, FinanceModules.intelligence);
+            return FinSection(
+              title: "Coach".tr,
+              padding: _listPadding,
+              children: [
+                FinListTile(
+                  icon: Icons.support_agent_rounded,
+                  iconTone: off ? DsTone.neutral : DsTone.brand,
+                  title: "Financial coach".tr,
+                  subtitle: off ? "Not available".tr : "Ask about budgeting, saving, borrowing, insurance or investing".tr,
+                  chevron: true,
+                  onTap: () => Get.to(() => const CoachScreen()),
+                ),
+              ],
+            );
+          },
         ),
         FinSection(
           title: "Simulators".tr,
@@ -155,8 +165,17 @@ class CoachScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Loaded once (not at every rebuild); a failed read offers Retry.
-    return FinConfig<IntelligenceConfig>(
+    // F36: the coach is part of intelligence, off as a whole: the admin's
+    // words in place of the screen while it is switched off. What the
+    // customer gave stays theirs to take back meanwhile: the consent and
+    // the conversations.
+    return FinanceServiceScreen(
+      module: FinanceModules.intelligence,
+      title: "Financial coach".tr,
+      icon: Icons.support_agent_rounded,
+      whileOff: (context) => const [_CoachWhileOff()],
+      // Loaded once (not at every rebuild); a failed read offers Retry.
+      child: FinConfig<IntelligenceConfig>(
       load: FinanceIntelService.config,
       builder: (context, st) {
         final coach = st.config?.coach;
@@ -190,6 +209,7 @@ class CoachScreen extends StatelessWidget {
           ),
         );
       },
+      ),
     );
   }
 }
@@ -286,76 +306,106 @@ class _ConsentViewState extends State<_ConsentView> {
   }
 }
 
+/// Under the admin's words while the coach is switched off (F36), for
+/// someone who agreed to the coach and has not stopped it: its settings,
+/// where the coach is stopped and its conversations deleted. Nothing for
+/// anyone else.
+class _CoachWhileOff extends StatefulWidget {
+  const _CoachWhileOff();
+
+  @override
+  State<_CoachWhileOff> createState() => _CoachWhileOffState();
+}
+
+class _CoachWhileOffState extends State<_CoachWhileOff> {
+  late final Stream<CoachConsent?> _consent = FinanceIntelService.consent();
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<CoachConsent?>(
+        stream: _consent,
+        builder: (context, cs) {
+          final CoachConsent? consent = cs.data;
+          if (consent == null || consent.withdrawn) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: DsSpace.lg),
+            child: DsButton.secondary(label: "Coach settings".tr, icon: Icons.settings_outlined, expand: true, onPressed: () => _coachSettings(consent)),
+          );
+        },
+      );
+}
+
+/// The coach's settings: what it may use, and stopping it (with or without
+/// deleting the conversations). Never refused, also while the coach is off.
+Future<void> _coachSettings(CoachConsent consent) async {
+  await finSheet(
+    title: "Coach settings".tr,
+    child: _navy(StatefulBuilder(
+      builder: (context, setState) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: consent.shareSummary,
+            title: Text("Use my Spideli Finance totals".tr, style: DsTypography.bodyStrong.copyWith(color: DsColors.of(context).textPrimary)),
+            subtitle: Text("Only totals, never documents or transaction details.".tr, style: DsTypography.bodySm.copyWith(color: DsColors.of(context).textSecondary)),
+            onChanged: (v) async {
+              Get.back();
+              await FinanceUi.run(() => FinanceIntelService.setShareSummary(v));
+            },
+          ),
+          Divider(color: DsColors.of(context).divider),
+          DsButton.ghost(
+            label: "Stop using the coach".tr,
+            icon: Icons.block_rounded,
+            expand: true,
+            // dangerStrong: readable as text on the sheet (danger is too light).
+            color: DsColors.of(context).dangerStrong,
+            onPressed: () async {
+              Get.back();
+              // Two ways to stop: keep the conversations, or delete them too.
+              final choice = await finSheet<String>(
+                title: "Stop using the coach?".tr,
+                child: _navy(Builder(
+                  builder: (context) {
+                    final c = DsColors.of(context);
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text("You can also delete all your conversations.".tr, style: DsTypography.body.copyWith(color: c.textSecondary)),
+                        const DsGap(DsSpace.lg),
+                        // The weight follows what is lost: stopping keeps the
+                        // conversations, deleting them cannot be undone.
+                        DsButton.secondary(label: "Stop".tr, icon: Icons.block_rounded, expand: true, onPressed: () => Get.back(result: 'keep')),
+                        const DsGap(DsSpace.sm),
+                        DsButton.danger(label: "Stop and delete".tr, icon: Icons.delete_outline_rounded, expand: true, onPressed: () => Get.back(result: 'delete')),
+                        DsButton.ghost(label: "Cancel".tr, expand: true, onPressed: () => Get.back()),
+                      ],
+                    );
+                  },
+                )),
+              );
+              if (choice != null) await FinanceUi.run(() => FinanceIntelService.withdrawConsent(deleteHistory: choice == 'delete'));
+            },
+          ),
+        ],
+      ),
+    )),
+  );
+}
+
 class _Sessions extends StatelessWidget {
   final CoachConfig config;
   final CoachConsent consent;
 
   const _Sessions({required this.config, required this.consent});
 
-  Future<void> _settings(BuildContext context) async {
-    await finSheet(
-      title: "Coach settings".tr,
-      child: _navy(StatefulBuilder(
-        builder: (context, setState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: consent.shareSummary,
-              title: Text("Use my Spideli Finance totals".tr, style: DsTypography.bodyStrong.copyWith(color: DsColors.of(context).textPrimary)),
-              subtitle: Text("Only totals, never documents or transaction details.".tr, style: DsTypography.bodySm.copyWith(color: DsColors.of(context).textSecondary)),
-              onChanged: (v) async {
-                Get.back();
-                await FinanceUi.run(() => FinanceIntelService.setShareSummary(v));
-              },
-            ),
-            Divider(color: DsColors.of(context).divider),
-            DsButton.ghost(
-              label: "Stop using the coach".tr,
-              icon: Icons.block_rounded,
-              expand: true,
-              // dangerStrong: readable as text on the sheet (danger is too light).
-              color: DsColors.of(context).dangerStrong,
-              onPressed: () async {
-                Get.back();
-                // Two ways to stop: keep the conversations, or delete them too.
-                final choice = await finSheet<String>(
-                  title: "Stop using the coach?".tr,
-                  child: _navy(Builder(
-                    builder: (context) {
-                      final c = DsColors.of(context);
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text("You can also delete all your conversations.".tr, style: DsTypography.body.copyWith(color: c.textSecondary)),
-                          const DsGap(DsSpace.lg),
-                          // The weight follows what is lost: stopping keeps the
-                          // conversations, deleting them cannot be undone.
-                          DsButton.secondary(label: "Stop".tr, icon: Icons.block_rounded, expand: true, onPressed: () => Get.back(result: 'keep')),
-                          const DsGap(DsSpace.sm),
-                          DsButton.danger(label: "Stop and delete".tr, icon: Icons.delete_outline_rounded, expand: true, onPressed: () => Get.back(result: 'delete')),
-                          DsButton.ghost(label: "Cancel".tr, expand: true, onPressed: () => Get.back()),
-                        ],
-                      );
-                    },
-                  )),
-                );
-                if (choice != null) await FinanceUi.run(() => FinanceIntelService.withdrawConsent(deleteHistory: choice == 'delete'));
-              },
-            ),
-          ],
-        ),
-      )),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return FinScaffold(
       title: "Financial coach".tr,
-      actions: [DsIconButton(icon: Icons.settings_outlined, semanticLabel: "Coach settings".tr, onPressed: () => _settings(context))],
+      actions: [DsIconButton(icon: Icons.settings_outlined, semanticLabel: "Coach settings".tr, onPressed: () => _coachSettings(consent))],
       bottomBar: DsStickyBar(
         child: DsButton.primary(
           label: "New conversation".tr,
@@ -471,7 +521,7 @@ class _CoachChatScreenState extends State<CoachChatScreen> {
         });
       }
     } on FinanceException catch (e) {
-      ShowToastDialog.showToast(FinanceErrors.messageKey(e.reason).tr);
+      if (!FinanceUi.sayServiceOff(e)) ShowToastDialog.showToast(FinanceErrors.messageKey(e.reason).tr);
       if (mounted && _input.text.isEmpty) _input.text = t;
     } catch (_) {
       ShowToastDialog.showToast(FinanceErrors.messageKey(null).tr);

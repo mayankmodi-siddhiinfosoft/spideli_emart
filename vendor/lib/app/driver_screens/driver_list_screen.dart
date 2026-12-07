@@ -8,6 +8,8 @@ import 'package:vendor/constant/constant.dart';
 import 'package:vendor/controller/driver_list_controller.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 
 class DriverListScreen extends StatelessWidget {
   const DriverListScreen({super.key});
@@ -18,6 +20,8 @@ class DriverListScreen extends StatelessWidget {
       init: DriverListController(),
       builder: (controller) {
         final c = context.dsColors;
+        // Read here: the cards are built by a GetBuilder of their own.
+        final bool canDelete = controller.canDelete.value;
         return DsScaffold.collapsing(
           title: "Manage Delivery Man".tr,
           actions: [
@@ -119,6 +123,7 @@ class DriverListScreen extends StatelessWidget {
                                 builder: (controller) {
                                   return _DriverCard(
                                     driver: controller.driverUserList[index],
+                                    onDelete: canDelete ? () => controller.deleteDriver(controller.driverUserList[index]) : null,
                                     onTap: () {
                                       Get.to(const AddDriverScreen(), arguments: {"driverModel": controller.driverUserList[index]})!.then((value) {
                                         if (value == true) {
@@ -225,7 +230,10 @@ class _DriverCard extends StatelessWidget {
   final UserModel driver;
   final VoidCallback onTap;
   final ValueChanged<bool> onActiveChanged;
-  const _DriverCard({required this.driver, required this.onTap, required this.onActiveChanged});
+
+  /// Null: this user may not delete a delivery man (only the store's owner).
+  final VoidCallback? onDelete;
+  const _DriverCard({required this.driver, required this.onTap, required this.onActiveChanged, this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -251,7 +259,11 @@ class _DriverCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
+                // Green, grey, or black when the account was deleted (F33).
+                AccountName(
+                  mark: AccountMarks.driverProfile(driver),
+                  child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(c.textPrimary)),
+                ),
                 const DsGap(DsSpace.xs),
                 _ContactLine(icon: Icons.phone_outlined, text: "${driver.countryCode} ${driver.phoneNumber}"),
                 _ContactLine(icon: Icons.mail_outline_rounded, text: driver.email.toString()),
@@ -267,9 +279,15 @@ class _DriverCard extends StatelessWidget {
               ],
             ),
           ),
-          Semantics(
-            label: "Active".tr,
-            child: Switch.adaptive(value: isActive, onChanged: onActiveChanged),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Semantics(
+                label: "Active".tr,
+                child: Switch.adaptive(value: isActive, onChanged: onActiveChanged),
+              ),
+              if (onDelete != null) DsIconButton(icon: Icons.delete_outline_rounded, semanticLabel: 'Delete'.tr, color: c.danger, onPressed: onDelete),
+            ],
           ),
         ],
       ),

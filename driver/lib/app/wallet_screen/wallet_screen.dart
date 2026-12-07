@@ -392,6 +392,7 @@ class WalletScreen extends StatelessWidget {
                           icon: Icons.arrow_upward_rounded,
                           size: DsButtonSize.lg,
                           expand: true,
+                          loading: controller.withdrawing.value,
                           onPressed: () async {
                             if (controller.amountTextFieldController.value.text.isEmpty) {
                               ShowToastDialog.showToast("Please enter amount".tr);
@@ -410,7 +411,6 @@ class WalletScreen extends StatelessWidget {
                                 driverID: controller.userModel.value.id,
                                 paymentStatus: "Pending",
                                 paidDate: Timestamp.now(),
-                                id: Constant.getUuid(),
                                 note: controller.noteTextFieldController.value.text,
                                 withdrawMethod: controller.selectedValue.value == 0
                                     ? "bank"
@@ -426,16 +426,9 @@ class WalletScreen extends StatelessWidget {
                                 // APP-SPEC-92 §7: the operator and number the admin pays.
                                 myCoolPay: controller.selectedValue.value == 5 ? MyCoolPayWithdraw.fromJson(controller.withdrawMethodModel.value.myCoolPay?.toJson() ?? {}) : null,
                               );
-                              await FireStoreUtils.withdrawWalletAmount(withdrawHistory);
-                              await FireStoreUtils.updateUserWallet(
-                                      amount: "-${controller.amountTextFieldController.value.text}", userId: FireStoreUtils.getCurrentUid())
-                                  .then((value) {
+                              if (await controller.requestWithdrawal(withdrawHistory) && context.mounted && ModalRoute.of(context)?.isCurrent == true) {
                                 Get.back();
-                                FireStoreUtils.sendPayoutMail(
-                                    amount: controller.amountTextFieldController.value.text,
-                                    payoutrequestid: withdrawHistory.id.toString());
-                                controller.getWalletTransaction();
-                              });
+                              }
                             }
                           },
                         ),

@@ -2,7 +2,6 @@ import 'package:customer/screen_ui/on_demand_service/on_demand_home_screen.dart'
 import 'package:customer/screen_ui/on_demand_service/provider_plans_section.dart';
 import 'package:customer/screen_ui/cab_service_screens/widget/service_verified.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -31,7 +30,8 @@ class ProviderScreen extends StatelessWidget {
               const DsGap(DsSpace.md),
               ServiceVerified.nameText(
                 user?.fullName() ?? '',
-                verified: VerifiedRules.documents(user?.isDocumentVerify),
+                // The profile just read: green or grey; nothing while loading.
+                mark: user == null ? AccountMark.none : AccountMark.flag(user.isDocumentVerify == true),
                 textAlign: TextAlign.center,
                 style: DsTypography.headline.copyWith(color: Colors.white),
                 size: 20,

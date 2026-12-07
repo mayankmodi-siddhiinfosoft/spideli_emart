@@ -6,6 +6,9 @@ import 'package:customer/models/section_model.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/restaurant_details_screen/restaurant_details_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.dart';
+import 'package:customer/screen_ui/events/event_details_screen.dart';
+import 'package:customer/screen_ui/events/events_home_screen.dart';
+import 'package:customer/utils/event_rules.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:customer/models/service_group_model.dart';
 import 'package:customer/models/tax_model.dart';
@@ -131,6 +134,11 @@ class ServiceListController extends GetxController {
     final BannerTarget target = banner.targetIn(section.serviceTypeFlag);
     if (target == BannerTarget.none) return;
     final String id = banner.redirectId!.trim();
+    if (target == BannerTarget.event) {
+      // Spideli F5: the event's page reads the event itself.
+      Get.to(() => EventDetailsScreen(eventId: id));
+      return;
+    }
     ShowToastDialog.showLoader("Please wait...".tr);
     try {
       if (target == BannerTarget.service) {
@@ -237,6 +245,9 @@ class ServiceListController extends GetxController {
       Get.to(ParcelDashboardScreen());
     } else if (sectionModel.serviceTypeFlag == "ondemand-service") {
       Get.to(OnDemandDashboardScreen());
+    } else if (EventSection.isEvent(sectionModel)) {
+      // Spideli F5 (APP-SPEC-F5-EVENT-TICKETS 2.1): the Events home.
+      Get.to(() => EventsHomeScreen(section: sectionModel));
     } else {
       Get.to(() => DashBoardScreen());
     }

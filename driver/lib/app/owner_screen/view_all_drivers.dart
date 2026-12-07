@@ -6,6 +6,7 @@ import 'package:driver/models/user_model.dart';
 import 'package:driver/services/online_status_rules.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/themes/ds/ds.dart';
+import 'package:driver/widget/account_mark_of.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -58,7 +59,7 @@ class ViewAllDriverScreen extends StatelessWidget {
                           });
                         },
                         onDelete: () {
-                          controller.deleteDriver(driver.id.toString());
+                          controller.deleteDriver(driver);
                         },
                         onViewOrders: () {
                           Get.to(() => const DriverOrderList(), arguments: {
@@ -119,7 +120,7 @@ class _DriverCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(driver.fullName(), style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    CompanyDriverName(driver: driver, style: t.titleSm),
                     const DsGap(DsSpace.xxs),
                     Text(
                       '${driver.countryCode ?? ''} ${driver.phoneNumber ?? ''}',

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +17,8 @@ import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/schedule_picker.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
+import 'package:vendor/utils/store_money.dart';
+import 'package:vendor/utils/transaction_guard.dart';
 
 class WalletScreen extends StatelessWidget {
   const WalletScreen({super.key});
@@ -189,7 +193,7 @@ class WalletScreen extends StatelessWidget {
     // MyCoolPay set up, say), and a hidden option has no details to send.
     final int? selected = WalletController.withdrawSelection(controller.selectedValue.value, controller.visibleWithdrawOptions());
     if (selected != null) controller.selectedValue.value = selected;
-    return showModalBottomSheet(
+    return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       isDismissible: true,
@@ -347,7 +351,9 @@ class WalletScreen extends StatelessWidget {
                     icon: Icons.north_east_rounded,
                     size: DsButtonSize.lg,
                     expand: true,
+                    loading: controller.withdrawing.value,
                     onPressed: () async {
+                      if (controller.withdrawing.value) return;
                       if (controller.amountTextFieldController.value.text.isEmpty) {
                         ShowToastDialog.showToast("Please enter amount".tr);
                       } else if (controller.noteTextFieldController.value.text.isEmpty) {
@@ -362,62 +368,55 @@ class WalletScreen extends StatelessWidget {
                         // Only an option the sheet shows carries its details.
                         ShowToastDialog.showToast("Please select payment method".tr);
                       } else {
-                        WithdrawalModel withdrawHistory = WithdrawalModel(
+                        final int option = controller.selectedValue.value;
+                        final String method = option == 0
+                            ? "bank"
+                            : option == 1
+                            ? "flutterwave"
+                            : option == 2
+                            ? "paypal"
+                            : option == 3
+                            ? "razorpay"
+                            : option == 5
+                            ? MyCoolPayWithdrawal.method
+                            : "stripe";
+                        final double withdrawAmount = double.parse(controller.amountTextFieldController.value.text);
+                        final String vendorId = controller.vendorModel.value.id ?? controller.userModel.value.vendorID ?? '';
+                        final String ownerId = controller.vendorModel.value.author ?? FireStoreUtils.getCurrentUid();
+                        final WithdrawalModel withdrawHistory = WithdrawalModel(
                           amount: controller.amountTextFieldController.value.text,
                           vendorID: controller.vendorModel.value.id ?? controller.userModel.value.vendorID,
                           paymentStatus: "Pending",
                           paidDate: Timestamp.now(),
-                          id: Constant.getUuid(),
+                          // The same request on every attempt.
+                          id: AttemptIds.of(StoreWithdrawal.scope(vendorId: vendorId, amount: withdrawAmount, method: method), Constant.getUuid),
                           note: controller.noteTextFieldController.value.text,
-                          withdrawMethod: controller.selectedValue.value == 0
-                              ? "bank"
-                              : controller.selectedValue.value == 1
-                              ? "flutterwave"
-                              : controller.selectedValue.value == 2
-                              ? "paypal"
-                              : controller.selectedValue.value == 3
-                              ? "razorpay"
-                              : controller.selectedValue.value == 5
-                              ? MyCoolPayWithdrawal.method
-                              : "stripe",
-                          myCoolPay: controller.selectedValue.value == 5 ? controller.withdrawMethodModel.value.myCoolPay : null,
+                          withdrawMethod: method,
+                          myCoolPay: option == 5 ? controller.withdrawMethodModel.value.myCoolPay : null,
                         );
-                        final double withdrawAmount = double.parse(controller.amountTextFieldController.value.text);
-                        final String vendorId = controller.vendorModel.value.id ?? controller.userModel.value.vendorID ?? '';
-                        final String ownerId = controller.vendorModel.value.author ?? FireStoreUtils.getCurrentUid();
+                        Future<void> placed() async {
+                          unawaited(TransactionGuard.after(() => FireStoreUtils.sendPayoutMail(amount: withdrawHistory.amount!, payoutrequestid: withdrawHistory.id.toString())));
+                          if (!controller.isClosed) unawaited(TransactionGuard.after(() => controller.getWalletTransaction(false)));
+                        }
+
+                        final ModalRoute<dynamic>? sheet = ModalRoute.of(context1);
+                        controller.withdrawing.value = true;
                         ShowToastDialog.showLoader("Please wait".tr);
-                        // Debit first, with the balance re-checked inside the
-                        // transaction, so a double tap or a second device
-                        // can't withdraw the same money twice.
                         try {
-                          final num? debited = await FireStoreUtils.adjustVendorWallet(
-                            amount: -withdrawAmount,
-                            vendorId: vendorId,
-                            ownerId: ownerId,
-                            requireStoreFunds: true,
-                          );
-                          if (debited == null) {
-                            ShowToastDialog.closeLoader();
-                            ShowToastDialog.showToast("Could not place withdraw request. Please try again.".tr);
-                            return;
-                          }
+                          await StoreWithdrawal.request(withdrawHistory, amount: withdrawAmount, vendorId: vendorId, ownerId: ownerId, onLate: placed);
+                          ShowToastDialog.closeLoader();
+                          // Only this sheet: the user may have left it.
+                          if (sheet?.isCurrent ?? false) Get.back();
+                          await placed();
                         } on InsufficientStoreFunds {
                           ShowToastDialog.closeLoader();
                           ShowToastDialog.showToast("You are not able to place Withdraw request due to insufficient wallet amount".tr);
-                          return;
-                        }
-                        final bool created = await FireStoreUtils.withdrawWalletAmount(withdrawHistory);
-                        if (!created) {
-                          // Put the money back rather than leave a debit with no payout request.
-                          await FireStoreUtils.adjustVendorWallet(amount: withdrawAmount, vendorId: vendorId, ownerId: ownerId);
+                        } catch (e) {
                           ShowToastDialog.closeLoader();
-                          ShowToastDialog.showToast("Could not place withdraw request. Please try again.".tr);
-                          return;
+                          TransactionGuard.show(e, refused: "Could not place withdraw request. Please try again.");
+                        } finally {
+                          controller.withdrawing.value = false;
                         }
-                        ShowToastDialog.closeLoader();
-                        Get.back();
-                        FireStoreUtils.sendPayoutMail(amount: controller.amountTextFieldController.value.text, payoutrequestid: withdrawHistory.id.toString());
-                        controller.getWalletTransaction(false);
                       }
                     },
                   ),
@@ -427,7 +426,10 @@ class WalletScreen extends StatelessWidget {
           },
         ),
       ),
-    );
+    ).whenComplete(() {
+      // Left during the spinner (back button): the request goes on by itself.
+      if (controller.withdrawing.value) ShowToastDialog.closeLoader();
+    });
   }
 }
 

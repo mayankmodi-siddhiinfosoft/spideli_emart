@@ -1,6 +1,6 @@
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/live_unread_badge.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:flutter/material.dart';
 
 /// Chat-inbox row shared by the provider and worker inboxes (archetype J).
@@ -19,10 +19,10 @@ class InboxRow extends StatelessWidget {
   /// (the thread is shared with the order's other chat).
   final String? peerId;
 
-  /// The other party is verified (client point 111): the green badge after
-  /// [name]. The caller decides by role (provider `users/{uid}`, worker
-  /// `providers_workers/{id}`, both `isDocumentVerify == true`).
-  final bool verified;
+  /// The other party's badge after [name] (client point 111, F33: green,
+  /// grey, black for a deleted account), once [markFuture] answers. The
+  /// caller decides by role (`ChatVerified.mark`).
+  final Future<AccountMark>? markFuture;
 
   const InboxRow({
     super.key,
@@ -33,7 +33,7 @@ class InboxRow extends StatelessWidget {
     required this.onTap,
     this.threadId,
     this.peerId,
-    this.verified = false,
+    this.markFuture,
   });
 
   @override
@@ -58,7 +58,7 @@ class InboxRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: VerifiedName(verified: verified, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                        child: FutureAccountName(future: markFuture, child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
                       ),
                       const DsGap(DsSpace.sm),
                       Text(time, style: t.caption.tabular),

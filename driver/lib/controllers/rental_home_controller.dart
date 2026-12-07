@@ -10,7 +10,9 @@ import 'package:driver/constant/send_notification.dart';
 import 'package:driver/models/rental_order_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/wallet_transaction_model.dart';
+import 'package:driver/services/order_settlement.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -36,12 +38,16 @@ class RentalHomeController extends GetxController {
   @override
   void onInit() {
     getBookingData();
+    // The money of bookings ended without signal: now, and when it is back.
+    _resumeCredits();
+    NetworkMonitor.offline.addListener(_resumeCredits);
     // TODO: implement onInit
     super.onInit();
   }
 
   @override
   void onClose() {
+    NetworkMonitor.offline.removeListener(_resumeCredits);
     _cancelSubscriptions();
     super.onClose();
   }
@@ -115,36 +121,111 @@ class RentalHomeController extends GetxController {
     }
   }
 
-  Future<void> completeParcel(RentalOrderModel parcelBookingData) async {
-    ShowToastDialog.showLoader("Please wait".tr);
-    final String? previousStatus = parcelBookingData.status;
-    parcelBookingData.status = Constant.orderCompleted;
+  /// True while a booking is being completed: a second tap does nothing.
+  bool _completing = false;
 
-    // A throw here used to leave the full-screen loader up for good.
+  /// Completes a booking (spec F27): its wallet rows, the balance and its
+  /// `Order Completed` together ([OrderSettlement]), once per booking.
+  ///
+  /// [cash]: the driver has just confirmed collecting it. Without signal a
+  /// cash booking still ends, as the driver has the money: its status waits on
+  /// the phone with `creditPending`, the commission follows when the
+  /// connection is back. One paid online needs the server for its credit.
+  /// True when it is completed.
+  Future<bool> completeParcel(RentalOrderModel parcelBookingData, {bool cash = false}) async {
+    final String? id = parcelBookingData.id;
+    if (id == null || _completing) return false;
+    _completing = true;
+    final Map<String, dynamic> fields = {if (cash) 'paymentStatus': true};
+    bool owed = false;
+    bool queued = false;
+    bool paid = true;
+    ShowToastDialog.showLoader("Please wait".tr);
     try {
-      await updateCabWalletAmount(parcelBookingData);
-      await FireStoreUtils.rentalOrderPlace(parcelBookingData);
+      final due = bookingMovements(parcelBookingData);
+      try {
+        paid = await OrderSettlement.complete(
+          collection: CollectionName.rentalOrders,
+          orderId: id,
+          label: 'Booking',
+          userId: due.userId,
+          movements: due.movements,
+          fields: fields,
+          onLate: () => _afterBooking(parcelBookingData, referral: !cash),
+        );
+      } on OfflineException {
+        if (parcelBookingData.paymentMethod != PaymentGateway.cod.name) rethrow;
+        queued = !await OrderSettlement.queueEnd(
+          collection: CollectionName.rentalOrders,
+          orderId: id,
+          fields: fields,
+          onSent: () {
+            _resumeCredits(sent: true);
+            if (!cash) unawaited(TransactionGuard.after(() => _payReferral(parcelBookingData)));
+          },
+        );
+        owed = true;
+      }
+      ShowToastDialog.closeLoader();
     } catch (e) {
       log("RentalHomeController.completeParcel failed: $e");
-      parcelBookingData.status = previousStatus;
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-      return;
+      TransactionGuard.show(e, refused: e is OrderCancelledException ? "Booking cancelled" : null);
+      return false;
+    } finally {
+      _completing = false;
     }
-    await releaseBooking(parcelBookingData.id);
-    Map<String, dynamic> payLoad = <String, dynamic>{"type": "rental_order", "orderId": parcelBookingData.id};
-    unawaited(SendNotification.notifyCustomer(Constant.rentalCompleted,
-        customerId: parcelBookingData.authorID ?? parcelBookingData.author?.id,
-        embeddedToken: parcelBookingData.author?.fcmToken,
+    parcelBookingData.status = Constant.orderCompleted;
+    if (cash) parcelBookingData.paymentStatus = true;
+    if (owed) {
+      // The customer is told when it reaches the server ([_resumeCredits]).
+      unawaited(TransactionGuard.after(() => releaseBooking(id)));
+    } else {
+      if (!paid) _told.add(id);
+      _afterBooking(parcelBookingData, referral: !cash);
+    }
+    ShowToastDialog.showToast(queued ? FireStoreUtils.queuedMessage.tr : "Ride completed successfully".tr);
+    return true;
+  }
+
+  /// Bookings whose customer was told while their money was left owed.
+  static final Set<String> _told = {};
+
+  /// What follows a completed booking; nothing waits for it. The [referral] is
+  /// not paid when the driver confirms the cash, as before.
+  void _afterBooking(RentalOrderModel booking, {required bool referral}) {
+    unawaited(TransactionGuard.after(() => releaseBooking(booking.id)));
+    unawaited(TransactionGuard.after(() => _notifyCompleted(booking)));
+    if (referral) unawaited(TransactionGuard.after(() => _payReferral(booking)));
+  }
+
+  Future<void> _notifyCompleted(RentalOrderModel booking) {
+    Map<String, dynamic> payLoad = <String, dynamic>{"type": "rental_order", "orderId": booking.id};
+    return SendNotification.notifyCustomer(Constant.rentalCompleted,
+        customerId: booking.authorID ?? booking.author?.id,
+        embeddedToken: booking.author?.fcmToken,
         payload: payLoad,
-        status: parcelBookingData.status));
-    FireStoreUtils.getRentalFirstOrderOrNOt(parcelBookingData).then((value) async {
-      if (value == true) {
-        await FireStoreUtils.updateRentalReferralAmount(parcelBookingData);
-      }
-    });
-    ShowToastDialog.showToast("Ride completed successfully".tr);
-    ShowToastDialog.closeLoader();
+        status: Constant.orderCompleted);
+  }
+
+  Future<void> _payReferral(RentalOrderModel booking) async {
+    if (await FireStoreUtils.getRentalFirstOrderOrNOt(booking)) {
+      await FireStoreUtils.updateRentalReferralAmount(booking);
+    }
+  }
+
+  /// Pays what bookings ended without signal still owe ([OrderSettlement]).
+  /// [sent]: such a booking has just reached the server.
+  void _resumeCredits({bool sent = false}) {
+    if (NetworkMonitor.offline.value && !sent) return;
+    unawaited(OrderSettlement.resume(
+      collection: CollectionName.rentalOrders,
+      driverId: TransactionGuard.uid(),
+      movementsOf: (booking) => bookingMovements(RentalOrderModel.fromJson(booking)),
+      onPaid: (booking) async {
+        if (!_told.remove(booking['id'])) await TransactionGuard.after(() => _notifyCompleted(RentalOrderModel.fromJson(booking)));
+      },
+    ));
   }
 
   /// A finished booking leaves `users/{me}.inProgressOrderID` (spec §4:
@@ -158,15 +239,8 @@ class RentalHomeController extends GetxController {
     });
   }
 
-  RxDouble subTotal = 0.0.obs;
-  RxDouble discount = 0.0.obs;
-  RxDouble taxAmount = 0.0.obs;
-  RxDouble totalAmount = 0.0.obs;
-  RxDouble extraKilometerCharge = 0.0.obs;
-  RxDouble extraMinutesCharge = 0.0.obs;
-  RxDouble adminComm = 0.0.obs;
-
-  Future<void> updateCabWalletAmount(RentalOrderModel orderModel) async {
+  /// What the end of [orderModel] moves on the driver's (or their company's) wallet.
+  static ({String? userId, List<WalletMovement> movements}) bookingMovements(RentalOrderModel orderModel) {
     // Who the money moves on: the company when this driver belongs to one, the
     // driver themselves otherwise. `orderModel.driver!` threw for every booking
     // whose embedded driver map is absent — which is exactly the independent
@@ -176,21 +250,17 @@ class RentalHomeController extends GetxController {
     final String ownerId = orderModel.driver?.ownerId ?? '';
     final String walletUserId = ownerId.isNotEmpty ? ownerId : FireStoreUtils.getCurrentUid();
 
-    subTotal.value = 0.0;
-    discount.value = 0.0;
-    taxAmount.value = 0.0;
-    totalAmount.value = 0.0;
-    extraKilometerCharge.value = 0.0;
-    extraMinutesCharge.value = 0.0;
-    adminComm.value = 0.0;
-    subTotal.value = double.tryParse(orderModel.subTotal?.toString() ?? "0") ?? 0.0;
-    discount.value = double.tryParse(orderModel.discount?.toString() ?? "0") ?? 0.0;
+    double taxAmount = 0.0;
+    double extraKilometerCharge = 0.0;
+    double adminComm = 0.0;
+    double subTotal = double.tryParse(orderModel.subTotal?.toString() ?? "0") ?? 0.0;
+    final double discount = double.tryParse(orderModel.discount?.toString() ?? "0") ?? 0.0;
 
     // Null-safe: a booking set straight to "In Transit" by hand has no
     // `startTime`, and one without a package has no included hours / km.
     // Late return in minutes, as the order details and the customer see it
     // (it was whole hours here, so the driver was credited less).
-    extraMinutesCharge.value = RentalByDay.lateCharge(
+    final double extraMinutesCharge = RentalByDay.lateCharge(
         start: orderModel.startTime?.toDate(),
         end: orderModel.endTime?.toDate(),
         includedHours: orderModel.rentalPackageModel?.includedHours,
@@ -205,68 +275,47 @@ class RentalHomeController extends GetxController {
         if (includedDistance != null && totalKm > includedDistance) {
           totalKm = totalKm - includedDistance;
           double extraKmRate = double.tryParse(orderModel.rentalPackageModel?.extraKmFare?.toString() ?? "0") ?? 0.0;
-          extraKilometerCharge.value = totalKm * extraKmRate;
+          extraKilometerCharge = totalKm * extraKmRate;
         }
       }
     }
-    subTotal.value = subTotal.value + extraKilometerCharge.value + extraMinutesCharge.value;
+    subTotal = subTotal + extraKilometerCharge + extraMinutesCharge;
 
     if (orderModel.taxSetting != null) {
       for (var element in orderModel.taxSetting!) {
-        taxAmount.value += Constant.calculateTax(amount: (subTotal.value - discount.value).toString(), taxModel: element);
+        taxAmount += Constant.calculateTax(amount: (subTotal - discount).toString(), taxModel: element);
       }
     }
 
-    totalAmount.value = (subTotal.value - discount.value) + taxAmount.value;
+    final double totalAmount = (subTotal - discount) + taxAmount;
 
     if ((orderModel.adminCommission ?? '').isNotEmpty) {
-      adminComm.value = Constant.calculateAdminCommission(
-          amount: (subTotal.value - discount.value).toString(), adminCommissionType: orderModel.adminCommissionType.toString(), adminCommission: orderModel.adminCommission ?? '0');
+      adminComm = Constant.calculateAdminCommission(
+          amount: (subTotal - discount).toString(), adminCommissionType: orderModel.adminCommissionType.toString(), adminCommission: orderModel.adminCommission ?? '0');
     }
 
-    if (orderModel.paymentMethod.toString() != PaymentGateway.cod.name) {
-      WalletTransactionModel transactionModel = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: totalAmount.value,
-          date: Timestamp.now(),
-          paymentMethod: orderModel.paymentMethod ?? '',
-          transactionUser: "driver",
-          userId: walletUserId,
-          isTopup: true,
-          orderId: orderModel.id,
-          note: "Booking amount credited",
-          paymentStatus: "success");
+    WalletMovement movement({required String rowId, required double amount, required bool isTopup, required String note}) => WalletMovement(
+        WalletTransactionModel(
+            id: rowId,
+            amount: amount,
+            date: Timestamp.now(),
+            paymentMethod: orderModel.paymentMethod ?? '',
+            transactionUser: "driver",
+            userId: walletUserId,
+            isTopup: isTopup,
+            orderId: orderModel.id,
+            note: note,
+            paymentStatus: "success"),
+        isTopup ? amount : -amount);
 
-      await FireStoreUtils.setWalletTransaction(transactionModel).then((value) async {
-        if (value == true) {
-          await FireStoreUtils.updateUserWallet(
-              amount: totalAmount.value.toString(),
-              userId: walletUserId);
-        }
-      });
-    }
-
-    WalletTransactionModel adminCommissionTrancation = WalletTransactionModel(
-        id: Constant.getUuid(),
-        amount: adminComm.value,
-        date: Timestamp.now(),
-        paymentMethod: orderModel.paymentMethod ?? '',
-        transactionUser: "driver",
-        userId: walletUserId,
-        isTopup: false,
-        orderId: orderModel.id,
-        note: "Admin commission deducted",
-        paymentStatus: "success");
-
-    print("=================== Admin Commission: ${adminComm.value} ==================");
-    log("=========${adminCommissionTrancation.toJson().toString()}=========}");
-    await FireStoreUtils.setWalletTransaction(adminCommissionTrancation).then((value) async {
-      if (value == true) {
-        await FireStoreUtils.updateUserWallet(
-            amount: "-${adminComm.value.toString()}",
-            userId: walletUserId);
-      }
-    });
-
+    final String bookingId = orderModel.id!;
+    return (
+      userId: walletUserId,
+      movements: [
+        if (orderModel.paymentMethod.toString() != PaymentGateway.cod.name)
+          movement(rowId: OrderSettlement.creditRowId('rental', bookingId), amount: totalAmount, isTopup: true, note: "Booking amount credited"),
+        movement(rowId: OrderSettlement.commissionRowId('rental', bookingId), amount: adminComm, isTopup: false, note: "Admin commission deducted"),
+      ],
+    );
   }
 }

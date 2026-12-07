@@ -316,6 +316,9 @@ void main() {
   });
 
   group('screens', () {
+    // Client point 111 green and F33 grey share the icon: told apart by key.
+    final Finder green = find.byKey(const ValueKey('verified-badge'));
+    final Finder grey = find.byKey(const ValueKey('unverified-badge'));
     Widget host(Widget home) => ChangeNotifierProvider(
           create: (_) => DarkThemeProvider(),
           child: GetMaterialApp(
@@ -371,7 +374,8 @@ void main() {
       await settle(tester);
       expect(find.byType(WorkerDocumentReviewScreen), findsNothing);
       expect(find.textContaining('Sam Painter'), findsOneWidget);
-      expect(find.byIcon(Icons.verified), findsNothing);
+      expect(green, findsNothing);
+      expect(grey, findsOneWidget, reason: 'F33: known and not verified');
     });
 
     testWidgets('worker edit screen: back from Documents, the badge follows the review (raised)', (tester) async {
@@ -384,13 +388,15 @@ void main() {
       await tester.pumpWidget(host(const Scaffold(body: SizedBox())));
       Get.to(() => const AddOrUpdateWorkerScreen(), arguments: {'User': User(id: 'w1', firstName: 'Sam', lastName: 'Painter', isDocumentVerify: false), 'verified': false});
       await settle(tester);
-      expect(find.byIcon(Icons.verified), findsNothing);
+      expect(green, findsNothing);
+      expect(grey, findsOneWidget);
       await tester.tap(find.text('Documents'));
       await settle(tester);
       Get.back();
       await settle(tester);
       expect(find.byType(WorkerDocumentReviewScreen), findsNothing);
-      expect(find.byIcon(Icons.verified), findsOneWidget);
+      expect(green, findsOneWidget);
+      expect(grey, findsNothing);
     });
 
     testWidgets('worker edit screen: the list says not verified, so no badge even with the flag', (tester) async {
@@ -399,7 +405,8 @@ void main() {
       Get.to(() => const AddOrUpdateWorkerScreen(), arguments: {'User': User(id: 'w1', firstName: 'Sam', lastName: 'Painter', isDocumentVerify: true), 'verified': false});
       await settle(tester);
       expect(find.textContaining('Sam Painter'), findsOneWidget);
-      expect(find.byIcon(Icons.verified), findsNothing);
+      expect(green, findsNothing);
+      expect(grey, findsOneWidget);
     });
 
     testWidgets('adding a worker: no name row, no Documents entry', (tester) async {
@@ -439,7 +446,8 @@ void main() {
       await settle(tester);
       expect(find.text('Vera Verified'), findsOneWidget);
       expect(find.text('Nico Pending'), findsOneWidget);
-      expect(find.byIcon(Icons.verified), findsOneWidget);
+      expect(green, findsOneWidget);
+      expect(grey, findsOneWidget, reason: 'F33: Nico is not verified');
       expect(await TaskJobService.workerName('vt-yes'), 'Vera Verified');
       expect((await TaskJobService.worker('vt-no'))?.isDocumentVerify, isFalse);
     });

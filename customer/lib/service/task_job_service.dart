@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 
 import '../constant/collection_name.dart';
 import '../utils/task_job_rules.dart';
+import '../utils/transaction_guard.dart';
 import 'fire_store_utils.dart';
 
 /// The customer's side of a task job (client point 88): they see the tasks and
@@ -49,9 +50,9 @@ abstract final class TaskJobService {
   /// What a payment for [taskIds] writes, together with its wallet debit if any:
   /// each task still unpaid, and `tasksPaid` by their price. A task already paid
   /// is skipped; a wallet payment [refuseIfPaid] instead, so no money is taken
-  /// for it.
-  static List<WalletOrderWrite> paymentWrites({required String bookingId, required List<String> taskIds, required String method, bool refuseIfPaid = false}) {
-    final Timestamp now = Timestamp.now();
+  /// for it. [at]: when, the same in [paidCheck].
+  static List<WalletOrderWrite> paymentWrites({required String bookingId, required List<String> taskIds, required String method, bool refuseIfPaid = false, Timestamp? at}) {
+    final Timestamp now = at ?? Timestamp.now();
     // Built up by the task writes, in order, for the booking's. Firestore may
     // re-run the whole transaction: the booking's write starts it again.
     double paying = 0;
@@ -62,7 +63,7 @@ abstract final class TaskJobService {
           {'updatedAt': now},
           fromStored: (stored) {
             if (stored['paid'] == true) {
-              if (refuseIfPaid) throw StateError('task $id is already paid');
+              if (refuseIfPaid) throw AlreadyDoneException(id);
               return const {};
             }
             paying += TaskJob.number(stored['price']);
@@ -80,4 +81,15 @@ abstract final class TaskJobService {
       ),
     ];
   }
+
+  /// Proves the payment made [at] for [taskIds] ([paymentWrites]).
+  static GuardCheck paidCheck({required String bookingId, required List<String> taskIds, required Timestamp at}) =>
+      GuardCheck(_task(bookingId, taskIds.first).path, field: 'paidAt', values: ['$at']);
+
+  /// [paymentWrites] of a payment a gateway has taken, to be saved later
+  /// (`BookingPayment.record`): [amount] is the tasks' price.
+  static List<GuardWrite> guardWrites({required String bookingId, required List<String> taskIds, required String method, required double amount, required Timestamp at}) => [
+        for (final String id in taskIds) GuardWrite.update(_task(bookingId, id).path, TaskJob.taskPaidFields(method: method, at: at)),
+        GuardWrite.update(_booking(bookingId).path, const {}, increments: {TaskJob.tasksPaid: amount}),
+      ];
 }

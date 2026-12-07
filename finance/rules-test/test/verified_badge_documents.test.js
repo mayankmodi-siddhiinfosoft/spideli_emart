@@ -280,10 +280,13 @@ describe('documents_verify and the worker flag (client point 111)', () => {
   });
 
   it("a forged providers_workers link reaches no driver's, store owner's or provider's record", async () => {
-    // Carol (a provider) claims DRV1, STORE and BOB as her workers: none has a
-    // providers_workers doc, so the create passes. The link must unlock nothing.
+    // Carol (a provider) claims DRV1, STORE and BOB as her workers. Refused
+    // since F30 (each has a users profile); a link made before that (seeded)
+    // must unlock nothing.
     for (const id of [DRV1, STORE, BOB]) {
-      allowed(await write(CAROL, create(PW(id), { id, providerId: CAROL, active: true, isDocumentVerify: false })), `forged worker link on ${id}`);
+      const link = { id, providerId: CAROL, active: true, isDocumentVerify: false };
+      denied(await write(CAROL, create(PW(id), link)), `forged worker link on ${id}`);
+      await seed({ [PW(id)]: link });
     }
     await seed({ [DV(BOB)]: { id: BOB, type: 'provider', documents: [entry('trade', 'uploaded')] } });
     for (const [id, type] of [[DRV1, 'driver'], [STORE, 'vendor'], [BOB, 'provider']]) {
@@ -303,7 +306,11 @@ describe('documents_verify and the worker flag (client point 111)', () => {
 
   it("a forged users link reaches no worker's or store owner's record", async () => {
     // FLEET creates users/WK1 as its company driver (a worker has no users doc).
-    allowed(await write(FLEET, create(`users/${WK1}`, { id: WK1, role: 'driver', ownerId: FLEET, vendorID: '', active: true, isDocumentVerify: false })), 'forged driver link on a worker');
+    // Refused since F30 (it has a providers_workers one); a link made before
+    // that (seeded) must unlock nothing.
+    const link = { id: WK1, role: 'driver', ownerId: FLEET, vendorID: '', active: true, isDocumentVerify: false };
+    denied(await write(FLEET, create(`users/${WK1}`, link)), 'forged driver link on a worker');
+    await seed({ [`users/${WK1}`]: link });
     const wk = (await read(DV(WK1))).documents;
     denied(await as(FLEET).get(DV(WK1)), "read of a worker's record");
     denied(await write(FLEET, merge(DV(WK1), { id: WK1, type: 'driver', documents: wk })), "retyping a worker's record as driver");

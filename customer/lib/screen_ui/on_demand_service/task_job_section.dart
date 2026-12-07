@@ -21,7 +21,13 @@ class TaskJobSection extends StatelessWidget {
 
   /// Pays what can be paid now, read afresh: the amount is never the page's.
   Future<void> _pay() async {
-    final List<BookingTask> paying = await TaskJobService.payableNow(order.id);
+    final List<BookingTask> paying;
+    try {
+      paying = await TaskJobService.payableNow(order.id).timeout(const Duration(seconds: 15));
+    } catch (e) {
+      ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
+      return;
+    }
     if (paying.isEmpty) {
       ShowToastDialog.showToast("These tasks have been paid already.".tr);
       return;

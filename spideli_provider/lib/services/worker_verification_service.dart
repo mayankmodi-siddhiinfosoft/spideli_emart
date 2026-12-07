@@ -4,9 +4,10 @@ import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:spideliprovider/constant/constants.dart';
+import 'package:spideliprovider/utils/booking_settlement.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/document_model.dart';
-import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/model/worker_verification.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/push_message.dart';
@@ -167,7 +168,7 @@ class WorkerVerificationService {
   /// assignment is validated against the admin's current configuration.
   static Future<WorkerDocumentTypes> requiredTypesFromServer() async {
     try {
-      final snap = await typesQuery().get(const GetOptions(source: Source.server));
+      final snap = await typesQuery().get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 10));
       return WorkerDocumentTypes(WorkerVerificationRules.requiredTypesFrom(snap.docs.map((d) => MapEntry(d.id, d.data()))));
     } catch (e) {
       log('Worker document types not read from the server: $e');
@@ -238,19 +239,24 @@ class WorkerVerificationService {
   @visibleForTesting
   static Future<Map<String, Map<String, dynamic>>> recordsOf(List<String> workerIds) => _recordsOf(workerIds);
 
-  /// Assigns [order] to [workerId] ONLY when the worker may be given an order
+  /// Assigns booking [orderId] to [workerId] ONLY when the worker may be given an order
   /// at this moment: one transaction re-reads the worker record (own worker),
   /// the verification setting and the worker's LIVE `documents_verify`
-  /// record, and checks them against the required types read from the server
-  /// just before ([WorkerVerificationRules.assignmentRefusal]). The order is
-  /// written (status "Order Assigned", workerId) in the same transaction, so
-  /// a rejection or a re-upload that lands meanwhile is never missed.
-  /// Returns null when assigned, else the reason; throws when it could not be
-  /// written (offline).
-  static Future<WorkerAssignmentRefusal?> assignWorker({required OnProviderOrderModel order, required String workerId, required String assignedStatus}) async {
-    final WorkerDocumentTypes types = await requiredTypesFromServer();
+  /// record, and checks them against the required [types] read from the server
+  /// just before ([requiredTypesFromServer],
+  /// [WorkerVerificationRules.assignmentRefusal]). Only the status ("Order
+  /// Assigned") and the workerId are written, in the same transaction, so a
+  /// rejection or a re-upload that lands meanwhile is never missed. Returns null
+  /// when assigned, else the reason; a booking that ended throws
+  /// [BookingClosedException], and it throws when it could not be written
+  /// (offline).
+  static Future<WorkerAssignmentRefusal?> assignWorker({required String orderId, required String workerId, required String assignedStatus, required WorkerDocumentTypes types}) {
     final String me = providerId;
+    final DocumentReference<Map<String, dynamic>> bookingRef = _db.collection(PROVIDER_ORDER).doc(orderId);
     return _db.runTransaction<WorkerAssignmentRefusal?>((tx) async {
+      final booking = (await tx.get(bookingRef)).data();
+      final String status = '${booking?['status'] ?? ''}';
+      if (booking == null || const [ORDER_STATUS_CANCELLED, ORDER_STATUS_REJECTED, ORDER_STATUS_COMPLETED].contains(status)) throw BookingClosedException(status);
       final workerSnap = await tx.get(workerRef(workerId));
       final settingsSnap = await tx.get(settingsRef());
       final bool? required = WorkerVerificationRules.verificationRequiredFrom(exists: settingsSnap.exists, isFromCache: settingsSnap.metadata.isFromCache, data: settingsSnap.data());
@@ -264,11 +270,9 @@ class WorkerVerificationService {
         record: verifySnap.data(),
       );
       if (refusal != null) return refusal;
-      order.workerId = workerId;
-      order.status = assignedStatus;
-      tx.set(_db.collection(PROVIDER_ORDER).doc(order.id), order.toJson(), SetOptions(merge: true));
+      tx.update(bookingRef, {'status': assignedStatus, 'workerId': workerId});
       return null;
-    });
+    }, timeout: TransactionGuard.firestoreLimit);
   }
 
   /// Runs one review action ([plan] on the stored `documents`) for

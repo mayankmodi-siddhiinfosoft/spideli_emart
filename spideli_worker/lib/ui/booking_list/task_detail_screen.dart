@@ -17,6 +17,7 @@ import 'package:spideliworker/ui/booking_list/task_job_section.dart';
 import 'package:spideliworker/ui/chat_screen/full_screen_image_viewer.dart';
 import 'package:spideliworker/utils/region_service.dart';
 import 'package:spideliworker/utils/task_job_rules.dart';
+import 'package:spideliworker/utils/transaction_guard.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// One task of a job, live: what it is, its files and comments. The worker marks
@@ -47,14 +48,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     super.dispose();
   }
 
-  /// Runs [action] once at a time; a failure is a toast, never a half state.
+  /// Runs [action] once at a time; a failure is said, never a half state.
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       await action();
     } catch (e) {
-      ShowToastDialog.showToast("Something went wrong, please try again.".tr);
+      TransactionGuard.show(e, refused: "Something went wrong, please try again.");
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -77,9 +78,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     );
     if (sure != true) return;
     await _run(() async {
-      await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid);
-      JobActions.notifyTask(_order, OnDemandEvent.taskDone, toProvider: true);
-      if (TaskJob.isPerTask(_order.stored) && !task.paid) JobActions.notifyTask(_order, OnDemandEvent.taskPaymentDue);
+      void done() {
+        JobActions.notifyTask(_order, OnDemandEvent.taskDone, toProvider: true);
+        if (TaskJob.isPerTask(_order.stored) && !task.paid) JobActions.notifyTask(_order, OnDemandEvent.taskPaymentDue);
+      }
+
+      await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid, onLate: done);
+      done();
     });
   }
 

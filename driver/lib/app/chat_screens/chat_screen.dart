@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Order chat (archetype I): customer identity in the app bar, asymmetric
 /// bubbles and a sticky composer.
@@ -46,11 +47,10 @@ class ChatScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          controller.receivedName.value,
+                        RecordName(
+                          id: controller.receivedId.value,
+                          name: controller.receivedName.value,
                           textAlign: TextAlign.start,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: t.titleSm.w600,
                         ),
                         Text(
@@ -106,32 +106,51 @@ class ChatScreen extends StatelessWidget {
             // would cover (resizeToAvoidBottomInset only shrinks the body):
             // avoidKeyboard lifts it above the keyboard, applying the inset
             // once.
-            bottomBar: DsStickyBar(
-              avoidKeyboard: true,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  DsIconButton(
-                    icon: Icons.add_photo_alternate_outlined,
-                    semanticLabel: 'Send Media'.tr,
-                    variant: DsIconButtonVariant.tonal,
-                    onPressed: () {
-                      onCameraClick(context, controller);
-                    },
-                  ),
-                  const DsGap(DsSpace.sm),
-                  Flexible(
-                    child: TextField(
-                      textInputAction: TextInputAction.send,
-                      keyboardType: TextInputType.text,
-                      textCapitalization: TextCapitalization.sentences,
-                      controller: controller.messageController.value,
-                      minLines: 1,
-                      maxLines: 4,
-                      cursorColor: c.brand,
-                      style: t.body,
-                      decoration: DsInputDecoration.of(context, hint: 'Type message here....'.tr),
-                      onSubmitted: (value) async {
+            bottomBar: UnlessDeleted(
+              // F33: no new message to a deleted account; the history stays.
+              id: controller.receivedId.value,
+              replacement: DsStickyBar(child: Text('This account was deleted'.tr, textAlign: TextAlign.center, style: t.bodySm)),
+              child: DsStickyBar(
+                avoidKeyboard: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    DsIconButton(
+                      icon: Icons.add_photo_alternate_outlined,
+                      semanticLabel: 'Send Media'.tr,
+                      variant: DsIconButtonVariant.tonal,
+                      onPressed: () {
+                        onCameraClick(context, controller);
+                      },
+                    ),
+                    const DsGap(DsSpace.sm),
+                    Flexible(
+                      child: TextField(
+                        textInputAction: TextInputAction.send,
+                        keyboardType: TextInputType.text,
+                        textCapitalization: TextCapitalization.sentences,
+                        controller: controller.messageController.value,
+                        minLines: 1,
+                        maxLines: 4,
+                        cursorColor: c.brand,
+                        style: t.body,
+                        decoration: DsInputDecoration.of(context, hint: 'Type message here....'.tr),
+                        onSubmitted: (value) async {
+                          if (controller.messageController.value.text.isNotEmpty) {
+                            controller.sendMessage(controller.messageController.value.text, null, '', 'text');
+                            Timer(const Duration(milliseconds: 500), () => _scrollToNewest(controller.scrollController.value));
+                            controller.messageController.value.clear();
+                          }
+                        },
+                      ),
+                    ),
+                    const DsGap(DsSpace.sm),
+                    DsIconButton(
+                      icon: Icons.send_rounded,
+                      semanticLabel: 'Send'.tr,
+                      variant: DsIconButtonVariant.filled,
+                      size: 52,
+                      onPressed: () {
                         if (controller.messageController.value.text.isNotEmpty) {
                           controller.sendMessage(controller.messageController.value.text, null, '', 'text');
                           Timer(const Duration(milliseconds: 500), () => _scrollToNewest(controller.scrollController.value));
@@ -139,22 +158,8 @@ class ChatScreen extends StatelessWidget {
                         }
                       },
                     ),
-                  ),
-                  const DsGap(DsSpace.sm),
-                  DsIconButton(
-                    icon: Icons.send_rounded,
-                    semanticLabel: 'Send'.tr,
-                    variant: DsIconButtonVariant.filled,
-                    size: 52,
-                    onPressed: () {
-                      if (controller.messageController.value.text.isNotEmpty) {
-                        controller.sendMessage(controller.messageController.value.text, null, '', 'text');
-                        Timer(const Duration(milliseconds: 500), () => _scrollToNewest(controller.scrollController.value));
-                        controller.messageController.value.clear();
-                      }
-                    },
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );

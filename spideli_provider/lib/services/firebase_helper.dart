@@ -4,7 +4,6 @@ import 'dart:developer';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide User;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
@@ -47,13 +46,14 @@ import 'package:spideliprovider/services/customer_notification.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/region_service.dart';
-import 'package:spideliprovider/utils/account_deletion.dart';
 import 'package:spideliprovider/utils/product_service_commission.dart';
 import 'package:spideliprovider/utils/provider_credit_reversal.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
 import 'package:spideliprovider/utils/booking_response.dart';
+import 'package:spideliprovider/utils/booking_settlement.dart';
+import 'package:spideliprovider/utils/plan_purchase.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 import 'package:spideliprovider/utils/login_validation.dart';
-import 'package:spideliprovider/utils/worker_removal.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -76,6 +76,13 @@ extension SetKnownFields on DocumentReference<Map<String, dynamic>> {
   }
 }
 
+/// The worker was deleted (spec F30) while the list showing them was open.
+class WorkerGoneException implements Exception {
+  const WorkerGoneException();
+
+  static const String text = 'This worker no longer exists.';
+}
+
 enum FirebaseEnv { defaultDb, staging }
 
 /// Change this to switch between default / staging
@@ -91,6 +98,19 @@ class FireStoreUtils {
   /// Initialize Firestore with a FirebaseApp and optional databaseId
   void init(FirebaseApp app, {String? databaseId}) {
     firestore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
+    TransactionGuard.db = () => firestore;
+  }
+
+  /// A step a transaction needs before it is sent (a read, an upload): without
+  /// an answer in time nothing was sent, so it is being offline, not an unknown
+  /// result.
+  static Future<T> beforeSending<T>(Future<T> Function() step, {Duration limit = const Duration(seconds: 10)}) async {
+    try {
+      return await step().timeout(limit);
+    } catch (e) {
+      if (TransactionGuard.failureOf(e) == TransactionFailure.unconfirmed) throw const OfflineException();
+      rethrow;
+    }
   }
 
   static Reference storage = FirebaseStorage.instance.ref();
@@ -200,10 +220,13 @@ class FireStoreUtils {
   /// `fcmToken` is this device's current token when it is known (the model is
   /// often a copy loaded before the token was refreshed), else the model's
   /// token; '' is never written over the stored one.
-  static Future<User?> updateCurrentUser(User user) async {
+  ///
+  /// [create] only at sign-up. Otherwise an `update`: a profile deleted
+  /// meanwhile (spec F30) is not created again, and null is returned.
+  static Future<User?> updateCurrentUser(User user, {bool create = false}) async {
     final Map<String, dynamic> data = user.toJson();
     final String? token = tokenForUserWrite(
-      deviceToken: user.id == auth.FirebaseAuth.instance.currentUser?.uid ? NotificationService.deviceToken : null,
+      deviceToken: user.id == _signedInUid() ? NotificationService.deviceToken : null,
       modelToken: user.fcmToken,
     );
     if (token == null) {
@@ -212,9 +235,42 @@ class FireStoreUtils {
       data['fcmToken'] = token;
       user.fcmToken = token;
     }
-    return await firestore.collection(USERS).doc(user.id).setKnownFields(data).then((document) {
-      return user;
-    });
+    // The balance moves only through its own transactions: a profile save
+    // from a copy loaded earlier wrote an old balance back.
+    if (!create) data.remove('wallet_amount');
+    final DocumentReference<Map<String, dynamic>> ref = firestore.collection(USERS).doc(user.id);
+    if (create) {
+      await ref.setKnownFields(data);
+    } else if (!await updateIfExists(ref, data)) {
+      return null;
+    }
+    return user;
+  }
+
+  /// `update` of [ref], false when the document does not exist (deleted,
+  /// spec F30): nothing is created then.
+  static Future<bool> updateIfExists(DocumentReference<Map<String, dynamic>> ref, Map<String, dynamic> data) async {
+    try {
+      await ref.update(data);
+      return true;
+    } on FirebaseException catch (e) {
+      if (e.code != 'not-found') rethrow;
+      log('${ref.path} no longer exists: nothing written');
+      return false;
+    }
+  }
+
+  /// Whether `[collection]/[uid]` is gone, asked of the server: true or false,
+  /// null when it cannot be told now (offline). A read that may come from the
+  /// cache never decides a sign-out.
+  static Future<bool?> goneOnServer(String collection, String uid) async {
+    if (uid.isEmpty) return null;
+    try {
+      return !(await firestore.collection(collection).doc(uid).get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 15))).exists;
+    } catch (e) {
+      log('goneOnServer $collection/$uid: $e');
+      return null;
+    }
   }
 
   /// Clears `users/{uid}.fcmToken` (field-level) only while it still equals
@@ -236,10 +292,12 @@ class FireStoreUtils {
     }
   }
 
-  /// Merges [data] into `users/{uid}` (creates the doc when missing).
-  static Future<void> writeUserFields(String uid, Map<String, dynamic> data) async {
+  /// Writes [data] into `users/{uid}`. [create] only at sign-up (the
+  /// document may not exist yet); otherwise a deleted profile is skipped.
+  static Future<void> writeUserFields(String uid, Map<String, dynamic> data, {bool create = false}) async {
     if (uid.isEmpty || data.isEmpty) return;
-    await firestore.collection(USERS).doc(uid).setKnownFields(data);
+    final DocumentReference<Map<String, dynamic>> ref = firestore.collection(USERS).doc(uid);
+    create ? await ref.setKnownFields(data) : await updateIfExists(ref, data);
   }
 
   /// The signed-in provider's region, for records created by this app
@@ -275,19 +333,6 @@ class FireStoreUtils {
     } catch (e) {
       log("Assignment log not written: $e");
     }
-  }
-
-  static Future<bool> isMaintenanceMode() async {
-    bool isMaintenance = false;
-    try {
-      final value = await firestore.collection(Setting).doc('maintenance_settings').get();
-      isMaintenance = value.data()?['isMaintenanceModeForProvider'] == true;
-    } catch (e) {
-      // Unreachable Firestore: treated as "not in maintenance" so start-up
-      // carries on instead of throwing out of the splash redirect.
-      log("isMaintenanceMode failed: $e");
-    }
-    return isMaintenance;
   }
 
   static Future<User?> getCurrentUser(String uid) async {
@@ -513,6 +558,12 @@ class FireStoreUtils {
     return products;
   }
 
+  /// The ids of the signed-in provider's services.
+  static Future<List<String>> getProviderServiceIds() async {
+    final QuerySnapshot<Map<String, dynamic>> services = await firestore.collection(PROVIDERS_SERVICES).where('author', isEqualTo: MyAppState.currentUser!.id).get();
+    return [for (final doc in services.docs) doc.id];
+  }
+
   static Future<String> uploadServiceImage(File image, String progress) async {
     var uniqueID = const Uuid().v4();
     Reference upload = storage.child('$STORAGE_ROOT/provider/serviceImages/$uniqueID.png');
@@ -546,102 +597,309 @@ class FireStoreUtils {
     await firestore.collection(PROVIDERS_SERVICES).doc(providerId).delete();
   }
 
-  /// Deletes the provider's account: its services (and the customers'
-  /// favourites of them), the favourites of the provider, its coupons and its
-  /// chats, then its `users` document, and its Firebase sign-in last
-  /// ([AccountDeletion]) - the data can only be deleted while signed in. Its
-  /// workers are deleted before this, sign-ins and all ([deleteWorkersOf]).
-  /// The `deleteUser` Cloud Function is the fallback for the sign-in. Its
-  /// failure used to be ignored, leaving the email taken, and a provider
-  /// someone had favourited could not be deleted at all: the favourites were
-  /// deleted under a doubled path.
-  static Future<AccountDeletionOutcome> deleteUser() async {
-    final String uid = auth.FirebaseAuth.instance.currentUser!.uid;
-    try {
-      // Awaited, every one: once the sign-in is gone, a delete still under
-      // way would be refused.
-      final services = await firestore.collection(PROVIDERS_SERVICES).where("author", isEqualTo: uid).get();
-      for (var service in services.docs) {
-        await _deleteAll(firestore.collection(FAVORITE_SERVICES).where('service_id', isEqualTo: service.id));
-        await service.reference.delete();
-      }
-      await _deleteAll(firestore.collection(FAVORITE_PROVIDER).where('provider_id', isEqualTo: uid));
-      await _deleteAll(firestore.collection(COUPONS).where("providerId", isEqualTo: uid));
-      for (final String field in ["customerId", "restaurantId"]) {
-        final chats = await firestore.collection(ChatProvider).where(field, isEqualTo: uid).get();
-        for (var chat in chats.docs) {
-          await _deleteAll(chat.reference.collection('thread'));
-          await chat.reference.delete();
-        }
-      }
-
-      await firestore.collection(USERS).doc(uid).delete();
-    } catch (e, s) {
-      log('FireStoreUtils.deleteUser $e $s');
-      return AccountDeletionOutcome.failed;
-    }
-    final bool signInDeleted = await AccountDeletion.deleteSignIn(fallback: () => _deleteSignInOnServer(uid));
-    return signInDeleted ? AccountDeletionOutcome.deleted : AccountDeletionOutcome.signInKept;
-  }
-
-  /// Deletes every document [query] finds.
-  static Future<void> _deleteAll(Query<Map<String, dynamic>> query) async {
-    final QuerySnapshot<Map<String, dynamic>> snapshot = await query.get();
-    await Future.wait(snapshot.docs.map((doc) => doc.reference.delete()));
-  }
-
-  /// The `deleteUser` Cloud Function (the one [deleteWorker] removes a
-  /// worker's sign-in with) removing the sign-in of [uid].
-  static Future<bool> _deleteSignInOnServer(String uid) async {
-    final HttpsCallableResult<dynamic> result = await FirebaseFunctions.instance.httpsCallable('deleteUser').call(<String, dynamic>{'uid': uid});
-    final dynamic data = result.data;
-    return data is Map && data['success'] == true;
-  }
-
   static String getCurrentUid() {
     return auth.FirebaseAuth.instance.currentUser!.uid;
   }
 
   /// Adds one extra charge to booking [orderId], after the ones it already
-  /// has. Read and written in one transaction, so a charge a worker or the
-  /// provider adds at the same moment is never overwritten.
-  static Future<void> addExtraCharge(String orderId, ExtraCharge charge) async {
+  /// has, and returns it. Read and written in one transaction, so a charge
+  /// someone else adds at the same moment is never overwritten. A retry is the
+  /// same charge (its `addedAt` is the attempt's id) and is never added twice.
+  static Future<ExtraCharge> addExtraCharge(String orderId, {required double amount, required String description, void Function(ExtraCharge charge)? onLate}) async {
     final DocumentReference<Map<String, dynamic>> ref = firestore.collection(PROVIDER_ORDER).doc(orderId);
-    await firestore.runTransaction<void>((transaction) async {
-      final DocumentSnapshot<Map<String, dynamic>> snapshot = await transaction.get(ref);
-      final Map<String, dynamic>? data = snapshot.data();
-      if (data == null) throw StateError('booking $orderId not found');
-      transaction.update(ref, ExtraCharge.addTo(data, charge));
-    });
+    final String scope = 'extra:$orderId:$amount:$description';
+    await settleOthers('extra:$orderId:', scope);
+    final String id = AttemptIds.of(scope, () => '${DateTime.now().microsecondsSinceEpoch}');
+    final ExtraCharge charge = ExtraCharge(amount: amount, description: description, addedAt: Timestamp.fromMicrosecondsSinceEpoch(int.parse(id)));
+    await TransactionGuard.run<void>(
+      () => firestore.runTransaction<void>((transaction) async {
+        final DocumentSnapshot<Map<String, dynamic>> snapshot = await transaction.get(ref);
+        final Map<String, dynamic>? data = snapshot.data();
+        if (data == null) throw StateError('booking $orderId not found');
+        if ((ExtraCharge.tryParseList(data['extraChargesList']) ?? const []).any(charge.sameAs)) return;
+        transaction.update(ref, ExtraCharge.addOnce(data, charge, id));
+      }, timeout: TransactionGuard.firestoreLimit),
+      scope: scope,
+      id: id,
+      label: 'Extra charge',
+      checks: [GuardCheck('$PROVIDER_ORDER/$orderId', field: ExtraCharge.proofField(id), values: const ['true'])],
+      onLate: onLate == null ? null : () => onLate(charge),
+    );
+    return charge;
   }
 
-  /// Writes the booking back, without its extra charges
-  /// ([OnProviderOrderModel.toJsonWithoutCharges]).
-  static Future updateOrder(OnProviderOrderModel onProviderOrderModel) async {
-    await firestore.collection(PROVIDER_ORDER).doc(onProviderOrderModel.id).set(onProviderOrderModel.toJsonWithoutCharges(), SetOptions(merge: true));
+  /// The form was changed and sent again while its earlier content (a [prefix]
+  /// scope other than [scope]) has no answer: nothing more is sent before that
+  /// is known, or both would be added.
+  static Future<void> settleOthers(String prefix, String scope) async {
+    List<PendingTransaction> others() => [for (final p in TransactionGuard.pending) if (p.scope.startsWith(prefix) && p.scope != scope) p];
+    final List<PendingTransaction> earlier = others();
+    if (earlier.isEmpty) return;
+    await TransactionGuard.requireOnline();
+    await TransactionGuard.settlePending();
+    if (others().isNotEmpty) throw const UnconfirmedException();
+    for (final p in earlier) {
+      if (AttemptIds.open(p.scope) == null) throw AlreadyDoneException(p.id);
+    }
   }
 
-  /// Writes only the given top-level fields of a booking (a status change
-  /// together with its cancel-reason contract fields, in one write).
-  static Future<void> updateOrderFields(String orderId, Map<String, dynamic> data) async {
-    await firestore.collection(PROVIDER_ORDER).doc(orderId).set(data, SetOptions(mergeFields: data.keys.map((key) => FieldPath([key])).toList()));
-  }
-
-  /// Provider Accept / Decline: writes [fields] (top-level keys) in a
-  /// transaction, and only while the booking is still "Order Placed"
-  /// ([providerCanRespondToBooking]). Returns null when written; otherwise
-  /// nothing is written and the status found is returned ('' when the
-  /// booking is gone), so the caller pays / refunds nothing. A failed
-  /// transaction (offline) throws.
-  static Future<String?> updatePlacedBooking(String orderId, Map<String, dynamic> fields) async {
+  /// A step of the job that moves no money by itself (Assign to Myself, On
+  /// Going, Stop Time): writes only [fields], unless the booking is [done]
+  /// already (an earlier attempt, another device). A booking that ended throws
+  /// [BookingClosedException].
+  static Future<void> changeBooking(
+    String orderId,
+    Map<String, dynamic> fields, {
+    required String scope,
+    required bool Function(Map<String, dynamic> stored) done,
+    required GuardCheck check,
+    FutureOr<void> Function()? onLate,
+  }) async {
     final DocumentReference<Map<String, dynamic>> ref = firestore.collection(PROVIDER_ORDER).doc(orderId);
-    return firestore.runTransaction<String?>((Transaction transaction) async {
-      final DocumentSnapshot<Map<String, dynamic>> snapshot = await transaction.get(ref);
-      final String status = snapshot.data()?['status']?.toString() ?? '';
-      if (!snapshot.exists || !providerCanRespondToBooking(status)) return status;
-      transaction.update(ref, fields);
-      return null;
-    });
+    await TransactionGuard.run<void>(
+      () => firestore.runTransaction<void>((transaction) async {
+        final Map<String, dynamic>? stored = (await transaction.get(ref)).data();
+        if (stored == null) throw const BookingClosedException('');
+        if (done(stored)) return;
+        if (const [ORDER_STATUS_CANCELLED, ORDER_STATUS_REJECTED, ORDER_STATUS_COMPLETED].contains(stored['status'])) throw BookingClosedException('${stored['status']}');
+        transaction.update(ref, fields);
+      }, timeout: TransactionGuard.firestoreLimit),
+      scope: scope,
+      id: orderId,
+      label: 'Booking',
+      checks: [check],
+      onLate: onLate,
+    );
+  }
+
+  /// Provider Accept, in ONE transaction, only while the booking is still "Order
+  /// Placed" ([providerCanRespondToBooking]): the status, the credit of a
+  /// fixed-price booking ([BookingSettlement.service]; an hourly one is credited
+  /// at completion) and, with [countOnPlan], one booking less on the provider's
+  /// plan, on the account and each of its services. Otherwise nothing is written
+  /// and [BookingClosedException] is thrown. Its money refused by the server, see
+  /// [BookingSettlement.send].
+  static Future<void> acceptBooking(OnProviderOrderModel order, {required Timestamp newScheduleDateTime, required bool countOnPlan, FutureOr<void> Function()? onLate}) async {
+    final String providerId = order.provider.author.toString();
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
+    final List<String> services = countOnPlan ? await beforeSending(getProviderServiceIds) : const [];
+    final bool fixed = order.provider.priceUnit == "Fixed";
+    const List<String> accepted = [ORDER_STATUS_ACCEPTED, ORDER_STATUS_ASSIGNED, ORDER_STATUS_ONGOING, ORDER_STATUS_COMPLETED];
+    num? balance;
+    String? ordersLeft;
+    // The commit's answer lost, the SDK runs the transaction again and finds its
+    // own status.
+    bool sent = false;
+
+    Future<void> write({required bool money}) => firestore.runTransaction<void>((transaction) async {
+          final Map<String, dynamic>? stored = (await transaction.get(bookingRef)).data();
+          final String status = '${stored?['status'] ?? ''}';
+          if (sent && status == ORDER_STATUS_ACCEPTED) return;
+          if (stored == null || !providerCanRespondToBooking(status)) throw BookingClosedException(status);
+          final BookingSettlement settlement = BookingSettlement(order, stored);
+          if (money) {
+            final DocumentSnapshot<Map<String, dynamic>> provider = await transaction.get(userRef);
+            if (fixed) settlement.service();
+            ordersLeft = countOnPlan ? _ordersLeftAfterOne(provider.data()) : null;
+            final List<DocumentReference<Map<String, dynamic>>> stillThere = ordersLeft == null ? const [] : await _existingServices(transaction, services);
+            balance = settlement.writeTo(transaction, firestore, provider, also: {'subscriptionTotalOrders': ?ordersLeft});
+            for (final ref in stillThere) {
+              transaction.update(ref, _serviceFields({'subscriptionTotalOrders': ordersLeft}));
+            }
+          }
+          sent = true;
+          transaction.update(bookingRef, {'status': ORDER_STATUS_ACCEPTED, 'newScheduleDateTime': newScheduleDateTime, ...settlement.fields});
+        }, timeout: TransactionGuard.firestoreLimit);
+
+    void keep() {
+      if (providerId != MyAppState.currentUser?.id) return;
+      if (balance != null) MyAppState.currentUser?.walletAmount = balance!;
+      if (ordersLeft != null) MyAppState.currentUser?.subscriptionTotalOrders = ordersLeft;
+    }
+
+    await BookingSettlement.send(
+      write,
+      parts: [
+        if (fixed) (step: 'Provider credit', alone: ({required bool fresh}) async => balance = await BookingSettlement.alone(firestore, order, (s) => s.service(), statuses: accepted)),
+        // Not recognisable as done: only with a status this attempt wrote.
+        if (countOnPlan)
+          (
+            step: 'Plan booking',
+            alone: ({required bool fresh}) async {
+              if (!fresh) return;
+              ordersLeft = await firestore.runTransaction<String?>((transaction) async {
+                final String? left = _ordersLeftAfterOne((await transaction.get(userRef)).data());
+                if (left == null) return null;
+                final List<DocumentReference<Map<String, dynamic>>> stillThere = await _existingServices(transaction, services);
+                transaction.update(userRef, {'subscriptionTotalOrders': left});
+                for (final ref in stillThere) {
+                  transaction.update(ref, _serviceFields({'subscriptionTotalOrders': left}));
+                }
+                return left;
+              }, timeout: TransactionGuard.firestoreLimit);
+            },
+          ),
+      ],
+      scope: 'accept:${order.id}',
+      id: order.id,
+      checks: [GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'status', values: accepted)],
+      onLate: () async {
+        keep();
+        await onLate?.call();
+      },
+    );
+    keep();
+  }
+
+  /// `subscriptionTotalOrders` after one more booking; null when the account has
+  /// no plan, or one without a limit ('-1').
+  static String? _ordersLeftAfterOne(Map<String, dynamic>? user) {
+    if (user == null || user['subscription_plan'] == null) return null;
+    final int? left = int.tryParse('${user['subscriptionTotalOrders'] ?? ''}');
+    return left == null || left == -1 ? null : '${left - 1}';
+  }
+
+  /// Provider Decline, in ONE transaction, only while the booking is still "Order
+  /// Placed": the status with the reason's [fields] and, when [refund] is above
+  /// zero, the customer's wallet row (its id the same on every attempt) and
+  /// balance. Otherwise nothing is written and [BookingClosedException] is thrown.
+  /// The refund refused by the server, see [BookingSettlement.send].
+  static Future<void> declineBooking(OnProviderOrderModel order, {required Map<String, dynamic> fields, required double refund, FutureOr<void> Function()? onLate}) async {
+    final String customerId = order.author.id;
+    final String rowId = 'refund_ondemand_${order.id}';
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
+    final DocumentReference<Map<String, dynamic>> customerRef = firestore.collection(USERS).doc(customerId);
+    final DocumentReference<Map<String, dynamic>> rowRef = firestore.collection(WALLET).doc(rowId);
+    bool sent = false;
+
+    void giveBack(Transaction transaction, DocumentSnapshot<Map<String, dynamic>> customer) {
+      final TopupTranHistoryModel row = TopupTranHistoryModel(
+          amount: refund,
+          id: rowId,
+          orderId: "",
+          userId: customerId,
+          date: Timestamp.now(),
+          isTopup: true,
+          paymentMethod: "Wallet",
+          paymentStatus: "success",
+          transactionUser: "customer",
+          note: 'Booking amount Refund',
+          serviceType: 'ondemand-service');
+      transaction.set(rowRef, row.toJson());
+      if (customer.exists) {
+        final num balance = num.tryParse('${customer.data()?['wallet_amount'] ?? 0}') ?? 0;
+        transaction.update(customerRef, {'wallet_amount': balance + refund});
+      }
+    }
+
+    Future<void> write({required bool money}) => firestore.runTransaction<void>((transaction) async {
+          final Map<String, dynamic>? stored = (await transaction.get(bookingRef)).data();
+          final String status = '${stored?['status'] ?? ''}';
+          if (sent && status == ORDER_STATUS_REJECTED) return;
+          if (stored == null || !providerCanRespondToBooking(status)) throw BookingClosedException(status);
+          final DocumentSnapshot<Map<String, dynamic>>? customer = money && refund > 0 ? await transaction.get(customerRef) : null;
+          sent = true;
+          if (customer != null) giveBack(transaction, customer);
+          transaction.update(bookingRef, {'status': ORDER_STATUS_REJECTED, ...fields});
+        }, timeout: TransactionGuard.firestoreLimit);
+
+    Future<void> refundAlone({required bool readRow}) => firestore.runTransaction<void>((transaction) async {
+          final Map<String, dynamic>? stored = (await transaction.get(bookingRef)).data();
+          if (stored?['status'] != ORDER_STATUS_REJECTED) return;
+          if (readRow && (await transaction.get(rowRef)).exists) return;
+          giveBack(transaction, await transaction.get(customerRef));
+        }, timeout: TransactionGuard.firestoreLimit);
+
+    await BookingSettlement.send(
+      write,
+      parts: [
+        if (refund > 0)
+          (
+            step: 'Refund',
+            alone: ({required bool fresh}) async {
+              try {
+                await refundAlone(readRow: true);
+              } on FirebaseException catch (e) {
+                // The customer's row may be theirs alone to read: it is only
+                // known to be missing right after the status.
+                if (e.code != 'permission-denied' || !fresh) rethrow;
+                await refundAlone(readRow: false);
+              }
+            },
+          ),
+      ],
+      scope: 'decline:${order.id}',
+      id: order.id,
+      checks: [GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'status', values: const [ORDER_STATUS_REJECTED])],
+      onLate: onLate,
+    );
+  }
+
+  /// Completes the booking and credits the provider, in ONE transaction: never
+  /// "Completed" without its credit ([BookingSettlement.completion]), unless the
+  /// server refuses the credit ([BookingSettlement.send]). Returns false when it
+  /// was completed before (by a worker, another device): then only what is still
+  /// to be credited is. Tasks left to pay: [BookingNotReadyException].
+  static Future<bool> completeBooking(OnProviderOrderModel order, {FutureOr<void> Function()? onLate}) async {
+    final String providerId = order.provider.author.toString();
+    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
+    // Read outside the transaction: tasks left to pay stop the completion.
+    final TaskSettlement? tasks = order.hasTasks
+        ? await beforeSending(() async {
+            final QuerySnapshot<Map<String, dynamic>> snapshot = await bookingRef.collection(TaskJob.tasks).get(const GetOptions(source: Source.server));
+            return TaskSettlement.of(snapshot.docs.map((doc) => BookingTask.fromJson(doc.data(), id: doc.id)).toList());
+          })
+        : null;
+    num? balance;
+    bool first = true;
+    bool sent = false;
+
+    Future<void> write({required bool money}) => firestore.runTransaction<void>((transaction) async {
+          final Map<String, dynamic>? stored = (await transaction.get(bookingRef)).data();
+          final String status = '${stored?['status'] ?? ''}';
+          if (stored == null || status == ORDER_STATUS_CANCELLED || status == ORDER_STATUS_REJECTED) throw BookingClosedException(status);
+          final String? problem = status == ORDER_STATUS_COMPLETED ? null : TaskJob.completionProblem(stored);
+          if (problem != null) throw BookingNotReadyException(problem);
+          // Tasks added since the screen read it.
+          if (TaskJob.isTaskJob(stored) && tasks == null) throw StateError('booking ${order.id} has tasks now');
+          final BookingSettlement settlement = BookingSettlement(order, stored);
+          final DocumentSnapshot<Map<String, dynamic>>? provider = money ? await transaction.get(userRef) : null;
+          first = sent || status != ORDER_STATUS_COMPLETED;
+          sent = true;
+          if (provider != null) {
+            settlement.completion(tasks);
+            balance = settlement.writeTo(transaction, firestore, provider);
+          }
+          transaction.update(bookingRef, {'status': ORDER_STATUS_COMPLETED, ...settlement.fields});
+        }, timeout: TransactionGuard.firestoreLimit);
+
+    void keep() {
+      if (balance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = balance!;
+    }
+
+    BookingMoneyPart alone(String step, void Function(BookingSettlement settlement) part) => (
+          step: step,
+          alone: ({required bool fresh}) async => balance = await BookingSettlement.alone(firestore, order, part, statuses: const [ORDER_STATUS_COMPLETED]) ?? balance,
+        );
+
+    await BookingSettlement.send(
+      write,
+      parts: [
+        alone('Provider credit', (s) => s.completion(null)),
+        if (tasks != null) alone('Tasks credit', (s) => s.tasks(tasks)),
+      ],
+      scope: 'complete:${order.id}',
+      id: order.id,
+      checks: [GuardCheck('$PROVIDER_ORDER/${order.id}', field: 'status', values: const [ORDER_STATUS_COMPLETED])],
+      onLate: () async {
+        keep();
+        await onLate?.call();
+      },
+    );
+    keep();
+    return first;
   }
 
   static Future<NotificationModel?> getNotificationContent(String type) async {
@@ -767,199 +1025,83 @@ class FireStoreUtils {
     return downloadUrl.toString();
   }
 
-  static Future withdrawWalletAmount({required WithdrawHistoryModel withdrawHistory}) async {
-    print("this is te payment id");
-    print(withdrawHistory.id);
-    print(MyAppState.currentUser!.id);
+  /// The attempt of a withdrawal of [amount] by [method].
+  static String withdrawScope(double amount, String method) => 'withdraw:$amount:$method';
 
-    await firestore.collection(PAYOUTS).doc(withdrawHistory.id).set(withdrawHistory.toJson()).then((value) {
-      firestore.collection(PAYOUTS).doc(withdrawHistory.id).get().then((value) {
-        DocumentSnapshot<Map<String, dynamic>> documentData = value;
-        print(documentData.data());
-      });
-    });
-    return "updated Amount".tr;
+  /// The payout request and its debit, in ONE transaction with the balance
+  /// checked: never one without the other, and once per attempt (its id).
+  /// Throws [InsufficientBalanceException] when the balance does not cover it.
+  static Future<void> withdraw(WithdrawHistoryModel payout, {FutureOr<void> Function()? onLate}) async {
+    final double amount = double.parse('${payout.amount}');
+    final DocumentReference<Map<String, dynamic>> payoutRef = firestore.collection(PAYOUTS).doc(payout.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(payout.vendorID);
+    final num? balance = await TransactionGuard.run<num?>(
+      () => BookingSettlement.withProof(({required bool readProof}) => firestore.runTransaction<num?>((transaction) async {
+        if (readProof && (await transaction.get(payoutRef)).exists) return null;
+        final DocumentSnapshot<Map<String, dynamic>> user = await transaction.get(userRef);
+        final num before = num.tryParse('${user.data()?['wallet_amount'] ?? 0}') ?? 0;
+        if (amount <= 0 || before < amount) throw const InsufficientBalanceException();
+        transaction.set(payoutRef, payout.toJson());
+        transaction.update(userRef, {'wallet_amount': before - amount});
+        return before - amount;
+      }, timeout: TransactionGuard.firestoreLimit)),
+      scope: withdrawScope(amount, payout.withdrawMethod),
+      id: payout.id,
+      label: 'Withdrawal',
+      checks: [GuardCheck('$PAYOUTS/${payout.id}')],
+      onLate: onLate,
+    );
+    if (balance != null && payout.vendorID == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = balance;
   }
 
-  static Future updateWalletAmount({required String userId, required amount}) async {
-    dynamic walletAmountdata = 0;
-
-    await firestore.collection(USERS).doc(userId).get().then((value) async {
-      DocumentSnapshot<Map<String, dynamic>> userDocument = value;
-      if (userDocument.data() != null && userDocument.exists) {
-        try {
-          num walletAmount = num.parse("${userDocument.data()?['wallet_amount'] ?? 0}") + amount;
-          await firestore.collection(USERS).doc(userId).update({"wallet_amount": walletAmount}).then((value) {
-            if (userId == MyAppState.currentUser?.id) {
-              MyAppState.currentUser?.walletAmount = walletAmount;
-              walletAmountdata = walletAmount;
-            }
-          });
-        } catch (error) {
-          print(error);
-          if (error.toString() == "Bad state: field does not exist within the DocumentSnapshotPlatform") {
-            print("does not exist");
-          } else {
-            print("went wrong!!");
-            walletAmountdata = "ERROR";
-          }
+  /// A platform plan taken for free or paid by wallet, in ONE transaction: the
+  /// debit and its row (wallet only, with the balance checked), the plan on the
+  /// account and on each of its services, and the history. Returns the new
+  /// balance, null when it did not change or an earlier attempt went through.
+  /// Throws [InsufficientBalanceException].
+  static Future<num?> buyPlan(PlanPurchase purchase) {
+    final DocumentReference<Map<String, dynamic>> historyRef = firestore.collection(subscriptionHistory).doc(purchase.id);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(purchase.user.id);
+    return TransactionGuard.run<num?>(
+      () => BookingSettlement.withProof(({required bool readProof}) => firestore.runTransaction<num?>((transaction) async {
+        if (readProof && (await transaction.get(historyRef)).exists) return null;
+        final DocumentSnapshot<Map<String, dynamic>> user = await transaction.get(userRef);
+        final List<DocumentReference<Map<String, dynamic>>> services = await _existingServices(transaction, purchase.serviceIds);
+        final Timestamp now = Timestamp.now();
+        num? balance;
+        if (purchase.byWallet) {
+          final num before = num.tryParse('${user.data()?['wallet_amount'] ?? 0}') ?? 0;
+          if (before < purchase.amount) throw const InsufficientBalanceException();
+          balance = before - purchase.amount;
+          transaction.set(firestore.collection(WALLET).doc(purchase.walletRowId), purchase.walletRow(now));
         }
-        print("data val");
-        print(walletAmountdata);
-        return walletAmountdata; //User.fromJson(userDocument.data()!);
-      } else {
-        return 0.111;
-      }
-    });
-  }
-
-  static Future createPaymentId({collectionName = "wallet"}) async {
-    DocumentReference documentReference = firestore.collection(collectionName).doc();
-    final paymentId = documentReference.id;
-    return paymentId;
-  }
-
-  /// Credits the provider for a booking: what it earns, less the current admin
-  /// commission and the Admin Product & Service Commission, each with its
-  /// `wallet` row. Once per booking, whichever app or screen gets here first
-  /// (shared with the Worker app).
-  static Future providerWalletSet(OnProviderOrderModel orderModel, bool isSent) async {
-    if (isSent != true) return;
-    double taxAmount = 0.0;
-    final double totalamount = orderModel.jobPrice - (double.tryParse(orderModel.discount.toString()) ?? 0);
-    final double adminRate = double.tryParse(orderModel.adminCommission ?? '') ?? 0;
-    final double adminComm = (orderModel.adminCommissionType == 'Percent' || orderModel.adminCommissionType == 'percentage') ? (totalamount * adminRate) / 100 : adminRate;
-
-    if (orderModel.taxModel != null) {
-      for (var element in orderModel.taxModel!) {
-        taxAmount = taxAmount + getTaxValue(amount: totalamount.toString(), taxModel: element);
-      }
-    }
-    // Every extra charge of the booking (an older one: its one charge).
-    final double finalAmount = totalamount + taxAmount + orderModel.extraChargesTotal;
-    await _payProvider(
-      orderModel,
-      credit: orderModel.payment_method.toLowerCase() != "cod" ? finalAmount : 0,
-      adminCommission: adminComm,
-      commissionBase: totalamount,
-      extrasInCredit: orderModel.payment_method.toLowerCase() != "cod" ? orderModel.extraChargesTotal : 0,
+        transaction.set(historyRef, purchase.history(now));
+        for (final ref in services) {
+          transaction.update(ref, _serviceFields(purchase.serviceFields(now)));
+        }
+        transaction.update(userRef, {...purchase.userFields(now), 'wallet_amount': ?balance});
+        return balance;
+      }, timeout: TransactionGuard.firestoreLimit)),
+      scope: purchase.scope,
+      id: purchase.id,
+      label: 'Subscription',
+      checks: [GuardCheck('$subscriptionHistory/${purchase.id}')],
     );
   }
 
-  /// What completing a booking credits: an hourly booking now, a fixed-price one
-  /// its extra charges (the rest at Accept), and a task job's paid tasks. Nothing
-  /// else credits the provider for tasks.
-  static Future<void> creditCompletedBooking(OnProviderOrderModel order) async {
-    if (order.provider.priceUnit == "Fixed") {
-      await _creditExtraCharges(order);
-    } else {
-      await providerWalletSet(order, true);
+  /// The services still there, read in the transaction: one deleted meanwhile is
+  /// neither brought back nor a reason to refuse the rest.
+  static Future<List<DocumentReference<Map<String, dynamic>>>> _existingServices(Transaction transaction, List<String> ids) async {
+    final List<DocumentReference<Map<String, dynamic>>> existing = [];
+    for (final String id in ids) {
+      final DocumentReference<Map<String, dynamic>> ref = firestore.collection(PROVIDERS_SERVICES).doc(id);
+      if ((await transaction.get(ref)).exists) existing.add(ref);
     }
-    if (order.hasTasks) await _creditTasks(order);
+    return existing;
   }
 
-  /// A completed job's paid tasks: their price, with no current admin commission,
-  /// as for extra charges, and the Admin Product & Service Commission on it.
-  /// `tasksCredited` keeps it to once. Whatever the service was paid with: what
-  /// came through the app for tasks is the provider's, cash they already hold.
-  static Future<void> _creditTasks(OnProviderOrderModel order) async {
-    final String providerId = order.provider.author.toString();
-    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
-    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
-    try {
-      // Read outside the transaction: a completed booking's tasks no longer change.
-      final QuerySnapshot<Map<String, dynamic>> tasks = await bookingRef.collection(TaskJob.tasks).get();
-      final TaskSettlement settlement = TaskSettlement.of(tasks.docs.map((doc) => BookingTask.fromJson(doc.data(), id: doc.id)).toList());
-      num? newBalance;
-      await firestore.runTransaction<void>((transaction) async {
-        newBalance = null;
-        final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
-        if (booking == null || booking[TaskJob.tasksCredited] == true) return;
-        final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
-        final double productService = ProductServiceCommission.dueOnTasks(booking, tasksPrice: settlement.commissionBase);
-        if (settlement.credit > 0) {
-          final TopupTranHistoryModel history = TopupTranHistoryModel(
-            amount: settlement.credit,
-            id: const Uuid().v4(),
-            orderId: order.id,
-            userId: providerId,
-            date: Timestamp.now(),
-            isTopup: true,
-            paymentMethod: "Wallet",
-            paymentStatus: "success",
-            serviceType: 'ondemand-service',
-            note: TaskJob.creditedNote,
-            transactionUser: "provider",
-          );
-          transaction.set(firestore.collection(WALLET).doc(history.id), history.toJson());
-        }
-        if (productService > 0) {
-          transaction.set(
-            firestore.collection(WALLET).doc(ProductServiceCommission.walletRowId(order.id, suffix: TaskJob.tasks)),
-            ProductServiceCommission.walletRow(orderId: order.id, userId: providerId, amount: productService, transactionUser: 'provider', date: Timestamp.now(), serviceType: 'ondemand-service', suffix: TaskJob.tasks),
-          );
-        }
-        if (userSnap.exists) {
-          final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
-          newBalance = balance + settlement.credit - productService;
-          transaction.update(userRef, {'wallet_amount': newBalance});
-        }
-        transaction.update(bookingRef, {
-          TaskJob.tasksCredited: true,
-          if (productService > 0) ProductServiceCommission.amountField: ProductServiceCommission.amountOf(booking) + productService,
-        });
-      });
-      if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
-    } catch (e) {
-      log("Tasks credit failed for ${order.id}: $e");
-    }
-  }
-
-  /// The extra charges of a fixed-price booking, credited at Accept before the
-  /// job added any: the paid ones not credited yet, at completion, without
-  /// commission (`.claude/EXTRA-CHARGES-SPEC.md` section 5). Cash stays with the
-  /// provider. `extraChargesCredited` keeps it to once per charge.
-  static Future<void> _creditExtraCharges(OnProviderOrderModel order) async {
-    if (order.payment_method.toLowerCase() == "cod") return;
-    final String providerId = order.provider.author.toString();
-    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
-    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
-    try {
-      num? newBalance;
-      await firestore.runTransaction<void>((transaction) async {
-        newBalance = null;
-        final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
-        if (booking == null) return;
-        final double paid = OnProviderOrderModel.fromJson(booking).extraChargeItems.where((e) => e.paid).fold(0.0, (total, e) => total + e.amount);
-        final double due = paid - (double.tryParse('${booking['extraChargesCredited'] ?? 0}') ?? 0);
-        if (due <= 0) return;
-        final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
-        final TopupTranHistoryModel history = TopupTranHistoryModel(
-          amount: due,
-          id: const Uuid().v4(),
-          orderId: order.id,
-          userId: providerId,
-          date: Timestamp.now(),
-          isTopup: true,
-          paymentMethod: "Wallet",
-          paymentStatus: "success",
-          serviceType: 'ondemand-service',
-          note: 'Booking Extra charges',
-          transactionUser: "provider",
-        );
-        transaction.set(firestore.collection(WALLET).doc(history.id), history.toJson());
-        if (userSnap.exists) {
-          final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
-          newBalance = balance + due;
-          transaction.update(userRef, {'wallet_amount': newBalance});
-        }
-        transaction.update(bookingRef, {'extraChargesCredited': paid});
-      });
-      if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
-    } catch (e) {
-      log("Extra charges credit failed for ${order.id}: $e");
-    }
-  }
+  /// An edited service takes the provider's own region (APP-SPEC-114 §8).
+  static Map<String, dynamic> _serviceFields(Map<String, dynamic> fields) => {...fields, 'regionId': ?ownProviderRegionId()};
 
   /// Takes back what the customer's cancellation after Accept left with this
   /// provider: the customer was refunded, but their app may not move someone
@@ -1028,75 +1170,6 @@ class FireStoreUtils {
     if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
   }
 
-  /// One transaction: the `wallet` rows, the provider's balance and
-  /// `providerCredited` on the booking, so a retry, the worker's app or a second
-  /// device can't pay twice, and the commissions are never taken without the
-  /// credit. The Admin Product & Service Commission is what the booking's rule
-  /// comes to on [commissionBase]; nothing when a panel took it already, or the
-  /// booking records no rule.
-  static Future<void> _payProvider(
-    OnProviderOrderModel order, {
-    required double credit,
-    required double adminCommission,
-    required double commissionBase,
-    double extrasInCredit = 0,
-  }) async {
-    final String providerId = order.provider.author.toString();
-    final DocumentReference<Map<String, dynamic>> bookingRef = firestore.collection(PROVIDER_ORDER).doc(order.id);
-    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(providerId);
-    try {
-      num? newBalance;
-      await firestore.runTransaction<void>((transaction) async {
-        newBalance = null;
-        // All reads first, as Firestore requires.
-        final Map<String, dynamic>? booking = (await transaction.get(bookingRef)).data();
-        if (booking == null || booking['providerCredited'] == true) return;
-        final DocumentSnapshot<Map<String, dynamic>> userSnap = await transaction.get(userRef);
-        final double productService = ProductServiceCommission.dueOn(booking, base: commissionBase, items: ProductServiceCommission.bookingItems(booking));
-
-        void row(double amount, {required bool topUp, required String note}) {
-          final TopupTranHistoryModel history = TopupTranHistoryModel(
-            amount: amount,
-            id: const Uuid().v4(),
-            orderId: order.id,
-            userId: providerId,
-            date: Timestamp.now(),
-            isTopup: topUp,
-            paymentMethod: "Wallet",
-            paymentStatus: "success",
-            serviceType: 'ondemand-service',
-            note: note,
-            transactionUser: "provider",
-          );
-          transaction.set(firestore.collection(WALLET).doc(history.id), history.toJson());
-        }
-
-        if (credit > 0) row(credit, topUp: true, note: 'Booking Amount');
-        if (adminCommission > 0) row(adminCommission, topUp: false, note: 'Admin commission Deducted');
-        if (productService > 0) {
-          transaction.set(
-            firestore.collection(WALLET).doc(ProductServiceCommission.walletRowId(order.id)),
-            ProductServiceCommission.walletRow(orderId: order.id, userId: providerId, amount: productService, transactionUser: 'provider', date: Timestamp.now(), serviceType: 'ondemand-service'),
-          );
-        }
-        // A balance stored as text (older panel writes) reads as its number.
-        if (userSnap.exists) {
-          final num balance = num.tryParse('${userSnap.data()?['wallet_amount'] ?? 0}') ?? 0;
-          newBalance = balance + credit - adminCommission - productService;
-          transaction.update(userRef, {'wallet_amount': newBalance});
-        }
-        transaction.update(bookingRef, {
-          'providerCredited': true,
-          if (extrasInCredit > 0) 'extraChargesCredited': extrasInCredit,
-          if (productService > 0) ProductServiceCommission.amountField: productService,
-        });
-      });
-      if (newBalance != null && providerId == MyAppState.currentUser?.id) MyAppState.currentUser?.walletAmount = newBalance!;
-    } catch (e) {
-      log("Provider credit failed for ${order.id}: $e");
-    }
-  }
-
   static Future<List<WithdrawHistoryModel>> getWithdrawTransaction(String userId) async {
     List<WithdrawHistoryModel> history = [];
 
@@ -1127,33 +1200,6 @@ class FireStoreUtils {
     return history;
   }
 
-  static Future topUpWalletAmount({required String userId, required amount, orderId = ""}) async {
-    print("this is te payment id");
-    print(MyAppState.currentUser!.id);
-
-    TopupTranHistoryModel adminCommission = TopupTranHistoryModel(
-        amount: amount,
-        id: Uuid().v4(),
-        orderId: orderId,
-        userId: userId,
-        date: Timestamp.now(),
-        isTopup: true,
-        paymentMethod: "Wallet",
-        paymentStatus: "success",
-        transactionUser: "customer",
-        note: 'Booking amount Refund',
-        serviceType: 'ondemand-service');
-
-    await firestore.collection("wallet").doc(adminCommission.id).set(adminCommission.toJson()).then((value) {
-      firestore.collection("wallet").doc(adminCommission.id).get().then((value) {
-        DocumentSnapshot<Map<String, dynamic>> documentData = value;
-        print("nato");
-        print(documentData.data());
-      });
-    });
-    return "updated Amount".tr;
-  }
-
   /// Creates `providers_workers/{id}`, stamped with the provider's region
   /// (spec 18.12) when known. A new worker is never verified (report Doc 37):
   /// `isDocumentVerify: false` until every required document is approved by
@@ -1174,7 +1220,8 @@ class FireStoreUtils {
     QuerySnapshot<Map<String, dynamic>> productsQuery = await firestore.collection(WORKERS).where('providerId', isEqualTo: MyAppState.currentUser!.id).get();
     await Future.forEach(productsQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
       try {
-        products.add(User.fromJson(document.data()));
+        // The document's id: a worker is edited and deleted by it.
+        products.add(User.fromJson({...document.data(), 'id': document.id}));
       } catch (e) {
         log('FireStoreUtils.getVendorProducts Parse error $e');
       }
@@ -1204,28 +1251,10 @@ class FireStoreUtils {
     // §8); none stored: the worker keeps theirs, maybe set by the admin.
     final String? regionId = ownProviderRegionId();
     if (regionId != null) data['regionId'] = regionId;
-    await firestore.collection(WORKERS).doc(User.id).setKnownFields(data);
+    // `update`: a worker deleted meanwhile (spec F30) is not created again.
+    if (!await updateIfExists(firestore.collection(WORKERS).doc(User.id), data)) throw const WorkerGoneException();
 
     return User;
-  }
-
-  /// Deletes worker [workerId]: their sign-in, then their record
-  /// ([WorkerRemoval]). True when both are gone.
-  static Future<bool> deleteWorker(String workerId) => WorkerRemoval.removeWith(
-        deleteSignIn: () => _deleteSignInOnServer(workerId),
-        deleteRecord: () => firestore.collection(WORKERS).doc(workerId).delete(),
-      );
-
-  /// Deletes every worker of provider [providerId] as [deleteWorker] does.
-  /// True when all of them are gone.
-  static Future<bool> deleteWorkersOf(String providerId) async {
-    try {
-      final QuerySnapshot<Map<String, dynamic>> workers = await firestore.collection(WORKERS).where("providerId", isEqualTo: providerId).get();
-      return await WorkerRemoval.removeAll(workers.docs.map((worker) => worker.id), deleteWorker);
-    } catch (e, s) {
-      log('FireStoreUtils.deleteWorkersOf $e $s');
-      return false;
-    }
   }
 
   static getPlaceHolderImage() async {
@@ -1388,78 +1417,37 @@ class FireStoreUtils {
     }
   }
 
-  static Future updateReferralAmount(OnProviderOrderModel orderModel) async {
-    ReferralModel? referralModel;
-    print(orderModel.authorID);
-    print(orderModel.sectionId);
-    await getSectionBySectionId(orderModel.sectionId.toString()).then((valueSection) async {
-      await firestore.collection(REFERRAL).doc(orderModel.authorID).get().then((value) {
-        if (value.data() != null) {
-          referralModel = ReferralModel.fromJson(value.data()!);
-        } else {
-          return;
-        }
+  /// The customer's referrer gets the section's referral amount for this booking,
+  /// ONCE: the `wallet` row (the same id in the Provider and the Worker app) and
+  /// the balance, in one transaction.
+  static Future<void> updateReferralAmount(OnProviderOrderModel orderModel) async {
+    final SectionModel? section = await getSectionBySectionId(orderModel.sectionId.toString());
+    final double amount = double.tryParse('${section?.referralAmount ?? ''}') ?? 0;
+    if (amount <= 0) return;
+    final Map<String, dynamic>? referral = (await firestore.collection(REFERRAL).doc(orderModel.authorID).get()).data();
+    final String referrer = referral == null ? '' : (ReferralModel.fromJson(referral).referralBy ?? '').trim();
+    if (referrer.isEmpty) return;
+    final String rowId = 'referral_ondemand_${orderModel.id}';
+    final DocumentReference<Map<String, dynamic>> rowRef = firestore.collection(WALLET).doc(rowId);
+    final DocumentReference<Map<String, dynamic>> userRef = firestore.collection(USERS).doc(referrer);
+    await BookingSettlement.withProof<void>(({required bool readProof}) => firestore.runTransaction<void>((transaction) async {
+      if (readProof && (await transaction.get(rowRef)).exists) return;
+      final DocumentSnapshot<Map<String, dynamic>> user = await transaction.get(userRef);
+      if (!user.exists) return;
+      final num balance = num.tryParse('${user.data()?['wallet_amount'] ?? 0}') ?? 0;
+      transaction.set(rowRef, {
+        "user_id": referrer,
+        "payment_method": "Referral Amount",
+        "amount": amount,
+        "id": rowId,
+        "order_id": "",
+        "isTopUp": true,
+        "payment_status": "success",
+        "date": DateTime.now(),
+        "transactionUser": "driver",
       });
-
-      print("refferealAMount----->${valueSection!.referralAmount.toString()}");
-      print("refferealAMount----->${referralModel!.referralBy}");
-
-      if (referralModel != null) {
-        if (referralModel!.referralBy != null && referralModel!.referralBy!.isNotEmpty) {
-          await firestore.collection(USERS).doc(referralModel!.referralBy).get().then((value) async {
-            DocumentSnapshot<Map<String, dynamic>> userDocument = value;
-            if (userDocument.data() != null && userDocument.exists) {
-              try {
-                User user = User.fromJson(userDocument.data()!);
-                await firestore.collection(USERS).doc(user.id).update({"wallet_amount": user.walletAmount + double.parse(valueSection.referralAmount.toString())}).then((value) => print("north"));
-
-                await FireStoreUtils.createPaymentId().then((value) async {
-                  final paymentID = value;
-                  await FireStoreUtils.topUpWalletAmountRefral(
-                      paymentMethod: "Referral Amount", amount: double.parse(valueSection.referralAmount.toString()), id: paymentID, userId: referralModel!.referralBy);
-                });
-              } catch (error) {
-                print(error);
-                if (error.toString() == "Bad state: field does not exist within the DocumentSnapshotPlatform") {
-                  print("does not exist");
-                } else {
-                  print("went wrong!!");
-                }
-              }
-              print("data val");
-            }
-          });
-        } else {
-          return;
-        }
-      }
-    });
-  }
-
-  static Future topUpWalletAmountRefral({String paymentMethod = "test", bool isTopup = true, required amount, required id, orderId = "", userId}) async {
-    print("this is te payment id");
-    print(id);
-    print(userId);
-
-    await firestore.collection(WALLET).doc(id).set({
-      "user_id": userId,
-      "payment_method": paymentMethod,
-      "amount": amount,
-      "id": id,
-      "order_id": orderId,
-      "isTopUp": isTopup,
-      "payment_status": "success",
-      "date": DateTime.now(),
-      "transactionUser": "driver",
-    }).then((value) {
-      firestore.collection(WALLET).doc(id).get().then((value) {
-        DocumentSnapshot<Map<String, dynamic>> documentData = value;
-        print("nato");
-        print(documentData.data());
-      });
-    });
-
-    return "updated Amount".tr;
+      transaction.update(userRef, {'wallet_amount': balance + amount});
+    }));
   }
 
   static Future<List<OnBoardingModel>> getOnBoardingList() async {
@@ -1547,17 +1535,6 @@ class FireStoreUtils {
     }
     await firestore.collection(subscriptionPlans).doc(subscriptionPlanModel.id).set(subscriptionPlanModel.toJson()).then((value) async {});
     return subscriptionPlanModel;
-  }
-
-  static Future<bool?> setSubscriptionTransaction(SubscriptionHistoryModel subscriptionPlan) async {
-    bool isAdded = false;
-    await firestore.collection(subscriptionHistory).doc(subscriptionPlan.id).set(subscriptionPlan.toJson()).then((value) {
-      isAdded = true;
-    }).catchError((error) {
-      log("Failed to update user: $error");
-      isAdded = false;
-    });
-    return isAdded;
   }
 
   static Future<List<SubscriptionHistoryModel>> getSubscriptionHistory() async {
@@ -1814,7 +1791,14 @@ class FireStoreUtils {
 
   /// The signed-in user's uid, '' when nobody is signed in
   /// ([getCurrentUid] throws then).
-  static String _signedInUid() => auth.FirebaseAuth.instance.currentUser?.uid ?? '';
+  static String _signedInUid() {
+    try {
+      return auth.FirebaseAuth.instance.currentUser?.uid ?? '';
+    } catch (_) {
+      // No Firebase app (tests).
+      return '';
+    }
+  }
 
   /// The unread messages of the order chat [orderId] addressed to [me]
   /// (the signed-in user): `chat/{orderId}/thread` where `receiverId == me` and

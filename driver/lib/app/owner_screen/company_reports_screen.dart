@@ -10,6 +10,8 @@ import 'package:driver/utils/parcel_amounts.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/account_status.dart';
 
 enum ReportPeriod { daily, monthly, yearly }
 
@@ -477,11 +479,19 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                     const Icon(Icons.person_pin_circle_outlined, size: 16),
                     const DsGap(DsSpace.xs),
                     Expanded(
-                      child: Text(
-                        'Driver: ${o.driver?.fullName() ?? o.driverId ?? "Unassigned"}',
-                        style: context.dsText.bodySm,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: AccountMarkOf(
+                        id: o.driverId,
+                        kind: AccountKind.documents,
+                        builder: (context, mark) => AccountName(
+                          mark: mark,
+                          size: 14,
+                          child: Text(
+                            'Driver: ${o.driver?.fullName() ?? o.driverId ?? "Unassigned"}',
+                            style: context.dsText.bodySm,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
                     ),
                     DsStatusChip(
@@ -569,7 +579,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(driver.fullName(), style: context.dsText.titleSm.w700),
+                          CompanyDriverName(driver: driver, maxLines: 2, style: context.dsText.titleSm.w700),
                           Text(driver.phoneNumber ?? '', style: context.dsText.caption),
                         ],
                       ),

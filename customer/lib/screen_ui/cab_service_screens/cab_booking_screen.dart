@@ -1,3 +1,4 @@
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:customer/screen_ui/widgets/gateway_availability.dart';
 import 'package:customer/widget/traffic_price_note.dart';
@@ -753,6 +754,7 @@ class CabBookingScreen extends StatelessWidget {
                           // current status (a driver acceptance that just landed wins).
                           final reason = await CancelReasonSheet.show();
                           if (reason == null) return;
+                          final int mark = TransactionGuard.mark();
                           try {
                             if (controller.currentOrder.value.id != null) {
                               ShowToastDialog.showLoader("Please wait".tr);
@@ -786,14 +788,15 @@ class CabBookingScreen extends StatelessWidget {
                             // 4. Reset user’s in-progress order
                             if (Constant.userModel != null) {
                               Constant.userModel?.inProgressOrderID = null;
-                              await FireStoreUtils.updateUser(Constant.userModel!);
+                              await TransactionGuard.after(() async => FireStoreUtils.updateUser(Constant.userModel!));
                             }
                             ShowToastDialog.showToast("Ride cancelled successfully".tr);
                             // Get.offAll(const CabDashboardScreen());
-                            Get.back();
+                            if (!TransactionGuard.leftSince(mark)) Get.back();
                             CabDashboardController cabDashboardController = Get.put(CabDashboardController());
                             cabDashboardController.selectedIndex.value = 0;
                           } catch (e) {
+                            ShowToastDialog.closeLoader();
                             ShowToastDialog.showToast("Failed to cancel ride".tr);
                           }
                         },
@@ -824,6 +827,8 @@ class CabBookingScreen extends StatelessWidget {
               final c = context.dsColors;
               final t = context.dsText;
               final order = controller.currentOrder.value;
+              // Read here so that the observer tracks it (F33: the driver's mark).
+              final driverFresh = controller.driverModel.value;
               return CabSheetShell(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -855,66 +860,75 @@ class CabBookingScreen extends StatelessWidget {
                             const DsGap(DsSpace.md),
                           ],
                           if (order.driver != null) ...[
-                            DsCard.outlined(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  CabDriverIdentity(
-                                    name: order.driver?.fullName(),
-                                    photoUrl: order.driver?.profilePictureURL,
-                                    vehicle: order.driver?.vehicleDetails?[order.sectionId ?? ''],
-                                    rating: controller.driverModel.value.averageRating.toStringAsFixed(1),
-                                    verified: ServiceVerified.driver(fresh: controller.driverModel.value, snapshot: order.driver, driverId: order.driverId),
-                                  ),
-                                  const DsGap(DsSpace.lg),
-                                  Row(
+                            MarkBuilder(
+                              future: AccountMarks.documents(ServiceVerified.driverIdOf(snapshot: order.driver, driverId: order.driverId)),
+                              builder: (context, looked) {
+                                final AccountMark mark = ServiceVerified.driver(fresh: driverFresh, snapshot: order.driver, driverId: order.driverId, looked: looked);
+                                return DsCard.outlined(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      Expanded(
-                                        child: DsButton.tonal(
-                                          label: "Call".tr,
-                                          icon: Icons.call_rounded,
-                                          expand: true,
-                                          onPressed: () {
-                                            Constant.makePhoneCall(controller.currentOrder.value.driver!.phoneNumber.toString());
-                                          },
-                                        ),
+                                      CabDriverIdentity(
+                                        name: order.driver?.fullName(),
+                                        photoUrl: order.driver?.profilePictureURL,
+                                        vehicle: order.driver?.vehicleDetails?[order.sectionId ?? ''],
+                                        rating: driverFresh.averageRating.toStringAsFixed(1),
+                                        mark: mark,
                                       ),
-                                      const DsGap(DsSpace.md),
-                                      Expanded(
-                                        child: DsButton.tonal(
-                                          label: "Chat".tr,
-                                          icon: Icons.chat_bubble_outline_rounded,
-                                          expand: true,
-                                          onPressed: () async {
-                                            ShowToastDialog.showLoader("Please wait...".tr);
+                                      // No call or chat with a deleted account (F33).
+                                      if (!mark.isDeleted) ...[
+                                        const DsGap(DsSpace.lg),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: DsButton.tonal(
+                                                label: "Call".tr,
+                                                icon: Icons.call_rounded,
+                                                expand: true,
+                                                onPressed: () {
+                                                  Constant.makePhoneCall(controller.currentOrder.value.driver!.phoneNumber.toString());
+                                                },
+                                              ),
+                                            ),
+                                            const DsGap(DsSpace.md),
+                                            Expanded(
+                                              child: DsButton.tonal(
+                                                label: "Chat".tr,
+                                                icon: Icons.chat_bubble_outline_rounded,
+                                                expand: true,
+                                                onPressed: () async {
+                                                  ShowToastDialog.showLoader("Please wait...".tr);
 
-                                            UserModel? customer = await FireStoreUtils.getUserProfile(controller.currentOrder.value.authorID ?? '');
-                                            UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.currentOrder.value.driverId ?? '');
+                                                  UserModel? customer = await FireStoreUtils.getUserProfile(controller.currentOrder.value.authorID ?? '');
+                                                  UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.currentOrder.value.driverId ?? '');
 
-                                            ShowToastDialog.closeLoader();
+                                                  ShowToastDialog.closeLoader();
 
-                                            Get.to(
-                                              const ChatScreen(),
-                                              arguments: {
-                                                "senderName": customer?.fullName(),
-                                                "receivedName": driverUser?.fullName(),
-                                                "orderId": controller.currentOrder.value.id,
-                                                "receivedId": driverUser?.id,
-                                                "senderId": customer?.id,
-                                                "senderProfileUrl": customer?.profilePictureURL,
-                                                "receivedProfileUrl": driverUser?.profilePictureURL,
-                                                "token": driverUser?.fcmToken,
-                                                "chatType": Constant.userRoleDriver,
-                                                "receivedVerified": driverUser?.isDocumentVerify == true,
-                                              },
-                                            );
-                                          },
+                                                  Get.to(
+                                                    const ChatScreen(),
+                                                    arguments: {
+                                                      "senderName": customer?.fullName(),
+                                                      "receivedName": driverUser?.fullName(),
+                                                      "orderId": controller.currentOrder.value.id,
+                                                      "receivedId": driverUser?.id,
+                                                      "senderId": customer?.id,
+                                                      "senderProfileUrl": customer?.profilePictureURL,
+                                                      "receivedProfileUrl": driverUser?.profilePictureURL,
+                                                      "token": driverUser?.fcmToken,
+                                                      "chatType": Constant.userRoleDriver,
+                                                      "receivedMark": mark,
+                                                    },
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
                             const DsGap(DsSpace.md),
                           ],
@@ -1030,8 +1044,7 @@ class CabBookingScreen extends StatelessWidget {
                               onPressed: () async {
                                 // The price this payment is worked out from stays the ride's price.
                                 // A payment still being recorded: this tap does nothing.
-                                if (controller.paying.value) return;
-                                controller.startPayment();
+                                if (controller.paying.value || !controller.startPayment()) return;
                                 if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
                                   controller.stripeMakePayment(amount: controller.totalAmount.value.toString());
                                 } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {

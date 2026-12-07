@@ -11,6 +11,8 @@ import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/ui/booking_list/job_actions.dart';
 import 'package:spideliworker/ui/booking_list/task_job_section.dart';
 import 'package:spideliworker/ui/chat_screen/full_screen_image_viewer.dart';
+import 'package:spideliworker/utils/account_marks.dart';
+import 'package:spideliworker/utils/account_status.dart';
 import 'package:spideliworker/utils/booking_amount.dart';
 import 'package:spideliworker/utils/region_service.dart';
 import 'package:spideliworker/ui/chat_screen/chat_screen.dart';
@@ -151,7 +153,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 valueListenable: _current,
                 builder: (context, onProviderOrder, _) {
                   if (onProviderOrder == null) return const SizedBox.shrink();
-                  return onProviderOrder.status == ORDER_STATUS_CANCELLED ? const SizedBox.shrink() : jobActionsWidget(context, onProviderOrder);
+                  return onProviderOrder.status == ORDER_STATUS_CANCELLED ? const SizedBox.shrink() : JobBusy(orderId: onProviderOrder.id, child: jobActionsWidget(context, onProviderOrder));
                 },
               ));
         });
@@ -302,10 +304,20 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     );
   }
 
-  /// Customer avatar, address, "Get Direction", Call and Chat.
+  /// Customer avatar, address, "Get Direction", Call and Chat. F33: the
+  /// customer's badge (KYC rule); a deleted customer keeps the saved name,
+  /// black, and cannot be called or chatted with.
   Widget customerCard(BuildContext context, OnProviderOrderModel onProviderOrder) {
+    return FutureBuilder<AccountMark>(
+      future: AccountMarks.customer(onProviderOrder.customerId),
+      builder: (context, snapshot) => _customerCard(context, onProviderOrder, snapshot.data ?? AccountMark.none),
+    );
+  }
+
+  Widget _customerCard(BuildContext context, OnProviderOrderModel onProviderOrder, AccountMark mark) {
     final c = context.dsColors;
     final t = context.dsText;
+    final String name = AccountMarks.nameOr(onProviderOrder.author.fullName(), mark);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -353,7 +365,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 children: [
                   DsAvatar(
                     imageUrl: onProviderOrder.author.profilePictureURL != "" ? onProviderOrder.author.profilePictureURL.toString() : placeholderImage,
-                    name: onProviderOrder.author.fullName().toString(),
+                    name: name,
                     size: 60,
                     ring: true,
                   ),
@@ -362,7 +374,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(onProviderOrder.author.fullName().toString(), style: t.titleSm),
+                        AccountName(mark: mark, child: Text(name, style: t.titleSm)),
                         // Report 02#18: hidden when nothing is left after the
                         // "null" rule.
                         if ((onProviderOrder.address?.getFullAddress() ?? '').isNotEmpty) ...[
@@ -387,7 +399,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   ),
                 ],
               ),
-              onProviderOrder.status == ORDER_STATUS_ACCEPTED || onProviderOrder.status == ORDER_STATUS_ONGOING || onProviderOrder.status == ORDER_STATUS_ASSIGNED
+              (onProviderOrder.status == ORDER_STATUS_ACCEPTED || onProviderOrder.status == ORDER_STATUS_ONGOING || onProviderOrder.status == ORDER_STATUS_ASSIGNED) &&
+                      !mark.isDeleted
                   ? Padding(
                       padding: const EdgeInsets.only(top: DsSpace.lg),
                       child: Row(
@@ -501,7 +514,17 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Expanded(child: Text(controller.ratingService[index].uname.toString(), style: t.titleSm)),
+                          // F33: the reviewer's badge (KYC rule), black
+                          // once deleted; the saved name stays.
+                          Expanded(
+                            child: FutureBuilder<AccountMark>(
+                              future: AccountMarks.customer(controller.ratingService[index].customerId),
+                              builder: (context, snapshot) {
+                                final AccountMark mark = snapshot.data ?? AccountMark.none;
+                                return AccountName(mark: mark, child: Text(AccountMarks.nameOr(controller.ratingService[index].uname, mark), style: t.titleSm));
+                              },
+                            ),
+                          ),
                           Text(
                             DateFormat('dd MMM').format(controller.ratingService[index].createdAt!.toDate()),
                             style: t.caption,

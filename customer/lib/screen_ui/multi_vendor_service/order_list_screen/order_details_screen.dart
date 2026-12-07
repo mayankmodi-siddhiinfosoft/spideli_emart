@@ -16,8 +16,6 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/booking_status_tabs.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:customer/utils/region_service.dart';
-import 'package:customer/utils/verified_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -71,31 +69,39 @@ class OrderDetailsScreen extends StatelessWidget {
                 ),
             ],
           ),
-          bottomBar: status == Constant.orderShipped || status == Constant.orderInTransit || status == Constant.orderCompleted
+          bottomBar: status == Constant.orderShipped || status == Constant.orderInTransit
               ? DsStickyBar(
-                  child: status == Constant.orderShipped || status == Constant.orderInTransit
-                      ? isEcommerce
-                            ? const SizedBox()
-                            : DsButton.primary(
-                                label: "Track Order".tr,
-                                icon: Icons.near_me_outlined,
-                                size: DsButtonSize.lg,
-                                expand: true,
-                                onPressed: () async {
-                                  Get.to(const LiveTrackingScreen(), arguments: {"orderModel": order});
-                                },
-                              )
+                  child: isEcommerce
+                      ? const SizedBox()
                       : DsButton.primary(
-                          label: "Reorder".tr,
-                          icon: Icons.refresh_rounded,
+                          label: "Track Order".tr,
+                          icon: Icons.near_me_outlined,
                           size: DsButtonSize.lg,
                           expand: true,
                           onPressed: () async {
-                            for (var element in order.products!) {
-                              await controller.addToCart(cartProductModel: element);
-                              ShowToastDialog.showToast("Item Added In a cart".tr);
-                            }
+                            Get.to(const LiveTrackingScreen(), arguments: {"orderModel": order});
                           },
+                        ),
+                )
+              : status == Constant.orderCompleted
+              // No reorder from a store whose owner deleted the account (F33).
+              ? MarkBuilder(
+                  future: storeMarkOf(vendorId: order.vendorID, snapshot: order.vendor),
+                  builder: (context, mark) => mark.isDeleted
+                      ? const SizedBox.shrink()
+                      : DsStickyBar(
+                          child: DsButton.primary(
+                            label: "Reorder".tr,
+                            icon: Icons.refresh_rounded,
+                            size: DsButtonSize.lg,
+                            expand: true,
+                            onPressed: () async {
+                              for (var element in order.products!) {
+                                final bool added = await controller.addToCart(cartProductModel: element);
+                                if (added) ShowToastDialog.showToast("Item Added In a cart".tr);
+                              }
+                            },
+                          ),
                         ),
                 )
               : null,
@@ -126,11 +132,14 @@ class OrderDetailsScreen extends StatelessWidget {
                       DeliveryCodeWatcher(order: order, padding: const EdgeInsets.only(top: DsSpace.md)),
 
                       // ---------- proof of delivery, once verified ----------
-                      PodInfoBlock(
-                        pod: order.pod,
-                        takeAway: order.takeAway == true,
-                        deliveredByVerified: podDeliveryManVerified(pod: order.pod, driver: order.driver),
-                        padding: const EdgeInsets.only(top: DsSpace.md),
+                      MarkBuilder(
+                        future: order.pod?.isVerified == true ? AccountMarks.documents(order.pod?.deliveredBy?.id) : null,
+                        builder: (context, mark) => PodInfoBlock(
+                          pod: order.pod,
+                          takeAway: order.takeAway == true,
+                          deliveredByMark: mark,
+                          padding: const EdgeInsets.only(top: DsSpace.md),
+                        ),
                       ),
 
                       // ---------- who cancelled / rejected and why ----------
@@ -175,7 +184,7 @@ class OrderDetailsScreen extends StatelessWidget {
                                         DsTimelineStep(
                                           title: "${order.vendor!.title}",
                                           // Client point 111: the store's badge from the live store, not the checkout snapshot.
-                                          titleTrailing: FutureVerifiedBadge(future: verifiedStoreOf(vendorId: order.vendorID, snapshot: order.vendor), size: 16),
+                                          titleTrailing: FutureAccountBadge(future: storeMarkOf(vendorId: order.vendorID, snapshot: order.vendor), size: 16),
                                           // '' (no usable address) hides the line (02#18).
                                           subtitle: order.vendor!.locationText.isEmpty ? null : order.vendor!.locationText,
                                           state: DsStepState.done,
@@ -480,9 +489,9 @@ class _VendorRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              VerifiedBuilder(
-                future: verifiedStoreOf(vendorId: order.vendorID, snapshot: order.vendor),
-                builder: (context, verified) => VerifiedRichName(name: "${order.vendor!.title}", verified: verified, style: t.titleSm.withColor(c.brandStrong)),
+              MarkBuilder(
+                future: storeMarkOf(vendorId: order.vendorID, snapshot: order.vendor),
+                builder: (context, mark) => MarkedRichName(name: "${order.vendor!.title}", mark: mark, style: t.titleSm.withColor(c.brandStrong)),
               ),
               if (order.vendor!.locationText.isNotEmpty) ...[const DsGap(DsSpace.xxs), Text(order.vendor!.locationText, style: t.bodySm)],
             ],
@@ -495,7 +504,8 @@ class _VendorRow extends StatelessWidget {
 }
 
 /// Call / chat with the store. Hidden for placed, rejected and completed
-/// orders, exactly as before.
+/// orders, exactly as before, and for a store whose owner deleted the
+/// account (F33).
 class _ContactActions extends StatelessWidget {
   final OrderModel order;
   final String status;
@@ -506,6 +516,13 @@ class _ContactActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool hidden = status == Constant.orderPlaced || status == Constant.orderRejected || status == Constant.orderCompleted;
     if (hidden) return const SizedBox();
+    return MarkBuilder(
+      future: storeMarkOf(vendorId: order.vendorID, snapshot: order.vendor),
+      builder: (context, mark) => mark.isDeleted ? const SizedBox() : _actions(mark),
+    );
+  }
+
+  Widget _actions(AccountMark storeMark) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -527,24 +544,23 @@ class _ContactActions extends StatelessWidget {
 
             UserModel? customer = await FireStoreUtils.getUserProfile(order.authorID.toString());
             UserModel? restaurantUser = await FireStoreUtils.getUserProfile(order.vendor!.author.toString());
-            VendorModel? vendorModel = await FireStoreUtils.getVendorById(restaurantUser!.vendorID.toString());
+            VendorModel? vendorModel = await FireStoreUtils.getVendorById((restaurantUser?.vendorID ?? order.vendor!.id).toString());
             ShowToastDialog.closeLoader();
-            // The store named in the chat header, from the reads just made.
-            final bool storeVerified = VerifiedRules.store(storeFlag: vendorModel?.isDocumentVerify, ownerFlag: restaurantUser.isDocumentVerify);
 
             Get.to(
               const ChatScreen(),
               arguments: {
-                "senderName": customer!.fullName(),
-                "receivedName": vendorModel!.title,
+                "senderName": customer?.fullName() ?? Constant.userModel?.fullName(),
+                // An owner whose account was deleted: the order's own copy.
+                "receivedName": vendorModel?.title ?? order.vendor!.title,
                 "orderId": order.id,
-                "receivedId": restaurantUser.id,
-                "senderId": customer.id,
-                "senderProfileUrl": customer.profilePictureURL,
-                "receivedProfileUrl": vendorModel.photo,
-                "token": restaurantUser.fcmToken,
+                "receivedId": restaurantUser?.id ?? order.vendor!.author,
+                "senderId": customer?.id ?? FireStoreUtils.getCurrentUid(),
+                "senderProfileUrl": customer?.profilePictureURL,
+                "receivedProfileUrl": vendorModel?.photo ?? order.vendor!.photo,
+                "token": restaurantUser?.fcmToken,
                 "chatType": Constant.userRoleVendor,
-                "receivedVerified": storeVerified,
+                "receivedMark": storeMark,
               },
             );
           },
@@ -569,6 +585,9 @@ class _DriverBlock extends StatelessWidget {
     final c = context.dsColors;
     final t = context.dsText;
 
+    // The driver's badge (F33): black when the account was deleted, which
+    // also hides the call and chat buttons.
+    final Future<AccountMark> driverMark = AccountMarks.documents(order.driverID);
     Widget body;
     if (status == Constant.orderCompleted && order.driver != null) {
       body = Row(
@@ -576,7 +595,13 @@ class _DriverBlock extends StatelessWidget {
           SvgPicture.asset("assets/icons/ic_check_small.svg"),
           const DsGap(DsSpace.sm),
           Expanded(
-            child: Text("${order.driver!.fullName()} ${"Order Delivered.".tr}", style: t.bodyStrong),
+            child: MarkBuilder(
+              future: driverMark,
+              builder: (context, mark) => Text.rich(
+                TextSpan(children: [TextSpan(text: order.driver!.fullName()), AccountBadge.span(mark, size: 14), TextSpan(text: " ${"Order Delivered.".tr}")]),
+                style: t.bodyStrong,
+              ),
+            ),
           ),
         ],
       );
@@ -599,67 +624,72 @@ class _DriverBlock extends StatelessWidget {
     } else if (order.driver != null && (order.driverID ?? '').isNotEmpty && _driverOnOrderStatuses.contains(status)) {
       // Only a driver who is on the order now: a driver who declined or was
       // released has `driverID` null while the old `driver` snapshot remains.
-      body = Row(
-        children: [
-          DsAvatar(imageUrl: order.driver!.profilePictureURL ?? '', name: order.driver!.fullName(), size: 44, ring: true),
-          const DsGap(DsSpace.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                VerifiedRichName(name: order.driver!.fullName().toString(), verified: VerifiedRules.documents(order.driver!.isDocumentVerify), style: t.titleSm),
-                Text(order.driver!.email.toString(), style: t.caption.withColor(c.successStrong)),
-              ],
+      body = MarkBuilder(
+        future: driverMark,
+        builder: (context, mark) => Row(
+          children: [
+            DsAvatar(imageUrl: order.driver!.profilePictureURL ?? '', name: order.driver!.fullName(), size: 44, ring: true),
+            const DsGap(DsSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  MarkedRichName(name: order.driver!.fullName().toString(), mark: mark, style: t.titleSm),
+                  Text(order.driver!.email.toString(), style: t.caption.withColor(c.successStrong)),
+                ],
+              ),
             ),
-          ),
-          DsIconButton(
-            semanticLabel: "Call Now".tr,
-            variant: DsIconButtonVariant.outlined,
-            child: SvgPicture.asset("assets/icons/ic_phone_call.svg", width: 20, height: 20),
-            onPressed: () {
-              Constant.makePhoneCall(order.driver!.phoneNumber.toString());
-            },
-          ),
-          const DsGap(DsSpace.sm),
-          DsIconButton(
-            semanticLabel: "Chat".tr,
-            variant: DsIconButtonVariant.outlined,
-            child: SvgPicture.asset("assets/icons/ic_wechat.svg", width: 20, height: 20),
-            onPressed: () async {
-              final String driverId = (order.driverID ?? '').trim();
-              if (driverId.isEmpty) {
-                ShowToastDialog.showToast("No driver is assigned to this order yet.".tr);
-                return;
-              }
-              ShowToastDialog.showLoader("Please wait...".tr);
-
-              UserModel? customer = await FireStoreUtils.getUserProfile(order.authorID.toString());
-              UserModel? restaurantUser = await FireStoreUtils.getUserProfile(driverId);
-
-              ShowToastDialog.closeLoader();
-              if (customer == null || restaurantUser == null) {
-                ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
-                return;
-              }
-
-              Get.to(
-                const ChatScreen(),
-                arguments: {
-                  "senderName": customer.fullName(),
-                  "receivedName": restaurantUser.fullName(),
-                  "orderId": order.id,
-                  "receivedId": restaurantUser.id,
-                  "senderId": customer.id,
-                  "senderProfileUrl": customer.profilePictureURL,
-                  "receivedProfileUrl": restaurantUser.profilePictureURL,
-                  "token": restaurantUser.fcmToken,
-                  "chatType": Constant.userRoleDriver,
-                  "receivedVerified": VerifiedRules.documents(restaurantUser.isDocumentVerify),
+            if (!mark.isDeleted) ...[
+              DsIconButton(
+                semanticLabel: "Call Now".tr,
+                variant: DsIconButtonVariant.outlined,
+                child: SvgPicture.asset("assets/icons/ic_phone_call.svg", width: 20, height: 20),
+                onPressed: () {
+                  Constant.makePhoneCall(order.driver!.phoneNumber.toString());
                 },
-              );
-            },
-          ),
-        ],
+              ),
+              const DsGap(DsSpace.sm),
+              DsIconButton(
+                semanticLabel: "Chat".tr,
+                variant: DsIconButtonVariant.outlined,
+                child: SvgPicture.asset("assets/icons/ic_wechat.svg", width: 20, height: 20),
+                onPressed: () async {
+                  final String driverId = (order.driverID ?? '').trim();
+                  if (driverId.isEmpty) {
+                    ShowToastDialog.showToast("No driver is assigned to this order yet.".tr);
+                    return;
+                  }
+                  ShowToastDialog.showLoader("Please wait...".tr);
+
+                  UserModel? customer = await FireStoreUtils.getUserProfile(order.authorID.toString());
+                  UserModel? restaurantUser = await FireStoreUtils.getUserProfile(driverId);
+
+                  ShowToastDialog.closeLoader();
+                  if (customer == null || restaurantUser == null) {
+                    ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
+                    return;
+                  }
+
+                  Get.to(
+                    const ChatScreen(),
+                    arguments: {
+                      "senderName": customer.fullName(),
+                      "receivedName": restaurantUser.fullName(),
+                      "orderId": order.id,
+                      "receivedId": restaurantUser.id,
+                      "senderId": customer.id,
+                      "senderProfileUrl": customer.profilePictureURL,
+                      "receivedProfileUrl": restaurantUser.profilePictureURL,
+                      "token": restaurantUser.fcmToken,
+                      "chatType": Constant.userRoleDriver,
+                      "receivedMark": mark,
+                    },
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
       );
     } else {
       return const SizedBox();

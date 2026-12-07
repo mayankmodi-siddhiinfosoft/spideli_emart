@@ -132,7 +132,7 @@ class SignUpController extends GetxController {
         }
       });
 
-      await FireStoreUtils.updateUser(userModel.value).then((value) {
+      await FireStoreUtils.updateUser(userModel.value, create: true).then((value) {
         if (!value) {
           ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
           return;
@@ -180,7 +180,7 @@ class SignUpController extends GetxController {
             }
           });
 
-          await FireStoreUtils.updateUser(userModel.value).then((value) async {
+          await FireStoreUtils.updateUser(userModel.value, create: true).then((value) async {
             if (!value) {
               // No account without its profile: the login goes too, so trying
               // again does not meet "email already in use".

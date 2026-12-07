@@ -1,10 +1,8 @@
 // ignore_for_file: file_names
 
-import 'dart:developer';
-import 'package:spideliprovider/model/payment_model/pay_fast_model.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
+import 'package:spideliprovider/model/payment_model/pay_fast_model.dart';
+import 'package:spideliprovider/payment/payment_page.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class PayFastScreen extends StatefulWidget {
@@ -17,49 +15,38 @@ class PayFastScreen extends StatefulWidget {
   State<PayFastScreen> createState() => _PayFastScreenState();
 }
 
-class _PayFastScreenState extends State<PayFastScreen> {
-  WebViewController controller = WebViewController();
-
+class _PayFastScreenState extends State<PayFastScreen> with PaymentPage<PayFastScreen> {
   @override
   void initState() {
-    initController();
     super.initState();
+    openPage();
   }
 
-  initController() {
-    controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0x00000000))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (int progress) {
-            // Update loading bar.
-          },
-          onWebResourceError: (WebResourceError error) {},
-          onNavigationRequest: (NavigationRequest navigation) async {
-            if (kDebugMode) {
-              log("--->2 $navigation");
-            }
-            if (navigation.url == widget.payFastSettingData.returnUrl) {
-              Get.back(result: true);
-            } else if (navigation.url == widget.payFastSettingData.notifyUrl) {
-              Get.back(result: false);
-            } else if (navigation.url == widget.payFastSettingData.cancelUrl) {
-              _showMyDialog();
-            }
-            return NavigationDecision.navigate;
-          },
-        ),
-      )
-      ..loadHtmlString((widget.htmlData));
+  @override
+  Future<void> loadPage(WebViewController web) => web.loadHtmlString(widget.htmlData);
+
+  // PayFast's form is posted to it: its address alone opens nothing.
+  @override
+  bool reloadsFromStart(Uri address) => address.path == '/eng/process';
+
+  @override
+  NavigationDecision onNavigation(String url) {
+    if (url == widget.payFastSettingData.returnUrl) {
+      closePage<bool>(true);
+    } else if (url == widget.payFastSettingData.notifyUrl) {
+      closePage<bool>(false);
+    } else if (url == widget.payFastSettingData.cancelUrl) {
+      _showMyDialog();
+    }
+    return NavigationDecision.navigate;
   }
 
   @override
   Widget build(BuildContext context) {
-    return WillPopScope(
-      onWillPop: () async {
-        _showMyDialog();
-        return false;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _showMyDialog();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -72,44 +59,10 @@ class _PayFastScreenState extends State<PayFastScreen> {
             ),
           ),
         ),
-        body: WebViewWidget(controller: controller),
+        body: pageView(context),
       ),
     );
   }
 
-  Future<void> _showMyDialog() async {
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: true, // user must tap button!
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text('Cancel Payment'.tr),
-          content: SingleChildScrollView(
-            child: Text("cancelPayment?".tr),
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: const Text(
-                'Exit',
-                style: TextStyle(color: Colors.red),
-              ),
-              onPressed: () {
-                Get.back();
-                Get.back(result: false);
-              },
-            ),
-            TextButton(
-              child: const Text(
-                'Continue Payment',
-                style: TextStyle(color: Colors.green),
-              ),
-              onPressed: () {
-                Get.back();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
+  Future<void> _showMyDialog() => confirmLeave(question: 'cancelPayment?', leave: 'Exit', stay: 'Continue Payment');
 }

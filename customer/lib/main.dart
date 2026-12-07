@@ -1,8 +1,15 @@
+import 'package:customer/controllers/splash_controller.dart';
+import 'package:customer/constant/collection_name.dart';
+import 'package:customer/utils/maintenance_mode.dart';
+import 'package:customer/screen_ui/maintenance_mode_screen/maintenance_mode_screen.dart';
+import 'package:customer/service/finance_payment_service.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/screen_ui/splash_screen/splash_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/localization_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/easy_loading_config.dart';
+import 'package:customer/utils/app_language.dart';
 import 'package:customer/utils/notification_service.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -16,6 +23,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart' as material_ui;
 import 'controllers/global_setting_controller.dart';
 import 'controllers/theme_controller.dart';
@@ -37,6 +45,16 @@ void main() async {
     await FirebaseAuth.instance.useAuthEmulator(host, 9099, automaticHostMapping: false);
     FirebaseFirestore.instance.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
     await FirebaseStorage.instance.useStorageEmulator(host, 9199, automaticHostMapping: false);
+    // Reachable means the computer's Firestore here, so that a test can cut
+    // the connection there (spec F27) without touching the phone's.
+    NetworkMonitor.probe = () async {
+      try {
+        await http.head(Uri.parse('http://$host:8080/')).timeout(NetworkMonitor.probeLimit);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
   }
   // App Check: the Spideli Finance functions refuse calls without a valid
   // token (finance/README.md). Debug builds use the debug provider (register
@@ -69,10 +87,24 @@ void main() async {
   }
 
   await Preferences.initPref();
+  // Before a payment kept on the device is saved (spec F27).
+  FinancePaymentService.tellCharged();
+  // The language of this start: the user's choice, else the admin's default
+  // (spec F26). Read before the first screen.
+  await AppLanguage.prepare();
 
   Get.put(ThemeController());
   await configEasyLoading();
 
+  // The admin can close the app (spec F28): the setting, and the first screen.
+  MaintenanceMode.init(
+    field: 'isMaintenanceModeForCustomer',
+    document: () => FireStoreUtils.fireStore.collection(CollectionName.settings).doc('maintenance_settings'),
+    // Not over a first screen that is still opening the app.
+    restart: () {
+      if (!Get.isRegistered<SplashController>()) Get.offAll(() => const SplashScreen());
+    },
+  );
   runApp(MyApp());
 }
 
@@ -103,10 +135,18 @@ class MyApp extends StatelessWidget {
       () => GetMaterialApp(
         debugShowCheckedModeBanner: false,
         builder: (context, child) {
-          return DsBrandTheme(child: SafeArea(bottom: true, top: false, child: EasyLoading.init()(context, child)));
+          return DsBrandTheme(
+            child: MaintenanceGate(
+              screen: const MaintenanceModeScreen(),
+              child: SafeArea(bottom: true, top: false, child: OfflineBanner(child: EasyLoading.init()(context, child))),
+            ),
+          );
         },
         translations: LocalizationService(),
-        locale: LocalizationService.locale,
+        locale: AppLanguage.startLocale,
+        // GetX's own observer changes the app's language when the phone's
+        // changes: the phone's never decides (spec F26).
+        onReady: () => WidgetsBinding.instance.removeObserver(Get.rootController),
         fallbackLocale: LocalizationService.locale,
         localizationsDelegates: appLocalizationsDelegates,
         themeMode: themeController.themeMode,
@@ -118,7 +158,7 @@ class MyApp extends StatelessWidget {
         // App-wide page transition (shared-axis on Android, native swipe on iOS).
         customTransition: DsPageTransition(),
         transitionDuration: DsMotion.page,
-        navigatorObservers: [DsBrandTheme.observer],
+        navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
         home: GetBuilder<GlobalSettingController>(
           init: GlobalSettingController(),
           builder: (context) {

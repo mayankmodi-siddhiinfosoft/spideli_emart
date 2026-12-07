@@ -14,7 +14,7 @@ import 'package:spideliprovider/ui/chat_screen/full_screen_video_viewer.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/widgets/firebase_pagination/firebase_pagination.dart';
 import 'package:spideliprovider/widgets/network_image_widget.dart';
-import 'package:spideliprovider/widgets/verified_badge.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
@@ -61,8 +61,9 @@ class ChatScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      VerifiedName(
-                        verified: controller.receivedId.value != 'admin' && ChatController.verifiedWorker(receiver),
+                      // Client point 111 / F33: the other person's badge.
+                      AccountName(
+                        mark: controller.receivedId.value == 'admin' ? AccountMark.none : controller.receiverMark.value,
                         child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
                       ),
                       Text(reference, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
@@ -115,8 +116,12 @@ class ChatScreen extends StatelessWidget {
               // Composer: pill input flanked by the attach and send actions.
               // It is the last child of the body (not a bottom bar), so the
               // resized body already keeps it above the keyboard. No extra
-              // keyboard inset here.
-              DsStickyBar(
+              // keyboard inset here. F33: none with a deleted account.
+              controller.receiverMark.value.isDeleted
+                  ? DsStickyBar(
+                      child: Text('This account was deleted'.tr, textAlign: TextAlign.center, style: t.bodySecondary),
+                    )
+                  : DsStickyBar(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [

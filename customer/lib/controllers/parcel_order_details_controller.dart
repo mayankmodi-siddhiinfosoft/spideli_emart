@@ -4,9 +4,8 @@ import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/models/rating_model.dart';
-import 'package:customer/models/wallet_transaction_model.dart';
-import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -147,51 +146,29 @@ class ParcelOrderDetailsController extends GetxController {
     if (reason == null) return;
     ShowToastDialog.showLoader("Cancelling order...".tr);
     // Re-reads the order and writes only the status, the reason and the
-    // tracking event (never the whole model).
+    // tracking event (never the whole model), with the refund if any.
+    final int mark = TransactionGuard.mark();
     final ParcelCancelResult result = await ParcelCancellation.cancel(orderId, reason.toFields());
     if (!result.ok) {
       ShowToastDialog.closeLoader();
       ShowToastDialog.showToast(result.error!);
       // Show what the order says now (e.g. a driver accepted meanwhile).
-      final ParcelOrderModel? fresh = await ParcelShippingService.findOrder(orderId);
-      if (fresh != null) {
-        parcelOrder.value.status = fresh.status;
-        parcelOrder.value.parcelStatus = fresh.parcelStatus;
+      ParcelOrderModel? fresh;
+      await TransactionGuard.after(() async => fresh = await ParcelShippingService.findOrder(orderId));
+      final ParcelOrderModel? now = fresh;
+      if (now != null) {
+        parcelOrder.value.status = now.status;
+        parcelOrder.value.parcelStatus = now.parcelStatus;
       }
       parcelOrder.refresh();
       return;
     }
-    // The refund is worked out on the order as it was just before the cancel.
-    final double refund = ParcelCancellation.refundAmount(result.before!);
-    if (refund > 0) {
-      WalletTransactionModel walletTransaction = WalletTransactionModel(
-        id: Constant.getUuid(),
-        amount: refund,
-        date: Timestamp.now(),
-        paymentMethod: PaymentGateway.wallet.name,
-        transactionUser: "customer",
-        userId: FireStoreUtils.getCurrentUid(),
-        isTopup: true,
-        orderId: orderId,
-        regionId: result.before!.regionId,
-        note: "Refund for cancelled parcel order",
-        paymentStatus: "success",
-        serviceType: Constant.parcelServiceType,
-      );
-
-      // Save wallet transaction
-      await FireStoreUtils.setWalletTransaction(walletTransaction);
-
-      // Update wallet balance
-      await FireStoreUtils.updateUserWallet(amount: refund.toString(), userId: FireStoreUtils.getCurrentUid());
-    }
-
     parcelOrder.value.status = Constant.orderCancelled;
     reason.applyTo(parcelOrder.value);
-    if (result.before!.isTrackable) parcelOrder.value.parcelStatus = ParcelShipping.cancelled;
+    if (parcelOrder.value.isTrackable) parcelOrder.value.parcelStatus = ParcelShipping.cancelled;
     ShowToastDialog.closeLoader();
     ShowToastDialog.showToast("Order cancelled successfully".tr);
-    Get.back(result: true);
+    if (!TransactionGuard.leftSince(mark)) Get.back(result: true);
   }
 
   /// The order's own section's categories (the order can be opened from the

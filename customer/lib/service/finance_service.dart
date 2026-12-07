@@ -12,8 +12,10 @@ import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_statement_pdf.dart';
 import 'package:customer/utils/shared_latest.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -28,6 +30,33 @@ class FinanceException implements Exception {
 
   @override
   String toString() => 'FinanceException($reason)';
+
+  /// F36: the admin's own words of a `service_off` refusal (the module was
+  /// switched off), shown as written and never translated; null for any
+  /// other refusal, or when the admin wrote none.
+  String? get adminMessage {
+    if (reason != 'service_off') return null;
+    final Object? m = details['message'];
+    return m is String && m.trim().isNotEmpty ? m.trim() : null;
+  }
+
+  /// F36: what a `service_off` refusal says: the admin's words as written,
+  /// else the standard text, translated; null for any other refusal.
+  String? get serviceOffText => reason == 'service_off' ? (adminMessage ?? FinanceErrors.messageKey('service_off').tr) : null;
+
+  /// [serviceOffText] of any error: null unless it is a `service_off` refusal.
+  static String? serviceOffOf(Object? e) => e is FinanceException ? e.serviceOffText : null;
+
+  static bool _noAnswer(Object e) => e is FinanceException && e.reason == 'network';
+
+  static bool Function(Object)? _guards;
+
+  /// Tells the guard (F27) which finance error means "no answer".
+  static void tellGuard() {
+    final before = TransactionGuard.unansweredError;
+    if (before != null && before == _guards) return;
+    TransactionGuard.unansweredError = _guards = (e) => _noAnswer(e) || (before?.call(e) ?? false);
+  }
 }
 
 /// Spideli Finance for the customer app: the callable functions of the
@@ -37,11 +66,19 @@ class FinanceException implements Exception {
 abstract final class FinanceService {
   /// The finance functions run in us-central1 (finance/functions/src/index.ts).
   static FirebaseFunctions get _functions => FirebaseFunctions.instanceFor(region: 'us-central1');
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
 
   static String get uid => _uid;
 
-  static String get _uid => FirebaseAuth.instance.currentUser?.uid ?? '';
+  /// Tests: the signed-in user instead of the app's.
+  @visibleForTesting
+  static String? debugUid;
+
+  /// Tests: the database instead of the app's (identity verification).
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
+
+  static String get _uid => debugUid ?? FirebaseAuth.instance.currentUser?.uid ?? '';
 
   /// A finance callable; a refusal becomes a [FinanceException] with the server's reason.
   static Future<Map<String, dynamic>> call(String name, Map<String, dynamic> data) => _call(name, data);
@@ -151,6 +188,8 @@ abstract final class FinanceService {
         final String held = KycWrites.heldLevel([for (final d in apps.docs) d.data()], kycLevel);
         final same = apps.docs.where((d) => d.data()['level'] == level && d.data()['accountType'] == accountType && KycStatus.isOpen(d.data()['status']?.toString()) && !KycLevels.leftBehind(d.data(), held));
         if (same.isNotEmpty) return same.first.id;
+        // F36: a new verification, refused while KYC is switched off.
+        await FinanceRegion.requireOn(FinanceModules.kyc, regionId: regionId);
         final String? blocker = KycWrites.createBlocker([for (final d in apps.docs) d.data()], settings, level, accountType, kycLevel: kycLevel);
         if (blocker != null) throw FinanceException(blocker);
         final String id = _db.collection('kyc_applications').doc().id;
@@ -173,7 +212,12 @@ abstract final class FinanceService {
         final String uid = _signedIn();
         final app = await _kycApplication(applicationId);
         if (!KycStatus.ownerMayEdit(app['status']?.toString())) throw const FinanceException('kyc_not_editable');
-        final settings = await kycSettings(regionId: await FinanceRegion.regionOf(app));
+        final String? region = await FinanceRegion.regionOf(app);
+        // F36: a new document, refused while KYC is switched off (in the
+        // application's region), before anything is uploaded; the documents
+        // the reviewer asked for never are.
+        if (!KycStatus.reviewerAsked(app['status']?.toString())) await FinanceRegion.requireOn(FinanceModules.kyc, regionId: region);
+        final settings = await kycSettings(regionId: region);
         if (settings == null) throw const FinanceException('kyc_not_configured');
         if (!(settings.documentSides[type] ?? const <String>[]).contains(side)) throw const FinanceException('kyc_invalid_transition');
         const String contentType = 'image/jpeg';
@@ -183,8 +227,10 @@ abstract final class FinanceService {
         final int millis = DateTime.now().millisecondsSinceEpoch;
         final String path = KycWrites.storagePath(uid, applicationId, type, side, millis);
         try {
-          await FirebaseStorage.instance.ref(path).putFile(file, SettableMetadata(contentType: contentType));
+          await TransactionGuard.requireOnline();
+          await FirebaseStorage.instance.ref(path).putFile(file, SettableMetadata(contentType: contentType)).timeout(TransactionGuard.gatewayLimit);
         } on FirebaseException catch (e) {
+          if (TransactionGuard.failureOf(e) == TransactionFailure.unconfirmed) rethrow;
           throw FinanceException(e.code == 'unauthorized' ? 'permission_denied' : 'kyc_file_missing');
         }
         final existing = await _db.collection('kyc_documents').where('applicationId', isEqualTo: applicationId).where('userId', isEqualTo: uid).get();
@@ -210,7 +256,11 @@ abstract final class FinanceService {
         final app = await _kycApplication(applicationId);
         // Already sent (a retry after a lost answer).
         if (app['status'] == KycStatus.submitted) return;
-        final settings = await kycSettings(regionId: await FinanceRegion.regionOf(app));
+        final String? region = await FinanceRegion.regionOf(app);
+        // F36: sending a new verification (a draft), refused while KYC is
+        // switched off; sending back what the reviewer asked for never is.
+        if (!KycStatus.reviewerAsked(app['status']?.toString())) await FinanceRegion.requireOn(FinanceModules.kyc, regionId: region);
+        final settings = await kycSettings(regionId: region);
         if (settings == null) throw const FinanceException('kyc_not_configured');
         final docs = await _db.collection('kyc_documents').where('applicationId', isEqualTo: applicationId).where('userId', isEqualTo: uid).get();
         final refs = [for (final d in docs.docs) KycDocumentRef('${d.data()['type']}', '${d.data()['side']}', '${d.data()['status']}')];
@@ -231,6 +281,8 @@ abstract final class FinanceService {
         // Already started again (a retry after a lost answer).
         if (app['status'] == KycStatus.draft) return;
         if (app['status'] != KycStatus.rejected) throw const FinanceException('kyc_invalid_transition');
+        // F36: a new verification (the next revision), refused while KYC is switched off.
+        await FinanceRegion.requireOn(FinanceModules.kyc, regionId: await FinanceRegion.regionOf(app));
         final others = await _db.collection('kyc_applications').where('userId', isEqualTo: uid).get();
         if (others.docs.any((d) => d.id != applicationId && KycStatus.isOpen(d.data()['status']?.toString()))) throw const FinanceException('kyc_application_open');
         await _kycCommit(KycWrites.reopen(
@@ -252,9 +304,8 @@ abstract final class FinanceService {
   }
 
   static Future<void> _kycCommit(List<FinanceWrite> writes) async {
-    final batch = _db.batch();
-    FinanceLedger.apply(batch, writes, db: _db);
-    await batch.commit();
+    await TransactionGuard.requireOnline();
+    await FinanceLedger.commit(writes, db: _db);
   }
 
   /// A write the security rules refuse becomes `permission_denied`.

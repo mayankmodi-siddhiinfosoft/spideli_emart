@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,7 +11,6 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/worker_verification_service.dart';
 import 'package:spideliprovider/utils/args.dart';
 import 'package:spideliprovider/utils/utils.dart';
-import 'package:spideliprovider/utils/verified_rules.dart';
 import 'package:spideliprovider/widgets/osm_map/map_picker_page.dart';
 import 'package:spideliprovider/widgets/osm_map/place_model.dart';
 import 'package:spideliprovider/widgets/permission_dialog.dart';
@@ -22,6 +22,8 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:spideliprovider/utils/address_format.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 
 class AddOrUpdateWorkerController extends GetxController {
   Rx<GlobalKey<FormState>> formKey = GlobalKey<FormState>().obs;
@@ -37,10 +39,11 @@ class AddOrUpdateWorkerController extends GetxController {
   Rx<User> user = User().obs;
   RxBool isActive = true.obs;
 
-  /// Client point 111: the green badge after an existing worker's name. The
-  /// workers list passes its decision (`verified`: the live flag and the
-  /// documents status it shows); without it, the passed record's flag.
-  RxBool verified = false.obs;
+  /// Client point 111 / F33: the badge after an existing worker's name. The
+  /// workers list passes its decision (`mark`, or the older `verified`: the
+  /// live flag and the documents status it shows); without it, the passed
+  /// record's flag (green or grey).
+  Rx<AccountMark> mark = AccountMark.none.obs;
 
   @override
   void onInit() {
@@ -56,18 +59,23 @@ class AddOrUpdateWorkerController extends GetxController {
       final User? passed = argOf<User>(argumentData, 'User');
       if (passed != null) {
         user.value = passed;
-        verified.value = argOf<bool>(argumentData, 'verified') ?? VerifiedRules.worker(flag: passed.isDocumentVerify);
+        final bool? verified = argOf<bool>(argumentData, 'verified');
+        mark.value = argOf<AccountMark>(argumentData, 'mark') ??
+            (verified != null ? AccountMark.flag(verified) : AccountMarks.workerRule(known: true, flag: passed.isDocumentVerify));
         await getAttribute();
+        // The list did not know yet (loading, a failed read): read it here.
+        if (mark.value == AccountMark.none) unawaited(refreshVerified());
       }
     }
     update();
   }
 
-  /// Re-reads [verified] when the provider comes back from the worker's
+  /// Re-reads [mark] when the provider comes back from the worker's
   /// Documents (a review there may have raised or lowered the flag): the
   /// live `providers_workers` record AND the status computed from its
   /// required documents, as the workers list decides it. Nothing known (a
-  /// failed read, no types): no badge.
+  /// failed read, no types): no badge. No record: black only when the
+  /// server says it is gone.
   Future<void> refreshVerified() async {
     final String id = user.value.id;
     if (id.trim().isEmpty || id.contains('/')) return;
@@ -76,19 +84,24 @@ class AddOrUpdateWorkerController extends GetxController {
       final bool? required = await WorkerVerificationService.verificationRequired();
       final WorkerDocumentTypes types = await WorkerVerificationService.requiredTypes();
       final Map<String, dynamic>? record = (await WorkerVerificationService.verifyRef(id).get()).data();
-      if (data == null || types.failed) {
-        verified.value = false;
+      if (data == null) {
+        mark.value = await AccountMarks.worker(id) == AccountMark.deleted ? AccountMark.deleted : AccountMark.none;
+        return;
+      }
+      if (types.failed) {
+        mark.value = AccountMark.none;
         return;
       }
       final User live = User.fromJson(data);
-      verified.value = VerifiedRules.worker(
+      mark.value = AccountMarks.workerRule(
+        known: true,
         flag: live.isDocumentVerify,
         overall: WorkerVerificationRules.overall(types.types, WorkerVerificationRules.uploadsFromRecord(record),
             isDocumentVerify: live.isDocumentVerify, verificationRequired: required),
       );
     } catch (e) {
       log('Worker badge not re-read: $e');
-      verified.value = false;
+      mark.value = AccountMark.none;
     }
   }
 

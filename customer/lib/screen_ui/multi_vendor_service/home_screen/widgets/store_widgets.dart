@@ -192,7 +192,7 @@ class StoreTitleBlock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        StoreVerifiedName(
+        StoreAccountName(
           vendor: vendorModel,
           size: compact ? 16 : 18,
           child: Text(vendorModel.title.toString(), textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: (compact ? t.titleSm : t.title).w600),

@@ -11,6 +11,7 @@ import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/rental_by_day.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype B – incoming rental requests as a stack of request cards with
 /// the section badge, fare, route, package metrics and Reject / Accept.
@@ -56,7 +57,8 @@ class RentalBookingSearchScreen extends StatelessWidget {
       },
       child: DsRequestCard(
         margin: const EdgeInsets.only(bottom: DsSpace.md),
-        title: '${rentalBookingData.author!.firstName} ${rentalBookingData.author!.lastName}'.tr,
+        title: '${rentalBookingData.author?.firstName ?? ''} ${rentalBookingData.author?.lastName ?? ''}'.tr,
+        titleBadge: RecordBadge(id: rentalBookingData.authorID, size: 18),
         section: DsSection.rental,
         sectionLabel: "Rental".tr,
         fare: Constant.amountShow(currency: RegionService.currencyForRecord(rentalBookingData.regionId), amount: rentalBookingData.subTotal).tr,

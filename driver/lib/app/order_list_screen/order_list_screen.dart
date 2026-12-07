@@ -13,6 +13,7 @@ import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype J — history list. Each trip is an outlined card with the order id
 /// and live status on top, a compact pickup → drop route and the driver's
@@ -142,6 +143,7 @@ class OrderListScreen extends StatelessWidget {
               DsRouteStop(
                 kind: DsStopKind.pickup,
                 label: "${orderModel.vendor!.title}",
+                labelBadge: RecordBadge(id: orderModel.vendorID, kind: AccountKind.store, size: 14),
                 address: AddressFormat.clean(orderModel.vendor?.location),
               ),
               DsRouteStop(

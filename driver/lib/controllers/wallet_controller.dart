@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 import 'dart:math' as maths;
 
+import 'package:driver/utils/maintenance_mode.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/app/wallet_screen/payment_list_screen.dart';
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -37,6 +40,8 @@ import 'package:driver/payment/orange_pay_screen.dart';
 import 'package:driver/payment/paystack/pay_stack_screen.dart';
 import 'package:driver/payment/paystack/pay_stack_url_model.dart';
 import 'package:driver/payment/paystack/paystack_url_genrater.dart';
+import 'package:driver/payment/create_razor_pay_order_model.dart';
+import 'package:driver/payment/rozorpay_conroller.dart';
 import 'package:driver/payment/stripe_failed_model.dart';
 import 'package:driver/payment/xendit_model.dart';
 import 'package:driver/payment/xendit_screen.dart';
@@ -44,6 +49,7 @@ import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
 import 'package:flutter_stripe/flutter_stripe.dart' as flutterStipe;
@@ -52,6 +58,9 @@ import 'package:http/http.dart' as http;
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:driver/utils/external_wallet.dart';
+
+/// A top-up being paid: its identifier is made before the gateway opens.
+typedef _TopUp = ({String scope, String id, double amount, String method, String route});
 
 class WalletController extends GetxController {
   RxBool isLoading = true.obs;
@@ -423,28 +432,197 @@ class WalletController extends GetxController {
     );
   }
 
+  /// True while a top-up is paid or saved: one tap, one payment (spec F27).
+  final RxBool payingTopUp = false.obs;
+
+  _TopUp? _topUp;
+
+  /// The top-up [amount] with the selected method, under the same id until it
+  /// is saved ([AttemptIds]). Called before a gateway opens.
+  void _startTopUp(String amount) {
+    final String method = selectedPaymentMethod.value;
+    final String scope = 'topup:$amount:$method';
+    _topUp = (
+      scope: scope,
+      id: AttemptIds.of(scope, Constant.getUuid),
+      amount: double.parse(amount),
+      method: method,
+      route: Get.currentRoute,
+    );
+  }
+
+  /// Pays a top-up of [amount] with the selected method.
+  Future<void> payTopUp(BuildContext context, String amount) async {
+    if (payingTopUp.value) return;
+    payingTopUp.value = true;
+    try {
+      final String method = selectedPaymentMethod.value;
+      if (method == PaymentGateway.stripe.name) {
+        await stripeMakePayment(amount: amount);
+      } else if (method == PaymentGateway.paypal.name) {
+        paypalPaymentSheet(amount, context);
+      } else if (method == PaymentGateway.payStack.name) {
+        await payStackPayment(amount);
+      } else if (method == PaymentGateway.mercadoPago.name) {
+        await mercadoPagoMakePayment(context: context, amount: amount);
+      } else if (method == PaymentGateway.flutterWave.name) {
+        await flutterWaveInitiatePayment(context: context, amount: amount);
+      } else if (method == PaymentGateway.payFast.name) {
+        await payFastPayment(context: context, amount: amount);
+      } else if (method == PaymentGateway.midTrans.name) {
+        await midtransMakePayment(context: context, amount: amount);
+      } else if (method == PaymentGateway.orangeMoney.name) {
+        await orangeMakePayment(context: context, amount: amount);
+      } else if (method == PaymentGateway.xendit.name) {
+        await xenditPayment(context, amount);
+      } else if (method == PaymentGateway.razorpay.name) {
+        await razorPayPayment(amount);
+      } else if (HostedGateways.isHosted(method)) {
+        await hostedGatewayPayment(amount: amount);
+      } else {
+        ShowToastDialog.showToast("Please select payment method".tr);
+      }
+    } finally {
+      payingTopUp.value = false;
+    }
+  }
+
+  /// A gateway request that takes no money (a checkout, a payment link): never
+  /// sent offline, never waited for endlessly, the loader always closed. Null
+  /// when there is nothing to open: the driver was told ([refused]) or left.
+  Future<T?> _prepare<T>(Future<T?> Function() request, {String refused = "Something went wrong, please contact admin."}) async {
+    final String route = Get.currentRoute;
+    Object? failure;
+    T? result;
+    ShowToastDialog.showLoader("Please wait".tr);
+    try {
+      result = await TransactionGuard.gateway<T?>(request);
+    } catch (e) {
+      log('top-up gateway: $e');
+      failure = e;
+    } finally {
+      ShowToastDialog.closeLoader();
+    }
+    if (Get.currentRoute != route) return null;
+    if (failure != null) {
+      TransactionGuard.show(failure, refused: refused);
+    } else if (result == null || result == '') {
+      ShowToastDialog.showToast(refused.tr);
+    }
+    return result == '' ? null : result;
+  }
+
+  /// Opens a gateway's payment page and saves the top-up when it says paid.
+  /// No answer from it (null) is not a refusal: it may have been paid.
+  Future<void> _payOn(Widget page, {String? unsuccessful = "Payment UnSuccessful!!", VoidCallback? onRefused}) async {
+    final dynamic paid = await Get.to(() => page);
+    if (paid == true) {
+      await walletTopUp();
+    } else if (paid == null) {
+      TransactionGuard.show(const UnconfirmedException());
+    } else {
+      onRefused?.call();
+      if (unsuccessful != null) ShowToastDialog.showToast(unsuccessful.tr);
+    }
+  }
+
+  /// Saves the top-up the gateway has just taken: its row and the balance,
+  /// together and once. Kept on the phone until the server has it.
   Future<void> walletTopUp() async {
-    WalletTransactionModel transactionModel = WalletTransactionModel(
-        id: Constant.getUuid(),
-        amount: double.parse(topUpAmountController.value.text),
+    final _TopUp? topUp = _topUp;
+    _topUp = null;
+    if (topUp == null) return;
+    final String uid = TransactionGuard.uid();
+    final WalletTransactionModel transactionModel = WalletTransactionModel(
+        id: topUp.id,
+        amount: topUp.amount,
         date: Timestamp.now(),
-        paymentMethod: selectedPaymentMethod.value,
+        paymentMethod: topUp.method,
         transactionUser: "user",
-        userId: FireStoreUtils.getCurrentUid(),
+        userId: uid,
         isTopup: true,
         note: "Wallet Top-up",
         paymentStatus: "success");
 
-    await FireStoreUtils.setWalletTransaction(transactionModel).then((value) async {
-      if (value == true) {
-        await FireStoreUtils.updateUserWallet(amount: topUpAmountController.value.text, userId: FireStoreUtils.getCurrentUid()).then((value) {
-          getWalletTransaction();
-          Get.back();
-        });
-      }
-    });
+    final int mark = TransactionGuard.mark();
+    payingTopUp.value = true;
+    bool saved = false;
+    ShowToastDialog.showLoader("Please wait".tr);
+    try {
+      await TransactionGuard.record(
+        scope: topUp.scope,
+        id: topUp.id,
+        label: 'Wallet top-up',
+        guard: '${CollectionName.wallet}/${topUp.id}',
+        writes: [
+          GuardWrite.set('${CollectionName.wallet}/${topUp.id}', transactionModel.toJson()),
+          GuardWrite.update('${CollectionName.users}/$uid', const {}, increments: {'wallet_amount': topUp.amount}),
+        ],
+      );
+      saved = true;
+    } catch (e) {
+      log('walletTopUp: $e');
+    } finally {
+      // Kept with its own id when it is not saved yet: another payment is
+      // another top-up.
+      AttemptIds.done(topUp.scope);
+      payingTopUp.value = false;
+      ShowToastDialog.closeLoader();
+    }
+    // Paid either way: the page where it could be paid again is closed.
+    if (Get.currentRoute == topUp.route && !TransactionGuard.leftSince(mark)) Get.back();
+    if (saved) {
+      ShowToastDialog.showToast("Amount Top-up successfully".tr);
+    } else {
+      TransactionGuard.show(const UnconfirmedException(paid: true));
+    }
+    unawaited(TransactionGuard.after(_reloadBalance, limit: const Duration(seconds: 30)));
+  }
 
-    ShowToastDialog.showToast("Amount Top-up successfully".tr);
+  /// The history and the balance as the server has them. The balance is never
+  /// added to here: a listener may have brought the new one already.
+  Future<void> _reloadBalance() async {
+    await getWalletTransaction();
+    if (Constant.userModel?.id != null && Constant.userModel?.id == userModel.value.id) {
+      Constant.userModel!.walletAmount = userModel.value.walletAmount;
+    }
+  }
+
+  /// True while a withdrawal is sent.
+  final RxBool withdrawing = false.obs;
+
+  /// Asks for a payout of [withdrawal] (its debit and its request together,
+  /// once): true when it is made. [withdrawal.id] is its attempt's.
+  Future<bool> requestWithdrawal(WithdrawalModel withdrawal) async {
+    if (withdrawing.value) return false;
+    withdrawing.value = true;
+    final String scope = 'withdraw:${withdrawal.amount}:${withdrawal.withdrawMethod}';
+    final String uid = TransactionGuard.uid();
+    withdrawal.id = AttemptIds.of(scope, Constant.getUuid);
+    Future<void> finish() async {
+      unawaited(TransactionGuard.after(() => FireStoreUtils.sendPayoutMail(amount: withdrawal.amount.toString(), payoutrequestid: withdrawal.id.toString())));
+      await TransactionGuard.after(getWalletTransaction, limit: const Duration(seconds: 30));
+    }
+
+    try {
+      await TransactionGuard.run<void>(
+        () => FireStoreUtils.requestWithdrawal(withdrawal, userId: uid),
+        scope: scope,
+        id: withdrawal.id!,
+        label: 'Withdrawal',
+        checks: [GuardCheck('${CollectionName.driverPayouts}/${withdrawal.id}')],
+        readBack: () {},
+        onLate: finish,
+      );
+    } catch (e) {
+      log('requestWithdrawal: $e');
+      TransactionGuard.show(e, refused: e is InsufficientFundsException ? "You don't have sufficient balance in your wallet." : null);
+      return false;
+    } finally {
+      withdrawing.value = false;
+    }
+    unawaited(finish());
+    return true;
   }
 
   // final _flutterPaypalNativePlugin = FlutterPaypalNative.instance;
@@ -495,6 +673,7 @@ class WalletController extends GetxController {
 
 //Paypal
   void paypalPaymentSheet(String amount, context) {
+    MaintenanceMode.holdBriefly();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (BuildContext context) => UsePaypal(
@@ -535,10 +714,12 @@ class WalletController extends GetxController {
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
     log(double.parse(amount).toStringAsFixed(0));
+    _startTopUp(amount);
     try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(amount: amount);
+      final Map<String, dynamic>? paymentIntentData = await _prepare<Map<String, dynamic>>(() async => (await createStripeIntent(amount: amount)) as Map<String, dynamic>?);
       log("stripe Responce====>$paymentIntentData");
-      if (paymentIntentData!.containsKey("error")) {
+      if (paymentIntentData == null) return;
+      if (paymentIntentData.containsKey("error")) {
         Get.back();
         ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       } else {
@@ -559,57 +740,54 @@ class WalletController extends GetxController {
                   ),
                 ),
                 merchantDisplayName: 'GoRide'));
-        displayStripePaymentSheet(amount: amount);
+        await displayStripePaymentSheet(amount: amount);
       }
     } catch (e, s) {
       log("$e \n$s");
-      ShowToastDialog.showToast("exception:$e \n$s");
+      TransactionGuard.show(e, refused: "exception:$e \n$s");
     }
   }
 
   Future<void> displayStripePaymentSheet({required String amount}) async {
     try {
-      await flutterStipe.Stripe.instance.presentPaymentSheet().then((value) {
-        ShowToastDialog.showToast("Payment successfully".tr);
-        walletTopUp();
-      });
+      MaintenanceMode.holdBriefly();
+      await flutterStipe.Stripe.instance.presentPaymentSheet();
     } on flutterStipe.StripeException catch (e) {
       var lo1 = jsonEncode(e);
       var lo2 = jsonDecode(lo1);
       StripePayFailedModel lom = StripePayFailedModel.fromJson(lo2);
       ShowToastDialog.showToast(lom.error.message);
+      return;
     } catch (e) {
-      ShowToastDialog.showToast(e.toString());
+      TransactionGuard.show(e, refused: e.toString());
+      return;
     }
+    await walletTopUp();
   }
 
   Future createStripeIntent({required String amount}) async {
-    try {
-      Map<String, dynamic> body = {
-        'amount': ((double.parse(amount) * 100).round()).toString(),
-        'currency': "USD",
-        'payment_method_types[]': 'card',
-        "description": "Strip Payment",
-        "shipping[name]": userModel.value.fullName(),
-        "shipping[address][line1]": "510 Townsend St",
-        "shipping[address][postal_code]": "98140",
-        "shipping[address][city]": "San Francisco",
-        "shipping[address][state]": "CA",
-        "shipping[address][country]": "US",
-      };
-      var stripeSecret = stripeModel.value.stripeSecret;
-      var response =
-          await http.post(Uri.parse('https://api.stripe.com/v1/payment_intents'), body: body, headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'});
+    Map<String, dynamic> body = {
+      'amount': ((double.parse(amount) * 100).round()).toString(),
+      'currency': "USD",
+      'payment_method_types[]': 'card',
+      "description": "Strip Payment",
+      "shipping[name]": userModel.value.fullName(),
+      "shipping[address][line1]": "510 Townsend St",
+      "shipping[address][postal_code]": "98140",
+      "shipping[address][city]": "San Francisco",
+      "shipping[address][state]": "CA",
+      "shipping[address][country]": "US",
+    };
+    var stripeSecret = stripeModel.value.stripeSecret;
+    var response =
+        await http.post(Uri.parse('https://api.stripe.com/v1/payment_intents'), body: body, headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'});
 
-      return jsonDecode(response.body);
-    } catch (e) {
-      log(e.toString());
-    }
+    return jsonDecode(response.body);
   }
 
   //mercadoo
-  Future<Null> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
-    ShowToastDialog.showLoader("Please wait".tr);
+  Future<void> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
+    _startTopUp(amount);
     final headers = {
       'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}',
       'Content-Type': 'application/json',
@@ -634,65 +812,39 @@ class WalletController extends GetxController {
       "auto_return": "approved" // Automatically return after payment is approved
     });
 
-    final response = await http.post(
-      Uri.parse("https://api.mercadopago.com/checkout/preferences"),
-      headers: headers,
-      body: body,
-    );
-
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      final data = jsonDecode(response.body);
-      ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['init_point']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          walletTopUp();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
-      });
-    } else {
-      ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Something want wrong please contact administrator".tr);
-
+    final String? url = await _prepare<String>(() async {
+      final response = await http.post(
+        Uri.parse("https://api.mercadopago.com/checkout/preferences"),
+        headers: headers,
+        body: body,
+      );
+      if (response.statusCode == 200 || response.statusCode == 201) return jsonDecode(response.body)['init_point'] as String?;
       print('Error creating preference: ${response.body}');
       return null;
-    }
+    }, refused: "Something want wrong please contact administrator");
+    if (url != null) await _payOn(MercadoPagoScreen(initialURl: url));
   }
 
   ///PayStack Payment Method
   Future<void> payStackPayment(String totalAmount) async {
-    ShowToastDialog.showLoader("Please wait".tr);
-    await PayStackURLGen.payStackURLGen(amount: (double.parse(totalAmount) * 100).toString(), currency: "ZAR", secretKey: payStackModel.value.secretKey.toString(), userModel: userModel.value)
-        .then((value) async {
-      if (value != null) {
-        PayStackUrlModel payStackModel0 = value;
-        ShowToastDialog.closeLoader();
-        Get.to(PayStackScreen(
-          secretKey: payStackModel.value.secretKey.toString(),
-          callBackUrl: payStackModel.value.callbackURL.toString(),
-          initialURl: payStackModel0.data.authorizationUrl,
-          amount: totalAmount,
-          reference: payStackModel0.data.reference,
-        ))!
-            .then((value) {
-          if (value) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            walletTopUp();
-          } else {
-            ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-          }
-        });
-      } else {
-        ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      }
-    });
+    _startTopUp(totalAmount);
+    final PayStackUrlModel? link = await _prepare<PayStackUrlModel>(() async => (await PayStackURLGen.payStackURLGen(
+        amount: (double.parse(totalAmount) * 100).toString(), currency: "ZAR", secretKey: payStackModel.value.secretKey.toString(), userModel: userModel.value)) as PayStackUrlModel?);
+    if (link == null) return;
+    await _payOn(PayStackScreen(
+      secretKey: payStackModel.value.secretKey.toString(),
+      callBackUrl: payStackModel.value.callbackURL.toString(),
+      initialURl: link.data.authorizationUrl,
+      amount: totalAmount,
+      reference: link.data.reference,
+    ));
   }
 
   //flutter wave Payment Method
-  Future<Null> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
-    ShowToastDialog.showLoader("Please wait".tr);
+  Future<void> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
+    _startTopUp(amount);
+    // One reference per payment.
+    setRef();
     final url = Uri.parse('https://api.flutterwave.com/v3/payments');
     final headers = {
       'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}',
@@ -716,24 +868,13 @@ class WalletController extends GetxController {
       }
     });
 
-    final response = await http.post(url, headers: headers, body: body);
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['data']['link']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          walletTopUp();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
-      });
-    } else {
-      ShowToastDialog.closeLoader();
+    final String? link = await _prepare<String>(() async {
+      final response = await http.post(url, headers: headers, body: body);
+      if (response.statusCode == 200) return jsonDecode(response.body)['data']['link'] as String?;
       print('Payment initialization failed: ${response.body}');
       return null;
-    }
+    });
+    if (link != null) await _payOn(MercadoPagoScreen(initialURl: link));
   }
 
   String? _ref;
@@ -741,7 +882,7 @@ class WalletController extends GetxController {
   void setRef() {
     maths.Random numRef = maths.Random();
     int year = DateTime.now().year;
-    int refNumber = numRef.nextInt(20000);
+    int refNumber = numRef.nextInt(1 << 32);
     if (Platform.isAndroid) {
       _ref = "AndroidRef$year$refNumber";
     } else if (Platform.isIOS) {
@@ -750,20 +891,11 @@ class WalletController extends GetxController {
   }
 
   // payFast
-  void payFastPayment({required BuildContext context, required String amount}) {
-    ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount.toString(), userModel: userModel.value).then((String? value) async {
-      ShowToastDialog.closeLoader();
-      bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
-      if (isDone) {
-        Get.back();
-        ShowToastDialog.showToast("Payment successfully".tr);
-        walletTopUp();
-      } else {
-        Get.back();
-        ShowToastDialog.showToast("Payment Failed".tr);
-      }
-    });
+  Future<void> payFastPayment({required BuildContext context, required String amount}) async {
+    _startTopUp(amount);
+    final String? html = await _prepare<String>(() => PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: amount.toString(), userModel: userModel.value));
+    if (html == null) return;
+    await _payOn(PayFastScreen(htmlData: html, payFastSettingData: payFastModel.value), unsuccessful: "Payment Failed", onRefused: () => Get.back());
   }
 
   ///RazorPay payment function
@@ -789,15 +921,21 @@ class WalletController extends GetxController {
     };
 
     try {
+      MaintenanceMode.holdBriefly();
       razorPay.open(options);
     } catch (e) {
       debugPrint('Error: $e');
     }
   }
 
+  Future<void> razorPayPayment(String amount) async {
+    _startTopUp(amount);
+    final CreateRazorPayOrderModel? order =
+        await _prepare(() => RazorPayController().createOrderRazorPay(amount: double.parse(amount), razorpayModel: razorPayModel.value));
+    if (order != null) openCheckout(amount: amount, orderId: order.id);
+  }
+
   void handlePaymentSuccess(PaymentSuccessResponse response) {
-    Get.back();
-    ShowToastDialog.showToast("Payment Successful!!".tr);
     walletTopUp();
   }
 
@@ -813,23 +951,9 @@ class WalletController extends GetxController {
 
   //Midtrans payment
   Future<void> midtransMakePayment({required String amount, required BuildContext context}) async {
-    ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: amount).then((url) {
-      ShowToastDialog.closeLoader();
-      if (url != '') {
-        Get.to(() => MidtransScreen(
-                  initialURl: url,
-                ))!
-            .then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            walletTopUp();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
-    });
+    _startTopUp(amount);
+    final String? url = await _prepare<String>(() => createPaymentLink(amount: amount));
+    if (url != null) await _payOn(MidtransScreen(initialURl: url), unsuccessful: "Payment Unsuccessful!!");
   }
 
   Future<String> createPaymentLink({required dynamic amount}) async {
@@ -857,7 +981,6 @@ class WalletController extends GetxController {
       final responseData = jsonDecode(response.body);
       return responseData['payment_url'];
     } else {
-      ShowToastDialog.showToast("something went wrong, please contact admin.".tr);
       return '';
     }
   }
@@ -875,29 +998,23 @@ class WalletController extends GetxController {
   static String amount = '';
 
   Future<void> orangeMakePayment({required String amount, required BuildContext context}) async {
-    ShowToastDialog.showLoader("Please wait".tr);
+    _startTopUp(amount);
     reset();
     var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: amount, currency: 'USD');
-    ShowToastDialog.closeLoader();
-    if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(
-                initialURl: paymentURL,
-                accessToken: accessToken,
-                amount: amount,
-                orangePay: orangeMoneyModel.value,
-                orderId: orderId,
-                payToken: payToken,
-              ))!
-          .then((value) {
-        if (value == true) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          walletTopUp();
-        }
-      });
-    } else {
-      ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-    }
+    final String? paymentURL = await _prepare<String>(() async => (await fetchToken(context: context, orderId: id, amount: amount, currency: 'USD')) as String?,
+        refused: "Payment Unsuccessful!!");
+    if (paymentURL == null) return;
+    await _payOn(
+      OrangeMoneyScreen(
+        initialURl: paymentURL,
+        accessToken: accessToken,
+        amount: amount,
+        orangePay: orangeMoneyModel.value,
+        orderId: orderId,
+        payToken: payToken,
+      ),
+      unsuccessful: null,
+    );
   }
 
   Future fetchToken({required String orderId, required String currency, required BuildContext context, required String amount}) async {
@@ -923,7 +1040,6 @@ class WalletController extends GetxController {
       // ignore: use_build_context_synchronously
       return await webpayment(context: context, amountData: amount, currency: currency, orderIdData: orderId);
     } else {
-      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       return '';
     }
   }
@@ -960,7 +1076,6 @@ class WalletController extends GetxController {
         return '';
       }
     } else {
-      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       return '';
     }
   }
@@ -980,6 +1095,7 @@ class WalletController extends GetxController {
     final String method = selectedPaymentMethod.value;
     final HostedGatewayCharge? charge = HostedGatewayCharge.start(method, amount, Constant.currencyModel?.code);
     if (charge == null) return;
+    _startTopUp(amount);
     final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
       method: method,
       charge: charge,
@@ -989,10 +1105,7 @@ class WalletController extends GetxController {
       phone: hostedPayerPhone,
       email: userModel.value.email,
     );
-    if (outcome.paid) {
-      ShowToastDialog.showToast("Payment Successful!!".tr);
-      walletTopUp();
-    }
+    if (outcome.paid) await walletTopUp();
   }
 
   /// The driver's number with its dial code ("+237" and "699..."), as Sebpay
@@ -1007,25 +1120,20 @@ class WalletController extends GetxController {
 
   //XenditPayment
   Future<void> xenditPayment(context, amount) async {
-    ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: amount).then((model) {
-      ShowToastDialog.closeLoader();
-      if (model.id != null) {
-        Get.to(() => XenditScreen(
-                  initialURl: model.invoiceUrl ?? '',
-                  transId: model.id ?? '',
-                  apiKey: xenditModel.value.apiKey!.toString(),
-                ))!
-            .then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            walletTopUp();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
+    _startTopUp(amount.toString());
+    final XenditModel? model = await _prepare<XenditModel>(() async {
+      final XenditModel invoice = await createXenditInvoice(amount: amount);
+      return invoice.id == null ? null : invoice;
     });
+    if (model == null) return;
+    await _payOn(
+      XenditScreen(
+        initialURl: model.invoiceUrl ?? '',
+        transId: model.id ?? '',
+        apiKey: xenditModel.value.apiKey!.toString(),
+      ),
+      unsuccessful: "Payment Unsuccessful!!",
+    );
   }
 
   Future<XenditModel> createXenditInvoice({required dynamic amount}) async {
@@ -1044,17 +1152,11 @@ class WalletController extends GetxController {
       'currency': 'IDR', //IDR, PHP, THB, VND, MYR
     });
 
-    try {
-      final response = await http.post(Uri.parse(url), headers: headers, body: body);
+    final response = await http.post(Uri.parse(url), headers: headers, body: body);
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        XenditModel model = XenditModel.fromJson(jsonDecode(response.body));
-        return model;
-      } else {
-        return XenditModel();
-      }
-    } catch (e) {
-      return XenditModel();
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      return XenditModel.fromJson(jsonDecode(response.body));
     }
+    return XenditModel();
   }
 }

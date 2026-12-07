@@ -133,6 +133,7 @@ class EmployeeListScreen extends StatelessWidget {
                           index: index,
                           child: _EmployeeCard(
                             employee: controller.employeeUserList[index],
+                            onDelete: controller.canDelete.value ? () => controller.deleteEmployee(controller.employeeUserList[index]) : null,
                             onTap: () {
                               Get.to(const AddEmployeeScreen(), arguments: {"employeemodel": controller.employeeUserList[index]})?.then((value) {
                                 if (value == true) {
@@ -239,7 +240,10 @@ class _EmployeeCard extends StatelessWidget {
   final VoidCallback onTap;
   final Widget role;
   final Widget toggle;
-  const _EmployeeCard({required this.employee, required this.onTap, required this.role, required this.toggle});
+
+  /// Null: this user may not delete an employee (only the store's owner).
+  final VoidCallback? onDelete;
+  const _EmployeeCard({required this.employee, required this.onTap, required this.role, required this.toggle, this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -275,6 +279,7 @@ class _EmployeeCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onDelete != null) DsIconButton(icon: Icons.delete_outline_rounded, semanticLabel: 'Delete'.tr, color: c.danger, onPressed: onDelete),
               ],
             ),
           ),

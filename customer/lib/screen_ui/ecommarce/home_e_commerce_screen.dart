@@ -33,7 +33,6 @@ import 'package:customer/widget/osm_map/map_picker_page.dart';
 import 'package:customer/widget/place_picker/location_picker_screen.dart';
 import 'package:customer/widget/place_picker/selected_location_model.dart';
 import 'package:customer/widget/shop_widgets.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:customer/widget/video_widget.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -296,47 +295,50 @@ class HomeECommerceScreen extends StatelessWidget {
                       ),
                     ),
 
-                    // Brands
-                    DsSliverResponsive(
-                      top: DsSpace.sm,
-                      sliver: SliverToBoxAdapter(child: DsSectionHeader(title: "Top Brands".tr)),
-                    ),
-                    DsSliverResponsive(
-                      maxWidth: DsLayout.wideMax,
-                      sliver: SliverToBoxAdapter(
-                        child: GridView.builder(
-                          padding: EdgeInsets.zero,
-                          gridDelegate: DsLayout.gridDelegate(maxItemWidth: 110, mainAxisExtent: 76 + MediaQuery.textScalerOf(context).scale(32)),
-                          itemCount: brands.length,
-                          physics: const NeverScrollableScrollPhysics(),
-                          shrinkWrap: true,
-                          itemBuilder: (context, index) {
-                            BrandsModel brandModel = brands[index];
-                            return DsFadeSlideIn(
-                              index: index,
-                              child: InkWell(
-                                borderRadius: DsRadius.brMd,
-                                onTap: () {
-                                  Get.to(AllBrandProductScreen(), arguments: {"brandModel": brandModel});
-                                },
-                                child: Column(
-                                  children: [
-                                    Container(
-                                      width: 72,
-                                      height: 72,
-                                      decoration: BoxDecoration(color: c.surface, borderRadius: DsRadius.brLg, border: Border.all(color: c.border)),
-                                      child: Padding(padding: const EdgeInsets.all(DsSpace.sm), child: ClipOval(child: DsImage(url: brandModel.photo.toString(), radius: 0, fit: BoxFit.cover))),
-                                    ),
-                                    const DsGap(DsSpace.xs),
-                                    Text('${brandModel.title}', textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.labelSm.withColor(c.textPrimary)),
-                                  ],
+                    // Brands: the section's own only (client point 43), and no
+                    // empty "Top Brands" heading in a section that has none.
+                    if (brands.isNotEmpty)
+                      DsSliverResponsive(
+                        top: DsSpace.sm,
+                        sliver: SliverToBoxAdapter(child: DsSectionHeader(title: "Top Brands".tr)),
+                      ),
+                    if (brands.isNotEmpty)
+                      DsSliverResponsive(
+                        maxWidth: DsLayout.wideMax,
+                        sliver: SliverToBoxAdapter(
+                          child: GridView.builder(
+                            padding: EdgeInsets.zero,
+                            gridDelegate: DsLayout.gridDelegate(maxItemWidth: 110, mainAxisExtent: 76 + MediaQuery.textScalerOf(context).scale(32)),
+                            itemCount: brands.length,
+                            physics: const NeverScrollableScrollPhysics(),
+                            shrinkWrap: true,
+                            itemBuilder: (context, index) {
+                              BrandsModel brandModel = brands[index];
+                              return DsFadeSlideIn(
+                                index: index,
+                                child: InkWell(
+                                  borderRadius: DsRadius.brMd,
+                                  onTap: () {
+                                    Get.to(AllBrandProductScreen(), arguments: {"brandModel": brandModel});
+                                  },
+                                  child: Column(
+                                    children: [
+                                      Container(
+                                        width: 72,
+                                        height: 72,
+                                        decoration: BoxDecoration(color: c.surface, borderRadius: DsRadius.brLg, border: Border.all(color: c.border)),
+                                        child: Padding(padding: const EdgeInsets.all(DsSpace.sm), child: ClipOval(child: DsImage(url: brandModel.photo.toString(), radius: 0, fit: BoxFit.cover))),
+                                      ),
+                                      const DsGap(DsSpace.xs),
+                                      Text('${brandModel.title}', textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.labelSm.withColor(c.textPrimary)),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
                       ),
-                    ),
 
                     // Category shelves
                     SliverList.builder(
@@ -616,7 +618,7 @@ class _StoreRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                StoreVerifiedName(vendor: item, child: Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
+                StoreAccountName(vendor: item, child: Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm)),
                 const DsGap(DsSpace.xs),
                 Row(
                   children: [
@@ -673,7 +675,7 @@ class NewArrivalCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                StoreVerifiedName(vendor: item, size: 14, child: Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong)),
+                StoreAccountName(vendor: item, size: 14, child: Text(item.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong)),
                 const DsGap(DsSpace.xxs),
                 Row(
                   children: [

@@ -53,6 +53,9 @@ abstract final class FinancePushTap {
     if (const {'transfer_sent', 'transfer_reversed', 'transfer_received'}.contains(type)) return one(FinanceTapKind.transfer, 'transferId', FinanceTapKind.transfers);
     if (const {'bill_paid', 'bill_token', 'bill_reversed'}.contains(type)) return one(FinanceTapKind.bill, 'requestId', FinanceTapKind.bills);
     if (type.startsWith('savings_')) return one(FinanceTapKind.goal, 'goalId', FinanceTapKind.goals);
+    // F32: invited again after a change of the terms (the invitation is on the list), or a deletion,
+    // told to people only invited too: the list, never a tontine they may not read.
+    if (type == 'tontine_terms_changed' || type == 'tontine_cancelled') return (kind: FinanceTapKind.tontines, id: '');
     if (type.startsWith('tontine_')) return one(FinanceTapKind.tontine, 'tontineId', FinanceTapKind.tontines);
     if (type.startsWith('loan_')) return one(FinanceTapKind.loan, 'loanId', FinanceTapKind.loans);
     if (type.startsWith('investment_')) return one(FinanceTapKind.fund, 'fundId', FinanceTapKind.investments);

@@ -1,3 +1,7 @@
+import 'package:customer/utils/maintenance_mode.dart';
+import 'package:customer/utils/booking_payment.dart';
+import 'package:customer/utils/gateway_request.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/wallet_checkout.dart';
 import 'package:customer/payment/create_razor_pay_order_model.dart';
 import 'package:customer/payment/rozorpay_conroller.dart';
@@ -265,101 +269,131 @@ class RentalOrderDetailsController extends GetxController {
     }
   }
 
+  /// True while a payment is being recorded ([completeOrder]): a second tap
+  /// does nothing.
+  final RxBool paying = false.obs;
+
   Future<void> completeOrder() async {
-    if (selectedPaymentMethod.value == PaymentGateway.cod.name) {
-      order.value.paymentMethod = selectedPaymentMethod.value;
-      await FireStoreUtils.updateRentalPayment(order.value).then((value) {
+    // One payment at a time.
+    if (paying.value) return;
+    paying.value = true;
+    final RentalOrderModel booking = order.value;
+    final String method = selectedPaymentMethod.value;
+    final String scope = BookingPayment.rentalScope(booking.id);
+    final int mark = TransactionGuard.mark();
+    ShowToastDialog.showLoader("Please wait...".tr);
+    try {
+      if (method == PaymentGateway.cod.name) {
+        final String? methodBefore = booking.paymentMethod;
+        try {
+          await BookingPayment.requireUnpaid(scope);
+          booking.paymentMethod = method;
+          await FireStoreUtils.updateRentalPayment(booking);
+        } catch (e) {
+          booking.paymentMethod = methodBefore;
+          BookingPayment.tell(e);
+          return;
+        }
+        ShowToastDialog.closeLoader();
         ShowToastDialog.showToast("Payment method changed".tr);
+        if (TransactionGuard.leftSince(mark)) return;
         Get.back();
         Get.back();
-      });
-    } else {
-      order.value.paymentStatus = true;
-      order.value.paymentMethod = selectedPaymentMethod.value;
+        return;
+      }
+      booking.paymentStatus = true;
+      booking.paymentMethod = method;
       // rental_orders.regionId = the driver's region (the Driver app writes it too).
-      order.value.regionId ??= (driverUser.value?.regionId?.isNotEmpty == true ? driverUser.value?.regionId : null);
-      if (selectedPaymentMethod.value == PaymentGateway.wallet.name) {
+      booking.regionId ??= (driverUser.value?.regionId?.isNotEmpty == true ? driverUser.value?.regionId : null);
+      if (method == PaymentGateway.wallet.name) {
         // The debit, its wallet row and the booking's paid state in ONE
-        // transaction (WalletCheckout): never money taken on an unpaid booking.
+        // transaction (WalletCheckout): never money taken on an unpaid
+        // booking, nor twice for one booking (the same row on every attempt).
         WalletTransactionModel transactionModel = WalletTransactionModel(
-          id: Constant.getUuid(),
+          id: AttemptIds.of(scope, Constant.getUuid),
           amount: double.parse(totalAmount.toString()),
           date: Timestamp.now(),
           paymentMethod: PaymentGateway.wallet.name,
           transactionUser: "customer",
           userId: FireStoreUtils.getCurrentUid(),
           isTopup: false,
-          orderId: order.value.id,
+          orderId: booking.id,
           regionId: bookingRegionId,
           note: "Rental Amount debited",
           paymentStatus: "success",
           serviceType: Constant.parcelServiceType,
         );
-        ShowToastDialog.showLoader("Please wait...".tr);
+        final PaidOnce once = PaidOnce();
         final WalletPayOutcome outcome = await WalletCheckout.pay(
           commit: () => FireStoreUtils.payFromWallet(
             amount: totalAmount.value,
             userId: FireStoreUtils.getCurrentUid(),
             walletTransaction: transactionModel,
-            orderWrites: [FireStoreUtils.rentalPaymentWrite(order.value)],
+            orderWrites: [once.refuse(FireStoreUtils.rentalPaymentWrite(booking))],
+            scope: scope,
+            label: 'Payment',
+            checks: totalAmount.value > 0 ? const [] : [BookingPayment.paid(CollectionName.rentalOrders, booking.id)],
+            onLate: () => booking.paymentStatus = true,
           ),
         );
-        ShowToastDialog.closeLoader();
-        if (outcome != WalletPayOutcome.paid) {
-          order.value.paymentStatus = false;
-          ShowToastDialog.showToast(WalletCheckout.failureMessage(outcome).tr);
+        if (!once.alreadyPaid && outcome != WalletPayOutcome.paid) {
+          booking.paymentStatus = false;
+          ShowToastDialog.closeLoader();
+          WalletCheckout.showFailure(outcome);
           return;
         }
-      } else {
-        await FireStoreUtils.updateRentalPayment(order.value);
+        ShowToastDialog.closeLoader();
+        if (once.alreadyPaid) {
+          TransactionGuard.show(AlreadyDoneException(scope));
+        } else {
+          ShowToastDialog.showToast("Payment successfully".tr);
+        }
+        if (TransactionGuard.leftSince(mark)) return;
+        Get.back();
+        Get.back();
+        return;
       }
-      ShowToastDialog.showToast("Payment successfully".tr);
-      Get.back();
-      Get.back();
+      Object? notSaved;
+      try {
+        await BookingPayment.recordRental(booking);
+      } catch (e) {
+        // The gateway has the money: the app saves the payment by itself.
+        notSaved = e;
+      }
+      ShowToastDialog.closeLoader();
+      if (notSaved == null) ShowToastDialog.showToast("Payment successfully".tr);
+      if (!TransactionGuard.leftSince(mark)) {
+        Get.back();
+        Get.back();
+      }
+      if (notSaved != null) TransactionGuard.show(notSaved is TransactionBusyException ? notSaved : const UnconfirmedException(paid: true));
+    } catch (e) {
+      log('rental payment: $e');
+      ShowToastDialog.closeLoader();
+      TransactionGuard.show(e);
+    } finally {
+      paying.value = false;
     }
   }
 
   Future<void> cancelRentalRequest(RentalOrderModel order, {List<TaxModel>? taxList}) async {
     // Mandatory reason (APP-CONTRACT); guarded field update, not a full write.
     final reason = await CancelReasonSheet.show();
-    if (reason == null || order.id == null) return;
+    if (reason == null || order.id == null || isLoading.value) return;
+    final int mark = TransactionGuard.mark();
     try {
       isLoading.value = true;
 
-      final error = await RentalBookingCancellation.cancel(order.id!, reason.toFields());
+      // The cancel and its refund in ONE transaction.
+      final error = await RentalBookingCancellation.cancel(order.id!, reason.toFields(), refund: (stored) => RentalBookingCancellation.refundRow(stored, orderId: order.id!, amount: totalAmount.value, regionId: order.regionId));
       if (error != null) {
         ShowToastDialog.showToast(error);
         return;
       }
       order.status = Constant.orderCancelled;
       reason.applyTo(order);
-
-      // Refund only what was actually paid (bookings are paid during the
-      // trip, so a cancellable booking is normally unpaid).
-      if (order.paymentStatus == true && order.paymentMethod?.toLowerCase() != "cod") {
-        double refundAmount = totalAmount.value;
-
-        WalletTransactionModel walletTransaction = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: refundAmount,
-          date: Timestamp.now(),
-          paymentMethod: PaymentGateway.wallet.name,
-          transactionUser: "customer",
-          userId: FireStoreUtils.getCurrentUid(),
-          isTopup: true,
-          // refund
-          orderId: order.id,
-          regionId: order.regionId,
-          note: "Refund for cancelled booking",
-          paymentStatus: "success",
-          serviceType: Constant.parcelServiceType,
-        );
-
-        await FireStoreUtils.setWalletTransaction(walletTransaction);
-        await FireStoreUtils.updateUserWallet(amount: refundAmount.toString(), userId: FireStoreUtils.getCurrentUid());
-      }
       ShowToastDialog.showToast("Booking cancelled successfully".tr);
-      Get.back();
+      if (!TransactionGuard.leftSince(mark)) Get.back();
     } catch (e) {
       ShowToastDialog.showToast("${'Failed to cancel booking:'.tr} $e".tr);
     } finally {
@@ -466,6 +500,9 @@ class RentalOrderDetailsController extends GetxController {
     });
   }
 
+  /// What the gateways pay ([BookingPayment]).
+  String get _paymentScope => BookingPayment.rentalScope(order.value.id);
+
   /// The currency this checkout charges: the one its amounts are shown in,
   /// the booking's (GatewayCharge).
   String? get chargeCurrency => bookingCurrency?.code;
@@ -479,46 +516,53 @@ class RentalOrderDetailsController extends GetxController {
   Future<void> razorpayMakePayment({required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.razorpay.name, amount);
     if (charge == null) return;
-    final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency);
-    if (order == null) {
-      Get.back();
-      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      return;
-    }
-    openCheckout(amount: amount, orderId: order.id);
+    await BookingPayment.openGateway(_paymentScope, () async {
+      final CreateRazorPayOrderModel? order = await RazorPayController().createOrderRazorPay(amount: charge.amountNum.toDouble(), razorpayModel: razorPayModel.value, currency: charge.currency).timeout(TransactionGuard.gatewayLimit);
+      ShowToastDialog.closeLoader();
+      if (order == null) {
+        Get.back();
+        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+        return;
+      }
+      openCheckout(amount: amount, orderId: order.id);
+    });
   }
 
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.stripe.name, amount);
     if (charge == null) return;
-    try {
-      Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
-      if (paymentIntentData!.containsKey("error")) {
-        Get.back();
-        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
-      } else {
-        await Stripe.instance.initPaymentSheet(
-          paymentSheetParameters: SetupPaymentSheetParameters(
-            paymentIntentClientSecret: paymentIntentData['client_secret'],
-            allowsDelayedPaymentMethods: false,
-            googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
-            customFlow: true,
-            style: ThemeMode.system,
-            appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
-            merchantDisplayName: 'GoRide',
-          ),
-        );
-        displayStripePaymentSheet(amount: amount);
+    await BookingPayment.openGateway(_paymentScope, () async {
+      try {
+        Map<String, dynamic>? paymentIntentData = await createStripeIntent(charge: charge);
+        ShowToastDialog.closeLoader();
+        if (paymentIntentData!.containsKey("error")) {
+          Get.back();
+          ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+        } else {
+          await Stripe.instance.initPaymentSheet(
+            paymentSheetParameters: SetupPaymentSheetParameters(
+              paymentIntentClientSecret: paymentIntentData['client_secret'],
+              allowsDelayedPaymentMethods: false,
+              googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
+              customFlow: true,
+              style: ThemeMode.system,
+              appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
+              merchantDisplayName: 'GoRide',
+            ),
+          );
+          displayStripePaymentSheet(amount: amount);
+        }
+      } catch (e, s) {
+        log("$e \n$s");
+        rethrow;
       }
-    } catch (e, s) {
-      log("$e \n$s");
-      ShowToastDialog.showToast("exception:$e \n$s");
-    }
+    });
   }
 
   Future<void> displayStripePaymentSheet({required String amount}) async {
     try {
+      MaintenanceMode.holdBriefly();
       await Stripe.instance.presentPaymentSheet().then((value) {
         ShowToastDialog.showToast("Payment successfully".tr);
         completeOrder();
@@ -552,11 +596,12 @@ class RentalOrderDetailsController extends GetxController {
         Uri.parse('https://api.stripe.com/v1/payment_intents'),
         body: body,
         headers: {'Authorization': 'Bearer $stripeSecret', 'Content-Type': 'application/x-www-form-urlencoded'},
-      );
+      ).timeout(TransactionGuard.gatewayLimit);
 
       return jsonDecode(response.body);
     } catch (e) {
       log(e.toString());
+      rethrow;
     }
   }
 
@@ -564,109 +609,35 @@ class RentalOrderDetailsController extends GetxController {
   Future<Null> mercadoPagoMakePayment({required BuildContext context, required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.mercadoPago.name, amount);
     if (charge == null) return null;
-    ShowToastDialog.showLoader("Please wait".tr);
-    final headers = {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'};
+    await BookingPayment.openGateway(_paymentScope, () async {
+      final headers = {'Authorization': 'Bearer ${mercadoPagoModel.value.accessToken}', 'Content-Type': 'application/json'};
 
-    final body = jsonEncode({
-      "items": [
-        {
-          "title": "Test",
-          "description": "Test Payment",
-          "quantity": 1,
-          "currency_id": charge.currency,
-          "unit_price": charge.amountNum,
-        },
-      ],
-      "payer": {"email": Constant.userModel!.email},
-      "back_urls": {"failure": "${Constant.globalUrl}payment/failure", "pending": "${Constant.globalUrl}payment/pending", "success": "${Constant.globalUrl}payment/success"},
-      "auto_return": "approved",
-      // Automatically return after payment is approved
-    });
-
-    final response = await http.post(Uri.parse("https://api.mercadopago.com/checkout/preferences"), headers: headers, body: body);
-
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      final data = jsonDecode(response.body);
-      ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['init_point']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          completeOrder();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
+      final body = jsonEncode({
+        "items": [
+          {
+            "title": "Test",
+            "description": "Test Payment",
+            "quantity": 1,
+            "currency_id": charge.currency,
+            "unit_price": charge.amountNum,
+          },
+        ],
+        "payer": {"email": Constant.userModel!.email},
+        "back_urls": {"failure": "${Constant.globalUrl}payment/failure", "pending": "${Constant.globalUrl}payment/pending", "success": "${Constant.globalUrl}payment/success"},
+        "auto_return": "approved",
+        // Automatically return after payment is approved
       });
-    } else {
-      ShowToastDialog.closeLoader();
-      print('Error creating preference: ${response.body}');
-      return null;
-    }
-  }
 
-  //Paypal
-  void paypalPaymentSheet(String amount, context) {
-    final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
-    if (charge == null) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder:
-            (BuildContext context) => UsePaypal(
-              sandboxMode: payPalModel.value.isLive == true ? false : true,
-              clientId: payPalModel.value.paypalClient ?? '',
-              secretKey: payPalModel.value.paypalSecret ?? '',
-              returnURL: "com.parkme://paypalpay",
-              cancelURL: "com.parkme://paypalpay",
-              transactions: [
-                {
-                  "amount": {
-                    "total": charge.amount,
-                    "currency": charge.currency,
-                    "details": {"subtotal": charge.amount},
-                  },
-                },
-              ],
-              note: "Contact us for any questions on your order.",
-              onSuccess: (Map params) async {
-                completeOrder();
-                ShowToastDialog.showToast("Payment Successful!!".tr);
-              },
-              onError: (error) {
-                Get.back();
-                ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-              },
-              onCancel: (params) {
-                Get.back();
-                ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-              },
-            ),
-      ),
-    );
-  }
+      final response = await http.post(Uri.parse("https://api.mercadopago.com/checkout/preferences"), headers: headers, body: body).timeout(TransactionGuard.gatewayLimit);
 
-  ///PayStack Payment Method
-  Future<void> payStackPayment(String totalAmount) async {
-    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
-    if (charge == null) return;
-    ShowToastDialog.showLoader("Please wait".tr);
-    await PayStackURLGen.payStackURLGen(
-      amount: charge.units.toString(),
-      currency: charge.currency,
-      secretKey: payStackModel.value.secretKey.toString(),
-      userModel: Constant.userModel!,
-    ).then((value) async {
-      if (value != null) {
-        PayStackUrlModel payStackModel0 = value;
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = jsonDecode(response.body);
         ShowToastDialog.closeLoader();
-        Get.to(
-          PayStackScreen(
-            secretKey: payStackModel.value.secretKey.toString(),
-            callBackUrl: payStackModel.value.callbackURL.toString(),
-            initialURl: payStackModel0.data.authorizationUrl,
-            amount: totalAmount,
-            reference: payStackModel0.data.reference,
-          ),
-        )!.then((value) {
-          if (value) {
+        Get.to(MercadoPagoScreen(initialURl: data['init_point']))!.then((value) {
+          if (value == null) {
+            // Not known: it may be paid.
+            TransactionGuard.show(const UnconfirmedException());
+          } else if (value == true) {
             ShowToastDialog.showToast("Payment Successful!!".tr);
             completeOrder();
           } else {
@@ -675,8 +646,96 @@ class RentalOrderDetailsController extends GetxController {
         });
       } else {
         ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+        print('Error creating preference: ${response.body}');
+        return;
       }
+    });
+  }
+
+  //Paypal
+  Future<void> paypalPaymentSheet(String amount, context) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.paypal.name, amount);
+    if (charge == null) return;
+    await BookingPayment.openGateway(_paymentScope, () async {
+      ShowToastDialog.closeLoader();
+      if (!context.mounted) return;
+      MaintenanceMode.holdBriefly();
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder:
+              (BuildContext context) => UsePaypal(
+                sandboxMode: payPalModel.value.isLive == true ? false : true,
+                clientId: payPalModel.value.paypalClient ?? '',
+                secretKey: payPalModel.value.paypalSecret ?? '',
+                returnURL: "com.parkme://paypalpay",
+                cancelURL: "com.parkme://paypalpay",
+                transactions: [
+                  {
+                    "amount": {
+                      "total": charge.amount,
+                      "currency": charge.currency,
+                      "details": {"subtotal": charge.amount},
+                    },
+                  },
+                ],
+                note: "Contact us for any questions on your order.",
+                onSuccess: (Map params) async {
+                  unawaited(GatewayRequest.afterPage(completeOrder));
+                  ShowToastDialog.showToast("Payment Successful!!".tr);
+                },
+                onError: (error) {
+                  if (GatewayRequest.payPalUnanswered(error)) return;
+                  Get.back();
+                  ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
+                },
+                onCancel: (params) {
+                  Get.back();
+                  ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
+                },
+              ),
+        ),
+      );
+    });
+  }
+
+  ///PayStack Payment Method
+  Future<void> payStackPayment(String totalAmount) async {
+    final GatewayCharge? charge = gatewayCharge(PaymentGateway.payStack.name, totalAmount);
+    if (charge == null) return;
+    await BookingPayment.openGateway(_paymentScope, () async {
+      await PayStackURLGen.payStackURLGen(
+        amount: charge.units.toString(),
+        currency: charge.currency,
+        secretKey: payStackModel.value.secretKey.toString(),
+        userModel: Constant.userModel!,
+      ).timeout(TransactionGuard.gatewayLimit).then((value) async {
+        if (value != null) {
+          PayStackUrlModel payStackModel0 = value;
+          ShowToastDialog.closeLoader();
+          Get.to(
+            PayStackScreen(
+              secretKey: payStackModel.value.secretKey.toString(),
+              callBackUrl: payStackModel.value.callbackURL.toString(),
+              initialURl: payStackModel0.data.authorizationUrl,
+              amount: totalAmount,
+              reference: payStackModel0.data.reference,
+            ),
+          )!.then((value) {
+            if (value == null) {
+              // Not known: it may be paid.
+              TransactionGuard.show(const UnconfirmedException());
+            } else if (value == true) {
+              ShowToastDialog.showToast("Payment Successful!!".tr);
+              completeOrder();
+            } else {
+              ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
+            }
+          });
+        } else {
+          ShowToastDialog.closeLoader();
+          ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
+        }
+      });
     });
   }
 
@@ -684,42 +743,46 @@ class RentalOrderDetailsController extends GetxController {
   Future<Null> flutterWaveInitiatePayment({required BuildContext context, required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.flutterWave.name, amount);
     if (charge == null) return null;
-    ShowToastDialog.showLoader("Please wait".tr);
-    final url = Uri.parse('https://api.flutterwave.com/v3/payments');
-    final headers = {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'};
+    await BookingPayment.openGateway(_paymentScope, () async {
+      final url = Uri.parse('https://api.flutterwave.com/v3/payments');
+      final headers = {'Authorization': 'Bearer ${flutterWaveModel.value.secretKey}', 'Content-Type': 'application/json'};
 
-    final body = jsonEncode({
-      "tx_ref": _ref,
-      "amount": charge.amount,
-      "currency": charge.currency,
-      "redirect_url": "${Constant.globalUrl}payment/success",
-      "payment_options": "ussd, card, barter, payattitude",
-      "customer": {
-        "email": Constant.userModel!.email.toString(),
-        "phonenumber": Constant.userModel!.phoneNumber, // Add a real phone number
-        "name": Constant.userModel!.fullName(), // Add a real customer name
-      },
-      "customizations": {"title": "Payment for Services", "description": "Payment for XYZ services"},
-    });
-
-    final response = await http.post(url, headers: headers, body: body);
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      ShowToastDialog.closeLoader();
-      Get.to(MercadoPagoScreen(initialURl: data['data']['link']))!.then((value) {
-        if (value) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          completeOrder();
-        } else {
-          ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
-        }
+      final body = jsonEncode({
+        "tx_ref": _ref,
+        "amount": charge.amount,
+        "currency": charge.currency,
+        "redirect_url": "${Constant.globalUrl}payment/success",
+        "payment_options": "ussd, card, barter, payattitude",
+        "customer": {
+          "email": Constant.userModel!.email.toString(),
+          "phonenumber": Constant.userModel!.phoneNumber, // Add a real phone number
+          "name": Constant.userModel!.fullName(), // Add a real customer name
+        },
+        "customizations": {"title": "Payment for Services", "description": "Payment for XYZ services"},
       });
-    } else {
-      ShowToastDialog.closeLoader();
-      print('Payment initialization failed: ${response.body}');
-      return null;
-    }
+
+      final response = await http.post(url, headers: headers, body: body).timeout(TransactionGuard.gatewayLimit);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        ShowToastDialog.closeLoader();
+        Get.to(MercadoPagoScreen(initialURl: data['data']['link']))!.then((value) {
+          if (value == null) {
+            // Not known: it may be paid.
+            TransactionGuard.show(const UnconfirmedException());
+          } else if (value == true) {
+            ShowToastDialog.showToast("Payment Successful!!".tr);
+            completeOrder();
+          } else {
+            ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
+          }
+        });
+      } else {
+        ShowToastDialog.closeLoader();
+        print('Payment initialization failed: ${response.body}');
+        return;
+      }
+    });
   }
 
   String? _ref;
@@ -736,21 +799,25 @@ class RentalOrderDetailsController extends GetxController {
   }
 
   // payFast
-  void payFastPayment({required BuildContext context, required String amount}) {
+  Future<void> payFastPayment({required BuildContext context, required String amount}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.payFast.name, amount);
     if (charge == null) return;
-    ShowToastDialog.showLoader("Please wait".tr);
-    PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: Constant.userModel!).then((String? value) async {
+    await BookingPayment.openGateway(_paymentScope, () async {
+      final String html = await PayStackURLGen.getPayHTML(payFastSettingData: payFastModel.value, amount: charge.amount, userModel: Constant.userModel!).timeout(TransactionGuard.gatewayLimit);
       ShowToastDialog.closeLoader();
-      bool isDone = await Get.to(PayFastScreen(htmlData: value!, payFastSettingData: payFastModel.value));
-      if (isDone) {
-        Get.back();
-        ShowToastDialog.showToast("Payment successfully".tr);
-        completeOrder();
-      } else {
-        Get.back();
-        ShowToastDialog.showToast("Payment Failed".tr);
-      }
+      Get.to(PayFastScreen(htmlData: html, payFastSettingData: payFastModel.value))!.then((isDone) {
+        if (isDone == null) {
+          // Not known: it may be paid.
+          TransactionGuard.show(const UnconfirmedException());
+        } else if (isDone == true) {
+          Get.back();
+          ShowToastDialog.showToast("Payment successfully".tr);
+          completeOrder();
+        } else if (isDone == false) {
+          Get.back();
+          ShowToastDialog.showToast("Payment Failed".tr);
+        }
+      });
     });
   }
 
@@ -823,7 +890,7 @@ class RentalOrderDetailsController extends GetxController {
       Uri.parse(getChecksum),
       headers: {},
       body: {"mid": paytmModel.value.paytmMID.toString(), "order_id": orderId, "key_secret": paytmModel.value.pAYTMMERCHANTKEY.toString(), "checksum_value": checkSum},
-    );
+    ).timeout(TransactionGuard.gatewayLimit);
     final data = jsonDecode(response.body);
     return data['status'];
   }
@@ -849,7 +916,7 @@ class RentalOrderDetailsController extends GetxController {
         "custId": FireStoreUtils.getCurrentUid(),
         "issandbox": paytmModel.value.isSandboxEnabled == true ? "1" : "2",
       },
-    );
+    ).timeout(TransactionGuard.gatewayLimit);
     final data = jsonDecode(response.body);
     if (data["body"]["txnToken"] == null || data["body"]["txnToken"].toString().isEmpty) {
       Get.back();
@@ -880,6 +947,7 @@ class RentalOrderDetailsController extends GetxController {
     };
 
     try {
+      MaintenanceMode.holdBriefly();
       razorPay.open(options);
     } catch (e) {
       debugPrint('Error: $e');
@@ -911,19 +979,23 @@ class RentalOrderDetailsController extends GetxController {
   Future<void> midtransMakePayment({required String amount, required BuildContext context}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.midTrans.name, amount);
     if (charge == null) return;
-    ShowToastDialog.showLoader("Please wait".tr);
-    await createPaymentLink(amount: charge.units).then((url) {
-      ShowToastDialog.closeLoader();
-      if (url != '') {
-        Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            completeOrder();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
+    await BookingPayment.openGateway(_paymentScope, () async {
+      await createPaymentLink(amount: charge.units).then((url) {
+        ShowToastDialog.closeLoader();
+        if (url != '') {
+          Get.to(() => MidtransScreen(initialURl: url))!.then((value) {
+            if (value == null) {
+              // Not known: it may be paid.
+              TransactionGuard.show(const UnconfirmedException());
+            } else if (value == true) {
+              ShowToastDialog.showToast("Payment Successful!!".tr);
+              completeOrder();
+            } else {
+              ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
+            }
+          });
+        }
+      });
     });
   }
 
@@ -939,7 +1011,7 @@ class RentalOrderDetailsController extends GetxController {
         'usage_limit': 2,
         "callbacks": {"finish": "https://www.google.com?merchant_order_id=$ordersId"},
       }),
-    );
+    ).timeout(TransactionGuard.gatewayLimit);
 
     if (response.statusCode == 200 || response.statusCode == 201) {
       final responseData = jsonDecode(response.body);
@@ -965,22 +1037,26 @@ class RentalOrderDetailsController extends GetxController {
   Future<void> orangeMakePayment({required String amount, required BuildContext context}) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.orangeMoney.name, amount);
     if (charge == null) return;
-    ShowToastDialog.showLoader("Please wait".tr);
-    reset();
-    var id = const Uuid().v4();
-    var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
-    ShowToastDialog.closeLoader();
-    if (paymentURL.toString() != '') {
-      Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
-        if (value == true) {
-          ShowToastDialog.showToast("Payment Successful!!".tr);
-          completeOrder();
-          ();
-        }
-      });
-    } else {
-      ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-    }
+    await BookingPayment.openGateway(_paymentScope, () async {
+      reset();
+      var id = const Uuid().v4();
+      var paymentURL = await fetchToken(context: context, orderId: id, amount: charge.amount, currency: charge.currency);
+      ShowToastDialog.closeLoader();
+      if (paymentURL.toString() != '') {
+        Get.to(() => OrangeMoneyScreen(initialURl: paymentURL, accessToken: accessToken, amount: charge.amount, orangePay: orangeMoneyModel.value, orderId: orderId, payToken: payToken))!.then((value) {
+          if (value == null) {
+            // Not known: it may be paid.
+            TransactionGuard.show(const UnconfirmedException());
+          } else if (value == true) {
+            ShowToastDialog.showToast("Payment Successful!!".tr);
+            completeOrder();
+            ();
+          }
+        });
+      } else {
+        ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
+      }
+    });
   }
 
   Future fetchToken({required String orderId, required String currency, required BuildContext context, required String amount}) async {
@@ -991,7 +1067,7 @@ class RentalOrderDetailsController extends GetxController {
       Uri.parse(apiUrl),
       headers: <String, String>{'Authorization': "Basic ${orangeMoneyModel.value.auth!}", 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'},
       body: requestBody,
-    );
+    ).timeout(TransactionGuard.gatewayLimit);
 
     // Handle the response
 
@@ -1027,7 +1103,7 @@ class RentalOrderDetailsController extends GetxController {
       Uri.parse(apiUrl),
       headers: <String, String>{'Authorization': 'Bearer $accessToken', 'Content-Type': 'application/json', 'Accept': 'application/json'},
       body: json.encode(requestBody),
-    );
+    ).timeout(TransactionGuard.gatewayLimit);
 
     // Handle the response
     if (response.statusCode == 201) {
@@ -1057,6 +1133,7 @@ class RentalOrderDetailsController extends GetxController {
     final String method = selectedPaymentMethod.value;
     final GatewayCharge? charge = gatewayCharge(method, amount);
     if (charge == null) return;
+    if (!await BookingPayment.ready(_paymentScope)) return;
     final HostedCheckoutOutcome outcome = await HostedGatewayCheckout.pay(
       method: method,
       charge: charge,
@@ -1074,19 +1151,23 @@ class RentalOrderDetailsController extends GetxController {
   Future<void> xenditPayment(context, amount) async {
     final GatewayCharge? charge = gatewayCharge(PaymentGateway.xendit.name, amount);
     if (charge == null) return;
-    ShowToastDialog.showLoader("Please wait".tr);
-    await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
-      ShowToastDialog.closeLoader();
-      if (model.id != null) {
-        Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
-          if (value == true) {
-            ShowToastDialog.showToast("Payment Successful!!".tr);
-            completeOrder();
-          } else {
-            ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
-          }
-        });
-      }
+    await BookingPayment.openGateway(_paymentScope, () async {
+      await createXenditInvoice(amount: charge.amountNum, currency: charge.currency).then((model) {
+        ShowToastDialog.closeLoader();
+        if (model.id != null) {
+          Get.to(() => XenditScreen(initialURl: model.invoiceUrl ?? '', transId: model.id ?? '', apiKey: xenditModel.value.apiKey!.toString()))!.then((value) {
+            if (value == null) {
+              // Not known: it may be paid.
+              TransactionGuard.show(const UnconfirmedException());
+            } else if (value == true) {
+              ShowToastDialog.showToast("Payment Successful!!".tr);
+              completeOrder();
+            } else {
+              ShowToastDialog.showToast("Payment Unsuccessful!!".tr);
+            }
+          });
+        }
+      });
     });
   }
 
@@ -1107,7 +1188,7 @@ class RentalOrderDetailsController extends GetxController {
     });
 
     try {
-      final response = await http.post(Uri.parse(url), headers: headers, body: body);
+      final response = await http.post(Uri.parse(url), headers: headers, body: body).timeout(TransactionGuard.gatewayLimit);
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         XenditModel model = XenditModel.fromJson(jsonDecode(response.body));
@@ -1115,7 +1196,7 @@ class RentalOrderDetailsController extends GetxController {
       } else {
         return XenditModel();
       }
-    } catch (e) {
+    } on FormatException {
       return XenditModel();
     }
   }

@@ -199,9 +199,9 @@ class AddProductController extends GetxController {
       }
     });
 
-    await FireStoreUtils.getBrands().then((value) {
-      brandsList.value = value;
-    });
+    // Client point 43: only the brands of the store's own section.
+    final List<BrandsModel> allBrands = await FireStoreUtils.getBrands();
+    brandsList.value = BrandsModel.ofSection(allBrands, storeSectionId);
 
     dynamic argumentData = Get.arguments;
     if (argumentData != null) {
@@ -272,8 +272,15 @@ class AddProductController extends GetxController {
       }
 
       if (Constant.selectedSection != null && Constant.selectedSection?.serviceTypeFlag == "ecommerce-service") {
-        if (productModel.value.brandId != null || productModel.value.brandId?.isEmpty == true) {
-          selectedBrands.value = brandsList.firstWhere((p0) => p0.id == productModel.value.brandId);
+        final String brandId = productModel.value.brandId ?? '';
+        if (brandId.isNotEmpty) {
+          // A brand the product was given before brands followed the section
+          // stays on it, and in the list, until the store chooses another.
+          // One that no longer exists leaves the product without a brand
+          // instead of failing to open it.
+          brandsList.value = BrandsModel.ofSection(allBrands, storeSectionId, keep: brandId);
+          final BrandsModel? current = brandsList.where((b) => b.id == brandId).firstOrNull;
+          if (current != null) selectedBrands.value = current;
         }
       }
 

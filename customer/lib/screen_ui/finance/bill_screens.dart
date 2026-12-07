@@ -1,6 +1,7 @@
 import 'package:customer/screen_ui/finance/finance_restriction.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
@@ -10,6 +11,7 @@ import 'package:customer/service/finance_transfer_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_pocket_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +62,8 @@ class BillsScreen extends StatelessWidget {
           title: "Payment".tr,
           body: FinBody(children: [
             const FinanceRestrictionNotice(scope: 'payments'),
+            // F36: switched off: the history stays, a new payment is refused.
+            const FinanceServiceNotice(FinanceModules.bills),
             if (placeholder != null || cfg == null)
               placeholder ?? FinState.loading()
             else ...[
@@ -135,7 +139,7 @@ class _CategoriesState extends State<_Categories> {
                     title: BillLabels.category(c).tr,
                     subtitle: _about(c)?.tr,
                     chevron: true,
-                    onTap: () => Get.to(() => BillerListScreen(category: c, config: widget.config)),
+                    onTap: () => FinanceServiceSwitch.openNew(FinanceModules.bills, () => BillerListScreen(category: c, config: widget.config)),
                   ),
               ],
             ),
@@ -191,7 +195,7 @@ class _SavedAccounts extends StatelessWidget {
                   title: nickname.isNotEmpty ? nickname : biller,
                   subtitle: [if (nickname.isNotEmpty) biller, if (account.isNotEmpty) ltr(account)].join(' · '),
                   trailing: DsIconButton(icon: Icons.close_rounded, semanticLabel: "Remove".tr, onPressed: () => _remove(a, biller)),
-                  onTap: () => Get.to(() => BillPayScreen(billerId: a['billerId'].toString(), config: config, account: a['account']?.toString())),
+                  onTap: () => FinanceServiceSwitch.openNew(FinanceModules.bills, () => BillPayScreen(billerId: a['billerId'].toString(), config: config, account: a['account']?.toString())),
                 );
               }),
           ],
@@ -314,7 +318,7 @@ class _BillerListScreenState extends State<BillerListScreen> {
                         title: b.name,
                         subtitle: b.country.isEmpty ? null : b.country,
                         chevron: true,
-                        onTap: () => Get.to(() => BillPayScreen(billerId: b.id, config: widget.config)),
+                        onTap: () => FinanceServiceSwitch.openNew(FinanceModules.bills, () => BillPayScreen(billerId: b.id, config: widget.config)),
                       ),
                   ],
                 ),
@@ -568,14 +572,20 @@ class BillConfirmScreen extends StatelessWidget {
     final String cur = d.biller.currency;
     // Before anything is charged: a restricted account is told now, and a
     // biller no longer in the customer's Finance region (F4) is refused.
-    if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('payments'))) return;
-    if (!await financeDirectRun(() => FinanceTransferService.requireBillerInRegion(d.biller.id))) return;
+    if (!await financeDirectRun(() => FinancePaymentService.requireAllowed('payments'), read: true)) return;
+    if (!await financeDirectRun(() => FinanceTransferService.requireBillerInRegion(d.biller.id), read: true)) return;
+    // F36: bills switched off by the admin say so before re-auth.
+    if (!await FinanceUi.serviceOn(FinanceModules.bills)) return;
     if (config.needsReauth(d.total, cur) && !await FinanceReauth.confirm()) return;
     if (!context.mounted) return;
     String? requestId;
     await FinancePaySheet.show(
       context,
+      // F36: checked again before a gateway opens; a gateway payment goes to
+      // the wallet first, so the wallet must be on too.
+      gate: (gateway) => FinanceRegion.requireOn(FinanceModules.bills, viaWallet: gateway),
       title: d.biller.name,
+      intent: 'bill:${d.biller.id}:${d.account}:${d.package?.code ?? ''}:${d.amount}',
       amount: d.total,
       currency: cur,
       methods: config.paymentMethods,

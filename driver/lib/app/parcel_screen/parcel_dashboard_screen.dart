@@ -20,8 +20,8 @@ import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/themes/custom_dialog_box.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/utils/account_status.dart';
 import 'package:driver/utils/driver_verified_badge.dart';
-import 'package:driver/widget/verified_badge.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -59,8 +59,8 @@ class ParcelDashboardScreen extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: t.caption,
                   ),
-                  VerifiedName(
-                    verified: DriverVerifiedBadge.of(controller.userModel.value),
+                  AccountName(
+                    mark: DriverVerifiedBadge.mark(controller.userModel.value),
                     child: Text(
                       Constant.userModel!.fullName().tr,
                       maxLines: 1,
@@ -191,8 +191,8 @@ class DrawerView extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  VerifiedName(
-                                    verified: DriverVerifiedBadge.of(controller.userModel.value),
+                                  AccountName(
+                                    mark: DriverVerifiedBadge.mark(controller.userModel.value),
                                     child: Text(
                                       Constant.userModel!.fullName().tr,
                                       maxLines: 1,
@@ -470,32 +470,13 @@ class DrawerView extends StatelessWidget {
                                   });
                             },
                           ),
-                          DsListTile(
-                            title: 'Delete Account'.tr,
-                            leadingIcon: Icons.delete_outline_rounded,
-                            destructive: true,
-                            onTap: () {
-                              showDialog(
-                                  context: context,
-                                  builder: (BuildContext context) {
-                                    return CustomDialogBox(
-                                      title: "Delete Account".tr,
-                                      descriptions: "Are you sure you want to delete your account? This action is irreversible and will permanently remove all your data.".tr,
-                                      positiveString: "Delete".tr,
-                                      negativeString: "Cancel".tr,
-                                      positiveClick: DeleteAccountFlow.confirmed,
-                                      negativeClick: () {
-                                        Get.back();
-                                      },
-                                      img: Image.asset(
-                                        'assets/icons/delete_dialog.gif',
-                                        height: 50,
-                                        width: 50,
-                                      ),
-                                    );
-                                  });
-                            },
-                          ),
+                          if (controller.userModel.value.canDeleteOwnAccount)
+                            DsListTile(
+                              leadingIcon: Icons.delete_outline_rounded,
+                              title: 'Delete Account'.tr,
+                              destructive: true,
+                              onTap: DeleteAccountFlow.start,
+                            ),
                         ],
                       ),
                       const DsGap(DsSpace.lg),

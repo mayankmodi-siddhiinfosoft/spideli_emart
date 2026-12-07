@@ -14,6 +14,7 @@ import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// The company owner reviews ONE of its own drivers' documents: each
 /// required document (`driver`, plus `vehicle` for a cab / rental driver)
@@ -316,7 +317,7 @@ class _OwnerDriverVerificationScreenState extends State<OwnerDriverVerificationS
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(_driver.fullName(), style: t.titleSm.w700),
+                                  CompanyDriverName(driver: _driver, maxLines: 2, style: t.titleSm.w700),
                                   const DsGap(DsSpace.xxs),
                                   Text(
                                     '${_driver.countryCode ?? ''} ${_driver.phoneNumber ?? ''}',

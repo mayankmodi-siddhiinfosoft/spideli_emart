@@ -6,6 +6,7 @@ import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
 import 'package:vendor/utils/address_format.dart';
+import 'package:vendor/widget/store_tile_image.dart';
 import 'package:vendor/widget/store_verified_name.dart';
 
 /// The stores this vendor account owns: switch between them, or add another.
@@ -75,7 +76,7 @@ class MyStoresScreen extends StatelessWidget {
                           isDark: isDark,
                           overview: overviews[store.id],
                           isOverviewLoading: overviewLoading,
-                          onTap: isCurrent ? null : () => _confirmSwitch(context, controller, store, isDark),
+                          onTap: isCurrent || store.ownerDeleted ? null : () => _confirmSwitch(context, controller, store, isDark),
                         ),
                       );
                     }
@@ -161,7 +162,7 @@ class StoreListTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              DsImage(url: store.photo ?? '', height: 56, width: 56, radius: DsRadius.md, errorIcon: Icons.storefront_rounded),
+              StoreTileImage.of(store, size: 56),
               DsGap.md,
               Expanded(
                 child: Column(
@@ -186,7 +187,9 @@ class StoreListTile extends StatelessWidget {
                 ),
               ),
               DsGap.sm,
-              isCurrent
+              store.ownerDeleted
+                  ? DsBadge(label: "Closed".tr, icon: Icons.lock_outline_rounded)
+                  : isCurrent
                   ? DsBadge(label: badgeLabel ?? "Current".tr, tone: DsTone.brand, icon: Icons.check_circle_rounded)
                   : Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, color: c.textMuted),
             ],

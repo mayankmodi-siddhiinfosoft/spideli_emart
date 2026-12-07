@@ -1,6 +1,6 @@
 // Provider Accept / Decline of a new booking. Pure: no Flutter, no Firebase,
 // so it is unit tested (test/booking_response_test.dart). The transaction that
-// applies it is FireStoreUtils.updatePlacedBooking.
+// applies it is FireStoreUtils.acceptBooking / declineBooking.
 import 'package:spideliprovider/services/booking_push.dart';
 
 /// A provider may accept or decline a booking only while it is still
@@ -27,3 +27,7 @@ String bookingNoLongerPendingMessage(Object? status) {
       return 'This booking is no longer available.';
   }
 }
+
+/// Untranslated message for a step of the job (Start, Complete...) on a booking
+/// that ended meanwhile, by the status found.
+String bookingClosedMessage(Object? status) => status?.toString() == BookingStatus.completed ? 'This booking is no longer available.' : bookingNoLongerPendingMessage(status);

@@ -61,21 +61,4 @@ void main() {
     expect(pdfLatin1('Numéro de téléphone « été »'), 'Numéro de téléphone « été »');
     expect(pdfLatin1('شكرا'), 'شكرا');
   });
-
-  test('the saved language comes back at start-up, one without words does not', () {
-    final _RecordingService service = _RecordingService();
-    service.restoreSaved('');
-    service.restoreSaved(null);
-    service.restoreSaved('xx');
-    expect(service.changed, isEmpty);
-    service.restoreSaved('fr');
-    expect(service.changed, ['fr']);
-  });
-}
-
-class _RecordingService extends LocalizationService {
-  final List<String> changed = [];
-
-  @override
-  void changeLocale(String lang) => changed.add(lang);
 }

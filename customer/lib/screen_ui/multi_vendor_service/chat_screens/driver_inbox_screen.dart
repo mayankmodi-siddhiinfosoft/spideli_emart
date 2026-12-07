@@ -1,11 +1,12 @@
 import 'dart:developer';
 
+import 'package:customer/utils/deleted_account.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/inbox_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/widgets/chat_widgets.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/utils/verified_rules.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -37,20 +38,26 @@ class DriverInboxScreen extends StatelessWidget {
           // so the badge counts only this peer's messages.
           final String peerId = inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? (inboxModel.senderId ?? '') : (inboxModel.receiverId ?? '');
           return FutureBuilder<UserModel?>(
-            future: FireStoreUtils.getUserProfile(peerId),
+            future: FireStoreUtils.personOf(peerId),
             builder: (context, snapshot) {
-              if (!snapshot.hasData || snapshot.hasError || snapshot.connectionState == ConnectionState.waiting) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
                 return const _InboxRowSkeleton();
               } else {
+                // No profile: the account no longer exists (spec F30), its messages
+                // stay. Not read (offline, refused): unknown, the chat finds it.
                 UserModel? driver = snapshot.data;
+                final String peerName = driver?.fullName() ?? (snapshot.hasError ? '-' : DeletedAccount.label);
+                // Its badge (F33): the profile just read decides; none read, the
+                // server says whether it is gone (black) or could not be read.
+                final Future<AccountMark> peerMark = ChatVerified.mark(chatType: Constant.userRoleDriver, receivedId: peerId, receiver: driver);
                 return DsFadeSlideIn(
                   index: index,
                   child: ChatInboxRow(
                     // The thread the chat screen opens and marks seen (ChatController.threadId).
                     threadId: inboxModel.orderId,
                     peerId: peerId,
-                    name: "${driver?.fullName()}",
-                    verified: VerifiedRules.documents(driver?.isDocumentVerify),
+                    name: peerName,
+                    markFuture: peerMark,
                     imageUrl: driver?.profilePictureURL,
                     time: Constant.timestampToDate(inboxModel.createdAt!),
                     subtitle: "${"Order".tr} ${Constant.orderId(orderId: inboxModel.orderId.toString())}",
@@ -63,16 +70,16 @@ class DriverInboxScreen extends StatelessWidget {
                       Get.to(
                         const ChatScreen(),
                         arguments: {
-                          "senderName": '${customer!.fullName()}',
-                          "senderId": customer.id,
-                          "senderProfileUrl": customer.profilePictureURL,
-                          "receivedName": driver!.fullName(),
-                          "receivedId": driver.id,
-                          "receivedProfileUrl": driver.profilePictureURL,
+                          "senderName": customer?.fullName() ?? Constant.userModel?.fullName(),
+                          "senderId": customer?.id ?? FireStoreUtils.getCurrentUid(),
+                          "senderProfileUrl": customer?.profilePictureURL,
+                          "receivedName": peerName,
+                          "receivedId": driver?.id ?? peerId,
+                          "receivedProfileUrl": driver?.profilePictureURL,
                           "orderId": inboxModel.orderId,
-                          "token": driver.fcmToken,
+                          "token": driver?.fcmToken,
                           "chatType": Constant.userRoleDriver,
-                          "receivedVerified": VerifiedRules.documents(driver.isDocumentVerify),
+                          "receivedMark": await peerMark,
                         },
                       );
                     },

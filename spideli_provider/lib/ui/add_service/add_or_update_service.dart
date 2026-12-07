@@ -134,7 +134,7 @@ class AddOrUpdateServiceScreen extends StatelessWidget {
           providerModel.subCategoryId = controller.selectedSubCategory.value.id.toString();
           providerModel.price = controller.rprice.value.text.toString();
           providerModel.disPrice = controller.disprice.value.text.toString().isEmpty ? "0" : controller.disprice.value.text.toString();
-          providerModel.publish = controller.publish.value;
+          providerModel.publish = controller.publish.value && !providerModel.ownerDeleted;
           providerModel.tasksEnabled = controller.tasksEnabled.value;
           providerModel.photos = mediaFilesURLs;
           // Read `.value`, not `.toString()` on the Rx itself: a null or unset
@@ -635,10 +635,13 @@ class _ServiceForm extends StatelessWidget {
                   ),
                   Switch.adaptive(
                     value: controller.publish.value,
-                    onChanged: (bool newValue) {
-                      controller.publish.value = newValue;
-                      controller.update();
-                    },
+                    // Never published again once its owner deleted their account.
+                    onChanged: controller.serviceModel.value.ownerDeleted
+                        ? null
+                        : (bool newValue) {
+                            controller.publish.value = newValue;
+                            controller.update();
+                          },
                   ),
                 ],
               ),

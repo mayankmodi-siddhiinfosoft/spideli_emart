@@ -21,6 +21,13 @@ class RentalReviewController extends GetxController {
   /// Target user (customer in this case)
   final Rx<UserModel?> customerUser = Rx<UserModel?>(null);
 
+  /// The customer's account was not found: their name shows as saved in the
+  /// booking (the page used to load for good) and there is nobody to review.
+  final RxBool customerMissing = false.obs;
+
+  UserModel? get shownCustomer =>
+      customerUser.value ?? (customerMissing.value ? order.value?.author ?? UserModel(firstName: "Deleted account".tr) : null);
+
   /// Review stats
   final RxInt futureCount = 0.obs;
   final RxInt futureSum = 0.obs;
@@ -46,6 +53,7 @@ class RentalReviewController extends GetxController {
 
     final user = await FireStoreUtils.getUserProfile(order.value?.authorID ?? '');
     customerUser.value = user;
+    customerMissing.value = user == null;
 
     if (user != null) {
       final int userReviewsCount = int.tryParse(user.reviewsCount?.toString() ?? "0") ?? 0;

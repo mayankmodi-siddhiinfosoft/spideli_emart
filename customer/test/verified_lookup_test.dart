@@ -5,10 +5,12 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/lang/app_en.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/models/vendor_model.dart';
+import 'package:customer/service/account_marks.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/verified_lookup.dart';
 import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/widget/verified_badge.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -390,24 +392,38 @@ void main() {
       expect(badge, findsOneWidget);
     });
 
-    testWidgets('StoreVerifiedName: the store flag at once; the owner when the store holds none', (tester) async {
-      await tester.pumpWidget(host(StoreVerifiedName(vendor: VendorModel(id: 's1', author: 'o1')..isDocumentVerify = true, child: const Text('Chez Awa'))));
-      expect(badge, findsOneWidget, reason: 'decided without waiting');
-      await tester.pumpWidget(host(StoreVerifiedName(vendor: VendorModel(id: 's1', author: 'o1')..isDocumentVerify = false, child: const Text('Chez Awa'))));
-      await settle(tester);
-      expect(badge, findsNothing);
-      await tester.pumpWidget(host(const StoreVerifiedName(vendor: null, child: Text('Chez Awa'))));
+    testWidgets('StoreAccountName (F33): the store document at once (green, grey, black); the owner when the store holds none', (tester) async {
+      AccountStatus.db = () => db;
+      AccountStatus.signedIn = () => true;
+      AccountStatus.reset();
+      AccountMarks.reset();
+      final Finder green = find.byKey(const ValueKey('verified-badge'));
+      final Finder grey = find.byKey(const ValueKey('unverified-badge'));
+      final Finder black = find.byKey(const ValueKey('deleted-badge'));
+      await tester.pumpWidget(host(StoreAccountName(vendor: VendorModel(id: 's1', author: 'o1')..isDocumentVerify = true, child: const Text('Chez Awa'))));
+      expect(green, findsOneWidget, reason: 'decided without waiting');
+      await tester.pumpWidget(host(StoreAccountName(vendor: VendorModel(id: 's1', author: 'o1')..isDocumentVerify = false, child: const Text('Chez Awa'))));
+      expect(grey, findsOneWidget, reason: 'not verified: grey, at once');
+      await tester.pumpWidget(host(StoreAccountName(vendor: VendorModel(id: 's1', author: 'o1')..ownerDeleted = true, child: const Text('Chez Awa'))));
+      expect(black, findsOneWidget, reason: 'its owner deleted the account');
+      await tester.pumpWidget(host(const StoreAccountName(vendor: null, child: Text('Chez Awa'))));
       expect(find.text('Chez Awa'), findsOneWidget);
       expect(badge, findsNothing);
       expect(db.reads, isEmpty);
 
       await real.collection('users').doc('o1').set({'isDocumentVerify': true});
-      await tester.pumpWidget(host(StoreVerifiedName(vendor: VendorModel(id: 's2', author: 'o1'), child: const Text('Older store'))));
+      await tester.pumpWidget(host(StoreAccountName(vendor: VendorModel(id: 's2', author: 'o1'), child: const Text('Older store'))));
       expect(badge, findsNothing, reason: 'never a badge while the owner is read');
       await settle(tester);
       expect(find.text('Older store'), findsOneWidget);
-      expect(badge, findsOneWidget);
+      expect(green, findsOneWidget);
       expect(db.reads, ['users']);
+
+      await tester.pumpWidget(host(StoreAccountName(vendor: VendorModel(id: 's3', author: 'gone'), child: const Text('Orphan store'))));
+      await settle(tester);
+      expect(black, findsOneWidget, reason: 'an older store whose owner is gone');
+      AccountStatus.reset();
+      AccountMarks.reset();
     });
   });
 }

@@ -1,7 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
+import 'package:spideliworker/utils/account_marks.dart';
 import 'package:firebase_storage/firebase_storage.dart' show FirebaseStorage;
 import 'dart:developer';
+import 'package:spideliworker/controller/splash_controller.dart';
+import 'package:spideliworker/utils/maintenance_mode.dart';
+import 'package:spideliworker/ui/maintenance_mode_screen/maintenance_mode_screen.dart';
+import 'package:spideliworker/utils/transaction_guard.dart';
 import 'package:spideliworker/constant/constants.dart';
 import 'package:spideliworker/controller/global_setting_conroller.dart';
 import 'package:spideliworker/firebase_options.dart';
@@ -14,6 +19,7 @@ import 'package:spideliworker/themes/app_colors.dart';
 import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/themes/easy_loading_config.dart';
 import 'package:spideliworker/ui/splash_screen/splash_screen.dart';
+import 'package:spideliworker/utils/app_language.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -30,6 +36,8 @@ void main() async {
   FirebaseApp firebaseApp = await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  // F33: the badge answers of one account never carry to the next.
+  AccountMarks.followSignIn(FirebaseAuth.instance.authStateChanges().map((user) => user?.uid));
   // Local test environment (QA and client demos): compiled in only with
   // --dart-define=USE_FIREBASE_EMULATOR=true. Every sign-in, read, write and
   // upload then goes to the Firebase emulators on the developer's computer
@@ -67,10 +75,23 @@ void main() async {
   // already has its Android channel (and iOS shows pushes in the foreground).
   await NotificationService.prepareBeforeRunApp();
 
+  // The language of this start: the user's choice, else the admin's default
+  // (spec F26). Read before the first screen.
+  await AppLanguage.prepare();
+
   // The notification permission is NOT requested here: awaiting it before
   // runApp left the first screen blank behind the system dialog. It is asked
   // once, after the first frame, by NotificationService.initInfo (see
   // MyAppState.initState).
+  // The admin can close the app (spec F28): the setting, and the first screen.
+  MaintenanceMode.init(
+    field: 'isMaintenanceModeForWorker',
+    document: () => FireStoreUtils.firestore.collection(Setting).doc('maintenance_settings'),
+    // Not over a first screen that is still opening the app.
+    restart: () {
+      if (!Get.isRegistered<SplashController>()) Get.offAll(() => const SplashScreen());
+    },
+  );
   runApp(const MyApp());
 }
 
@@ -107,8 +128,6 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // After the first frame, so the system permission dialog never sits on
     // top of a blank, not-yet-drawn first screen.
     WidgetsBinding.instance.addPostFrameCallback((_) => notificationInit());
-    // The language chosen in the app, kept across restarts.
-    WidgetsBinding.instance.addPostFrameCallback((_) => LocalizationService().restoreSaved(Preferences.getString(Preferences.languageKey)));
     initializeFlutterFire();
     getCurrentAppTheme();
     WidgetsBinding.instance.addObserver(this);
@@ -195,11 +214,19 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
             // swipe-back on iOS).
             customTransition: DsPageTransition(),
             transitionDuration: DsMotion.page,
-            navigatorObservers: [DsBrandTheme.observer],
-            locale: LocalizationService.locale,
+            navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
+            locale: AppLanguage.startLocale,
+            // GetX's own observer changes the app's language when the phone's
+            // changes: the phone's never decides (spec F26).
+            onReady: () => WidgetsBinding.instance.removeObserver(Get.rootController),
             fallbackLocale: LocalizationService.locale,
             translations: LocalizationService(),
-            builder: (context, child) => DsBrandTheme(child: EasyLoading.init()(context, child)),
+            builder: (context, child) => DsBrandTheme(
+                  child: MaintenanceGate(
+                    screen: const MaintenanceModeScreen(),
+                    child: OfflineBanner(child: EasyLoading.init()(context, child)),
+                  ),
+                ),
             home: GetBuilder<GlobalSettingController>(
               init: GlobalSettingController(),
               builder: (context) {

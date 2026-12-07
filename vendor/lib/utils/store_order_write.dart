@@ -145,17 +145,24 @@ class OrderWriteOutcome {
   /// when there is no such order or it could not be read.
   final Map<String, dynamic>? stored;
 
-  const OrderWriteOutcome._({required this.written, required this.failed, this.stored});
+  /// Why the write failed ([failed]): offline, or not known yet (spec F27).
+  final Object? error;
+
+  /// The money steps that go with it and did not finish, translated.
+  final List<String> failedSteps;
+
+  const OrderWriteOutcome._({required this.written, required this.failed, this.stored, this.error, this.failedSteps = const []});
 
   /// Written; [stored] is the order as it was just before.
-  factory OrderWriteOutcome.written(Map<String, dynamic> stored) => OrderWriteOutcome._(written: true, failed: false, stored: stored);
+  factory OrderWriteOutcome.written(Map<String, dynamic> stored, {List<String> failedSteps = const []}) =>
+      OrderWriteOutcome._(written: true, failed: false, stored: stored, failedSteps: failedSteps);
 
   /// Not written: the order no longer allows it ([stored] says what it is
   /// now; null when it no longer exists).
   factory OrderWriteOutcome.refused(Map<String, dynamic>? stored) => OrderWriteOutcome._(written: false, failed: false, stored: stored);
 
-  /// Not written: the write could not be made.
-  factory OrderWriteOutcome.failure() => const OrderWriteOutcome._(written: false, failed: true);
+  /// Not written, or not known to be ([error]).
+  factory OrderWriteOutcome.failure([Object? error]) => OrderWriteOutcome._(written: false, failed: true, error: error);
 
   /// Refused because the order moved on (it still exists, in another state).
   bool get changedMeanwhile => !written && !failed && stored != null;

@@ -277,91 +277,100 @@ class _DriverCard extends StatelessWidget {
         final carModel = vehicle?['carModel']?.toString() ?? '';
         final plate = vehicle?['carPlateNumber']?.toString() ?? '';
         final car = "$brand $carModel".trim();
-        return DsCard.outlined(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text("Ride & Fare Summary".tr, style: t.overline),
-              const DsGap(DsSpace.md),
-              Row(
+        // Read here so that the observer tracks it (F33: the driver's mark).
+        final fresh = controller.driverUser.value;
+        return MarkBuilder(
+          future: AccountMarks.documents(ServiceVerified.driverIdOf(snapshot: order.driver, driverId: order.driverId)),
+          builder: (context, looked) {
+            final AccountMark mark = ServiceVerified.driver(fresh: fresh, snapshot: order.driver, driverId: order.driverId, looked: looked);
+            return DsCard.outlined(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  DsAvatar(imageUrl: order.driver?.profilePictureURL ?? '', name: order.driver?.fullName(), size: 56, ring: true),
-                  const DsGap(DsSpace.lg),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ServiceVerified.nameText(
-                          order.driver?.fullName() ?? '',
-                          verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: order.driver, driverId: order.driverId),
-                          style: t.titleSm,
-                        ),
-                        if (vehicle != null) ...[
-                          if (vType.isNotEmpty || car.isNotEmpty) ...[
-                            const DsGap(DsSpace.xxs),
-                            Text([if (vType.isNotEmpty) vType, if (car.isNotEmpty) car].join(' · '), style: t.bodySm),
+                  Text("Ride & Fare Summary".tr, style: t.overline),
+                  const DsGap(DsSpace.md),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DsAvatar(imageUrl: order.driver?.profilePictureURL ?? '', name: order.driver?.fullName(), size: 56, ring: true),
+                      const DsGap(DsSpace.lg),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ServiceVerified.nameText(
+                              order.driver?.fullName() ?? '',
+                              mark: mark,
+                              style: t.titleSm,
+                            ),
+                            if (vehicle != null) ...[
+                              if (vType.isNotEmpty || car.isNotEmpty) ...[
+                                const DsGap(DsSpace.xxs),
+                                Text([if (vType.isNotEmpty) vType, if (car.isNotEmpty) car].join(' · '), style: t.bodySm),
+                              ],
+                              if (plate.isNotEmpty) ...[const DsGap(DsSpace.sm), DsBadge(label: plate.toUpperCase(), style: DsBadgeStyle.outline, tone: DsTone.neutral)],
+                            ],
                           ],
-                          if (plate.isNotEmpty) ...[const DsGap(DsSpace.sm), DsBadge(label: plate.toUpperCase(), style: DsBadgeStyle.outline, tone: DsTone.neutral)],
-                        ],
+                        ),
+                      ),
+                      const DsGap(DsSpace.sm),
+                      DsBadge(label: fresh.averageRating.toStringAsFixed(1), tone: DsTone.warning, icon: Icons.star_rounded),
+                    ],
+                  ),
+                  // No call or chat with a deleted account (F33).
+                  if (order.status != Constant.orderCompleted && !mark.isDeleted) ...[
+                    const DsGap(DsSpace.lg),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DsButton.tonal(
+                            label: "Call".tr,
+                            icon: Icons.call_rounded,
+                            expand: true,
+                            onPressed: () {
+                              Constant.makePhoneCall(controller.cabOrder.value.driver!.phoneNumber.toString());
+                            },
+                          ),
+                        ),
+                        const DsGap(DsSpace.md),
+                        Expanded(
+                          child: DsButton.tonal(
+                            label: "Chat".tr,
+                            icon: Icons.chat_bubble_outline_rounded,
+                            expand: true,
+                            onPressed: () async {
+                              ShowToastDialog.showLoader("Please wait...".tr);
+
+                              UserModel? customer = await FireStoreUtils.getUserProfile(controller.cabOrder.value.authorID ?? '');
+                              UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.cabOrder.value.driverId ?? '');
+
+                              ShowToastDialog.closeLoader();
+
+                              Get.to(
+                                const ChatScreen(),
+                                arguments: {
+                                  "senderName": customer?.fullName(),
+                                  "receivedName": driverUser?.fullName(),
+                                  "orderId": controller.cabOrder.value.id,
+                                  "senderId": driverUser?.id,
+                                  "customerId": customer?.id,
+                                  "senderProfileUrl": customer?.profilePictureURL,
+                                  "receivedProfileUrl": driverUser?.profilePictureURL,
+                                  "token": driverUser?.fcmToken,
+                                  "chatType": Constant.userRoleDriver,
+                                  "receivedMark": mark,
+                                },
+                              );
+                            },
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                  const DsGap(DsSpace.sm),
-                  DsBadge(label: controller.driverUser.value.averageRating.toStringAsFixed(1), tone: DsTone.warning, icon: Icons.star_rounded),
+                  ],
                 ],
               ),
-              if (order.status != Constant.orderCompleted) ...[
-                const DsGap(DsSpace.lg),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DsButton.tonal(
-                        label: "Call".tr,
-                        icon: Icons.call_rounded,
-                        expand: true,
-                        onPressed: () {
-                          Constant.makePhoneCall(controller.cabOrder.value.driver!.phoneNumber.toString());
-                        },
-                      ),
-                    ),
-                    const DsGap(DsSpace.md),
-                    Expanded(
-                      child: DsButton.tonal(
-                        label: "Chat".tr,
-                        icon: Icons.chat_bubble_outline_rounded,
-                        expand: true,
-                        onPressed: () async {
-                          ShowToastDialog.showLoader("Please wait...".tr);
-
-                          UserModel? customer = await FireStoreUtils.getUserProfile(controller.cabOrder.value.authorID ?? '');
-                          UserModel? driverUser = await FireStoreUtils.getUserProfile(controller.cabOrder.value.driverId ?? '');
-
-                          ShowToastDialog.closeLoader();
-
-                          Get.to(
-                            const ChatScreen(),
-                            arguments: {
-                              "senderName": customer?.fullName(),
-                              "receivedName": driverUser?.fullName(),
-                              "orderId": controller.cabOrder.value.id,
-                              "senderId": driverUser?.id,
-                              "customerId": customer?.id,
-                              "senderProfileUrl": customer?.profilePictureURL,
-                              "receivedProfileUrl": driverUser?.profilePictureURL,
-                              "token": driverUser?.fcmToken,
-                              "chatType": Constant.userRoleDriver,
-                              "receivedVerified": driverUser?.isDocumentVerify == true,
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-          ),
+            );
+          },
         );
       },
     );

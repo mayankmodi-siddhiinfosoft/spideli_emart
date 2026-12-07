@@ -9,6 +9,7 @@ import 'package:vendor/models/order_model.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/service/audio_player_service.dart';
+import 'package:vendor/utils/account_marks.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/utils/scheduled_order.dart';
@@ -163,12 +164,13 @@ class HomeController extends GetxController {
   RxInt storeDriverCount = 0.obs;
 
   Future<void> getAllDriverList() async {
-    final List<UserModel> all = await FireStoreUtils.getStoreDrivers();
+    // A delivery man whose account is marked deleted is never offered (F33).
+    final List<UserModel> all = (await FireStoreUtils.getStoreDrivers()).where((driver) => !driver.isDeleted).toList();
     storeDriverCount.value = all.length;
     // Assigned unconditionally: the old code only wrote the list when it came
     // back non-empty, so one failed load left a stale (or empty) list behind
     // with nothing to explain it.
-    driverUserList.value = all.where((driver) => driver.isActive == true && driver.active == true).toList();
+    driverUserList.value = AccountMarks.assignableDrivers(all);
     // A selection left over from a previous order must not be reused.
     selectDriverUser.value = UserModel();
     isLoading.value = false;

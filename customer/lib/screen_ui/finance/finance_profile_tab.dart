@@ -2,6 +2,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/my_profile_controller.dart';
 import 'package:customer/screen_ui/change_password_screen/change_password_screen.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_chat_screens.dart';
 import 'package:customer/screen_ui/finance/finance_dashboard_screen.dart';
 import 'package:customer/screen_ui/finance/finance_home_screen.dart';
@@ -31,11 +32,10 @@ import 'package:customer/screen_ui/subscriptions/my_store_subscriptions_screen.d
 import 'package:customer/screen_ui/subscriptions/saved_payment_methods_screen.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/inbox_unread_service.dart';
-import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/widget/live_unread_badge.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -233,7 +233,7 @@ class FinanceProfileTab extends StatelessWidget {
                   label: "Delete Account".tr,
                   icon: Icons.delete_outline_rounded,
                   expand: true,
-                  onPressed: () => ProfileActions.confirmDeleteAccount(context, controller),
+                  onPressed: ProfileActions.deleteAccount,
                 ),
               ],
               const DsGap(DsSpace.lg),
@@ -332,13 +332,13 @@ class _ProfileHeaderState extends State<_ProfileHeader> {
                     const DsGap(DsSpace.md),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        // The green "Verified" badge (client point 111): the
-                        // customer's own users/{uid} KYC, live, as on the app's
-                        // Profile header (the status chip below keeps the
+                        // The customer's own badge (client point 111, F33):
+                        // their users/{uid} KYC, live, as on the app's Profile
+                        // header (the status chip below keeps the
                         // application's status).
                         Obx(
-                          () => VerifiedName(
-                            verified: VerifiedSelf.customer.value && name.isNotEmpty,
+                          () => AccountName(
+                            mark: name.isEmpty ? AccountMark.none : financeSelfMark(),
                             size: 20,
                             onDark: true,
                             child: Text(name.isEmpty ? "Spideli Finance".tr : name, style: DsTypography.headline.copyWith(color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),

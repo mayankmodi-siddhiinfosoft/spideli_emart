@@ -32,36 +32,40 @@ class PaymentListScreen extends StatelessWidget {
               size: DsButtonSize.lg,
               expand: true,
               icon: Icons.account_balance_wallet_outlined,
+              loading: controller.isPaying.value,
               onPressed: () async {
                 if (controller.topUpAmountController.value.text.isEmpty) {
                   ShowToastDialog.showToast("Please Enter Amount".tr);
                 } else {
                   if (double.parse(controller.topUpAmountController.value.text) >= double.parse(Constant.minimumAmountToDeposit.toString())) {
-                    if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
-                      controller.stripeMakePayment(amount: controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
-                      controller.paypalPaymentSheet(controller.topUpAmountController.value.text, context);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
-                      controller.payStackPayment(controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
-                      controller.mercadoPagoMakePayment(context: context, amount: controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
-                      controller.flutterWaveInitiatePayment(context: context, amount: controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
-                      controller.payFastPayment(context: context, amount: controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
-                      controller.midtransMakePayment(context: context, amount: controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
-                      controller.orangeMakePayment(context: context, amount: controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
-                      controller.xenditPayment(context, controller.topUpAmountController.value.text);
-                    } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
-                      controller.razorpayMakePayment(amount: controller.topUpAmountController.value.text);
-                    } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
-                      controller.hostedGatewayPayment(amount: controller.topUpAmountController.value.text);
-                    } else {
-                      ShowToastDialog.showToast("Please select payment method".tr);
-                    }
+                    await controller.oneTap(() async {
+                      if (!context.mounted) return;
+                      if (controller.selectedPaymentMethod.value == PaymentGateway.stripe.name) {
+                        await controller.stripeMakePayment(amount: controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.paypal.name) {
+                        await controller.paypalPaymentSheet(controller.topUpAmountController.value.text, context);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.payStack.name) {
+                        await controller.payStackPayment(controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.mercadoPago.name) {
+                        await controller.mercadoPagoMakePayment(context: context, amount: controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.flutterWave.name) {
+                        await controller.flutterWaveInitiatePayment(context: context, amount: controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.payFast.name) {
+                        await controller.payFastPayment(context: context, amount: controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.midTrans.name) {
+                        await controller.midtransMakePayment(context: context, amount: controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.orangeMoney.name) {
+                        await controller.orangeMakePayment(context: context, amount: controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.xendit.name) {
+                        await controller.xenditPayment(context, controller.topUpAmountController.value.text);
+                      } else if (controller.selectedPaymentMethod.value == PaymentGateway.razorpay.name) {
+                        await controller.razorpayMakePayment(amount: controller.topUpAmountController.value.text);
+                      } else if (HostedGateways.isHosted(controller.selectedPaymentMethod.value)) {
+                        await controller.hostedGatewayPayment(amount: controller.topUpAmountController.value.text);
+                      } else {
+                        ShowToastDialog.showToast("Please select payment method".tr);
+                      }
+                    });
                   } else {
                     ShowToastDialog.showToast("${'Please Enter minimum amount of'.tr} ${Constant.amountShow(amount: Constant.minimumAmountToDeposit, currency: RegionService.customerCurrency)}");
                   }

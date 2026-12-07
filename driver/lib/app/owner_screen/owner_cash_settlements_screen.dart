@@ -6,9 +6,11 @@ import 'package:driver/models/user_model.dart';
 import 'package:driver/services/company_cash_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 class OwnerCashSettlementsScreen extends StatefulWidget {
   const OwnerCashSettlementsScreen({super.key});
@@ -101,7 +103,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                 ShowToastDialog.showToast('Settlement rejected'.tr);
               } catch (e) {
                 ShowToastDialog.closeLoader();
-                ShowToastDialog.showToast('Error: $e');
+                TransactionGuard.show(e, refused: e is String ? e : 'Error: $e');
               }
             },
             child: Text('Reject'.tr, style: const TextStyle(color: Colors.white)),
@@ -217,6 +219,14 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                   }
                   Get.back();
                   ShowToastDialog.showLoader('Recording adjustment...'.tr);
+                  // F33: read the driver again first; a deleted account
+                  // gets nothing (unknown: the server decides).
+                  if (await stopIfDeletedNow(selectedDriver, say: (message) {
+                    ShowToastDialog.closeLoader();
+                    ShowToastDialog.showToast(message);
+                  })) {
+                    return;
+                  }
                   try {
                     await CompanyCashService.recordOwnerAdjustment(
                       driverId: selectedDriver,
@@ -229,7 +239,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                     ShowToastDialog.showToast('Adjustment recorded successfully'.tr);
                   } catch (e) {
                     ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast('Error: $e');
+                    TransactionGuard.show(e, refused: e is String ? e : 'Error: $e');
                   }
                 },
                 child: Text('Save Adjustment'.tr),
@@ -452,7 +462,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(tx.driverName ?? 'Driver', style: t.titleSm.w700),
+                      RecordName(id: tx.driverId, kind: AccountKind.documents, name: tx.driverName ?? 'Driver', maxLines: 2, style: t.titleSm.w700),
                       Text(
                         isCollection ? 'COD Collection'.tr : (isSettlement ? 'Cash Settlement'.tr : 'Adjustment'.tr),
                         style: t.caption,
@@ -509,7 +519,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                         ShowToastDialog.showToast('Settlement confirmed'.tr);
                       } catch (e) {
                         ShowToastDialog.closeLoader();
-                        ShowToastDialog.showToast('Error: $e');
+                        TransactionGuard.show(e, refused: e is String ? e : 'Error: $e');
                       }
                     },
                     child: Text('Confirm Receipt'.tr, style: const TextStyle(color: Colors.white)),

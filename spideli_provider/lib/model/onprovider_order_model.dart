@@ -149,9 +149,16 @@ class OnProviderOrderModel {
     return model;
   }
 
+  /// The customer's uid (F33 badge): `authorID`, else the saved author's id.
+  String get customerId => authorID.trim().isNotEmpty ? authorID.trim() : author.id.trim();
+
   /// The document as read. The task job and commission fields are read from it
   /// and never written back through this model: their own writes keep them.
   Map<String, dynamic> stored = const {};
+
+  /// The worker's name as it was when assigned: theirs may be a deleted
+  /// account (spec F30). '' when none was saved.
+  String get savedWorkerName => assignmentLog.where((e) => e.workerId == workerId && e.workerName.trim().isNotEmpty).lastOrNull?.workerName.trim() ?? '';
 
   /// A job over several days, made of tasks (client point 88).
   bool get hasTasks => TaskJob.isTaskJob(stored);
@@ -287,6 +294,28 @@ class ExtraCharge {
   const ExtraCharge({required this.amount, this.description = '', this.addedAt, this.paid = false});
 
   ExtraCharge markPaid() => ExtraCharge(amount: amount, description: description, addedAt: addedAt, paid: true);
+
+  /// On the booking: the proof that attempt [id] (its `addedAt` in microseconds)
+  /// added its charge, after a lost connection (spec F27). One field per attempt,
+  /// so another charge never hides it; removed by a later charge after two days.
+  static String proofField(String id) => '$_proofPrefix$id';
+
+  static const String _proofPrefix = 'extraChargeDone_';
+
+  static Map<String, dynamic> _withoutOldProofs(Map<String, dynamic> data) {
+    final int oldest = DateTime.now().subtract(const Duration(days: 2)).microsecondsSinceEpoch;
+    return {
+      for (final String key in data.keys)
+        if (key.startsWith(_proofPrefix) && (int.tryParse(key.substring(_proofPrefix.length)) ?? oldest) < oldest) key: FieldValue.delete(),
+    };
+  }
+
+  /// [addTo] and its proof.
+  static Map<String, dynamic> addOnce(Map<String, dynamic> data, ExtraCharge charge, String id) => {...addTo(data, charge), ..._withoutOldProofs(data), proofField(id): true};
+
+  /// The same charge: two are never added at the same moment, and an older
+  /// booking's carried-over charge has no time.
+  bool sameAs(ExtraCharge other) => amount == other.amount && description == other.description && addedAt == other.addedAt;
 
   Map<String, dynamic> toJson() => {'amount': amount, 'description': description, 'addedAt': addedAt, 'paid': paid};
 

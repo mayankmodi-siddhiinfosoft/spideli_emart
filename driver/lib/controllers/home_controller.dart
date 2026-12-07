@@ -290,6 +290,13 @@ class HomeController extends GetxController {
   final Set<String> _declinedOutOfRegion = {};
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _driverSub;
 
+  /// Stops the `users/{uid}` listener (`DriverSessions.stopAll`; [getDriver]
+  /// starts it again).
+  Future<void> stopSession() async {
+    await _driverSub?.cancel();
+    _driverSub = null;
+  }
+
   @override
   void onClose() {
     _driverSub?.cancel();

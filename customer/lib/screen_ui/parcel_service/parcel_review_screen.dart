@@ -40,12 +40,17 @@ class ParcelReviewScreen extends StatelessWidget {
                         ),
                       ),
                       const DsGap(DsSpace.lg),
-                      ServiceVerified.nameText(
-                        controller.order.value!.driver?.fullName() ?? "",
-                        verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId),
-                        style: t.headline,
-                        textAlign: TextAlign.center,
-                        size: 20,
+                      DriverMarkBuilder(
+                        fresh: controller.driverUser.value,
+                        snapshot: controller.order.value?.driver,
+                        driverId: controller.order.value?.driverId,
+                        builder: (context, mark) => ServiceVerified.nameText(
+                          controller.order.value!.driver?.fullName() ?? "",
+                          mark: mark,
+                          style: t.headline,
+                          textAlign: TextAlign.center,
+                          size: 20,
+                        ),
                       ),
                       const DsGap(DsSpace.xxl),
                       DsCard(
@@ -62,11 +67,16 @@ class ParcelReviewScreen extends StatelessWidget {
                             const DsGap(DsSpace.xl),
                             Text('Rate for'.tr, style: t.caption),
                             const DsGap(DsSpace.xxs),
-                            ServiceVerified.nameText(
-                              controller.order.value!.driver?.fullName() ?? "",
-                              verified: ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId),
-                              style: t.titleSm,
-                              textAlign: TextAlign.center,
+                            DriverMarkBuilder(
+                              fresh: controller.driverUser.value,
+                              snapshot: controller.order.value?.driver,
+                              driverId: controller.order.value?.driverId,
+                              builder: (context, mark) => ServiceVerified.nameText(
+                                controller.order.value!.driver?.fullName() ?? "",
+                                mark: mark,
+                                style: t.titleSm,
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                             const DsGap(DsSpace.lg),
                             RatingBar.builder(

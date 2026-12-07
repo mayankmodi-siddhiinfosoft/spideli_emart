@@ -10,6 +10,7 @@ import 'package:driver/themes/theme_controller.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype C (live trip step, no map) — "hand it over". The customer sits
 /// in a tinted header with the chat shortcut, the manifest is the checklist,
@@ -103,44 +104,55 @@ class DeliverOrderScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text("Deliver to the".tr, style: t.caption),
-                Text(controller.orderModel.value.author?.fullName() ?? '', style: t.titleSm.w700),
+                RecordName(
+                  id: controller.orderModel.value.authorID,
+                  name: controller.orderModel.value.author?.fullName() ?? '',
+                  maxLines: 2,
+                  style: t.titleSm.w700,
+                ),
                 const DsGap(DsSpace.xs),
                 Text(controller.orderModel.value.address?.getFullAddress() ?? '', style: t.bodySm),
               ],
             ),
           ),
-          const DsGap(DsSpace.sm),
-          DsIconButton(
-            icon: Icons.chat_bubble_outline_rounded,
-            semanticLabel: "Chat".tr,
-            variant: DsIconButtonVariant.brand,
-            onPressed: () async {
-              ShowToastDialog.showLoader("Please wait".tr);
+          UnlessDeleted(
+            // F33: no chat with a deleted customer.
+            id: controller.orderModel.value.authorID,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: DsSpace.sm),
+              child: DsIconButton(
+                icon: Icons.chat_bubble_outline_rounded,
+                semanticLabel: "Chat".tr,
+                variant: DsIconButtonVariant.brand,
+                onPressed: () async {
+                  ShowToastDialog.showLoader("Please wait".tr);
 
-              UserModel? customer = await FireStoreUtils.getUserProfile(controller.orderModel.value.authorID.toString());
-              UserModel? driver = await FireStoreUtils.getUserProfile(controller.orderModel.value.driverID.toString());
+                  UserModel? customer = await FireStoreUtils.getUserProfile(controller.orderModel.value.authorID.toString());
+                  UserModel? driver = await FireStoreUtils.getUserProfile(controller.orderModel.value.driverID.toString());
 
-              ShowToastDialog.closeLoader();
+                  ShowToastDialog.closeLoader();
 
-              // Client point 6: a missing profile used to throw here and the
-              // chat button did nothing at all.
-              if (customer == null || driver == null) {
-                ShowToastDialog.showToast("This conversation could not be opened. Open it again from the order.".tr);
-                return;
-              }
+                  // Client point 6: a missing profile used to throw here and the
+                  // chat button did nothing at all.
+                  if (customer == null || driver == null) {
+                    ShowToastDialog.showToast("This conversation could not be opened. Open it again from the order.".tr);
+                    return;
+                  }
 
-              Get.to(const ChatScreen(), arguments: {
-                "senderName": driver.fullName(),
-                "receivedName": customer.fullName(),
-                "orderId": controller.orderModel.value.id,
-                "senderId": driver.id,
-                "receivedId": customer.id,
-                "receivedProfileUrl": customer.profilePictureURL ?? "",
-                "senderProfileUrl": driver.profilePictureURL ?? "",
-                "token": customer.fcmToken,
-                "chatType": Constant.userRoleDriver,
-              });
-            },
+                  Get.to(const ChatScreen(), arguments: {
+                    "senderName": driver.fullName(),
+                    "receivedName": customer.fullName(),
+                    "orderId": controller.orderModel.value.id,
+                    "senderId": driver.id,
+                    "receivedId": customer.id,
+                    "receivedProfileUrl": customer.profilePictureURL ?? "",
+                    "senderProfileUrl": driver.profilePictureURL ?? "",
+                    "token": customer.fcmToken,
+                    "chatType": Constant.userRoleDriver,
+                  });
+                },
+              ),
+            ),
           ),
         ],
       ),

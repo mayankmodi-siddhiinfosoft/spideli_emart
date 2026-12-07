@@ -9,12 +9,14 @@ import 'package:vendor/models/driver_document_model.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/account_marks.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/store_author.dart';
 import 'package:vendor/utils/verified_store.dart';
 import 'package:vendor/widget/store_verified_name.dart';
 
-/// Every call fails, as a read the rules refuse or a phone offline would.
+/// Every call fails, as a phone offline would.
 class _FailingFirestore extends Fake implements FirebaseFirestore {
   /// How many reads were started.
   int calls = 0;
@@ -22,14 +24,16 @@ class _FailingFirestore extends Fake implements FirebaseFirestore {
   @override
   CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
     calls++;
-    throw StateError('permission-denied');
+    throw StateError('unavailable');
   }
 }
 
-/// The green "Verified" badge on the Store app's own store and the owner's
-/// own name (client point 111): the store rule with its owner fallback and
-/// session cache ([VerifiedStore]), the store-name widget, the documents
-/// upload that keeps the admin's review keys, and the store-save author rule.
+/// The badge on the Store app's own store and the owner's own name: green
+/// (client point 111), grey when not verified, black when deleted (F33),
+/// nothing while loading. The store rule with its owner fallback and session
+/// cache ([VerifiedStore], AccountStatus), the store-name widget, the
+/// documents upload that keeps the admin's review keys, and the store-save
+/// author rule.
 void main() {
   late FakeFirebaseFirestore db;
 
@@ -37,32 +41,40 @@ void main() {
   final UserModel ownerPending = UserModel(id: 'o1', role: 'vendor', isDocumentVerify: false);
   final UserModel employee = UserModel(id: 'e1', role: 'employee', isDocumentVerify: false);
 
-  VendorModel store({bool? flag, String? author = 'o1'}) => VendorModel(id: 's1', author: author)..isDocumentVerify = flag;
+  VendorModel store({bool? flag, String? author = 'o1', bool ownerDeleted = false}) => VendorModel(id: 's1', author: author)
+    ..isDocumentVerify = flag
+    ..ownerDeleted = ownerDeleted;
 
   setUp(() {
     db = FakeFirebaseFirestore();
     FireStoreUtils.fireStore = db;
-    VerifiedStore.reset();
+    AccountStatus.db = () => db;
+    AccountStatus.signedIn = () => true;
+    AccountStatus.now = DateTime.now;
+    AccountMarks.reset();
     Constant.userModel = null;
   });
 
   tearDown(() {
     Constant.userModel = null;
-    VerifiedStore.reset();
+    AccountStatus.now = DateTime.now;
+    AccountMarks.reset();
   });
 
   group('the owner\'s own name', () {
-    test('a store owner whose documents the admin approved', () {
-      expect(VerifiedStore.ownName(owner), isTrue);
-      expect(VerifiedStore.ownName(ownerPending), isFalse);
+    test('a store owner: green when the admin approved the documents, grey otherwise', () {
+      expect(VerifiedStore.ownMark(owner), AccountMark.verified);
+      expect(VerifiedStore.ownMark(ownerPending), AccountMark.unverified);
+      expect(VerifiedStore.ownMark(UserModel(id: 'o1', role: 'vendor')), AccountMark.unverified);
+      expect(VerifiedStore.ownMark(UserModel(id: 'o1', role: 'vendor', isDocumentVerify: false, isAutoVerify: true)), AccountMark.unverified, reason: 'isAutoVerify is not verified');
     });
 
-    test('never an employee, never isAutoVerify, never without a profile', () {
-      expect(VerifiedStore.ownName(UserModel(id: 'e1', role: 'employee', isDocumentVerify: true)), isFalse);
-      expect(VerifiedStore.ownName(UserModel(id: 'o1', role: 'vendor', isDocumentVerify: false, isAutoVerify: true)), isFalse);
-      expect(VerifiedStore.ownName(UserModel(role: 'vendor', isDocumentVerify: true)), isFalse, reason: 'no id: not loaded');
-      expect(VerifiedStore.ownName(UserModel(id: 'o1', role: 'vendor')), isFalse);
-      expect(VerifiedStore.ownName(null), isFalse);
+    test('never an employee, never a profile not loaded yet', () {
+      expect(VerifiedStore.ownMark(UserModel(id: 'e1', role: 'employee', isDocumentVerify: true)), AccountMark.none);
+      expect(VerifiedStore.ownMark(employee), AccountMark.none);
+      expect(VerifiedStore.ownMark(UserModel(role: 'vendor', isDocumentVerify: true)), AccountMark.none, reason: 'no id: not loaded');
+      expect(VerifiedStore.ownMark(UserModel()), AccountMark.none);
+      expect(VerifiedStore.ownMark(null), AccountMark.none);
     });
   });
 
@@ -70,27 +82,32 @@ void main() {
     test('the store\'s own flag decides, with no read', () async {
       // The owner's record says the opposite: it must not be read.
       await db.collection('users').doc('o1').set({'isDocumentVerify': false});
-      expect(VerifiedStore.known(store(flag: true), signedIn: employee), isTrue);
-      expect(await VerifiedStore.of(store(flag: true), signedIn: employee), isTrue);
+      expect(VerifiedStore.known(store(flag: true), signedIn: employee), AccountMark.verified);
+      expect(await VerifiedStore.of(store(flag: true), signedIn: employee), AccountMark.verified);
       await db.collection('users').doc('o1').set({'isDocumentVerify': true});
-      expect(VerifiedStore.known(store(flag: false), signedIn: employee), isFalse);
-      expect(await VerifiedStore.of(store(flag: false), signedIn: employee), isFalse);
-      expect(VerifiedStore.ownerIfRead('o1'), isNull, reason: 'the owner was never read');
+      expect(VerifiedStore.known(store(flag: false), signedIn: employee), AccountMark.unverified);
+      expect(await VerifiedStore.of(store(flag: false), signedIn: employee), AccountMark.unverified);
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'o1'), isNull, reason: 'the owner was never read');
+    });
+
+    test('ownerDeleted (F30): black, whatever the flags say', () async {
+      expect(VerifiedStore.known(store(flag: true, ownerDeleted: true), signedIn: owner), AccountMark.deleted);
+      expect(await VerifiedStore.of(store(ownerDeleted: true), signedIn: employee), AccountMark.deleted);
     });
 
     test('no flag on the store, the owner signed in: the owner\'s own flag, no read', () async {
-      // No users document at all: a read would answer false.
-      expect(VerifiedStore.known(store(), signedIn: owner), isTrue);
-      expect(await VerifiedStore.of(store(), signedIn: owner), isTrue);
-      expect(VerifiedStore.known(store(), signedIn: ownerPending), isFalse);
-      expect(VerifiedStore.ownerIfRead('o1'), isNull);
+      // No users document at all: a read would answer deleted.
+      expect(VerifiedStore.known(store(), signedIn: owner), AccountMark.verified);
+      expect(await VerifiedStore.of(store(), signedIn: owner), AccountMark.verified);
+      expect(VerifiedStore.known(store(), signedIn: ownerPending), AccountMark.unverified);
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'o1'), isNull);
     });
 
     test('the signed-in user defaults to Constant.userModel', () {
       Constant.userModel = owner;
-      expect(VerifiedStore.known(store()), isTrue);
+      expect(VerifiedStore.known(store()), AccountMark.verified);
       Constant.userModel = ownerPending;
-      expect(VerifiedStore.known(store()), isFalse);
+      expect(VerifiedStore.known(store()), AccountMark.unverified);
       Constant.userModel = employee;
       expect(VerifiedStore.known(store()), isNull);
     });
@@ -98,88 +115,91 @@ void main() {
     test('no flag on the store, an employee signed in: the owner is read', () async {
       await db.collection('users').doc('o1').set({'isDocumentVerify': true});
       expect(VerifiedStore.known(store(), signedIn: employee), isNull);
-      expect(await VerifiedStore.of(store(), signedIn: employee), isTrue);
+      expect(await VerifiedStore.of(store(), signedIn: employee), AccountMark.verified);
 
       await db.collection('users').doc('o2').set({'isDocumentVerify': false});
-      expect(await VerifiedStore.of(store(author: 'o2'), signedIn: employee), isFalse);
+      expect(await VerifiedStore.of(store(author: 'o2'), signedIn: employee), AccountMark.unverified);
+
+      await db.collection('users').doc('o3').set({'isDocumentVerify': true, 'isDeleted': true});
+      expect(await VerifiedStore.of(store(author: 'o3'), signedIn: employee), AccountMark.deleted);
     });
 
-    test('another vendor account is not the owner: the owner is read', () async {
+    test('an owner whose profile is gone: the store is black', () async {
       final UserModel otherVendor = UserModel(id: 'o9', role: 'vendor', isDocumentVerify: true);
       expect(VerifiedStore.known(store(), signedIn: otherVendor), isNull);
-      expect(await VerifiedStore.of(store(), signedIn: otherVendor), isFalse, reason: 'users/o1 does not exist');
+      expect(await VerifiedStore.of(store(), signedIn: otherVendor), AccountMark.deleted, reason: 'users/o1 does not exist');
     });
 
-    test('no store, or no author: no badge', () async {
-      expect(VerifiedStore.known(null, signedIn: owner), isFalse);
-      expect(VerifiedStore.known(store(author: null), signedIn: owner), isFalse);
-      expect(VerifiedStore.known(store(author: '  '), signedIn: owner), isFalse);
-      expect(await VerifiedStore.of(null), isFalse);
-      expect(await VerifiedStore.owner(''), isFalse);
-      expect(await VerifiedStore.owner(null), isFalse);
+    test('no store, or no author (not loaded): no badge', () async {
+      expect(VerifiedStore.known(null, signedIn: owner), AccountMark.none);
+      expect(VerifiedStore.known(store(author: null), signedIn: owner), AccountMark.none);
+      expect(VerifiedStore.known(store(author: '  '), signedIn: owner), AccountMark.none);
+      expect(VerifiedStore.known(VendorModel(), signedIn: owner), AccountMark.none);
+      expect(await VerifiedStore.of(null), AccountMark.none);
+      expect(await VerifiedStore.owner(''), AccountMark.none);
+      expect(await VerifiedStore.owner(null), AccountMark.none);
     });
   });
 
   group('the cached owner read', () {
     test('read once for the session; a later change is not re-read', () async {
       await db.collection('users').doc('o1').set({'isDocumentVerify': true});
-      expect(await VerifiedStore.owner('o1'), isTrue);
-      expect(VerifiedStore.ownerIfRead('o1'), isTrue);
+      expect(await VerifiedStore.owner('o1'), AccountMark.verified);
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'o1'), AccountMark.verified);
       await db.collection('users').doc('o1').set({'isDocumentVerify': false});
-      expect(await VerifiedStore.owner('o1'), isTrue);
-      VerifiedStore.reset();
-      expect(VerifiedStore.ownerIfRead('o1'), isNull);
-      expect(await VerifiedStore.owner('o1'), isFalse);
+      expect(await VerifiedStore.owner('o1'), AccountMark.verified);
+      AccountMarks.reset();
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'o1'), isNull);
+      expect(await VerifiedStore.owner('o1'), AccountMark.unverified);
     });
 
     test('concurrent callers share one read', () async {
       await db.collection('users').doc('o1').set({'isDocumentVerify': true});
-      final Future<bool> a = VerifiedStore.owner('o1');
-      final Future<bool> b = VerifiedStore.owner(' o1 ');
+      final Future<AccountMark> a = VerifiedStore.owner('o1');
+      final Future<AccountMark> b = VerifiedStore.owner(' o1 ');
       expect(identical(a, b), isTrue);
-      expect(await a, isTrue);
+      expect(await a, AccountMark.verified);
     });
 
-    test('only a real true; a missing document or field is not verified', () async {
+    test('only a real true is green; a missing document is black', () async {
       await db.collection('users').doc('a').set({'isDocumentVerify': 'true'});
       await db.collection('users').doc('b').set({'isDocumentVerify': 1});
       await db.collection('users').doc('c').set({'firstName': 'Awa'});
-      expect(await VerifiedStore.owner('a'), isFalse);
-      expect(await VerifiedStore.owner('b'), isFalse);
-      expect(await VerifiedStore.owner('c'), isFalse);
-      expect(await VerifiedStore.owner('missing'), isFalse);
-      expect(VerifiedStore.ownerIfRead('missing'), isFalse, reason: 'a document that does not exist is an answer');
+      expect(await VerifiedStore.owner('a'), AccountMark.unverified);
+      expect(await VerifiedStore.owner('b'), AccountMark.unverified);
+      expect(await VerifiedStore.owner('c'), AccountMark.unverified);
+      expect(await VerifiedStore.owner('missing'), AccountMark.deleted);
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'missing'), AccountMark.deleted, reason: 'a document that does not exist is an answer');
     });
 
-    test('a failed read answers false, is not kept as an answer, and is retried after 30 s', () async {
-      DateTime clock = DateTime(2026, 11, 18, 10);
-      VerifiedStore.now = () => clock;
+    test('offline: no badge, never black; not kept as an answer; retried after 30 s', () async {
+      DateTime clock = DateTime(2026, 12, 4, 10);
+      AccountStatus.now = () => clock;
       final failing = _FailingFirestore();
-      FireStoreUtils.fireStore = failing;
-      final Future<bool> first = VerifiedStore.owner('o1');
-      expect(await first, isFalse);
-      expect(VerifiedStore.ownerIfRead('o1'), isNull);
+      AccountStatus.db = () => failing;
+      expect(await VerifiedStore.owner('o1'), AccountMark.none);
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'o1'), isNull);
       expect(failing.calls, 1);
 
       await db.collection('users').doc('o1').set({'isDocumentVerify': true});
-      FireStoreUtils.fireStore = db;
+      AccountStatus.db = () => db;
       // Within 30 s: the same failed answer, no new read.
       clock = clock.add(const Duration(seconds: 29));
-      expect(identical(VerifiedStore.owner('o1'), first), isTrue);
-      expect(await VerifiedStore.owner('o1'), isFalse);
+      expect(await VerifiedStore.owner('o1'), AccountMark.none);
+      expect(failing.calls, 1);
       // Then one new read.
       clock = clock.add(const Duration(seconds: 1));
-      expect(await VerifiedStore.owner('o1'), isTrue);
-      expect(VerifiedStore.ownerIfRead('o1'), isTrue);
+      expect(await VerifiedStore.owner('o1'), AccountMark.verified);
+      expect(AccountMarks.ifKnown(PersonRule.documents, 'o1'), AccountMark.verified);
     });
 
     test('the retry guard is per owner', () async {
-      VerifiedStore.now = () => DateTime(2026, 11, 18, 10);
+      AccountStatus.now = () => DateTime(2026, 12, 4, 10);
       final failing = _FailingFirestore();
-      FireStoreUtils.fireStore = failing;
-      expect(await VerifiedStore.owner('o1'), isFalse);
-      expect(await VerifiedStore.owner('o2'), isFalse);
-      expect(await VerifiedStore.owner('o1'), isFalse);
+      AccountStatus.db = () => failing;
+      expect(await VerifiedStore.owner('o1'), AccountMark.none);
+      expect(await VerifiedStore.owner('o2'), AccountMark.none);
+      expect(await VerifiedStore.owner('o1'), AccountMark.none);
       expect(failing.calls, 2);
     });
   });
@@ -193,31 +213,43 @@ void main() {
       home: Scaffold(body: Center(child: child)),
     );
     const Text name = Text('Chez Awa', maxLines: 1, overflow: TextOverflow.ellipsis);
-    final Finder badge = find.byIcon(Icons.verified);
+    final Finder green = find.byKey(const ValueKey('verified-badge'));
+    final Finder grey = find.byKey(const ValueKey('unverified-badge'));
+    final Finder black = find.byKey(const ValueKey('deleted-badge'));
 
-    testWidgets('the store\'s flag: the badge on the first frame, or none', (tester) async {
+    testWidgets('the store\'s flag: green or grey on the first frame', (tester) async {
       Constant.userModel = employee;
       await tester.pumpWidget(host(StoreVerifiedName(store: store(flag: true), child: name)));
-      expect(badge, findsOneWidget);
+      expect(green, findsOneWidget);
       await tester.pumpWidget(host(StoreVerifiedName(store: store(flag: false), child: name)));
-      expect(badge, findsNothing);
+      expect(green, findsNothing);
+      expect(grey, findsOneWidget);
       expect(find.text('Chez Awa'), findsOneWidget);
     });
 
-    testWidgets('no store: the name alone', (tester) async {
+    testWidgets('a store whose owner deleted the account: black', (tester) async {
+      await tester.pumpWidget(host(StoreVerifiedName(store: store(flag: true, ownerDeleted: true), child: name)));
+      expect(black, findsOneWidget);
+      expect(green, findsNothing);
+      expect(find.text('Chez Awa'), findsOneWidget);
+    });
+
+    testWidgets('no store, or one not loaded: the name alone', (tester) async {
       await tester.pumpWidget(host(const StoreVerifiedName(store: null, child: name)));
-      expect(badge, findsNothing);
+      expect(find.byType(AccountBadge), findsNothing);
+      await tester.pumpWidget(host(StoreVerifiedName(store: VendorModel(), child: name)));
+      expect(find.byType(AccountBadge), findsNothing);
       expect(find.text('Chez Awa'), findsOneWidget);
     });
 
-    testWidgets('an employee on an older store: the badge once the owner is read', (tester) async {
+    testWidgets('an employee on an older store: nothing while loading, then the owner\'s mark', (tester) async {
       Constant.userModel = employee;
-      await tester.runAsync(() => db.collection('users').doc('o1').set({'isDocumentVerify': true}));
+      await tester.runAsync(() => db.collection('users').doc('o1').set({'isDocumentVerify': false}));
       await tester.pumpWidget(host(StoreVerifiedName(store: store(), child: name)));
-      expect(badge, findsNothing, reason: 'never while loading');
+      expect(find.byType(AccountBadge), findsNothing, reason: 'never grey while loading');
       await tester.runAsync(() => VerifiedStore.owner('o1'));
       await tester.pump();
-      expect(badge, findsOneWidget);
+      expect(grey, findsOneWidget);
     });
 
     testWidgets('an owner read already made: the badge on the first frame', (tester) async {
@@ -227,15 +259,15 @@ void main() {
         await VerifiedStore.owner('o1');
       });
       await tester.pumpWidget(host(StoreVerifiedName(store: store(), child: name)));
-      expect(badge, findsOneWidget);
+      expect(green, findsOneWidget);
     });
 
-    testWidgets('a failed owner read: rebuilds do not read again within 30 s', (tester) async {
+    testWidgets('offline: no badge, never black, and rebuilds do not read again within 30 s', (tester) async {
       Constant.userModel = employee;
-      DateTime clock = DateTime(2026, 11, 18, 10);
-      VerifiedStore.now = () => clock;
+      DateTime clock = DateTime(2026, 12, 4, 10);
+      AccountStatus.now = () => clock;
       final failing = _FailingFirestore();
-      FireStoreUtils.fireStore = failing;
+      AccountStatus.db = () => failing;
       await tester.pumpWidget(host(StoreVerifiedName(store: store(), child: name)));
       await tester.pump();
       expect(failing.calls, 1);
@@ -244,22 +276,23 @@ void main() {
         await tester.pump();
       }
       expect(failing.calls, 1);
-      expect(badge, findsNothing);
+      expect(find.byType(AccountBadge), findsNothing);
       clock = clock.add(const Duration(seconds: 30));
       await tester.pumpWidget(host(StoreVerifiedName(store: store(), child: name)));
       await tester.pump();
       expect(failing.calls, 2);
-      expect(badge, findsNothing);
+      expect(black, findsNothing);
     });
 
     testWidgets('the same store object reloaded in place is followed', (tester) async {
       Constant.userModel = employee;
       final VendorModel s = store(flag: false);
       await tester.pumpWidget(host(StoreVerifiedName(store: s, child: name)));
-      expect(badge, findsNothing);
+      expect(grey, findsOneWidget);
       s.isDocumentVerify = true;
       await tester.pumpWidget(host(StoreVerifiedName(store: s, child: name)));
-      expect(badge, findsOneWidget);
+      expect(green, findsOneWidget);
+      expect(grey, findsNothing);
     });
   });
 

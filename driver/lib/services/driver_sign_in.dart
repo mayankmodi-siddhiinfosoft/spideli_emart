@@ -11,6 +11,7 @@ import 'package:driver/utils/launch_session.dart';
 import 'package:driver/utils/login_validation.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:driver/utils/account_status.dart';
 
 /// What happened when a signed-in user's driver account was opened.
 enum AccountOutcome {
@@ -65,7 +66,11 @@ class DriverSignIn {
     try {
       final DocumentSnapshot<Map<String, dynamic>> snapshot;
       try {
-        snapshot = await FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid).get();
+        final DocumentReference<Map<String, dynamic>> ref = FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid);
+        final DocumentSnapshot<Map<String, dynamic>> first = await ref.get();
+        // "Missing" only from the server (spec F30): the phone's copy may
+        // not know the profile, and the caller signs out on it.
+        snapshot = !first.exists && first.metadata.isFromCache ? await ref.get(const GetOptions(source: Source.server)) : first;
       } catch (e) {
         log("Driver profile could not be loaded: $e");
         if (atLaunch && LaunchSession.keepsSession(e)) return const AccountResult(AccountOutcome.unreachable);
@@ -123,6 +128,7 @@ class DriverSignIn {
   /// slow or offline phone still signs out. [clearStoredToken] false: the
   /// account has no user document ([AccountOutcome.missing]), nothing to clear.
   static Future<void> signOutQuietly({bool clearStoredToken = true}) async {
+    AccountStatus.reset();
     try {
       await NotificationService.onSignOut(clearStoredToken: clearStoredToken).timeout(const Duration(seconds: 8));
     } catch (e) {

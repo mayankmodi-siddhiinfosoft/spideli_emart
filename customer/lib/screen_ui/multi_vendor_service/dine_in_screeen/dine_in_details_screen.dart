@@ -4,6 +4,7 @@ import 'package:customer/models/favourite_model.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/widget/store_logo_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -59,20 +60,23 @@ class DineInDetailsScreen extends StatelessWidget {
                       ),
                       const Expanded(child: SizedBox()),
                       Obx(
-                        () => DineInFavouriteButton(
-                          isFavourite: controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty,
-                          onTap: () async {
-                            if (controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty) {
-                              FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
-                              controller.favouriteList.removeWhere((item) => item.restaurantId == controller.vendorModel.value.id);
-                              await FireStoreUtils.removeFavouriteRestaurant(favouriteModel);
-                            } else {
-                              FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
-                              controller.favouriteList.add(favouriteModel);
-                              await FireStoreUtils.setFavouriteRestaurant(favouriteModel);
-                            }
-                          },
-                        ),
+                        // No favourite for a store whose owner deleted the account (F33).
+                        () => controller.vendorModel.value.ownerDeleted
+                            ? const SizedBox.shrink()
+                            : DineInFavouriteButton(
+                                isFavourite: controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty,
+                                onTap: () async {
+                                  if (controller.favouriteList.where((p0) => p0.restaurantId == controller.vendorModel.value.id).isNotEmpty) {
+                                    FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
+                                    controller.favouriteList.removeWhere((item) => item.restaurantId == controller.vendorModel.value.id);
+                                    await FireStoreUtils.removeFavouriteRestaurant(favouriteModel);
+                                  } else {
+                                    FavouriteModel favouriteModel = FavouriteModel(restaurantId: controller.vendorModel.value.id, userId: FireStoreUtils.getCurrentUid());
+                                    controller.favouriteList.add(favouriteModel);
+                                    await FireStoreUtils.setFavouriteRestaurant(favouriteModel);
+                                  }
+                                },
+                              ),
                       ),
                     ],
                   ),
@@ -97,6 +101,10 @@ class DineInDetailsScreen extends StatelessWidget {
                                 },
                               ),
                         const DecoratedBox(decoration: BoxDecoration(gradient: DsGradients.imageScrim)),
+                        // The company's logo, in the corner of its cover, as on
+                        // the store's own page (client point 46). It takes no
+                        // touch: the photos under it still swipe.
+                        if (vendor.hasLogo) PositionedDirectional(start: DsSpace.lg, bottom: DsSpace.lg, child: IgnorePointer(child: StoreLogoBadge(vendor: vendor))),
                         Positioned(
                           bottom: DsSpace.md,
                           right: 0,
@@ -145,10 +153,10 @@ class DineInDetailsScreen extends StatelessWidget {
                                   mainAxisAlignment: MainAxisAlignment.start,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    StoreVerifiedBuilder(
+                                    StoreMarkBuilder(
                                       vendor: vendor,
-                                      builder: (context, verified) =>
-                                          VerifiedRichName(name: vendor.title.toString(), verified: verified, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline, size: 20),
+                                      builder: (context, mark) =>
+                                          MarkedRichName(name: vendor.title.toString(), mark: mark, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline, size: 20),
                                     ),
                                     const DsGap(DsSpace.xxs),
                                     Text(vendor.locationText, style: t.bodySm),
@@ -211,6 +219,8 @@ class DineInDetailsScreen extends StatelessWidget {
                             onTap: () {
                               if (Constant.userModel == null) {
                                 ShowToastDialog.showToast("Please log in to the application. You are not logged in.".tr);
+                              } else if (controller.vendorModel.value.ownerDeleted) {
+                                ShowToastDialog.showToast("This store is no longer available.".tr);
                               } else {
                                 Get.to(const BookTableScreen(), arguments: {"vendorModel": controller.vendorModel.value});
                               }

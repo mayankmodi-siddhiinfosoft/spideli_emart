@@ -6,6 +6,8 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/chat_screen/chat_screen.dart';
 import 'package:spideliprovider/ui/chat_screen/unread_chat_badge.dart';
+import 'package:spideliprovider/utils/account_marks.dart';
+import 'package:spideliprovider/utils/account_status.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/widgets/firebase_pagination/firebase_pagination.dart';
 import 'package:spideliprovider/widgets/firebase_pagination/src/firestore_pagination.dart';
@@ -51,23 +53,27 @@ class _InboxScreenState extends State<InboxScreen> {
           final data = documentSnapshots[index].data() as Map<String, dynamic>?;
           InboxModel inboxModel = InboxModel.fromJson(data!);
 
+          final String otherId = (inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? inboxModel.senderId : inboxModel.receiverId) ?? '';
+
           return FutureBuilder<User?>(
-            future: _profile(inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? inboxModel.senderId! : inboxModel.receiverId!),
+            future: _profile(otherId),
             builder: (context, snapshot) {
               // Skeleton only until the first profile: a refetch keeps the row
               // (and its badge listener) mounted.
-              if (!snapshot.hasData || snapshot.hasError) {
+              // No profile once read: a deleted account.
+              if (snapshot.connectionState != ConnectionState.done && !snapshot.hasData || snapshot.hasError) {
                 // Keep the row height while the customer profile resolves.
                 return const _InboxRowSkeleton();
               } else {
                 User? customer = snapshot.data;
+                final String name = customer?.fullName() ?? 'Deleted account'.tr;
                 return DsFadeSlideIn(
                   index: index,
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: DsSpace.md),
                     child: DsCard.outlined(
                       padding: const EdgeInsets.all(DsSpace.md),
-                      semanticLabel: "${customer?.fullName()}",
+                      semanticLabel: name,
                       onTap: () async {
                         ShowToastDialog.showLoader("Please wait".tr);
                         User? worker = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
@@ -77,21 +83,21 @@ class _InboxScreenState extends State<InboxScreen> {
                         Get.to(
                           const ChatScreen(),
                           arguments: {
-                            "senderName": worker!.fullName(),
-                            "senderId": worker.id,
-                            "senderProfileUrl": worker.profilePictureURL,
-                            "receivedName": customer?.fullName(),
-                            "receivedId": customer?.id,
+                            "senderName": worker?.fullName(),
+                            "senderId": worker?.id,
+                            "senderProfileUrl": worker?.profilePictureURL,
+                            "receivedName": name,
+                            "receivedId": customer?.id ?? otherId,
                             "receivedProfileUrl": customer?.profilePictureURL,
                             "orderId": inboxModel.orderId,
-                            "token": worker.fcmToken,
+                            "token": worker?.fcmToken,
                             "chatType": userRoleProvider,
                           },
                         );
                       },
                       child: Row(
                         children: [
-                          DsAvatar(imageUrl: customer?.profilePictureURL ?? '', name: customer?.fullName(), size: 52),
+                          DsAvatar(imageUrl: customer?.profilePictureURL ?? '', name: name, size: 52),
                           const DsGap(DsSpace.md),
                           Expanded(
                             child: Column(
@@ -100,8 +106,13 @@ class _InboxScreenState extends State<InboxScreen> {
                                 Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
+                                    // F33: the customer's badge (KYC rule),
+                                    // black once deleted.
                                     Expanded(
-                                      child: Text("${customer?.fullName()}", textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                                      child: FutureAccountName(
+                                        future: AccountMarks.customer(otherId),
+                                        child: Text(name, textAlign: TextAlign.start, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                                      ),
                                     ),
                                     const DsGap(DsSpace.sm),
                                     Text(timestampToDate(inboxModel.createdAt!), textAlign: TextAlign.start, style: t.caption),

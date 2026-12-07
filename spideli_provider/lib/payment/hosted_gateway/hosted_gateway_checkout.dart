@@ -5,6 +5,7 @@ import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_payin_scre
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_screen.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:spideliprovider/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:spideliprovider/utils/transaction_guard.dart';
 
 /// What a hosted gateway is asked to charge: a whole amount of the one
 /// currency it takes (XAF and GNF have no minor unit, the server takes whole
@@ -112,6 +113,11 @@ abstract final class HostedGatewayCheckout {
     // a USSD approval instead of the payment page.
     final HostedPaymentBackend backend = HostedGatewayService.backend;
     ShowToastDialog.showLoader('Please wait'.tr);
+    if (!await NetworkMonitor.check()) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast(TransactionGuard.offlineMessage.tr);
+      return const HostedCheckoutOutcome(HostedPaymentState.failed, null);
+    }
     if (backend is HostedPayinBackend) {
       bool payin = false;
       try {
@@ -133,6 +139,7 @@ abstract final class HostedGatewayCheckout {
         ),
         );
         final HostedPaymentState state = r?.state ?? HostedPaymentState.cancelled;
+        if (r?.paymentId != null) _ended(r!.paymentId!, state);
         final String? message = outcomeMessage(state, r?.paymentId ?? '');
         if (message != null) ShowToastDialog.showToast(message);
         return HostedCheckoutOutcome(state, r?.paymentId);
@@ -151,11 +158,19 @@ abstract final class HostedGatewayCheckout {
       return const HostedCheckoutOutcome(HostedPaymentState.failed, null);
     }
     ShowToastDialog.closeLoader();
-    final HostedPaymentState state =
-        await Get.to<HostedPaymentState>(() => HostedGatewayScreen(start: start, title: gateway.label, showWebView: showWebView)) ?? HostedPaymentState.cancelled;
+    // No result: the page was closed by something else than the customer.
+    final HostedPaymentState state = start.paid
+        ? HostedPaymentState.paid
+        : await Get.to<HostedPaymentState>(() => HostedGatewayScreen(start: start, title: gateway.label, showWebView: showWebView)) ?? HostedPaymentState.pending;
+    _ended(start.paymentId, state);
     final String? message = outcomeMessage(state, start.paymentId);
     if (message != null) ShowToastDialog.showToast(message);
     return HostedCheckoutOutcome(state, start.paymentId);
+  }
+
+  static void _ended(String paymentId, HostedPaymentState state) {
+    final HostedPaymentBackend backend = HostedGatewayService.backend;
+    if (backend is HostedPaymentMemory) (backend as HostedPaymentMemory).ended(paymentId, state);
   }
 
   /// What the provider reads when the server refused to open the payment.

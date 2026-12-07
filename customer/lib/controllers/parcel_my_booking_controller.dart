@@ -5,8 +5,6 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import '../constant/constant.dart';
 import '../models/parcel_order_model.dart';
-import '../models/wallet_transaction_model.dart';
-import '../screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import '../service/fire_store_utils.dart';
 import '../service/parcel_cancellation.dart';
 import '../themes/show_toast_dialog.dart';
@@ -90,7 +88,7 @@ class ParcelMyBookingController extends GetxController {
     if (orderId == null) return;
     // Mandatory reason (CANCEL-REASON-CONTRACT): backing out changes nothing.
     final reason = await CancelReasonSheet.show(title: "Why are you cancelling this parcel?".tr);
-    if (reason == null) return;
+    if (reason == null || isLoading.value) return;
     try {
       isLoading.value = true;
 
@@ -101,31 +99,6 @@ class ParcelMyBookingController extends GetxController {
       }
       order.status = Constant.orderCancelled;
       reason.applyTo(order);
-
-      final double refund = ParcelCancellation.refundAmount(result.before!);
-      if (refund > 0) {
-        WalletTransactionModel walletTransaction = WalletTransactionModel(
-          id: Constant.getUuid(),
-          amount: refund,
-          date: Timestamp.now(),
-          paymentMethod: PaymentGateway.wallet.name,
-          transactionUser: "customer",
-          userId: FireStoreUtils.getCurrentUid(),
-          isTopup: true,
-          // refund
-          orderId: orderId,
-          regionId: result.before!.regionId,
-          note: "Refund for cancelled parcel order",
-          paymentStatus: "success",
-          serviceType: Constant.parcelServiceType,
-        );
-
-        // Save wallet transaction
-        await FireStoreUtils.setWalletTransaction(walletTransaction);
-
-        // Update wallet balance
-        await FireStoreUtils.updateUserWallet(amount: refund.toString(), userId: FireStoreUtils.getCurrentUid());
-      }
 
       listenParcelOrders();
       ShowToastDialog.showToast("Order cancelled successfully".tr);

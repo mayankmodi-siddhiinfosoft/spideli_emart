@@ -1,26 +1,35 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:vendor/models/payment_model/hosted_gateway_settings.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateway_direct.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateway_service.dart';
+import 'package:vendor/utils/transaction_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The hosted gateways called from the app with their settings' keys, like
 /// the other gateways: what is sent to each provider, and what counts as paid.
 void main() {
   late List<http.Request> sent;
 
-  DirectHostedPaymentBackend backend(Map<String, Map<String, dynamic>> settings, http.Response Function(http.Request r) answer) {
+  /// The ids given to the next payments; the usual one when there are none.
+  List<String> ids = [];
+  setUp(() => ids = []);
+
+  /// [restarted]: the app's next run, which finds what the last one kept.
+  DirectHostedPaymentBackend backend(Map<String, Map<String, dynamic>> settings, http.Response Function(http.Request r) answer, {bool restarted = false}) {
     sent = [];
+    if (!restarted) SharedPreferences.setMockInitialValues({});
     return DirectHostedPaymentBackend(
       client: MockClient((r) async {
         sent.add(r);
         return answer(r);
       }),
       settingsOf: (prefsKey, regionId) => settings[prefsKey] ?? {},
-      newId: () => 'Ab12Cd34Ef56Gh78Ij90',
+      newId: () => ids.isEmpty ? 'Ab12Cd34Ef56Gh78Ij90' : ids.removeAt(0),
     );
   }
 
@@ -182,6 +191,7 @@ void main() {
       status = {'status': 'SUCCESS', 'amount': 5000, 'merchantReferenceId': 'Ab12Cd34Ef56Gh78Ij90'};
       final again = await b.start(request('myPvit'));
       expect(await b.status(again.paymentId), HostedPaymentState.paid);
+      b.ended(again.paymentId, HostedPaymentState.paid);
       status = {'status': 'AMBIGUOUS', 'amount': 5000};
       final open = await b.start(request('myPvit'));
       expect(await b.status(open.paymentId), HostedPaymentState.pending);
@@ -279,6 +289,122 @@ void main() {
     });
   });
 
+  group('F27: a payment whose answer was lost', () {
+    const paylink = {'myCoolPaySettings': {'enable': true, 'publicKey': 'pub-1'}};
+    const payin = {'myCoolPaySettings': {'isEnabled': true, 'publicKey': 'pub-1', 'paymentMode': 'payin'}};
+    const phone = '+237 677 11 22 33';
+
+    test('a page never answered is asked for again under the same id', () async {
+      bool down = true;
+      final b = backend(paylink, (r) {
+        if (down) throw Exception('connection reset');
+        return json({'status': 'success', 'transaction_ref': 'MCP-1', 'payment_url': 'https://x/MCP-1'});
+      });
+      await expectLater(b.start(request('myCoolPay')), throwsA(isA<HostedPaymentException>().having((e) => e.reason, 'reason', 'gateway_unreachable')));
+      down = false;
+      ids = ['another'];
+      expect((await b.start(request('myCoolPay'))).paymentId, 'Ab12Cd34Ef56Gh78Ij90');
+      expect(sent.map((r) => (jsonDecode(r.body) as Map)['app_transaction_ref']).toSet(), {'Ab12Cd34Ef56Gh78Ij90'});
+    });
+
+    test('its id refused as used: a new one, since no page of it was shown', () async {
+      int n = 0;
+      final b = backend(paylink, (r) => switch (n++) {
+            0 => throw Exception('connection reset'),
+            1 => json({'status': 'error', 'message': 'duplicate'}, 400),
+            _ => json({'status': 'success', 'transaction_ref': 'MCP-2', 'payment_url': 'https://x/MCP-2'}),
+          });
+      await expectLater(b.start(request('myCoolPay')), throwsA(isA<HostedPaymentException>()));
+      ids = ['another'];
+      expect((await b.start(request('myCoolPay'))).paymentId, 'another');
+    });
+
+    test('a result not known is asked about, never paid a second time, the app killed meanwhile included; no key is stored', () async {
+      String word = 'PENDING';
+      bool down = false;
+      http.Response answer(http.Request r) {
+        if (down) throw Exception('no network');
+        return r.url.path.endsWith('/paylink')
+            ? json({'status': 'success', 'transaction_ref': 'MCP-1', 'payment_url': 'https://x/MCP-1'})
+            : json({'transaction_status': word, 'transaction_amount': 5000, 'transaction_currency': 'XAF'});
+      }
+
+      final first = await backend(paylink, answer).start(request('myCoolPay'));
+      ids = ['another'];
+      final String stored = (await SharedPreferences.getInstance()).getString(DirectHostedPaymentBackend.storeKey)!;
+      expect(stored, contains(first.paymentId));
+      expect(stored.contains('pub-1'), isFalse);
+
+      final b = backend(paylink, answer, restarted: true);
+      down = true;
+      await expectLater(b.start(request('myCoolPay')), throwsA(isA<HostedPaymentException>()), reason: 'cannot be asked: nothing is paid');
+      down = false;
+      final same = await b.start(request('myCoolPay'));
+      expect((same.paymentId, same.checkoutUrl, same.paid), (first.paymentId, 'https://x/MCP-1', false), reason: 'still open: its page again');
+      word = 'SUCCESS';
+      final done = await b.start(request('myCoolPay'));
+      expect((done.paymentId, done.paid), (first.paymentId, true), reason: 'paid meanwhile: nothing left to pay');
+      expect(sent.where((r) => r.url.path.endsWith('/paylink')), isEmpty);
+      b.ended(done.paymentId, HostedPaymentState.paid);
+      expect((await b.start(request('myCoolPay'))).paymentId, 'another', reason: 'the next purchase is a new payment');
+    });
+
+    test('a page the user left unpaid gives way to a new one, unless it was paid after all', () async {
+      String word = 'PENDING';
+      final b = backend(paylink, (r) => r.url.path.endsWith('/paylink')
+          ? json({'status': 'success', 'transaction_ref': 'MCP-1', 'payment_url': 'https://x/MCP-1'})
+          : json({'transaction_status': word, 'transaction_amount': 5000, 'transaction_currency': 'XAF'}));
+      final first = await b.start(request('myCoolPay'));
+      b.ended(first.paymentId, HostedPaymentState.cancelled);
+      ids = ['second', 'third'];
+      final second = await b.start(request('myCoolPay'));
+      expect(second.paymentId, 'second');
+      b.ended(second.paymentId, HostedPaymentState.cancelled);
+      word = 'SUCCESS';
+      final done = await b.start(request('myCoolPay'));
+      expect((done.paymentId, done.paid), ('second', true));
+    });
+
+    test('direct mobile money: the lost request is followed under its id, and a retry goes on with it', () async {
+      bool lost = true;
+      Map<String, dynamic>? state;
+      final b = backend(payin, (r) {
+        if (r.url.path.endsWith('/payin')) {
+          if (lost) throw Exception('connection reset');
+          return json({'status': 'success', 'transaction_ref': 'MCP-9', 'action': 'PENDING', 'ussd': '#150*50#'});
+        }
+        return state == null ? json({'status': 'error'}, 404) : json(state!);
+      });
+      final p = await b.startPayin(request('myCoolPay', phone: phone));
+      expect((p.paymentId, p.action), ('Ab12Cd34Ef56Gh78Ij90', 'PENDING'));
+      await expectLater(b.status(p.paymentId), throwsA(isA<HostedPaymentException>()), reason: 'not known, so never "cancelled"');
+      lost = false;
+      ids = ['another'];
+      expect((await b.startPayin(request('myCoolPay', phone: phone))).paymentId, p.paymentId);
+      expect(sent.where((r) => r.url.path.endsWith('/payin')), hasLength(1), reason: 'no second request on the phone');
+      state = {'transaction_status': 'SUCCESS', 'transaction_amount': 5000, 'transaction_currency': 'XAF', 'app_transaction_ref': p.paymentId};
+      expect(await b.status(p.paymentId), HostedPaymentState.paid);
+      // Another number is another payment.
+      expect((await b.startPayin(request('myCoolPay', phone: '+237 699 00 99 00'))).paymentId, 'another');
+    });
+
+    test('a request that never left the phone is not followed', () async {
+      final b = backend(payin, (r) => throw const SocketException('Failed host lookup: \'my-coolpay.com\''));
+      await expectLater(b.startPayin(request('myCoolPay', phone: phone)), throwsA(isA<HostedPaymentException>().having((e) => e.reason, 'reason', 'gateway_unreachable')));
+      await expectLater(b.status('Ab12Cd34Ef56Gh78Ij90'), throwsA(isA<HostedPaymentException>().having((e) => e.reason, 'reason', 'payment_not_found')));
+    });
+
+    test('forgotten after 24 hours', () async {
+      http.Response answer(http.Request r) => json({'status': 'success', 'transaction_ref': 'MCP-1', 'payment_url': 'https://x/MCP-1'});
+      await backend(paylink, answer).start(request('myCoolPay'));
+      final DateTime later = DateTime.now().add(const Duration(hours: 25));
+      TransactionGuard.now = () => later;
+      addTearDown(() => TransactionGuard.now = DateTime.now);
+      ids = ['another'];
+      expect((await backend(paylink, answer, restarted: true).start(request('myCoolPay'))).paymentId, 'another');
+    });
+  });
+
   group('refusals before anything is sent', () {
     test('switched off or outside its country, missing keys, wrong currency or a part amount', () async {
       final b = backend({'myCoolPaySettings': {'enable': true}}, (r) => json({}));
@@ -357,6 +483,7 @@ void main() {
       final again = await b.startPayin(pay());
       status = {'statut': 'IRREVOCABLE', 'montant': 5000};
       expect(await b.status(again.paymentId), HostedPaymentState.paid);
+      b.ended(again.paymentId, HostedPaymentState.paid);
       final refused = await b.startPayin(pay());
       status = {'statut': 'REJETE', 'statutRaison': 'AB05'};
       expect(await b.status(refused.paymentId), HostedPaymentState.failed, reason: 'refused or expired');
@@ -405,6 +532,7 @@ void main() {
         final p = await b.startPayin(pay());
         expect(p.action, 'PENDING', reason: m);
         expect(await b.status(p.paymentId), HostedPaymentState.paid, reason: '$m: accepted in the bank app, still counted');
+        b.ended(p.paymentId, HostedPaymentState.paid);
       }
       expect(posts, 3, reason: 'one request each, never re-sent');
       status = {};

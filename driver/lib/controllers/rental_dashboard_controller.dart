@@ -61,6 +61,7 @@ class RentalDashboardController extends GetxController {
     await _userSub?.cancel();
     _userSub = FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid).snapshots().listen(
       (event) async {
+        if (DriverSessions.endIfGone(event)) return;
         if (event.exists) {
           userModel.value = UserModel.fromJson(event.data()!);
           Constant.userModel = UserModel.fromJson(event.data()!);

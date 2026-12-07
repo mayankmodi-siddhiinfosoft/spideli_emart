@@ -7,6 +7,7 @@ import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_chat_rules.dart';
 import 'package:customer/utils/finance_group_rules.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Who a conversation is with: what the chat screen needs to open it, send
 /// in it and notify its members.
@@ -66,7 +67,11 @@ class FinanceChatEntry {
 /// (FinanceChatRules plans the writes; the security rules let members only);
 /// members are notified by push (`finance_chat_message`, best effort).
 abstract final class FinanceChatService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database to read instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
 
   static DateTime? _toDate(dynamic v) => v is Timestamp ? v.toDate() : null;
 
@@ -143,7 +148,8 @@ abstract final class FinanceChatService {
           directs = v;
           emit();
         }, onError: out.addError);
-        tontineSub = FinanceGroupService.myTontines().listen((v) {
+        // F32: a deleted tontine has no conversation to open.
+        tontineSub = FinanceGroupService.myTontines().map((l) => [for (final t in l) if (!t.isCancelled) t]).listen((v) {
           tontines = v;
           syncGroups(v);
           emit();

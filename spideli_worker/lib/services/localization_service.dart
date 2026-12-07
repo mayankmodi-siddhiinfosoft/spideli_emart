@@ -18,12 +18,6 @@ class LocalizationService extends Translations {
         'fr': frFR,
       };
 
-  /// The language chosen in the app, kept across restarts. The default stays
-  /// when none was chosen, or when this app has no words for it.
-  void restoreSaved(String? slug) {
-    if (slug != null && keys.containsKey(slug)) changeLocale(slug);
-  }
-
   void changeLocale(String lang) {
     Get.updateLocale(Locale(lang));
   }

@@ -163,7 +163,7 @@ class _StoryHeader extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.start,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      StoreVerifiedName(
+                      StoreAccountName(
                         vendor: vendorModel,
                         onDark: true,
                         child: Text(vendorModel.title.toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSm.withColor(Colors.white).w700),

@@ -20,4 +20,12 @@ abstract final class StoreAuthor {
     final String author = (currentAuthor ?? '').trim();
     return author.isEmpty || author == me;
   }
+
+  /// The signed-in user owns the store whose author is [storeAuthor]: only
+  /// they delete its employees and delivery men (spec F30; the website checks
+  /// it again).
+  static bool owns({required String? storeAuthor, required UserModel? signedIn}) {
+    final String me = (signedIn?.id ?? '').trim();
+    return me.isNotEmpty && signedIn!.role == Constant.userRoleVendor && (storeAuthor ?? '').trim() == me;
+  }
 }

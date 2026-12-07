@@ -22,6 +22,13 @@ class ProviderServiceModel {
   String? price;
   String? disPrice = "0";
   bool? publish;
+
+  /// The provider deleted their account (spec F30). Written by the server
+  /// only, so not in [toJson].
+  bool ownerDeleted;
+
+  /// Whether it can be booked at all.
+  bool get isOffered => publish != false && !ownerDeleted;
   String? startTime;
   String? endTime;
   String? priceUnit;
@@ -61,6 +68,7 @@ class ProviderServiceModel {
     DeliveryCharge,
     this.photos = const [],
     this.publish = true,
+    this.ownerDeleted = false,
     this.startTime,
     this.endTime,
     this.priceUnit,
@@ -105,6 +113,7 @@ class ProviderServiceModel {
       reviewsSum: parsedJson['reviewsSum'] ?? 0,
       title: parsedJson['title'] ?? '',
       publish: parsedJson['publish'] ?? true,
+      ownerDeleted: parsedJson['ownerDeleted'] == true,
       startTime: parsedJson['startTime'],
       endTime: parsedJson['endTime'],
       priceUnit: parsedJson['priceUnit'],

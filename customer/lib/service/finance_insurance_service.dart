@@ -4,13 +4,17 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/service/finance_direct.dart';
+import 'package:customer/service/finance_group_service.dart' show FinanceRequestKeys;
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/service/finance_payment_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_insurance_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Online insurance for the customer app (.claude/FINANCE-APP-CONTRACT.md
 /// section 13, .claude/FINANCE-DIRECT-FIRESTORE.md section 3.10). Reads what
@@ -18,7 +22,11 @@ import 'package:firebase_storage/firebase_storage.dart';
 /// (checked by the security rules) and the admin completes it with the
 /// insurer (prices, activation, renewal, cancellation, claim decisions).
 abstract final class FinanceInsuranceService {
-  static FirebaseFirestore get _db => FirebaseFirestore.instance;
+  static FirebaseFirestore get _db => debugDb ?? FirebaseFirestore.instance;
+
+  /// Tests: the database instead of the app's.
+  @visibleForTesting
+  static FirebaseFirestore? debugDb;
   static String get _uid => FinanceService.uid;
 
   /// The insurance settings of the customer's Finance region
@@ -109,6 +117,8 @@ abstract final class FinanceInsuranceService {
     if (now.factors.any((f) => f.multiplierFor(answers[f.key]) == null)) throw const FinanceException('not_eligible');
     // The product's currency must be one of the region's (the rules check it too).
     final String regionId = await FinanceRegion.require();
+    // F36: a new quote, refused while insurance is switched off.
+    await FinanceRegion.requireOn(FinanceModules.insurance, regionId: regionId);
     final cfg = await config(regionId: regionId);
     if (cfg == null || !cfg.currencies.contains(now.currency)) throw const FinanceException('product_closed');
     await FinanceDirect.commit(FinanceRegion.stamp(InsuranceWrites.requestQuote(id: requestKey, uid: _uid, product: now, answers: answers, frequency: frequency, coverStart: coverStart), regionId));
@@ -133,6 +143,20 @@ abstract final class FinanceInsuranceService {
     required int termsVersion,
     required String signatureName,
     required FinanceFunding funding,
+  }) =>
+      FinanceRequestKeys.run(
+        'insurance.accept:$quoteId',
+        (key) => _acceptQuote(
+            quoteId: quoteId, termsVersion: termsVersion, signatureName: signatureName, funding: funding, txId: FinancePaymentService.txIdOf(key)),
+        charged: funding.isGateway,
+      );
+
+  static Future<Map<String, dynamic>> _acceptQuote({
+    required String quoteId,
+    required int termsVersion,
+    required String signatureName,
+    required FinanceFunding funding,
+    required String txId,
   }) async {
     final String path = 'insurance_quotes/$quoteId';
     final q = await _owned(path, 'quote_expired');
@@ -143,6 +167,7 @@ abstract final class FinanceInsuranceService {
     }
     final String policyId = InsuranceWrites.policyIdOf(quoteId);
     final String premiumId = InsuranceWrites.firstPremiumIdOf(policyId);
+    final String region = await _regionOf(q);
     return FinanceDirect.payPlatform(
       funding: funding,
       type: 'insurance_premium',
@@ -151,7 +176,11 @@ abstract final class FinanceInsuranceService {
       sourceKind: 'insurance_premiums',
       sourceId: premiumId,
       description: 'Insurance premium: ${q['productName'] ?? ''}',
-      regionId: await _regionOf(q),
+      regionId: region,
+      txId: txId,
+      // F36: a new policy, refused while insurance is switched off in the
+      // quote's region (a policy already accepted is found by existing first).
+      gate: () => FinanceRegion.requireOn(FinanceModules.insurance, regionId: region),
       existing: () async {
         final now = await FinanceDirect.get(path);
         if (now?['status'] != 'accepted') return null;
@@ -163,7 +192,13 @@ abstract final class FinanceInsuranceService {
 
   /// Pays premium [premiumId] of [policyId] (`due`, `overdue` or `failed`)
   /// with [funding]. Idempotent: a premium already paid is done.
-  static Future<Map<String, dynamic>> payPremium(String policyId, String premiumId, String currency, FinanceFunding funding) async {
+  static Future<Map<String, dynamic>> payPremium(String policyId, String premiumId, String currency, FinanceFunding funding) => FinanceRequestKeys.run(
+        'insurance.premium:$premiumId',
+        (key) => _payPremium(policyId, premiumId, currency, funding, FinancePaymentService.txIdOf(key)),
+        charged: funding.isGateway,
+      );
+
+  static Future<Map<String, dynamic>> _payPremium(String policyId, String premiumId, String currency, FinanceFunding funding, String txId) async {
     final String path = 'insurance_premiums/$premiumId';
     final pr = await _owned(path, 'policy_not_active');
     final String? status = pr['status']?.toString();
@@ -177,6 +212,7 @@ abstract final class FinanceInsuranceService {
       sourceId: premiumId,
       description: 'Insurance premium',
       regionId: await _regionOf(pr),
+      txId: txId,
       existing: () async {
         final now = await FinanceDirect.get(path);
         return now?['status'] == 'paid' ? now : null;
@@ -185,11 +221,7 @@ abstract final class FinanceInsuranceService {
     );
     // The insurer's share, set aside right after (F8); a retry or the policy
     // screen posts it if this one did not go through.
-    try {
-      await settleInsurerShare(premiumId);
-    } catch (e) {
-      log('finance: premium $premiumId insurer share not posted yet (${e.runtimeType})');
-    }
+    await TransactionGuard.after(() => settleInsurerShare(premiumId));
     return reply;
   }
 
@@ -230,7 +262,13 @@ abstract final class FinanceInsuranceService {
 
   /// Pays the `renewalPremium` the insurer set on a `renewal_due` policy
   /// (`renewalRequestedAt`); the admin renews it. Idempotent on the policy.
-  static Future<Map<String, dynamic>> renew(String policyId, FinanceFunding funding) async {
+  static Future<Map<String, dynamic>> renew(String policyId, FinanceFunding funding) => FinanceRequestKeys.run(
+        'insurance.renew:$policyId',
+        (key) => _renew(policyId, funding, FinancePaymentService.txIdOf(key)),
+        charged: funding.isGateway,
+      );
+
+  static Future<Map<String, dynamic>> _renew(String policyId, FinanceFunding funding, String txId) async {
     final String path = 'insurance_policies/$policyId';
     final p = await _owned(path, 'policy_not_active');
     final int amount = FinanceSummary.intOf(p['renewalPremium']);
@@ -244,6 +282,7 @@ abstract final class FinanceInsuranceService {
       sourceId: policyId,
       description: 'Insurance renewal: ${p['productName'] ?? ''}',
       regionId: await _regionOf(p),
+      txId: txId,
       existing: () async {
         final now = await FinanceDirect.get(path);
         return now?['renewalRequestedAt'] == null ? null : {'reference': now!['renewalReference'] ?? ''};
@@ -273,7 +312,7 @@ abstract final class FinanceInsuranceService {
     for (int i = 0; i < files.length; i++) {
       final String path = 'insurance_claims/$_uid/$claimId/${DateTime.now().millisecondsSinceEpoch}-$i.jpg';
       try {
-        await FirebaseStorage.instance.ref(path).putFile(files[i], SettableMetadata(contentType: 'image/jpeg'));
+        await FirebaseStorage.instance.ref(path).putFile(files[i], SettableMetadata(contentType: 'image/jpeg')).timeout(TransactionGuard.gatewayLimit);
       } on FirebaseException catch (e) {
         throw e.code == 'unauthorized' ? const FinanceException('permission_denied') : e;
       }
@@ -282,14 +321,32 @@ abstract final class FinanceInsuranceService {
     return docs;
   }
 
-  /// Declares a claim on [policy]: its photos to Storage first, then
+  /// The photos of the claim [claimId], sent before the claim itself (they
+  /// take longer than it may): none when it was already declared.
+  static Future<List<Map<String, dynamic>>> uploadClaimFiles(String claimId, List<File> files) async {
+    if (files.isEmpty) return const [];
+    await TransactionGuard.requireOnline();
+    if (await FinanceDirect.existing('insurance_claims/$claimId') != null) return const [];
+    return _upload(claimId, files);
+  }
+
+  /// [uploadClaimFiles] of the answer [requestKey] to the insurer.
+  static Future<List<Map<String, dynamic>>> uploadAnswerFiles(String claimId, List<File> files, String requestKey) async {
+    if (files.isEmpty) return const [];
+    await TransactionGuard.requireOnline();
+    if (await FinanceDirect.existing('insurance_claims/$claimId/events/$requestKey') != null) return const [];
+    final c = await _owned('insurance_claims/$claimId', 'claim_not_editable');
+    return _upload(claimId, files, first: c['documents'] is List ? (c['documents'] as List).length : 0);
+  }
+
+  /// Declares a claim on [policy] with its photos ([uploadClaimFiles]):
   /// `insurance_claims/{requestKey}` `submitted`. Returns the claim id.
   static Future<String> submitClaim({
     required Map<String, dynamic> policy,
     required DateTime incidentDate,
     required String description,
     required int amountClaimed,
-    required List<File> files,
+    required List<Map<String, dynamic>> documents,
     required String requestKey,
   }) async {
     final String path = 'insurance_claims/$requestKey';
@@ -297,7 +354,6 @@ abstract final class FinanceInsuranceService {
     final String policyId = policy['id'].toString();
     final p = await _owned('insurance_policies/$policyId', 'policy_not_active');
     if (!PolicyActions.canClaim(p['status']?.toString())) throw const FinanceException('policy_not_active');
-    final docs = await _upload(requestKey, files);
     await FinanceDirect.commit(InsuranceWrites.createClaim(
       id: requestKey,
       uid: _uid,
@@ -305,7 +361,7 @@ abstract final class FinanceInsuranceService {
       incidentDate: incidentDate,
       description: description,
       amountClaimed: amountClaimed,
-      documents: docs,
+      documents: documents,
     ));
     return requestKey;
   }
@@ -313,12 +369,11 @@ abstract final class FinanceInsuranceService {
   /// Answers the insurer's request for more information (message and new
   /// photos): the claim goes back `under_review`, the message is kept in its
   /// events (`events/{requestKey}`: a retry finds it and stops).
-  static Future<void> respondToClaim(String claimId, String message, List<File> files, String requestKey) async {
+  static Future<void> respondToClaim(String claimId, String message, List<Map<String, dynamic>> documents, String requestKey) async {
     if (await FinanceDirect.existing('insurance_claims/$claimId/events/$requestKey') != null) return;
     final c = await _owned('insurance_claims/$claimId', 'claim_not_editable');
     if (!PolicyActions.canRespondToClaim(c['status']?.toString())) throw const FinanceException('claim_not_editable');
-    final docs = await _upload(claimId, files, first: c['documents'] is List ? (c['documents'] as List).length : 0);
-    await FinanceDirect.commit(InsuranceWrites.respondToClaim(claimId: claimId, eventId: requestKey, uid: _uid, message: message, documents: docs));
+    await FinanceDirect.commit(InsuranceWrites.respondToClaim(claimId: claimId, eventId: requestKey, uid: _uid, message: message, documents: documents));
   }
 
   static Future<void> withdrawClaim(String claimId) async {

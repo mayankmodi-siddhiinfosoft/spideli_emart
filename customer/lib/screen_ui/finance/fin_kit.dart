@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -18,11 +18,12 @@ class FinGreeting extends StatelessWidget {
   final String? firstName;
   final DateTime? now;
 
-  /// The customer's Finance KYC is approved: the green "Verified" badge
-  /// follows the name (client point 111). Never without a name.
-  final bool verified;
+  /// The customer's own badge after the name: green when their Finance KYC
+  /// is approved (client point 111), grey when not (F33), nothing while
+  /// unknown. Never without a name.
+  final AccountMark mark;
 
-  const FinGreeting({super.key, this.firstName, this.now, this.verified = false});
+  const FinGreeting({super.key, this.firstName, this.now, this.mark = AccountMark.none});
 
   static String partOfDay(DateTime t) => t.hour < 12 ? "Good morning" : (t.hour < 18 ? "Good afternoon" : "Good evening");
 
@@ -40,8 +41,8 @@ class FinGreeting extends StatelessWidget {
           const DsGap(DsSpace.xxs),
           // The badge after the greeting's own box, so the two-line ellipsis
           // never cuts it off with a long name.
-          VerifiedName(
-            verified: verified && name.isNotEmpty,
+          AccountName(
+            mark: name.isEmpty ? AccountMark.none : mark,
             size: 20,
             child: Text(name.isEmpty ? partOfDay(t).tr : '${partOfDay(t).tr}, $name', style: DsTypography.headline.copyWith(color: c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
           ),
@@ -305,7 +306,11 @@ class FinService {
   final String subtitle;
   final VoidCallback onTap;
 
-  const FinService(this.icon, this.title, this.subtitle, this.onTap);
+  /// F36: switched off by the admin: greyed with "Not available" in place of
+  /// [subtitle], and still tappable ([onTap] opens it or says why).
+  final bool off;
+
+  const FinService(this.icon, this.title, this.subtitle, this.onTap, {this.off = false});
 }
 
 /// A family of services: its title with a coloured mark, then the services
@@ -350,11 +355,19 @@ class FinServiceGroup extends StatelessWidget {
                         onTap: s.onTap,
                         padding: const EdgeInsets.all(DsSpace.md),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          _AccentIcon(s.icon, accent),
+                          // F36: greyed while switched off, never hidden.
+                          Opacity(opacity: s.off ? 0.45 : 1, child: _AccentIcon(s.icon, accent)),
                           const DsGap(DsSpace.sm),
-                          Text(s.title, style: DsTypography.bodyStrong.copyWith(color: c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
+                          Text(s.title, style: DsTypography.bodyStrong.copyWith(color: s.off ? c.textMuted : c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
                           const DsGap(DsSpace.xxs),
-                          Text(s.subtitle, style: DsTypography.caption.copyWith(color: c.textSecondary), maxLines: 3, overflow: TextOverflow.ellipsis),
+                          if (s.off)
+                            Row(children: [
+                              Icon(Icons.block_rounded, size: 14, color: c.textSecondary),
+                              const DsGap(DsSpace.xxs),
+                              Flexible(child: Text("Not available".tr, style: DsTypography.caption.copyWith(color: c.textSecondary), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                            ])
+                          else
+                            Text(s.subtitle, style: DsTypography.caption.copyWith(color: c.textSecondary), maxLines: 3, overflow: TextOverflow.ellipsis),
                         ]),
                       ),
                     ),

@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:get/get_utils/src/extensions/internacionalization.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/models/admin_commission_model.dart';
 import 'package:vendor/models/subscription_plan_model.dart';
@@ -54,6 +55,10 @@ class UserModel {
   String? employeePermissionId;
   bool? isAutoVerify;
 
+  /// `users/{uid}.isDeleted == true` (F33): an account marked deleted. Read
+  /// only: never written back by [toJson].
+  bool isDeleted = false;
+
   UserModel({
     this.id,
     this.firstName,
@@ -101,6 +106,18 @@ class UserModel {
 
   String fullName() {
     return "${firstName ?? ''} ${lastName ?? ''}";
+  }
+
+  /// The name of a line of the history, whose person may be gone: [user] is
+  /// their profile or the copy saved with the order. With no name at all:
+  /// "Deleted account" only when the account is known to be [deleted] (F33:
+  /// its badge is black); otherwise [unknown] (default "Customer"), as for a
+  /// live customer who signed up with a phone number only, or one not read.
+  static String nameOf(UserModel? user, {String? saved, bool deleted = false, String? unknown}) {
+    for (final String? name in [user?.fullName(), saved]) {
+      if ((name ?? '').trim().isNotEmpty) return name!.trim();
+    }
+    return deleted ? "Deleted account".tr : (unknown ?? "Customer".tr);
   }
 
   double get averageRating {
@@ -175,6 +192,7 @@ class UserModel {
     employeePermissionId = json['employeePermissionId'];
 
     isAutoVerify = json['isAutoVerify'];
+    isDeleted = json['isDeleted'] == true;
   }
 
   Map<String, dynamic> toJson() {

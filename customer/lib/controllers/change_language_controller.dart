@@ -1,7 +1,6 @@
-import 'package:customer/constant/constant.dart';
 import 'package:customer/models/language_model.dart';
 import '../service/fire_store_utils.dart';
-import 'package:customer/utils/preferences.dart';
+import 'package:customer/utils/app_language.dart';
 import 'package:get/get.dart';
 
 import '../constant/collection_name.dart';
@@ -30,12 +29,11 @@ class ChangeLanguageController extends GetxController {
           }
         }
 
-        if (Preferences.getString(Preferences.languageCodeKey).toString().isNotEmpty) {
-          LanguageModel pref = Constant.getLanguage();
-          for (var element in languageList) {
-            if (element.slug == pref.slug) {
-              selectedLanguage.value = element;
-            }
+        // The language in use, chosen or not.
+        final String inUse = AppLanguage.inUse;
+        for (var element in languageList) {
+          if (element.slug == inUse) {
+            selectedLanguage.value = element;
           }
         }
       }

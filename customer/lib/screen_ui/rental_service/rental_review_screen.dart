@@ -32,7 +32,13 @@ class RentalReviewScreen extends StatelessWidget {
             final carModel = vehicle?['carModel']?.toString() ?? '';
             final plate = vehicle?['carPlateNumber']?.toString() ?? '';
             final driverName = controller.order.value!.driver?.fullName() ?? "";
-            final verified = ServiceVerified.driver(fresh: controller.driverUser.value, snapshot: controller.order.value?.driver, driverId: controller.order.value?.driverId);
+            final fresh = controller.driverUser.value;
+            Widget driverNameText(TextStyle style, {double size = 16}) => DriverMarkBuilder(
+              fresh: fresh,
+              snapshot: controller.order.value?.driver,
+              driverId: controller.order.value?.driverId,
+              builder: (context, mark) => ServiceVerified.nameText(driverName, mark: mark, style: style, textAlign: TextAlign.center, size: size),
+            );
             return ListView(
               padding: EdgeInsets.fromLTRB(l.gutter, DsSpace.xl, l.gutter, DsSpace.xxxl),
               children: DsFadeSlideIn.stagger([
@@ -45,7 +51,7 @@ class RentalReviewScreen extends StatelessWidget {
                   ),
                 ),
                 const DsGap(DsSpace.lg),
-                ServiceVerified.nameText(driverName, verified: verified, style: t.headline, textAlign: TextAlign.center, size: 20),
+                driverNameText(t.headline, size: 20),
                 if (vType.isNotEmpty) ...[
                   const DsGap(DsSpace.xxs),
                   Text(vType, style: t.bodySecondary, textAlign: TextAlign.center),
@@ -77,7 +83,7 @@ class RentalReviewScreen extends StatelessWidget {
                       const DsGap(DsSpace.xl),
                       Text('Rate for'.tr, style: t.caption),
                       const DsGap(DsSpace.xxs),
-                      ServiceVerified.nameText(driverName, verified: verified, style: t.titleSm, textAlign: TextAlign.center),
+                      driverNameText(t.titleSm),
                       const DsGap(DsSpace.lg),
                       RatingBar.builder(
                         initialRating: controller.ratings.value,

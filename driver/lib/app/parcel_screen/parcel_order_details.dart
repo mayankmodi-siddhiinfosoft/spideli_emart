@@ -11,6 +11,7 @@ import 'package:get/get.dart';
 import '../../constant/constant.dart';
 import '../../controllers/parcel_order_details_controller.dart';
 import '../../themes/theme_controller.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Parcel order details (archetype D/J detail): a gradient order header, the
 /// shipment contract, the sender → receiver rail, the numbers and the fare
@@ -229,6 +230,7 @@ class ParcelOrderDetails extends StatelessWidget {
                               ),
                               DsListTile(
                                 title: controller.parcelOrder.value.author?.fullName() ?? '',
+                                titleBadge: RecordBadge(id: controller.parcelOrder.value.authorID, size: 14),
                                 leading: DsAvatar(
                                   imageUrl: controller.parcelOrder.value.author?.profilePictureURL ?? '',
                                   name: controller.parcelOrder.value.author?.fullName() ?? '',

@@ -12,6 +12,7 @@ import 'package:driver/themes/theme_controller.dart';
 import 'package:driver/utils/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:driver/widget/account_mark_of.dart';
 
 /// Archetype B + J — the multi-order queue. "New" is a stack of full
 /// [DsRequestCard]s (fare, route, metrics, xl Reject / Accept); "Active" is a
@@ -294,6 +295,7 @@ class HomeScreenMultipleOrder extends StatelessWidget {
       DsRouteStop(
         kind: DsStopKind.pickup,
         label: orderModel.vendor?.title ?? '',
+        labelBadge: RecordBadge(id: orderModel.vendorID, kind: AccountKind.store, size: 14),
         address: AddressFormat.clean(orderModel.vendor?.location),
       ),
       DsRouteStop(

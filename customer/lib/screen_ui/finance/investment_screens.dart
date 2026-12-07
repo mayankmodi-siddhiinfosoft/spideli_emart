@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:customer/screen_ui/finance/finance_banners.dart';
 import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/financing_screens.dart';
@@ -16,7 +17,9 @@ import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_investment_rules.dart';
+import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -165,11 +168,13 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
           // Funding and the markets have their own settings: still offered
           // when investments are off (or their settings could not be read).
           body: waiting != null || cfg == null
-              ? FinBody(children: [?waiting, if (!st.loading) const _FundingAndMarkets()])
+              ? FinBody(children: [const FinanceServiceNotice(FinanceModules.investments), ?waiting, if (!st.loading) const _FundingAndMarkets()])
               : StreamBuilder<FinanceSummary?>(
                   stream: _portfolio,
                   builder: (context, portfolio) => FinBody(
                     children: [
+                      // F36: switched off: holdings stay (redeem, orders), no new subscription.
+                      const FinanceServiceNotice(FinanceModules.investments),
                       // The admin's banners (F7): top, middle and bottom.
                       const FinanceBannerArea(screen: FinanceBannerScreen.investment, place: FinanceBannerPlace.top),
                       _PortfolioHero(snap: portfolio, onRetry: () => setState(() => _portfolio = FinanceInvestmentService.portfolio())),
@@ -203,36 +208,43 @@ class _FundingAndMarkets extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FinSection(
-      title: "Funding and markets".tr,
-      divided: true,
-      children: [
-        FinListTile(
-          icon: Icons.lightbulb_outline_rounded,
-          iconTone: DsTone.brand,
-          title: "Invest in projects".tr,
-          subtitle: "Back a project reviewed by Spideli".tr,
-          chevron: true,
-          onTap: () => Get.to(() => const IntelligenceScreen(view: IntelligenceView.funding)),
-        ),
-        FinListTile(
-          icon: Icons.business_center_outlined,
-          iconTone: DsTone.brand,
-          title: "Finance my project".tr,
-          subtitle: "Apply for funding for your business or project".tr,
-          chevron: true,
-          onTap: () => Get.to(() => const FinancingScreen()),
-        ),
-        FinListTile(
-          icon: Icons.insights_outlined,
-          iconTone: DsTone.brand,
-          title: "Markets".tr,
-          subtitle: "Economic indicators and exchange rates".tr,
-          chevron: true,
-          onTap: () => Get.to(() => const IntelligenceScreen(view: IntelligenceView.markets)),
-        ),
-      ],
-    );
+    // F36: a service the admin switched off is greyed with "Not available":
+    // the projects and the markets (intelligence) then say why instead of
+    // opening; financing opens (its applications stay), with its notice.
+    return FinanceServiceStates(builder: (context, states) {
+      final bool intelOff = FinanceServiceSwitch.isOff(states, FinanceModules.intelligence);
+      final bool financingOff = FinanceServiceSwitch.isOff(states, FinanceModules.financing);
+      return FinSection(
+        title: "Funding and markets".tr,
+        divided: true,
+        children: [
+          FinListTile(
+            icon: Icons.lightbulb_outline_rounded,
+            iconTone: intelOff ? DsTone.neutral : DsTone.brand,
+            title: "Invest in projects".tr,
+            subtitle: intelOff ? "Not available".tr : "Back a project reviewed by Spideli".tr,
+            chevron: true,
+            onTap: FinanceServiceSwitch.newAction(states, FinanceModules.intelligence, () => Get.to(() => const IntelligenceScreen(view: IntelligenceView.funding))),
+          ),
+          FinListTile(
+            icon: Icons.business_center_outlined,
+            iconTone: financingOff ? DsTone.neutral : DsTone.brand,
+            title: "Finance my project".tr,
+            subtitle: financingOff ? "Not available".tr : "Apply for funding for your business or project".tr,
+            chevron: true,
+            onTap: () => Get.to(() => const FinancingScreen()),
+          ),
+          FinListTile(
+            icon: Icons.insights_outlined,
+            iconTone: intelOff ? DsTone.neutral : DsTone.brand,
+            title: "Markets".tr,
+            subtitle: intelOff ? "Not available".tr : "Economic indicators and exchange rates".tr,
+            chevron: true,
+            onTap: FinanceServiceSwitch.newAction(states, FinanceModules.intelligence, () => Get.to(() => const IntelligenceScreen(view: IntelligenceView.markets))),
+          ),
+        ],
+      );
+    });
   }
 }
 
@@ -766,7 +778,8 @@ class FundScreen extends StatelessWidget {
                           icon: Icons.add_rounded,
                           size: DsButtonSize.lg,
                           expand: true,
-                          onPressed: verified ? () => Get.to(() => SubscribeScreen(fund: f, config: config, holder: holder)) : null,
+                          // F36: a new subscription, refused while investments are switched off.
+                          onPressed: verified ? () => FinanceServiceSwitch.openNew(FinanceModules.investments, () => SubscribeScreen(fund: f, config: config, holder: holder)) : null,
                         ),
                       ),
                     ),
@@ -1080,22 +1093,29 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _continue(int amount) async {
     final f = widget.fund;
     bool sent = false;
+    // F36: refused while investments are switched off (the admin may have
+    // done it while the form was open).
+    if (!await FinanceUi.serviceOn(FinanceModules.investments) || !mounted) return;
     await FinancePaySheet.show(
       context,
+      // A gateway payment goes to the wallet first: the wallet must be on too.
+      gate: (gateway) => FinanceRegion.requireOn(FinanceModules.investments, viaWallet: gateway),
       title: "${"Invest in".tr} ${f.name}",
+      intent: 'investmentSubscribe:${f.id}:$amount',
       amount: amount,
       currency: f.currency,
       methods: widget.config.paymentMethods,
       // F17: a pocket of the wallet can pay too.
       pockets: true,
       submit: (FinanceFunding funding) async {
-        // One order per intended investment, whatever pays it, kept across
-        // retries (a lost answer after it was written must not invest twice).
+        // One order per intended investment, kept across retries (a lost
+        // answer after it was written must not invest twice); each gateway
+        // payment is its own order (F27).
         final reply = await FinanceRequestKeys.send(
           'investmentSubscribe',
           f.id,
           amount,
-          const {},
+          funding.isGateway ? funding.intentMap : const {},
           (key) => FinanceInvestmentService.subscribe(
             fund: f,
             amount: amount,
@@ -1104,6 +1124,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
             funding: funding,
             requestKey: key,
           ),
+          checks: (key) => [GuardCheck('investment_subscriptions/$key')],
+          charged: funding.isGateway,
         );
         sent = true;
         return reply;
@@ -1415,6 +1437,8 @@ Future<void> _redeem(BuildContext context, Holding h, Fund f, InvestmentConfig c
         full ? 0 : gross,
         const {},
         (key) => FinanceInvestmentService.redeem(holding: h, fund: f, full: full, amount: amount, destination: Map<String, dynamic>.of(destination), requestKey: key),
+        checks: (key) => [GuardCheck('investment_redemptions/$key')],
+        label: 'Request',
       );
     },
   );

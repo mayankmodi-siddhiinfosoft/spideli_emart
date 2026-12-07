@@ -21,6 +21,10 @@ class UserModel {
   bool? active;
   bool? isActive;
   bool? isDocumentVerify;
+
+  /// The admin marked this profile deleted (`users.isDeleted`, F30 / F33).
+  /// Read-only: never written back by [toJson].
+  bool isDeleted = false;
   Timestamp? createdAt;
 
   /// When they accepted the Terms and the Privacy Policy at registration
@@ -177,6 +181,7 @@ class UserModel {
     active = json['active'];
     isActive = json['isActive'];
     isDocumentVerify = json['isDocumentVerify'] is bool ? json['isDocumentVerify'] : false;
+    isDeleted = json['isDeleted'] == true;
     role = json['role'] ?? 'user';
     location = json['location'] != null ? UserLocation.fromJson(json['location']) : null;
     userBankDetails = json['userBankDetails'] != null ? UserBankDetails.fromJson(json['userBankDetails']) : null;

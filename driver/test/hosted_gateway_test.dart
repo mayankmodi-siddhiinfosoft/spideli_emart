@@ -23,6 +23,7 @@ import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:driver/utils/transaction_guard.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// The hosted gateways (MyCoolPay, MyPVIT, Sebpay Cameroon and Guinea) in the
@@ -34,6 +35,9 @@ class _Backend implements HostedPaymentBackend {
   final List<({String id, bool abandon})> asked = [];
   HostedPaymentException? refuse;
   List<HostedPaymentState> answers = const [HostedPaymentState.pending];
+
+  /// The server does not answer.
+  bool silent = false;
 
   @override
   Future<HostedPaymentStart> start(Map<String, dynamic> request) async {
@@ -49,6 +53,7 @@ class _Backend implements HostedPaymentBackend {
   @override
   Future<HostedPaymentState> status(String paymentId, {bool abandon = false}) async {
     asked.add((id: paymentId, abandon: abandon));
+    if (silent) throw const HostedPaymentException('gateway_unreachable');
     return answers.length > 1 ? answers.removeAt(0) : answers.first;
   }
 }
@@ -305,6 +310,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(await result, HostedPaymentState.paid);
       expect(backend.asked.last.abandon, isTrue);
+    });
+
+    testWidgets('F27: leaving while the server cannot be asked is not a cancellation: pending', (tester) async {
+      await app(tester);
+      backend.silent = true;
+      final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen)).leave();
+      await tester.pumpAndSettle();
+      expect(await result, HostedPaymentState.pending);
+    });
+
+    testWidgets('F27: a page that could not load offers "Try again"; leaving it still asks the server', (tester) async {
+      await app(tester);
+      final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final state = tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen));
+      state.loadError(url: 'https://checkout.example/PAY1', code: -2);
+      await tester.pump();
+      expect(find.byType(ConnectionLostPanel), findsOneWidget);
+      backend.answers = [HostedPaymentState.paid];
+      await state.leave();
+      await tester.pumpAndSettle();
+      expect(await result, HostedPaymentState.paid);
     });
 
     testWidgets('leaving while nothing was paid is a cancellation', (tester) async {

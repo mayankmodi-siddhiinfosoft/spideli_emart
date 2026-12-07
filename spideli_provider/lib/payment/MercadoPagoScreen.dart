@@ -1,7 +1,7 @@
-import 'dart:async';
-import 'package:spideliprovider/constant/constants.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:spideliprovider/constant/constants.dart';
+import 'package:spideliprovider/payment/payment_page.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class MercadoPagoScreen extends StatefulWidget {
@@ -16,45 +16,37 @@ class MercadoPagoScreen extends StatefulWidget {
   State<MercadoPagoScreen> createState() => _MercadoPagoScreenState();
 }
 
-class _MercadoPagoScreenState extends State<MercadoPagoScreen> {
-  WebViewController controller = WebViewController();
-
+class _MercadoPagoScreenState extends State<MercadoPagoScreen> with PaymentPage<MercadoPagoScreen> {
   @override
   void initState() {
-    initController();
     super.initState();
+    openPage();
   }
 
-  initController() {
-    controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0x00000000))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (int progress) {},
-          onPageStarted: (String url) {},
-          onWebResourceError: (WebResourceError error) {},
-          onNavigationRequest: (NavigationRequest navigation) async {
-            debugPrint("--->2 ${navigation.url}");
-            if (navigation.url.contains("${globalUrl}payment/success")) {
-              Get.back(result: true);
-            }
-            if (navigation.url.contains("${globalUrl}payment/failure") || navigation.url.contains("${globalUrl}payment/pending")) {
-              Get.back(result: false);
-            }
-            return NavigationDecision.navigate;
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.initialURl));
+  @override
+  Future<void> loadPage(WebViewController web) => web.loadRequest(Uri.parse(widget.initialURl));
+
+  @override
+  NavigationDecision onNavigation(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (url.contains('${globalUrl}payment/success')) {
+      closePage<bool>(PaymentPage.returnStatus(uri, silent: true));
+      return NavigationDecision.prevent;
+    }
+    if (url.contains('${globalUrl}payment/failure') || url.contains('${globalUrl}payment/pending')) {
+      // Pending is not "not paid".
+      closePage<bool>(url.contains('${globalUrl}payment/pending') ? null : false);
+      return NavigationDecision.prevent;
+    }
+    return NavigationDecision.navigate;
   }
 
   @override
   Widget build(BuildContext context) {
-    return WillPopScope(
-      onWillPop: () async {
-        _showMyDialog();
-        return false;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _showMyDialog();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -68,44 +60,10 @@ class _MercadoPagoScreenState extends State<MercadoPagoScreen> {
                 Icons.arrow_back,
               ),
             )),
-        body: WebViewWidget(controller: controller),
+        body: pageView(context),
       ),
     );
   }
 
-  Future<void> _showMyDialog() async {
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: true, // user must tap button!
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text('Cancel Payment'.tr),
-          content: SingleChildScrollView(
-            child: Text("Are you sure want to cancel payment?".tr),
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: Text(
-                'Cancel'.tr,
-                style: const TextStyle(color: Colors.red),
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-                Get.back(result: false);
-              },
-            ),
-            TextButton(
-              child: Text(
-                'Continue'.tr,
-                style: const TextStyle(color: Colors.green),
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
+  Future<void> _showMyDialog() => confirmLeave(question: 'Are you sure want to cancel payment?');
 }

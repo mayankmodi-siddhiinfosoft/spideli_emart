@@ -12,6 +12,7 @@ import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/gateway_charge.dart';
+import 'package:customer/utils/gateway_purchase.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
@@ -21,6 +22,7 @@ import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// The hosted gateways (MyCoolPay, MyPVIT, Sebpay Cameroon and Guinea): one
@@ -30,6 +32,9 @@ class _Backend implements HostedPaymentBackend {
   final List<({String id, bool abandon})> asked = [];
   HostedPaymentException? refuse;
   List<HostedPaymentState> answers = [HostedPaymentState.pending];
+
+  /// The server does not answer.
+  bool silent = false;
 
   @override
   Future<HostedPaymentStart> start(Map<String, dynamic> request) async {
@@ -45,6 +50,7 @@ class _Backend implements HostedPaymentBackend {
   @override
   Future<HostedPaymentState> status(String paymentId, {bool abandon = false}) async {
     asked.add((id: paymentId, abandon: abandon));
+    if (silent) throw const HostedPaymentException('gateway_unreachable');
     return answers.length > 1 ? answers.removeAt(0) : answers.first;
   }
 }
@@ -264,6 +270,32 @@ void main() {
       expect(backend.asked.last.abandon, isTrue);
     });
 
+    testWidgets('F27: leaving while the server cannot be asked is not a cancellation: pending', (tester) async {
+      await app(tester);
+      backend.silent = true;
+      final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen)).leave();
+      await tester.pumpAndSettle();
+      expect(await result, HostedPaymentState.pending);
+    });
+
+    testWidgets('F27: a page that could not load offers "Try again"; leaving it still asks the server', (tester) async {
+      await app(tester);
+      final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final state = tester.state<HostedGatewayScreenState>(find.byType(HostedGatewayScreen));
+      state.loadError(url: 'https://checkout.example/PAY1', code: -2);
+      await tester.pump();
+      expect(find.byType(ConnectionLostPanel), findsOneWidget);
+      backend.answers = [HostedPaymentState.paid];
+      await state.leave();
+      await tester.pumpAndSettle();
+      expect(await result, HostedPaymentState.paid);
+    });
+
     testWidgets('leaving while nothing was paid is a cancellation', (tester) async {
       await app(tester);
       final Future<HostedPaymentState?> result = Get.to<HostedPaymentState>(() => screen())!;
@@ -339,8 +371,8 @@ void main() {
 
     /// The app with the checkout page open (pay() closes it with true once
     /// the purchase is recorded), and its controller, constructed directly so
-    /// onInit (Firestore) never runs. [GatewayCheckoutController.onPaid] is
-    /// the success step: it counts its calls.
+    /// onInit (Firestore) never runs. [GatewayPurchase.record] is the success
+    /// step: it counts its calls.
     Future<GatewayCheckoutController> checkout(WidgetTester tester) async {
       await tester.pumpWidget(GetMaterialApp(translationsKeys: const {'en_US': enUS}, locale: const Locale('en', 'US'), builder: EasyLoading.init(), home: const Scaffold(body: Text('plans'))));
       checkoutPage = Get.to<dynamic>(() => const Scaffold(body: Text('checkout')))!;
@@ -350,7 +382,7 @@ void main() {
         regionId: 'cm',
         currency: 'XAF',
         description: 'Spideli plan',
-        onPaid: (method) async => recorded.add(method),
+        purchase: _Purchase(recorded),
       );
       controller.selectedPaymentMethod.value = HostedGateways.myCoolPay;
       return controller;
@@ -468,4 +500,14 @@ void main() {
     Get.reset();
   });
 
+}
+
+/// A purchase that counts how often it is recorded.
+class _Purchase extends GatewayPurchase {
+  _Purchase(this.recorded) : super(scope: 'plan:test', writes: (_, _) async => const []);
+
+  final List<String> recorded;
+
+  @override
+  Future<void> record(List<GuardWrite> writes, String paymentMethod) async => recorded.add(paymentMethod);
 }

@@ -35,11 +35,9 @@ import 'package:vendor/controller/profile_controller.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/themes/custom_dialog_box.dart';
 import 'package:vendor/themes/ds/ds.dart';
-import 'package:vendor/utils/account_deletion.dart';
-import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/notification_service.dart';
 import 'package:vendor/utils/verified_store.dart';
-import 'package:vendor/widget/verified_badge.dart';
+import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 import 'package:vendor/utils/store_chat_session.dart';
 
@@ -472,56 +470,16 @@ class ProfileScreen extends StatelessWidget {
                 );
               },
             ),
-            _tile(
-              context,
-              svg: "assets/icons/ic_delete.svg",
-              tone: DsTone.danger,
-              title: "Delete Account".tr,
-              destructive: true,
-              onPress: () {
-                showDialog(
-                  context: context,
-                  builder: (BuildContext context) {
-                    return CustomDialogBox(
-                      title: "Delete Account".tr,
-                      descriptions: "Are you sure you want to delete your account? This action is irreversible and will permanently remove all your data.".tr,
-                      positiveString: "Delete".tr,
-                      negativeString: "Cancel".tr,
-                      positiveClick: () async {
-                        ShowToastDialog.showLoader("Please wait".tr);
-                        // Checked before anything is deleted, here or on the
-                        // store's server: an account must never lose its data
-                        // and keep its sign-in ([AccountDeletion]).
-                        if (!await AccountDeletion.signInIsRecent()) {
-                          ShowToastDialog.closeLoader();
-                          Get.back();
-                          _askToSignInAgain();
-                          return;
-                        }
-                        await controller.deleteUserFromServer();
-                        final AccountDeletionOutcome outcome = await FireStoreUtils.deleteUser();
-                        ShowToastDialog.closeLoader();
-                        ShowToastDialog.showToast(AccountDeletion.messageFor(outcome).tr);
-                        if (!AccountDeletion.accountGone(outcome)) {
-                          Get.back();
-                          return;
-                        }
-                        // Nothing of the account stays signed in on this phone,
-                        // and the new-order listener stops ringing.
-                        await HomeController.stopOrderAlerts();
-                        Constant.userModel = null;
-                        await FirebaseAuth.instance.signOut();
-                        Get.offAll(const LoginScreen());
-                      },
-                      negativeClick: () {
-                        Get.back();
-                      },
-                      img: Image.asset('assets/icons/delete_dialog.gif', height: 50, width: 50),
-                    );
-                  },
-                );
-              },
-            ),
+            // The owner's only: an employee's account is deleted by the owner.
+            if (ProfileController.canDeleteAccount(user))
+              _tile(
+                context,
+                svg: "assets/icons/ic_delete.svg",
+                tone: DsTone.danger,
+                title: "Delete Account".tr,
+                destructive: true,
+                onPress: controller.deleteAccount,
+              ),
           ]);
 
           final Widget? planCard = (Constant.isSubscriptionModelApplied == true || Constant.vendorAdminCommission?.isEnabled == true)
@@ -692,24 +650,6 @@ Future<void> _signOutToLogin() async {
   Get.offAll(const LoginScreen());
 }
 
-/// Firebase removes only a recent sign-in, so a deletion starts from one:
-/// nothing is deleted, and the store signs in again, then deletes from there.
-void _askToSignInAgain() {
-  Get.dialog(
-    CustomDialogBox(
-      title: "Sign in again to delete your account".tr,
-      descriptions: AccountDeletion.messageFor(AccountDeletionOutcome.signInAgain).tr,
-      positiveString: "Sign in again".tr,
-      negativeString: "Cancel".tr,
-      positiveClick: _signOutToLogin,
-      negativeClick: () {
-        Get.back();
-      },
-      img: Image.asset('assets/icons/delete_dialog.gif', height: 50, width: 50),
-    ),
-  );
-}
-
 /// Profile hero: avatar, name, email, role badge and Edit Profile action.
 class _ProfileHero extends StatelessWidget {
   final UserModel user;
@@ -737,11 +677,11 @@ class _ProfileHero extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // The owner's own name with the green badge (client point
-                    // 111): it replaces the "Verified" chip, which also
+                    // The owner's own name with its badge (green or grey: client
+                    // point 111, F33): it replaces the "Verified" chip, which also
                     // counted isAutoVerify and an employee's own record.
-                    VerifiedName(
-                      verified: VerifiedStore.ownName(user),
+                    AccountName(
+                      mark: VerifiedStore.ownMark(user),
                       size: 20,
                       onDark: true,
                       child: Text(user.fullName(), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.headline.withColor(Colors.white)),

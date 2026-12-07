@@ -3,6 +3,7 @@ import 'package:customer/payment/hosted_gateway/hosted_gateway_payin_screen.dart
 import 'package:customer/payment/hosted_gateway/hosted_gateway_screen.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateway_service.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/gateway_charge.dart';
 import 'package:get/get.dart';
@@ -92,11 +93,18 @@ abstract final class HostedGatewayCheckout {
         ),
       );
       final HostedPaymentState state = r?.state ?? HostedPaymentState.cancelled;
+      if (r?.paymentId != null) _ended(r!.paymentId!, state);
       final String? message = outcomeMessage(state, r?.paymentId ?? '');
       if (message != null) tell(message);
       return HostedCheckoutOutcome(state, r?.paymentId, message);
     }
     ShowToastDialog.showLoader('Please wait'.tr);
+    if (!await NetworkMonitor.check()) {
+      ShowToastDialog.closeLoader();
+      final String message = TransactionGuard.offlineMessage.tr;
+      tell(message);
+      return HostedCheckoutOutcome(HostedPaymentState.failed, null, message);
+    }
     final HostedPaymentStart start;
     try {
       start = await backend.start(request);
@@ -112,10 +120,19 @@ abstract final class HostedGatewayCheckout {
       return HostedCheckoutOutcome(HostedPaymentState.failed, null, message);
     }
     ShowToastDialog.closeLoader();
-    final HostedPaymentState state = await Get.to<HostedPaymentState>(() => HostedGatewayScreen(start: start, title: gateway.label, showWebView: showWebView)) ?? HostedPaymentState.cancelled;
+    // No result: the page was closed by something else than the customer.
+    final HostedPaymentState state = start.paid
+        ? HostedPaymentState.paid
+        : await Get.to<HostedPaymentState>(() => HostedGatewayScreen(start: start, title: gateway.label, showWebView: showWebView)) ?? HostedPaymentState.pending;
+    _ended(start.paymentId, state);
     final String? message = outcomeMessage(state, start.paymentId);
     if (message != null) tell(message);
     return HostedCheckoutOutcome(state, start.paymentId, message);
+  }
+
+  static void _ended(String paymentId, HostedPaymentState state) {
+    final HostedPaymentBackend backend = HostedGatewayService.backend;
+    if (backend is HostedPaymentMemory) (backend as HostedPaymentMemory).ended(paymentId, state);
   }
 
   /// What the customer reads when the server refused to open the payment.

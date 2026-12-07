@@ -71,6 +71,48 @@ void main() {
   // The driver ended the trip at 30 min and recorded 1920.
   Map<String, dynamic> endedAt1920() => {...booked(), 'actualMinutes': 30, 'final': 1920.0, 'trafficCharge': 920.0, 'finalFollowsTrip': true};
 
+  // Before the payments: a loader shown from runAsync holds EasyLoading's queue
+  // for the rest of the file.
+  group('Intercity review bill', () {
+    setUp(() {
+      Get.testMode = true;
+      Constant.orderProductTaxList = [TaxModel(title: 'GST', tax: '10', type: 'percentage', enable: true)];
+    });
+    tearDown(() => Constant.orderProductTaxList = []);
+
+    IntercityHomeController intercity() {
+      final IntercityHomeController c = IntercityHomeController();
+      c.distance.value = 10;
+      c.selectedVehicleType.value = VehicleType(id: 'v1', delivery_charges_per_km: 10, minimum_delivery_charges: 50, minimum_delivery_charges_within_km: 2);
+      return c;
+    }
+
+    test('a coupon is applied, and the tax is worked out once however often the bill is', () {
+      final IntercityHomeController c = intercity();
+      c.selectedCouponModel.value = CouponModel(id: 'c1', code: 'TEN', discountType: 'Fix Price', discount: '20');
+      c.calculateTotalAmount();
+      c.calculateTotalAmount();
+      expect(c.subTotal.value, 100);
+      expect(c.discount.value, 20);
+      expect(c.orderTaxAmount.value, closeTo(8, 1e-9));
+      expect(c.totalAmount.value, closeTo(88, 1e-9));
+    });
+
+    testWidgets('a coupon worth the whole fare is dropped, never a fare of 0 or less', (tester) async {
+      await tester.pumpWidget(GetMaterialApp(translationsKeys: const {'en_US': enUS}, locale: const Locale('en', 'US'), builder: EasyLoading.init(), home: const Scaffold()));
+      final IntercityHomeController c = intercity();
+      c.selectedCouponModel.value = CouponModel(id: 'c1', code: 'BIG', discountType: 'Fix Price', discount: '150');
+      c.calculateTotalAmount();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('This offer not eligible for this booking'.tr), findsOneWidget);
+      expect(c.discount.value, 0);
+      expect(c.selectedCouponModel.value.id, isNull);
+      expect(c.totalAmount.value, closeTo(110, 1e-9));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('RidePaidPrice.fields', () {
     test('paid on the estimate after the driver recorded another fare: the price paid is the ride\'s', () {
       final f = RidePaidPrice.fields({'subTotal': '1920.0', 'trafficPricing': endedAt1920()}, 1632);
@@ -205,6 +247,8 @@ void main() {
       for (int i = 0; i < 4; i++) {
         await tester.pump(const Duration(seconds: 2));
       }
+      // The payment closed its page: the next test starts with a new app.
+      await tester.pumpWidget(const SizedBox());
       Get.reset();
     });
 
@@ -230,15 +274,7 @@ void main() {
       c.selectedPaymentMethod.value = 'cod';
       c.subTotal.value = 1920;
       c.totalAmount.value = 1920;
-      await tester.runAsync(() async {
-        try {
-          await c.completeOrder();
-        } on FirebaseException catch (e) {
-          // After the ride is paid, the user's in-progress list is saved with
-          // Firebase Auth, which tests have none of; the ride's writes are done.
-          expect(e.code, 'no-app');
-        }
-      });
+      await tester.runAsync(() => c.completeOrder());
       final Map<String, dynamic> stored = (await tester.runAsync(() => db.collection('rides').doc('r1').get()))!.data()!;
       expect(stored['paymentMethod'], 'stripe');
       expect(stored['paymentStatus'], isTrue);
@@ -249,47 +285,9 @@ void main() {
       for (int i = 0; i < 4; i++) {
         await tester.pump(const Duration(seconds: 2));
       }
+      // The payment closed its page: the next test starts with a new app.
+      await tester.pumpWidget(const SizedBox());
       Get.reset();
-    });
-  });
-
-  group('Intercity review bill', () {
-    setUp(() {
-      Get.testMode = true;
-      Constant.orderProductTaxList = [TaxModel(title: 'GST', tax: '10', type: 'percentage', enable: true)];
-    });
-    tearDown(() => Constant.orderProductTaxList = []);
-
-    IntercityHomeController intercity() {
-      final IntercityHomeController c = IntercityHomeController();
-      c.distance.value = 10;
-      c.selectedVehicleType.value = VehicleType(id: 'v1', delivery_charges_per_km: 10, minimum_delivery_charges: 50, minimum_delivery_charges_within_km: 2);
-      return c;
-    }
-
-    test('a coupon is applied, and the tax is worked out once however often the bill is', () {
-      final IntercityHomeController c = intercity();
-      c.selectedCouponModel.value = CouponModel(id: 'c1', code: 'TEN', discountType: 'Fix Price', discount: '20');
-      c.calculateTotalAmount();
-      c.calculateTotalAmount();
-      expect(c.subTotal.value, 100);
-      expect(c.discount.value, 20);
-      expect(c.orderTaxAmount.value, closeTo(8, 1e-9));
-      expect(c.totalAmount.value, closeTo(88, 1e-9));
-    });
-
-    testWidgets('a coupon worth the whole fare is dropped, never a fare of 0 or less', (tester) async {
-      await tester.pumpWidget(GetMaterialApp(translationsKeys: const {'en_US': enUS}, locale: const Locale('en', 'US'), builder: EasyLoading.init(), home: const Scaffold()));
-      final IntercityHomeController c = intercity();
-      c.selectedCouponModel.value = CouponModel(id: 'c1', code: 'BIG', discountType: 'Fix Price', discount: '150');
-      c.calculateTotalAmount();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('This offer not eligible for this booking'.tr), findsOneWidget);
-      expect(c.discount.value, 0);
-      expect(c.selectedCouponModel.value.id, isNull);
-      expect(c.totalAmount.value, closeTo(110, 1e-9));
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
     });
   });
 }

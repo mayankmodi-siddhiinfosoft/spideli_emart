@@ -1,7 +1,6 @@
 import 'package:customer/widget/cancellation_info_view.dart';
-import 'package:customer/service/verified_lookup.dart';
-import 'package:customer/utils/verified_rules.dart';
-import 'package:customer/widget/verified_badge.dart';
+import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
+import 'package:customer/utils/deleted_account.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/order_history_export.dart';
@@ -192,7 +191,7 @@ class _BookingCard extends StatelessWidget {
           detailRow(context, "Date & Time", DateFormat('dd-MMM-yyyy hh:mm a').format(order.scheduleDateTime!.toDate())),
           const DsDivider(spacing: DsSpace.sm),
           detailRow(context, "Provider", order.provider.authorName.toString(),
-              valueWidget: BookingPersonValue(name: order.provider.authorName.toString(), verifiedFuture: VerifiedLookup.documentsOf(order.provider.author))),
+              valueWidget: BookingPersonValue(name: order.provider.authorName.toString(), markFuture: AccountMarks.documents(order.provider.author))),
 
           if (order.hasTasks) ...[const DsDivider(spacing: DsSpace.sm), detailRow(context, "Tasks", "@done of @count done".trParams({'done': '${order.tasksDone}', 'count': '${order.tasksCount}'}))],
 
@@ -204,8 +203,21 @@ class _BookingCard extends StatelessWidget {
           if (worker != null) ...[
             const DsDivider(spacing: DsSpace.sm),
             detailRow(context, "Worker", worker.fullName().toString(),
-                valueWidget: BookingPersonValue(name: worker.fullName().toString(), verified: VerifiedRules.documents(worker.isDocumentVerify))),
-          ],
+                valueWidget: BookingPersonValue(name: worker.fullName().toString(), mark: AccountMark.flag(worker.isDocumentVerify == true))),
+          ] else if ((order.workerId ?? '').trim().isNotEmpty)
+            // A worker who is no longer there (F33): the row only once the
+            // server says the account was deleted.
+            MarkBuilder(
+              future: AccountMarks.worker(order.workerId),
+              builder: (context, mark) => !mark.isDeleted
+                  ? const SizedBox.shrink()
+                  : Column(
+                      children: [
+                        const DsDivider(spacing: DsSpace.sm),
+                        detailRow(context, "Worker", DeletedAccount.label, valueWidget: BookingPersonValue(name: DeletedAccount.label, mark: mark)),
+                      ],
+                    ),
+            ),
         ],
       ),
     );
@@ -216,25 +228,33 @@ class _BookingCard extends StatelessWidget {
   }
 }
 
-/// Client point 111: a person's name as a booking row's value, drawn as the
-/// row draws its value text, followed by the verified badge: [verified] when
-/// known at once (the worker's record), or [verifiedFuture] (the provider's
-/// users document, read once and cached). The name shrinks, the badge stays.
+/// Client point 111 and F33: a person's name as a booking row's value, drawn
+/// as the row draws its value text, followed by its badge: [mark] when known
+/// at once (the worker's record), or [markFuture] (the provider's users
+/// document, read once from the server and cached; black when gone). The
+/// name shrinks, the badge stays. No name kept and the account deleted:
+/// "Deleted account".
 class BookingPersonValue extends StatelessWidget {
-  const BookingPersonValue({super.key, required this.name, this.verified = false, this.verifiedFuture});
+  const BookingPersonValue({super.key, required this.name, this.mark = AccountMark.none, this.markFuture});
 
   final String name;
-  final bool verified;
-  final Future<bool>? verifiedFuture;
+  final AccountMark mark;
+  final Future<AccountMark>? markFuture;
 
   @override
   Widget build(BuildContext context) {
     final c = context.dsColors;
     final t = context.dsText;
-    final Widget text = Text(name, textAlign: TextAlign.end, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong.tabular.withColor(c.textPrimary));
+    Widget named(AccountMark mark) {
+      final String kept = name.trim();
+      final String shown = (kept.isEmpty || kept == 'null') && mark.isDeleted ? DeletedAccount.label : name;
+      final Widget text = Text(shown, textAlign: TextAlign.end, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong.tabular.withColor(c.textPrimary));
+      return AccountName(mark: mark, size: 14, child: text);
+    }
+
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: OrderUi.valueMaxWidth),
-      child: verifiedFuture != null ? FutureVerifiedName(future: verifiedFuture, size: 14, child: text) : VerifiedName(verified: verified, size: 14, child: text),
+      child: markFuture != null ? MarkBuilder(future: markFuture, builder: (context, mark) => named(mark)) : named(mark),
     );
   }
 }
