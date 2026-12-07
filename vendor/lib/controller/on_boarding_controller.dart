@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import '../app/auth_screen/login_screen.dart';
 import '../models/on_boarding_model.dart';
 import '../utils/fire_store_utils.dart';
 
@@ -33,6 +34,9 @@ class OnboardingController extends GetxController {
       onboardingList.value = value;
     });
     isLoading.value = false;
+    // None set up in the admin: straight to sign-in, not an empty "1/0" page.
+    // Onboarding is not marked as done, so pages added later still show.
+    if (onboardingList.isEmpty) Get.offAll(() => const LoginScreen());
   }
 
   @override
