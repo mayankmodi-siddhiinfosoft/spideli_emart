@@ -514,7 +514,7 @@ class _StoreIdentityCard extends StatelessWidget {
             const DsGap(DsSpace.md),
             Row(
               children: [
-                DsStatusChip(label: isOpen ? "Open".tr : "Close".tr, tone: isOpen ? DsTone.success : DsTone.danger, pulse: isOpen),
+                DsStatusChip(label: isOpen ? "Open".tr : "Closed".tr, tone: isOpen ? DsTone.success : DsTone.danger, pulse: isOpen),
                 const DsGap(DsSpace.md),
                 DsButton.ghost(
                   label: "View Timings".tr,

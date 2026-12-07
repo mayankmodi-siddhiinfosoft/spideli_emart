@@ -188,7 +188,7 @@ class DineInDetailsScreen extends StatelessWidget {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               DsBadge(
-                                label: isOpen ? "Open".tr : "Close".tr,
+                                label: isOpen ? "Open".tr : "Closed".tr,
                                 tone: isOpen ? DsTone.success : DsTone.danger,
                                 icon: isOpen ? Icons.check_circle_outline_rounded : Icons.do_not_disturb_on_outlined,
                               ),

@@ -324,7 +324,7 @@ const Map<String, String> frFR = {
   "Anniversary": "Anniversaire de mariage",
   'Ratings': 'Notes',
   'Open': 'Ouvert',
-  'Close': 'Fermé',
+  'Close': 'Fermer',
   'View Timing': 'Voir les horaires',
   'View Timings': 'Voir les horaires',
   'Also applicable on food delivery': 'Également applicable sur la livraison de nourriture',

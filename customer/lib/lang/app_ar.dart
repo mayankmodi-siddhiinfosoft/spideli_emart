@@ -330,7 +330,7 @@ const Map<String, String> arAR = {
   "Anniversary": "ذكرى سنوية",
   'Ratings': 'التقييمات',
   'Open': 'مفتوح',
-  'Close': 'مغلق',
+  'Close': 'إغلاق',
   'View Timing': 'عرض التوقيت',
   'View Timings': 'عرض الأوقات',
   'Also applicable on food delivery': 'ينطبق أيضًا على توصيل الطعام',
