@@ -112,6 +112,21 @@ String _riskScore(String band) => switch (LoanRisk.label(band)) {
     }
         .tr;
 
+/// A credit band on its own, "Fair" (F49): its own words, not the ratings'.
+String _bandText(String band) => LoanRisk.key(band).tr;
+
+/// F49: a reason of a credit assessment, translated when the app knows it
+/// (the panel writes them in English), else as written.
+String _reasonText(String label) => VoterAssessment.isKnownReason(label) ? label.tr : label;
+
+/// F49: Excellent a deep green, Good a lighter one, Fair amber, Poor red.
+Color _bandColor(DsColors c, String band) => switch (band) {
+      'excellent' => c.isDark ? c.success : c.successStrong,
+      'good' => c.isDark ? c.successStrong : c.success,
+      'fair' => c.warning,
+      _ => c.danger,
+    };
+
 /// The group of a loan, "Loan Centre" in the user's language for one that has
 /// none; null when it has no name.
 String? _groupOf(Loan l) => l.isLoanCentre ? "Loan Centre".tr : (l.groupName.isEmpty ? null : l.groupName);
@@ -1523,6 +1538,12 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
                     },
                   ),
                   if (_alone) DsInlineAlert(tone: DsTone.warning, message: "Your group has no other member to vote on your request.".tr),
+                  // F49: what the members who vote will see.
+                  if (!_alone)
+                    Padding(
+                      padding: const EdgeInsets.only(top: DsSpace.sm),
+                      child: _Hint("The members of your group will see your credit assessment (score, band and reasons) while they vote.".tr),
+                    ),
                   if (_professional && _salaryFailed)
                     DsInlineAlert(
                       tone: DsTone.danger,
@@ -1853,17 +1874,117 @@ class _Assessment extends StatelessWidget {
           divided: true,
           footnote: "The main factors that shaped your score. Ask support if something looks wrong.".tr,
           children: [
-            FinRow("Score".tr, '${a['score'] ?? '-'}', sub: a['band']?.toString(), strong: true),
+            FinRow("Score".tr, '${a['score'] ?? '-'}', sub: a['band'] == null && a['score'] == null ? null : _bandText(LoanRisk.bandOf(a)), strong: true),
             for (final f in factors)
               FinListTile(
                 icon: f['impact'] == 'negative' ? Icons.trending_down_rounded : Icons.trending_up_rounded,
                 iconTone: f['impact'] == 'negative' ? DsTone.warning : DsTone.success,
-                title: f['label']?.toString() ?? '-',
+                title: _reasonText(f['label']?.toString() ?? '-'),
                 subtitle: f['detail']?.toString(),
               ),
           ],
         );
       },
+    );
+  }
+}
+
+/// F49: the borrower's credit assessment for a member who votes on the loan,
+/// while the vote is open: the score out of 850 and its band, the reasons
+/// (+ in its favour, − against), when it was made and, from the credit
+/// score, that it is Spideli's. Never a reason's detail. Without one the
+/// member is told so, and votes all the same.
+class _VoterAssessmentCard extends StatelessWidget {
+  final VoterAssessment? assessment;
+
+  const _VoterAssessmentCard({required this.assessment});
+
+  @override
+  Widget build(BuildContext context) {
+    final VoterAssessment? a = assessment;
+    if (a == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: DsSpace.md),
+        child: FinNotice("The credit assessment is not available.".tr),
+      );
+    }
+    final c = DsColors.of(context);
+    final String note = [
+      if (a.assessedAt != null) "Assessed on @date".trParams({'date': _date(a.assessedAt)}),
+      if (a.fromCreditScore) "Spideli credit score".tr,
+    ].join(' · ');
+    return FinSection(
+      title: "Credit assessment".tr,
+      footnote: note.isEmpty ? null : note,
+      children: [
+        // "640 / 850" and its band, the band under it when the line is too short.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: DsSpace.md,
+            runSpacing: DsSpace.xs,
+            children: [
+              Text.rich(TextSpan(children: [
+                TextSpan(text: ltr('${a.score}'), style: DsTypography.h2.copyWith(color: c.textPrimary).tabular),
+                TextSpan(text: ltr(' / ${VoterAssessment.maxScore}'), style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
+              ])),
+              _CreditBand(label: _bandText(a.band), color: _bandColor(c, a.band)),
+            ],
+          ),
+        ),
+        for (final f in a.factors)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: DsSpace.xxs),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 18,
+                  child: Text(
+                    switch (f.impact) { 'positive' => '+', 'negative' => '−', _ => '•' },
+                    textAlign: TextAlign.center,
+                    style: DsTypography.bodyStrong.copyWith(
+                      color: switch (f.impact) { 'positive' => c.successStrong, 'negative' => c.dangerStrong, _ => c.textSecondary },
+                    ),
+                  ),
+                ),
+                const DsGap(DsSpace.xs),
+                Expanded(child: Text(_reasonText(f.label), style: DsTypography.body.copyWith(color: c.textPrimary))),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A credit band: its colour (a dot and the outline) and its name.
+class _CreditBand extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _CreditBand({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = DsColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: DsSpace.sm, vertical: DsSpace.xxs),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(color.withValues(alpha: 0.14), c.surface),
+        borderRadius: DsRadius.brPill,
+        border: Border.all(color: color),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          const DsGap(DsSpace.xs),
+          Text(label, style: DsTypography.label.copyWith(color: c.textPrimary)),
+        ],
+      ),
     );
   }
 }
@@ -1947,6 +2068,8 @@ class _Voting extends StatelessWidget {
               FinRow((ended ? "Voting closed on" : "Voting closes").tr, ltr(DateFormat('dd MMM yyyy, HH:mm').format(l.votingEndsAt!))),
           ],
         ),
+        // F49: the borrower's credit assessment, for the members who vote, above the buttons.
+        if (VoterAssessment.shownTo(l, FinanceService.uid)) _VoterAssessmentCard(assessment: l.voterAssessment),
         if (canClose)
           Padding(
             padding: const EdgeInsets.only(top: DsSpace.md),
@@ -3014,7 +3137,7 @@ class _MyCreditScoreCard extends StatelessWidget {
                     Text("Credit Score".tr, style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
                     FinStatusChip(
                       status: score.isGood ? 'completed' : (score.isFair ? 'neutral' : 'restricted'),
-                      label: score.bandLabel.tr,
+                      label: _bandText(score.band.trim().toLowerCase()),
                     ),
                   ],
                 ),
@@ -3040,7 +3163,7 @@ class _MyCreditScoreCard extends StatelessWidget {
                           const DsGap(DsSpace.xs),
                           Expanded(
                             child: Text(
-                              '${f.label}${f.detail != null ? ' · ${f.detail}' : ''}',
+                              '${_reasonText(f.label)}${f.detail.isNotEmpty ? ' · ${f.detail}' : ''}',
                               style: DsTypography.caption.copyWith(color: c.textSecondary),
                             ),
                           ),

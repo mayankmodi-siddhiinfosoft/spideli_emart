@@ -641,6 +641,11 @@ class Loan {
   final int installmentCount;
   final DateTime? finalRepaymentDate;
 
+  /// F49: the borrower's credit assessment as the members who vote see it
+  /// (`voterAssessment`, the panel's, only while the vote is open); null
+  /// without one. Shown only to them: [VoterAssessment.shownTo].
+  final VoterAssessment? voterAssessment;
+
   const Loan({
     required this.id,
     required this.borrowerId,
@@ -677,6 +682,7 @@ class Loan {
     this.termsChosenByBorrower = false,
     this.installmentCount = 0,
     this.finalRepaymentDate,
+    this.voterAssessment,
   });
 
   /// The region it was requested in (`regionId`): its lending settings apply.
@@ -720,6 +726,7 @@ class Loan {
       termsChosenByBorrower: m['termsChosenByBorrower'] == true,
       installmentCount: math.max(0, _int(m['installmentCount'])),
       finalRepaymentDate: toDate(m['finalRepaymentDate']),
+      voterAssessment: VoterAssessment.fromMap(m['voterAssessment'], toDate),
     );
   }
 
@@ -793,6 +800,90 @@ abstract final class LoanRisk {
         'fair' => 'Fair',
         _ => 'Poor',
       };
+
+  /// The translation key of a credit band shown on its own (F49): not the
+  /// bare "Good" or "Poor", which are product ratings in the language files.
+  static String key(String band) => 'credit_band_${bands.contains(band) ? band : 'poor'}';
+}
+
+/// F49 (APP-SPEC-F49-VOTERS-SEE-ASSESSMENT): what the members voting on a
+/// group loan see of its borrower's credit assessment before they vote,
+/// `loan_applications/{id}.voterAssessment`. The panel writes it when the
+/// admin opens the vote (the admin's assessment of the loan, else the
+/// borrower's credit score), updates it during the vote and deletes it when
+/// the loan leaves `voting`; the app never writes it. The score, the band
+/// and the reasons: never a reason's detail line nor a count.
+class VoterAssessment {
+  final int score;
+
+  /// One of [LoanRisk.bands].
+  final String band;
+
+  /// The reasons in the panel's order, each 'positive', 'negative' or
+  /// 'neutral' (no detail line).
+  final List<CreditFactor> factors;
+
+  /// 'review' (the admin's assessment of the loan) or 'score' (the
+  /// borrower's credit score).
+  final String source;
+
+  /// When that assessment or score was made; null when the panel has none.
+  final DateTime? assessedAt;
+
+  const VoterAssessment({required this.score, required this.band, this.factors = const [], this.source = 'review', this.assessedAt});
+
+  static const int minScore = 300;
+  static const int maxScore = 850;
+
+  /// From the borrower's credit score rather than the admin's review.
+  bool get fromCreditScore => source == 'score';
+
+  /// Null when [value] is not one: no map, or no score from 300 to 850 (a
+  /// figure out of the scale is not shown). The band is the stored one in
+  /// any case, else the score's ([LoanRisk.bandOf]).
+  static VoterAssessment? fromMap(dynamic value, DateTime? Function(dynamic) toDate) {
+    if (value is! Map) return null;
+    final Map<String, dynamic> m = Map<String, dynamic>.from(value);
+    final dynamic raw = m['score'];
+    final num? s = raw is num ? raw : num.tryParse('${raw ?? ''}'.trim());
+    if (s == null || !s.isFinite || s < minScore || s > maxScore) return null;
+    final int score = s.round();
+    return VoterAssessment(
+      score: score,
+      band: LoanRisk.bandOf({'band': m['band'], 'score': score}),
+      factors: [
+        if (m['factors'] is List)
+          for (final f in (m['factors'] as List).whereType<Map>())
+            if ((f['label']?.toString().trim() ?? '').isNotEmpty)
+              CreditFactor(label: f['label'].toString().trim(), impact: _impact(f['impact']), detail: ''),
+      ],
+      source: m['source']?.toString().trim() == 'score' ? 'score' : 'review',
+      assessedAt: toDate(m['assessedAt']),
+    );
+  }
+
+  static String _impact(dynamic v) {
+    final String impact = (v ?? '').toString().trim().toLowerCase();
+    return impact == 'positive' || impact == 'negative' ? impact : 'neutral';
+  }
+
+  /// Whether [uid] is shown the credit assessment of [l] (the card, or "not
+  /// available" without one): while its group votes on it, to a member who
+  /// votes. Never its borrower, its guarantor, a lender or anyone else, never
+  /// a Loan Centre loan (nobody votes on it), never once the vote is over.
+  static bool shownTo(Loan l, String uid) => LoanActions.hasVote(l) && uid.isNotEmpty && uid != l.borrowerId && l.eligibleVoterIds.contains(uid);
+
+  /// The reasons the panel writes in English that the app translates (spec
+  /// F49 section 3.4); any other is shown as written.
+  static const List<String> knownReasons = [
+    'Identity verified',
+    'Identity not verified',
+    'Contributions on time',
+    'Contributions paid late',
+    'Contributions missed',
+  ];
+
+  static bool isKnownReason(String label) => knownReasons.contains(label);
 }
 
 /// What a loan's pay-out leaves the borrower (F18, spec section 3), in minor
