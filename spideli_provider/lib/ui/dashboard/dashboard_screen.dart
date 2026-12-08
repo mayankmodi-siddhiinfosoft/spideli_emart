@@ -67,13 +67,21 @@ class DashBoardScreen extends StatelessWidget {
               ],
             ),
             drawer: buildAppDrawer(context, controller),
-            body: WillPopScope(
-                onWillPop: controller.onWillPop,
+            // PopScope, not WillPopScope: since Android 16 Flutter keeps Back
+            // for the only page on screen just when a PopScope blocks it, so
+            // after sign-in one Back closed the app without the double-press
+            // warning (emulator test, 8 Dec 2026).
+            body: Builder(
+              builder: (context) => PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) => controller.onBack(didPop, Scaffold.of(context)),
                 child: DsAsync(
                   isLoading: controller.isLoading.value == true,
                   skeleton: const DsSkeletonList(carded: true),
                   builder: (_) => controller.getDrawerItemWidget(controller.selectedDrawerIndex.value),
-                )),
+                ),
+              ),
+            ),
           );
         });
   }

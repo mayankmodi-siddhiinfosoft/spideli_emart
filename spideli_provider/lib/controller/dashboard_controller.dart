@@ -25,6 +25,7 @@ import 'package:spideliprovider/ui/wallet/wallet_screen.dart';
 import 'package:spideliprovider/ui/worker/worker_list.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:spideliprovider/utils/account_marks.dart';
 
@@ -214,7 +215,9 @@ class DashBoardController extends GetxController {
     isLoading.value = false;
   }
 
-  Rx<DateTime> currentBackPressTime = DateTime.now().obs;
+  // No press yet. It was the time the dashboard opened, so a Back in its
+  // first two seconds closed the app without the warning.
+  Rx<DateTime> currentBackPressTime = DateTime.fromMillisecondsSinceEpoch(0).obs;
 
   Future<bool> onWillPop() {
     DateTime now = DateTime.now();
@@ -224,11 +227,25 @@ class DashBoardController extends GetxController {
         GetSnackBar(
           message: "Double press to exit".tr,
           snackPosition: SnackPosition.TOP,
+          // As long as a second press exits. Without a duration the bar
+          // stayed over the menu button for good (emulator test, 8 Dec 2026).
+          duration: const Duration(seconds: 2),
         ),
       );
       return Future.value(false);
     }
     return Future.value(true);
+  }
+
+  /// Back on the dashboard: an open menu closes; otherwise the first press
+  /// warns ([onWillPop]) and a second one within two seconds leaves the app.
+  Future<void> onBack(bool didPop, ScaffoldState scaffold) async {
+    if (didPop) return;
+    if (scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+      return;
+    }
+    if (await onWillPop()) await SystemNavigator.pop();
   }
 }
 

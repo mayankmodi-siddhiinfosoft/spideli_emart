@@ -31,15 +31,20 @@ class HelpSupportScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeController = Get.find<ThemeController>();
     final isDark = themeController.isDark.value;
-    return WillPopScope(
-      onWillPop: () async {
+    // PopScope, not WillPopScope: a tapped push opens this page alone
+    // (Get.offAll), and since Android 16 Flutter keeps Back for such a page
+    // only when a PopScope blocks it, so Back closed the app instead of
+    // opening the dashboard (8 Dec 2026).
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
         if (isNavigateViaNotification == true) {
           await Preferences.setBoolean(Preferences.isClickOnNotification, false);
           Get.offAll(DashBoardScreen());
         } else {
           Get.back();
         }
-        return false;
       },
       child: GetX(
         init: HelpSupportController(),

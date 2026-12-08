@@ -133,7 +133,16 @@ class DashBoardController extends GetxController {
   static int safeTabIndex(int selected, int count) => (selected >= 0 && selected < count) ? selected : 0;
 
   DateTime? currentBackPressTime;
-  RxBool canPopNow = false.obs;
+
+  /// Back on the dashboard: true for a second press within two seconds of
+  /// the first, which leaves the app; otherwise [now] becomes the first
+  /// press, which only warns.
+  bool isSecondBackPress(DateTime now) {
+    final DateTime? first = currentBackPressTime;
+    if (first != null && now.difference(first) <= const Duration(seconds: 2)) return true;
+    currentBackPressTime = now;
+    return false;
+  }
 }
 
 class NavigationItem {

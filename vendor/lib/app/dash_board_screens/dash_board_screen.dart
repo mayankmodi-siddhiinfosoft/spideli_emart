@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:vendor/themes/ds/ds.dart';
@@ -24,16 +25,17 @@ class DashBoardScreen extends StatelessWidget {
           final int tabCount = controller.navigationItems.length;
           final int currentTab = DashBoardController.safeTabIndex(controller.selectedIndex.value, tabCount);
           return PopScope(
-            canPop: controller.canPopNow.value,
-            onPopInvoked: (didPop) {
-              final now = DateTime.now();
-              if (controller.currentBackPressTime == null || now.difference(controller.currentBackPressTime!) > const Duration(seconds: 2)) {
-                controller.currentBackPressTime = now;
-                controller.canPopNow.value = false;
-                ShowToastDialog.showToast("Double press to exit".tr);
-                return;
+            // Back stays with the app, which leaves on the second press. canPop
+            // used to turn true only on that press: a third one was needed,
+            // and from then on one Back closed the app without the warning
+            // (emulator test, 8 Dec 2026).
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (controller.isSecondBackPress(DateTime.now())) {
+                SystemNavigator.pop();
               } else {
-                controller.canPopNow.value = true;
+                ShowToastDialog.showToast("Double press to exit".tr);
               }
             },
             child: Scaffold(
