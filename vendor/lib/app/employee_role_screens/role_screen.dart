@@ -43,7 +43,7 @@ class RoleScreen extends StatelessWidget {
                     ),
                   ),
                   title: "Add Your First Store".tr,
-                  message: "Get started by adding your store details to manage your menu, orders.".tr,
+                  message: "Get started by adding your store details to manage your products and orders.".tr,
                   actionLabel: "Add Store".tr,
                   actionIcon: Icons.storefront_outlined,
                   onAction: () async {
@@ -101,7 +101,7 @@ class RoleScreen extends StatelessWidget {
             foregroundColor: c.onBrand,
             onPressed: () {
               if (Constant.userModel?.vendorID == null || Constant.userModel?.vendorID == '') {
-                ShowToastDialog.showToast("Please add your restaurant details before creating a employee role.".tr);
+                ShowToastDialog.showToast("Please add your store details before creating an employee role.".tr);
               } else {
                 Get.to(const AddEditRoleScreen())!.then((value) {
                   if (value == true) {

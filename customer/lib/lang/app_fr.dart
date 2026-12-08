@@ -3950,4 +3950,8 @@ const Map<String, String> frFR = {
   "Sent again. Check your inbox and your spam folder.": "E-mail renvoyé. Vérifiez votre boîte de réception et vos spams.",
   "The e-mail could not be sent now. Try again in a few minutes.": "L'e-mail n'a pas pu être envoyé pour le moment. Réessayez dans quelques minutes.",
   "Go to sign in": "Aller à la connexion",
+  "No Store found": "Aucune boutique trouvée",
+  "Please add a rating for the product.": "Veuillez ajouter une note pour le produit.",
+  "The store will be closed at the selected scheduled time. Please choose a different date and time.": "La boutique sera fermée à l'heure planifiée sélectionnée. Veuillez choisir une autre date et heure.",
+  "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "Votre panier contient déjà des articles d'une autre boutique. Voulez-vous les remplacer par les articles de cette boutique ?",
 };

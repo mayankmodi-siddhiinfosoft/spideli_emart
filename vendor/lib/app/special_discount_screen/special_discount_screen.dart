@@ -5,6 +5,7 @@ import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/special_discount_controller.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/schedule_picker.dart';
+import 'package:vendor/utils/section_words.dart';
 
 class SpecialDiscountScreen extends StatelessWidget {
   const SpecialDiscountScreen({super.key});
@@ -372,7 +373,7 @@ class _SpecialDiscountBodyState extends State<_SpecialDiscountBody> {
                     if (mounted) setState(() {});
                   },
                   style: t.bodyStrong,
-                  items: controller.discountType.map((item) {
+                  items: SpecialDiscountController.optionsFor(controller.specialDiscount[index].timeslot![indexTimeSlot].discountType, dineIn: SectionWords.restaurant).map((item) {
                     return DropdownMenuItem<String>(value: item, child: Text(item.tr));
                   }).toList(),
                 ),

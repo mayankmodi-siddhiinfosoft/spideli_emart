@@ -18,6 +18,7 @@ import '../../../widget/restaurant_image_view.dart';
 import '../../../widget/shop_widgets.dart';
 import '../../auth_screens/login_screen.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype B — saved catalogue. A dashboard tab (no route), so it carries
 /// its own display title instead of an app bar. Stores are shown as wide
@@ -344,6 +345,7 @@ class _FavouriteItemCard extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.start,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (SectionWords.restaurant)
                         Row(
                           children: [
                             productModel.nonveg == true ? SvgPicture.asset("assets/icons/ic_nonveg.svg") : SvgPicture.asset("assets/icons/ic_veg.svg"),

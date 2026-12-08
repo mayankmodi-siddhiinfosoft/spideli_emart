@@ -135,7 +135,7 @@ class HomeScreen extends StatelessWidget {
             svgAsset: "assets/icons/ic_building_two.svg",
             tone: DsTone.brand,
             title: "Add Your First Store".tr,
-            message: "Get started by adding your Store/Outlet details to manage your menu, orders, and reservations across the platform.".tr,
+            message: "Get started by adding your store details to manage your products and orders across the platform.".tr,
             actionLabel: "Add Store".tr,
             actionIcon: Icons.add_business_outlined,
             onAction: () async {

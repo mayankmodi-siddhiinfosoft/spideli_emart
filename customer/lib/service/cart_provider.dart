@@ -6,6 +6,7 @@ import 'package:customer/service/database_helper.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/utils/section_words.dart';
 
 class CartProvider with ChangeNotifier {
   final _cartStreamController = StreamController<List<CartProductModel>>.broadcast();
@@ -52,7 +53,10 @@ class CartProvider with ChangeNotifier {
           builder: (BuildContext context) {
             return CustomDialogBox(
               title: "Alert".tr,
-              descriptions: "Your cart already contains items from another restaurant. Would you like to replace them with items from this restaurant instead?".tr,
+              descriptions: SectionWords.pick(
+                "Your cart already contains items from another restaurant. Would you like to replace them with items from this restaurant instead?",
+                "Your cart already contains items from another store. Would you like to replace them with items from this store instead?",
+              ),
               positiveString: "Add".tr,
               negativeString: "Cancel".tr,
               positiveClick: () async {

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:get/get.dart';
 import 'package:vendor/constant/constant.dart';
+import 'package:vendor/utils/section_words.dart';
 
 /// The shared cancellation / rejection contract (client requirement of
 /// 2 Oct 2026, `.claude/CANCEL-REASON-CONTRACT.md`).
@@ -180,12 +181,9 @@ class CancellationDetails {
     }
   }
 
-  /// The section's own word for the store: "Restaurant" for a food section,
-  /// "Store" otherwise.
-  static String storeWord() {
-    final String name = (Constant.selectedSection?.name ?? '').toLowerCase();
-    return name.contains('food') || name.contains('restaurant') ? "Restaurant".tr : "Store".tr;
-  }
+  /// The section's own word for the store: "Restaurant" in a restaurant
+  /// section, "Store" otherwise (client point 44: Food Grocery is not one).
+  static String storeWord() => SectionWords.pick("Restaurant", "Store");
 
   static String partyLabel(CancelParty party) => switch (party) {
     CancelParty.customer => "Customer".tr,

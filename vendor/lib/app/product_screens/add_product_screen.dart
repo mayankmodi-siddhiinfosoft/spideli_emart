@@ -22,6 +22,7 @@ import 'package:vendor/themes/text_field_widget.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/widget/animated_border_container.dart';
 import 'package:vendor/widget/dimensions.dart';
+import 'package:vendor/utils/section_words.dart';
 
 /// Add / edit product (archetype D – form / wizard).
 ///
@@ -492,7 +493,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                               ),
                                             ],
                                           ),
-                                    if (Constant.selectedSection?.isProductDetails == true)
+                                    // Veg / non-veg: restaurant words (client point 44).
+                                    if (Constant.selectedSection?.isProductDetails == true && SectionWords.restaurant)
                                       DsFormSection(
                                         // Takeaway moved to its own "Available for"
                                         // section below; this one is diet only.

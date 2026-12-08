@@ -30,6 +30,7 @@ import '../../widgets/order_ui.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
 import '../wallet_screen/wallet_screen.dart';
 import 'coupon_list_screen.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype C — cart + checkout. One vertical stack of labelled steps:
 /// fulfilment, address, items, delivery timing, offers, bill, tip and remarks.
@@ -693,7 +694,10 @@ class CartScreen extends StatelessWidget {
                                 if (controller.deliveryType.value == "schedule") {
                                   bool isOpen = controller.isSelectedDateRestaurantOpen(selectedDateTime: controller.scheduleDateTime.value);
                                   if (isOpen == false) {
-                                    ShowToastDialog.showToast("The restaurant will be closed at the selected scheduled time. Please choose a different date and time.".tr);
+                                    ShowToastDialog.showToast(SectionWords.pick(
+                                      "The restaurant will be closed at the selected scheduled time. Please choose a different date and time.",
+                                      "The store will be closed at the selected scheduled time. Please choose a different date and time.",
+                                    ));
                                     return;
                                   }
                                 }

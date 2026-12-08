@@ -32,7 +32,7 @@ class _RestaurantInboxScreenState extends State<RestaurantInboxScreen> {
   @override
   Widget build(BuildContext context) {
     return DsScaffold(
-      title: "Restaurant Inbox".tr,
+      title: "Inbox".tr,
       maxContentWidth: DsLayout.contentMax,
       body: FutureBuilder<StoreChatIdentity?>(
         future: _identity,

@@ -1492,4 +1492,12 @@ const Map<String, String> enUS = {
   "Sent again. Check your inbox and your spam folder.": "Sent again. Check your inbox and your spam folder.",
   "The e-mail could not be sent now. Try again in a few minutes.": "The e-mail could not be sent now. Try again in a few minutes.",
   "Go to sign in": "Go to sign in",
+  "Please add your store details before creating an employee user.": "Please add your store details before creating an employee user.",
+  "Get started by adding your store details to manage your employees.": "Get started by adding your store details to manage your employees.",
+  "Get started by adding your store details to manage your products and orders.": "Get started by adding your store details to manage your products and orders.",
+  "Please add your store details before creating an employee role.": "Please add your store details before creating an employee role.",
+  "You have no products yet. Create your first product to start showcasing your offerings.": "You have no products yet. Create your first product to start showcasing your offerings.",
+  "Get started by adding your store details to manage your products and orders across the platform.": "Get started by adding your store details to manage your products and orders across the platform.",
+  "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:": "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:",
+  "Log in to manage your store, products and orders.": "Log in to manage your store, products and orders.",
 };

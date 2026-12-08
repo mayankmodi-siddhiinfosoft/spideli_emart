@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import '../themes/show_toast_dialog.dart';
+import 'package:customer/utils/section_words.dart';
 
 class RateProductController extends GetxController {
   RxBool isLoading = true.obs;
@@ -173,7 +174,7 @@ class RateProductController extends GetxController {
       ShowToastDialog.showToast("Rating saved successfully.".tr);
       Get.back();
     } else {
-      ShowToastDialog.showToast("Please add rate for food item.".tr);
+      ShowToastDialog.showToast(SectionWords.pick("Please add rate for food item.", "Please add a rating for the product."));
     }
   }
 

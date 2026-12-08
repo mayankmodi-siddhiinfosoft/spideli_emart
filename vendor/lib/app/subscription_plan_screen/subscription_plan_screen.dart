@@ -9,6 +9,7 @@ import 'package:vendor/controller/subscription_controller.dart';
 import 'package:vendor/models/subscription_plan_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/network_image_widget.dart';
+import 'package:vendor/utils/section_words.dart';
 
 class SubscriptionPlanScreen extends StatelessWidget {
   const SubscriptionPlanScreen({super.key});
@@ -373,7 +374,8 @@ class SubscriptionPlanWidget extends StatelessWidget {
                           spacing: DsSpace.sm,
                           runSpacing: DsSpace.sm,
                           children:
-                              subscriptionPlanModel.features?.toJson().entries.map((entry) {
+                              // Dine-in is a restaurant feature (client point 44).
+                              subscriptionPlanModel.features?.toJson().entries.where((entry) => entry.key != 'dineIn' || SectionWords.restaurant).map((entry) {
                                 return FeatureItem(title: entry.key, isActive: entry.value, selectedPlan: selected);
                               }).toList() ??
                               [],

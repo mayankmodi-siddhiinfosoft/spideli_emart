@@ -1125,4 +1125,12 @@ const Map<String, String> lnAr = {
   "Sent again. Check your inbox and your spam folder.": "تم الإرسال مرة أخرى. تحقّق من صندوق الوارد ومجلد الرسائل غير المرغوب فيها.",
   "The e-mail could not be sent now. Try again in a few minutes.": "تعذّر إرسال البريد الآن. حاول مرة أخرى بعد بضع دقائق.",
   "Go to sign in": "الانتقال إلى تسجيل الدخول",
+  "Please add your store details before creating an employee user.": "يرجى إضافة بيانات متجرك قبل إنشاء مستخدم موظف.",
+  "Get started by adding your store details to manage your employees.": "ابدأ بإضافة بيانات متجرك لإدارة موظفيك.",
+  "Get started by adding your store details to manage your products and orders.": "ابدأ بإضافة بيانات متجرك لإدارة منتجاتك وطلباتك.",
+  "Please add your store details before creating an employee role.": "يرجى إضافة بيانات متجرك قبل إنشاء دور للموظف.",
+  "You have no products yet. Create your first product to start showcasing your offerings.": "لا توجد لديك منتجات بعد. أنشئ منتجك الأول لتبدأ في عرض ما تقدّمه.",
+  "Get started by adding your store details to manage your products and orders across the platform.": "ابدأ بإضافة بيانات متجرك لإدارة منتجاتك وطلباتك على المنصة.",
+  "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:": "اطّلع على Spideli، تطبيقك الشامل للتسوق والتوصيل!\n\nGoogle Play:",
+  "Log in to manage your store, products and orders.": "سجّل الدخول لإدارة متجرك ومنتجاتك وطلباتك.",
 };

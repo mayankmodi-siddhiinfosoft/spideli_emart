@@ -13,6 +13,7 @@ import 'package:get/get.dart';
 
 import '../../../service/fire_store_utils.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype B — catalogue search. A pinned search field under the app bar,
 /// then two clearly separated result groups: dense store rows with a square
@@ -35,7 +36,7 @@ class SearchScreen extends StatelessWidget {
         return DsScaffold(
           maxContentWidth: DsLayout.contentMax,
           appBar: DsAppBar(
-            title: _isRestaurantSection ? "Find your favorite products and nearby stores" : "Search Item & Store".tr,
+            title: _isRestaurantSection ? "Find your favorite products and nearby stores".tr : "Search Item & Store".tr,
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(64),
               child: Padding(
@@ -242,7 +243,7 @@ class _ProductResultRow extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.start,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Constant.sectionConstantModel!.isProductDetails == false
+                        Constant.sectionConstantModel!.isProductDetails == false || !SectionWords.restaurant
                             ? const SizedBox()
                             : productModel.nonveg == true || productModel.veg == true
                             ? Row(

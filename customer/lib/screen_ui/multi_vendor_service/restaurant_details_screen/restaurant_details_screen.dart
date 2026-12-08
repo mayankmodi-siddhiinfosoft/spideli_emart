@@ -26,6 +26,7 @@ import '../cart_screen/cart_screen.dart';
 import '../dine_in_screeen/dine_in_details_screen.dart';
 import '../review_list_screen/review_list_screen.dart';
 import '../verified_names.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype B — store detail. Full-bleed photo hero with floating controls,
 /// an overlapping identity card (name, rating, open/closed, timings), then the
@@ -194,7 +195,7 @@ class RestaurantDetailsScreen extends StatelessWidget {
                             // animates without rebuilding the page.
                             child: Obx(() => OrderTypeToggle(value: controller.orderType.value, isDark: isDark, onChanged: controller.setOrderType)),
                           ),
-                          if (vendor.dineInActive == true || (vendor.openDineTime != null && vendor.openDineTime!.isNotEmpty))
+                          if (SectionWords.restaurant && (vendor.dineInActive == true || (vendor.openDineTime != null && vendor.openDineTime!.isNotEmpty)))
                             _TableBookingCard(
                               onTap: () {
                                 Get.to(const DineInDetailsScreen(), arguments: {"vendorModel": controller.vendorModel.value});
@@ -217,7 +218,7 @@ class RestaurantDetailsScreen extends StatelessWidget {
                           else
                             const SizedBox(),
                           if (!vendor.ownerDeleted) StorePlansSection(vendor: vendor),
-                          DsSectionHeader(title: "Menu".tr, icon: Icons.menu_book_outlined),
+                          DsSectionHeader(title: SectionWords.pick("Menu", "Products"), icon: Icons.menu_book_outlined),
                           DsSearchBar(
                             controller: controller.searchEditingController.value,
                             hint: 'Search the item and more...'.tr,
@@ -225,7 +226,8 @@ class RestaurantDetailsScreen extends StatelessWidget {
                               controller.searchProduct(value);
                             },
                           ),
-                          if (Constant.sectionConstantModel!.isProductDetails == false)
+                          // Veg / non-veg: restaurant words (client point 44).
+                          if (Constant.sectionConstantModel!.isProductDetails == false || !SectionWords.restaurant)
                             const SizedBox()
                           else
                             Padding(
@@ -860,7 +862,7 @@ class ProductListView extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.start,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Constant.sectionConstantModel!.isProductDetails == false
+                    Constant.sectionConstantModel!.isProductDetails == false || !SectionWords.restaurant
                         ? const SizedBox()
                         : Row(
                             children: [

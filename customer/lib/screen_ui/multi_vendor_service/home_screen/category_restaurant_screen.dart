@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
 import 'widgets/store_widgets.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype B — catalogue list, "editorial row" variant: a tall portrait
 /// photo on the leading edge with the store details beside it, so a category
@@ -23,7 +24,7 @@ class CategoryRestaurantScreen extends StatelessWidget {
         final stores = controller.allNearestRestaurant;
         final categoryTitle = controller.vendorCategoryModel.value.title;
         return DsScaffold.collapsing(
-          title: (categoryTitle == null || categoryTitle.isEmpty) ? "Restaurants".tr : categoryTitle,
+          title: (categoryTitle == null || categoryTitle.isEmpty) ? SectionWords.pick("Restaurants", "Stores") : categoryTitle,
           subtitle: isLoading || stores.isEmpty ? null : '${stores.length} ${"Nearby".tr}',
           slivers: [
             if (isLoading)
@@ -31,7 +32,7 @@ class CategoryRestaurantScreen extends StatelessWidget {
             else if (stores.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: DsEmptyState(icon: Icons.no_meals_outlined, title: "No Restaurant found".tr, message: "Nothing open in this category near you right now.".tr),
+                child: DsEmptyState(icon: Icons.no_meals_outlined, title: SectionWords.pick("No Restaurant found", "No Store found"), message: "Nothing open in this category near you right now.".tr),
               )
             else
               DsSliverResponsive(

@@ -3575,4 +3575,8 @@ const Map<String, String> arAR = {
   "Sent again. Check your inbox and your spam folder.": "تم الإرسال مرة أخرى. تحقّق من صندوق الوارد ومجلد الرسائل غير المرغوب فيها.",
   "The e-mail could not be sent now. Try again in a few minutes.": "تعذّر إرسال البريد الآن. حاول مرة أخرى بعد بضع دقائق.",
   "Go to sign in": "الانتقال إلى تسجيل الدخول",
+  "No Store found": "لم يتم العثور على أي متجر",
+  "Please add a rating for the product.": "يرجى إضافة تقييم للمنتج.",
+  "The store will be closed at the selected scheduled time. Please choose a different date and time.": "سيكون المتجر مغلقًا في الوقت المحدد المختار. يرجى اختيار تاريخ ووقت آخرين.",
+  "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "تحتوي سلتك بالفعل على منتجات من متجر آخر. هل تريد استبدالها بمنتجات من هذا المتجر؟",
 };

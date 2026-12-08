@@ -65,7 +65,7 @@ class ProductListScreen extends StatelessWidget {
               DsEmptyState(
                 icon: Icons.storefront_outlined,
                 title: "Add Your First Store".tr,
-                message: "Get started by adding your store details to manage your menu, orders.".tr,
+                message: "Get started by adding your store details to manage your products and orders.".tr,
                 actionLabel: "Add Store".tr,
                 actionIcon: Icons.add_business_outlined,
                 onAction: () async {
@@ -80,7 +80,7 @@ class ProductListScreen extends StatelessWidget {
               DsEmptyState(
                 icon: Icons.inventory_2_outlined,
                 title: "No Products Available".tr,
-                message: "Your menu is currently empty. Create your first product to start showcasing your offerings.".tr,
+                message: "You have no products yet. Create your first product to start showcasing your offerings.".tr,
                 actionLabel: "Add Product".tr,
                 actionIcon: Icons.add_rounded,
                 onAction: () async {

@@ -23,7 +23,7 @@ class PhoneNumberScreen extends StatelessWidget {
         return AuthLayout(
           heroIcon: Icons.phone_iphone_rounded,
           title: "Welcome Back! 👋".tr,
-          subtitle: "Log in to continue enjoying delicious food delivered to your doorstep.".tr,
+          subtitle: "Log in to manage your store, products and orders.".tr,
           footer: AuthFooterPrompt(
             question: 'Didn’t have an account?'.tr,
             action: 'Sign up'.tr,

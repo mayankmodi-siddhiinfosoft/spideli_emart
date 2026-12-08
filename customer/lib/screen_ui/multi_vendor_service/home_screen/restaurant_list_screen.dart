@@ -8,6 +8,7 @@ import 'package:get/get.dart';
 import '../../../service/fire_store_utils.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
 import 'widgets/store_widgets.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype B — catalogue list. Full-bleed showcase cards: the store photo
 /// carousel is the hero, chips float over its bottom edge and the name sits
@@ -31,7 +32,7 @@ class RestaurantListScreen extends StatelessWidget {
             else if (stores.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: DsEmptyState(icon: Icons.storefront_outlined, title: "No Restaurant found".tr, message: "Try a different search or widen your area.".tr),
+                child: DsEmptyState(icon: Icons.storefront_outlined, title: SectionWords.pick("No Restaurant found", "No Store found"), message: "Try a different search or widen your area.".tr),
               )
             else
               DsSliverResponsive(

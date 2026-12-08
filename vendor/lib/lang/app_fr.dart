@@ -1470,4 +1470,12 @@ const Map<String, String> trFR = {
   "Sent again. Check your inbox and your spam folder.": "E-mail renvoyé. Vérifiez votre boîte de réception et vos spams.",
   "The e-mail could not be sent now. Try again in a few minutes.": "L'e-mail n'a pas pu être envoyé pour le moment. Réessayez dans quelques minutes.",
   "Go to sign in": "Aller à la connexion",
+  "Please add your store details before creating an employee user.": "Veuillez ajouter les informations de votre boutique avant de créer un employé.",
+  "Get started by adding your store details to manage your employees.": "Commencez par ajouter les informations de votre boutique pour gérer vos employés.",
+  "Get started by adding your store details to manage your products and orders.": "Commencez par ajouter les informations de votre boutique pour gérer vos produits et vos commandes.",
+  "Please add your store details before creating an employee role.": "Veuillez ajouter les informations de votre boutique avant de créer un rôle d'employé.",
+  "You have no products yet. Create your first product to start showcasing your offerings.": "Vous n'avez encore aucun produit. Créez votre premier produit pour commencer à présenter votre offre.",
+  "Get started by adding your store details to manage your products and orders across the platform.": "Commencez par ajouter les informations de votre boutique pour gérer vos produits et vos commandes sur la plateforme.",
+  "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:": "Découvrez Spideli, votre application tout-en-un pour vos achats et vos livraisons ! \n\nGoogle Play :",
+  "Log in to manage your store, products and orders.": "Connectez-vous pour gérer votre boutique, vos produits et vos commandes.",
 };

@@ -3952,4 +3952,8 @@ const Map<String, String> enUS = {
   "Sent again. Check your inbox and your spam folder.": "Sent again. Check your inbox and your spam folder.",
   "The e-mail could not be sent now. Try again in a few minutes.": "The e-mail could not be sent now. Try again in a few minutes.",
   "Go to sign in": "Go to sign in",
+  "No Store found": "No Store found",
+  "Please add a rating for the product.": "Please add a rating for the product.",
+  "The store will be closed at the selected scheduled time. Please choose a different date and time.": "The store will be closed at the selected scheduled time. Please choose a different date and time.",
+  "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "Your cart already contains items from another store. Would you like to replace them with items from this store instead?",
 };

@@ -30,7 +30,7 @@ class EmployeeListScreen extends StatelessWidget {
               size: DsButtonSize.sm,
               onPressed: () async {
                 if (Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) {
-                  ShowToastDialog.showToast("Please add your restaurant details before creating a employee user.".tr);
+                  ShowToastDialog.showToast("Please add your store details before creating an employee user.".tr);
                 } else {
                   ShowToastDialog.showLoader("Please wait".tr);
                   List<EmployeeRoleModel> employeeRolelList = await FireStoreUtils.getAllEmployeeRoles(isActive: true);
@@ -68,8 +68,8 @@ class EmployeeListScreen extends StatelessWidget {
                 hasScrollBody: false,
                 child: DsEmptyState(
                   illustration: _SvgHalo(asset: "assets/icons/ic_building_two.svg"),
-                  title: "Add Your First Restaurant".tr,
-                  message: "Get started by adding your restaurant details to manage your employee men.".tr,
+                  title: "Add Your First Store".tr,
+                  message: "Get started by adding your store details to manage your employees.".tr,
                   actionLabel: "Add Store".tr,
                   actionIcon: Icons.storefront_outlined,
                   onAction: () async {

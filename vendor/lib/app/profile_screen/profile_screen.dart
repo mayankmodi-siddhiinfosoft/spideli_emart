@@ -372,7 +372,7 @@ class ProfileScreen extends StatelessWidget {
               title: "Share app",
               onPress: () {
                 Share.share(
-                  '${"Check out Spideli, your ultimate food delivery application! \n\nGoogle Play:".tr} ${Constant.googlePlayLink} ${"\n\nApp Store:".tr} ${Constant.appStoreLink}',
+                  '${"Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:".tr} ${Constant.googlePlayLink} ${"\n\nApp Store:".tr} ${Constant.appStoreLink}',
                   subject: 'Look what I made!'.tr,
                 );
               },

@@ -13,6 +13,7 @@ import 'package:get/get.dart';
 import '../../../service/fire_store_utils.dart';
 import '../../../themes/show_toast_dialog.dart';
 import 'chat_screen.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype **J — inbox**. Same rows as the driver inbox, with a store
 /// avatar and its own empty copy.
@@ -22,7 +23,7 @@ class RestaurantInboxScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DsScaffold(
-      title: "Restaurant Inbox".tr,
+      title: SectionWords.pick("Restaurant Inbox", "Store Inbox"),
       maxContentWidth: DsLayout.contentMax,
       body: FirestorePagination(
         query: FireStoreUtils.orderInboxQuery(uid: FireStoreUtils.getCurrentUid(), chatType: Constant.userRoleVendor),
