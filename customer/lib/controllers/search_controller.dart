@@ -47,19 +47,35 @@ class SearchScreenController extends GetxController {
     if (text.isEmpty) {
       return;
     }
-    vendorSearchList.clear();
-    productSearchList.clear();
-    for (var element in vendorList) {
-      if (element.title!.toLowerCase().contains(text.toLowerCase())) {
-        vendorSearchList.add(element);
-      }
-    }
+    final found = results(text, vendorList, productList);
+    vendorSearchList.assignAll(found.stores);
+    productSearchList.assignAll(found.products);
+  }
 
-    for (var element in productList) {
-      if (element.name!.toLowerCase().contains(text.toLowerCase())) {
-        productSearchList.add(element);
-      }
-    }
+  /// Spec F48: the products whose name holds [text], and the stores whose
+  /// name holds it followed by every store selling one of those products,
+  /// each listed once.
+  static ({List<VendorModel> stores, List<ProductModel> products}) results(String text, List<VendorModel> vendors, List<ProductModel> products) {
+    final String query = text.toLowerCase();
+    final List<ProductModel> found = [for (final p in products) if ((p.name ?? '').toLowerCase().contains(query)) p];
+    final Map<String?, VendorModel> byId = {for (final v in vendors) v.id: v};
+    final Set<String?> listed = {};
+    final List<VendorModel> stores = [
+      for (final v in vendors)
+        if ((v.title ?? '').toLowerCase().contains(query) && listed.add(v.id)) v,
+      for (final p in found)
+        if (byId[p.vendorID] != null && listed.add(p.vendorID)) byId[p.vendorID]!,
+    ];
+    return (stores: stores, products: found);
+  }
+
+  /// Spec F48: a product found opens its own page, unless its store is not
+  /// in the list or its owner deleted the account (shown greyed, not opened).
+  bool canOpen(ProductModel product) => openable(product, vendorList);
+
+  static bool openable(ProductModel product, List<VendorModel> vendors) {
+    final VendorModel? store = vendors.firstWhereOrNull((v) => v.id == product.vendorID);
+    return (product.id ?? '').isNotEmpty && store != null && !store.ownerDeleted;
   }
 
   @override

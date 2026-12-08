@@ -3958,4 +3958,6 @@ const Map<String, String> enUS = {
   "The store will be closed at the selected scheduled time. Please choose a different date and time.": "The store will be closed at the selected scheduled time. Please choose a different date and time.",
   "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "Your cart already contains items from another store. Would you like to replace them with items from this store instead?",
   "This gift card can only be used in @region.": "This gift card can only be used in @region.",
+  "Visit the store": "Visit the store",
+  "This product is no longer available.": "This product is no longer available.",
 };

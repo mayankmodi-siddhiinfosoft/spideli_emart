@@ -3956,4 +3956,6 @@ const Map<String, String> frFR = {
   "The store will be closed at the selected scheduled time. Please choose a different date and time.": "La boutique sera fermée à l'heure planifiée sélectionnée. Veuillez choisir une autre date et heure.",
   "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "Votre panier contient déjà des articles d'une autre boutique. Voulez-vous les remplacer par les articles de cette boutique ?",
   "This gift card can only be used in @region.": "Cette carte cadeau ne peut être utilisée qu'en @region.",
+  "Visit the store": "Voir le magasin",
+  "This product is no longer available.": "Ce produit n'est plus disponible.",
 };

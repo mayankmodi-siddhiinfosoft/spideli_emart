@@ -77,23 +77,46 @@ class RestaurantDetailsController extends GetxController {
     if (argumentData != null) {
       vendorModel.value = argumentData['vendorModel'];
     }
+    final String? productId = argumentData is Map ? argumentData['productId']?.toString() : null;
     // The shop is priced from its own `vendors` document (commission, plan,
     // currency), not from the copy the listing that opened it handed over.
     final String storeId = vendorModel.value.id ?? '';
     if (storeId.isNotEmpty) {
       final VendorModel? store = await FireStoreUtils.getVendorById(storeId);
       if (store != null) vendorModel.value = store;
+      storeFound.value = store != null;
     }
-    animateSlider();
+    if (productId != null && productId.isNotEmpty) {
+      await _openProduct(productId);
+    } else {
+      animateSlider();
+    }
     statusCheck();
     unawaited(_readStoreMark());
 
-    await getProduct();
+    // One product opened from search (spec F48): its store's list is not read.
+    if (productId == null || productId.isEmpty) await getProduct();
 
     isLoading.value = false;
     await getFavouriteList();
 
     update();
+  }
+
+  /// False when the store's `vendors` document is gone.
+  final RxBool storeFound = true.obs;
+
+  /// The product opened from search (spec F48, [SearchProductScreen]): read
+  /// again from `vendor_products/{id}`, null when it is gone or unpublished.
+  final Rx<ProductModel?> openedProduct = Rx<ProductModel?>(null);
+
+  Future<void> _openProduct(String productId) async {
+    final ProductModel? product = await FireStoreUtils.getProductById(productId);
+    if (product == null || product.publish == false || product.vendorID != vendorModel.value.id) return;
+    openedProduct.value = product;
+    // Its details open at once, as after "Info" on the store's card.
+    expandedProductId.value = productId;
+    unawaited(loadBrand(product.brandId));
   }
 
   /// Brand titles by id, read one at a time when a product's info panel is

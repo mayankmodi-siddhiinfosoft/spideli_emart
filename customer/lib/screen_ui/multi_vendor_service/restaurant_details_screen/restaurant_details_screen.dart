@@ -707,6 +707,19 @@ class CouponListView extends StatelessWidget {
   }
 }
 
+/// One product's card, exactly as the store's list shows it (same prices,
+/// cart buttons, options sheet and details), for a product opened on its own
+/// (spec F48: from search). [controller] holds the product's store.
+class StoreProductCard extends StatelessWidget {
+  final RestaurantDetailsController controller;
+  final ProductModel product;
+
+  const StoreProductCard({super.key, required this.controller, required this.product});
+
+  @override
+  Widget build(BuildContext context) => ProductListView(controller: controller)._productItem(context, context.dsIsDark, product);
+}
+
 class ProductListView extends StatelessWidget {
   final RestaurantDetailsController controller;
 

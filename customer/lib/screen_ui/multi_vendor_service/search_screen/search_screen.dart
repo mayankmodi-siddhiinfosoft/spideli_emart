@@ -13,6 +13,7 @@ import 'package:get/get.dart';
 
 import '../../../service/fire_store_utils.dart';
 import '../restaurant_details_screen/restaurant_details_screen.dart';
+import 'search_product_screen.dart';
 import 'package:customer/utils/section_words.dart';
 
 /// Archetype B — catalogue search. A pinned search field under the app bar,
@@ -86,13 +87,8 @@ class SearchScreen extends StatelessWidget {
                           child: _ProductResultRow(
                             productModel: productModel,
                             priceFuture: getPrice(productModel),
-                            onTap: () async {
-                              await FireStoreUtils.getVendorById(productModel.vendorID.toString()).then((value) {
-                                if (value != null) {
-                                  Get.to(const RestaurantDetailsScreen(), arguments: {"vendorModel": value});
-                                }
-                              });
-                            },
+                            // Spec F48: its own page, from its own id - never the store.
+                            onTap: controller.canOpen(productModel) ? () => SearchProductScreen.open(productModel) : null,
                           ),
                         );
                       }),
@@ -207,7 +203,8 @@ class _StoreResultRow extends StatelessWidget {
 class _ProductResultRow extends StatelessWidget {
   final ProductModel productModel;
   final Future<Map<String, dynamic>> priceFuture;
-  final VoidCallback onTap;
+  /// Null for a product that cannot be opened: shown greyed (spec F48).
+  final VoidCallback? onTap;
   const _ProductResultRow({required this.productModel, required this.priceFuture, required this.onTap});
 
   @override
@@ -229,7 +226,7 @@ class _ProductResultRow extends StatelessWidget {
             String price = map['price'];
             String disPrice = map['disPrice'];
             String wholesale = map['wholesale'] ?? '';
-            return DsCard.outlined(
+            final Widget card = DsCard.outlined(
               onTap: onTap,
               semanticLabel: productModel.name.toString(),
               margin: const EdgeInsets.only(bottom: DsSpace.md),
@@ -297,6 +294,7 @@ class _ProductResultRow extends StatelessWidget {
                 ],
               ),
             );
+            return onTap == null ? Opacity(opacity: 0.5, child: card) : card;
           }
         }
       },

@@ -3581,4 +3581,6 @@ const Map<String, String> arAR = {
   "The store will be closed at the selected scheduled time. Please choose a different date and time.": "سيكون المتجر مغلقًا في الوقت المحدد المختار. يرجى اختيار تاريخ ووقت آخرين.",
   "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "تحتوي سلتك بالفعل على منتجات من متجر آخر. هل تريد استبدالها بمنتجات من هذا المتجر؟",
   "This gift card can only be used in @region.": "لا يمكن استخدام بطاقة الهدية هذه إلا في @region.",
+  "Visit the store": "زيارة المتجر",
+  "This product is no longer available.": "هذا المنتج لم يعد متاحًا.",
 };
