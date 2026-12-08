@@ -1140,4 +1140,8 @@ const Map<String, String> lnAr = {
   "The logo must be a JPG, PNG or WEBP image.": "يجب أن يكون الشعار صورة JPG أو PNG أو WEBP.",
   "The logo must be 2 MB or less.": "يجب ألا يتجاوز حجم الشعار 2 ميغابايت.",
   "The logo could not be uploaded. Please try again.": "تعذر رفع الشعار. يرجى المحاولة مرة أخرى.",
+  // Spec F52: the Attached Document of an order.
+  "Attached Document": "مستند مرفق",
+  "The document could not be opened.": "تعذر فتح المستند.",
+  "attachment_open": "فتح",
 };

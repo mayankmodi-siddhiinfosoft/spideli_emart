@@ -3992,4 +3992,17 @@ const Map<String, String> enUS = {
   "Resend the code in @seconds s": "Resend the code in @seconds s",
   "Confirm it is you to open Spideli Finance.": "Confirm it is you to open Spideli Finance.",
   "Two-step verification is off. Sign in again to continue.": "Two-step verification is off. Sign in again to continue.",
+  // Spec F52: the Attached Document of an order.
+  "Attached Document": "Attached Document",
+  "(optional)": "(optional)",
+  "A photo or a PDF, at most 5 MB (for example a prescription).": "A photo or a PDF, at most 5 MB (for example a prescription).",
+  "Please attach the document (for example the prescription).": "Please attach the document (for example the prescription).",
+  "Uploading the document…": "Uploading the document…",
+  "Please wait: the document is still uploading.": "Please wait: the document is still uploading.",
+  "The document must be a photo (JPG, PNG, WEBP) or a PDF.": "The document must be a photo (JPG, PNG, WEBP) or a PDF.",
+  "The document must be 5 MB or less.": "The document must be 5 MB or less.",
+  "The document could not be sent. Please try again.": "The document could not be sent. Please try again.",
+  "The document could not be opened.": "The document could not be opened.",
+  "attachment_remove": "Remove",
+  "attachment_open": "Open",
 };

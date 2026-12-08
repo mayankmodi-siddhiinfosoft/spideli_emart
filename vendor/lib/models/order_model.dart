@@ -5,6 +5,7 @@ import 'package:vendor/models/tax_model.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/utils/cancellation.dart';
+import 'package:vendor/utils/order_attachment.dart';
 import 'package:vendor/utils/pod_otp.dart';
 import 'package:vendor/utils/product_service_commission.dart';
 
@@ -100,6 +101,11 @@ class OrderModel {
   /// verified the delivery code, who delivered and when. Null on every order
   /// from before the contract. Never holds the code itself.
   OrderPod? pod;
+
+  /// Spec F52: the customer's Attached Document (a prescription, for
+  /// example), written with the order. Read-only here: [toJson] leaves it
+  /// out, so no save of the store changes it.
+  OrderAttachment? attachment;
 
   OrderModel({
     this.address,
@@ -230,6 +236,7 @@ class OrderModel {
     cancelAction = firstText(json, const ['cancelAction']);
     driverRejections = DriverRejection.listFrom(json['driverRejections']);
     pod = OrderPod.fromJson(json['pod']);
+    attachment = OrderAttachment.fromJson(json['attachment']);
   }
 
   /// Records that the store [action]ed this order ("cancelled" / "rejected")

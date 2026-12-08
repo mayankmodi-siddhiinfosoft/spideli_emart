@@ -8,6 +8,8 @@ import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/cart_screen/select_payment_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/order_attachment.dart';
+import 'package:customer/widget/order_attachment_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -75,6 +77,12 @@ class CartScreen extends StatelessWidget {
         final bool cashbackApply = controller.isCashbackApply.value;
         final String paymentMethod = controller.selectedPaymentMethod.value;
         final currency = controller.storeCurrency;
+        // Spec F52: the section's Attached Document.
+        final AttachmentMode attachmentMode = controller.attachmentMode.value;
+        final OrderAttachment? attachment = controller.attachment.value;
+        final String? attachmentPreview = controller.attachmentPreview.value;
+        final bool attachmentUploading = controller.attachmentUploading.value;
+        final bool placing = controller.isOrderPlaced.value;
 
         return DsScaffold(
           title: "Cart".tr,
@@ -584,6 +592,16 @@ class CartScreen extends StatelessWidget {
                             ),
                       DsSectionHeader(title: 'Remarks'.tr, icon: Icons.sticky_note_2_outlined),
                       DsTextField(controller: controller.reMarkController.value, hint: 'Write remarks for the store'.tr, maxLines: 4, bottomSpacing: 0),
+                      // Spec F52: a prescription for the pharmacy, for example.
+                      OrderAttachmentField(
+                        mode: attachmentMode,
+                        document: attachment,
+                        previewPath: attachmentPreview,
+                        uploading: attachmentUploading,
+                        busy: placing,
+                        onPick: controller.pickAttachment,
+                        onRemove: controller.removeAttachment,
+                      ),
                     ],
                   ),
                 ),
@@ -691,6 +709,13 @@ class CartScreen extends StatelessWidget {
                               ready: paymentMethod != '',
                               loading: controller.isOrderPlaced.value,
                               onPressed: () => controller.oneTap(() async {
+                                // Spec F52: the document still uploading, or
+                                // required and not attached.
+                                final String? documentProblem = controller.attachmentProblem;
+                                if (documentProblem != null) {
+                                  ShowToastDialog.showToast(documentProblem.tr);
+                                  return;
+                                }
                                 if (controller.deliveryType.value == "schedule") {
                                   bool isOpen = controller.isSelectedDateRestaurantOpen(selectedDateTime: controller.scheduleDateTime.value);
                                   if (isOpen == false) {

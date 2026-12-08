@@ -3615,4 +3615,17 @@ const Map<String, String> arAR = {
   "Resend the code in @seconds s": "إعادة إرسال الرمز بعد @seconds ث",
   "Confirm it is you to open Spideli Finance.": "أكّد هويتك لفتح Spideli Finance.",
   "Two-step verification is off. Sign in again to continue.": "تم إيقاف التحقق بخطوتين. سجّل الدخول مرة أخرى للمتابعة.",
+  // Spec F52: the Attached Document of an order.
+  "Attached Document": "مستند مرفق",
+  "(optional)": "(اختياري)",
+  "A photo or a PDF, at most 5 MB (for example a prescription).": "صورة أو ملف PDF، بحد أقصى 5 ميغابايت (مثل وصفة طبية).",
+  "Please attach the document (for example the prescription).": "يرجى إرفاق المستند (مثل الوصفة الطبية).",
+  "Uploading the document…": "جارٍ رفع المستند…",
+  "Please wait: the document is still uploading.": "يرجى الانتظار: لا يزال المستند قيد الرفع.",
+  "The document must be a photo (JPG, PNG, WEBP) or a PDF.": "يجب أن يكون المستند صورة (JPG أو PNG أو WEBP) أو ملف PDF.",
+  "The document must be 5 MB or less.": "يجب ألا يتجاوز حجم المستند 5 ميغابايت.",
+  "The document could not be sent. Please try again.": "تعذر إرسال المستند. يرجى المحاولة مرة أخرى.",
+  "The document could not be opened.": "تعذر فتح المستند.",
+  "attachment_remove": "إزالة",
+  "attachment_open": "فتح",
 };

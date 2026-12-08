@@ -1485,4 +1485,8 @@ const Map<String, String> trFR = {
   "The logo must be a JPG, PNG or WEBP image.": "Le logo doit être une image JPG, PNG ou WEBP.",
   "The logo must be 2 MB or less.": "Le logo ne doit pas dépasser 2 Mo.",
   "The logo could not be uploaded. Please try again.": "Le logo n'a pas pu être envoyé. Veuillez réessayer.",
+  // Spec F52: the Attached Document of an order.
+  "Attached Document": "Document joint",
+  "The document could not be opened.": "Le document n’a pas pu être ouvert.",
+  "attachment_open": "Ouvrir",
 };

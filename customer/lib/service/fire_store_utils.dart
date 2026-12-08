@@ -1,6 +1,7 @@
 import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/legal_text.dart';
+import 'package:customer/utils/order_attachment.dart';
 import 'package:customer/utils/ride_paid_price.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
@@ -849,6 +850,20 @@ class FireStoreUtils {
       return ProductDeliveryCharge.isEnabled(snap.data()?['is_delivery_charge_customization']);
     } catch (e, s) {
       log('FireStoreUtils.getSectionDeliveryChargeCustomization $e $s');
+      return null;
+    }
+  }
+
+  /// Spec F52: whether `sections/{sectionId}` asks for an Attached Document
+  /// at checkout ([OrderAttachmentRules.modeOf]), read now; null when it could
+  /// not be read (callers then keep what they knew).
+  static Future<AttachmentMode?> getSectionAttachmentMode(String? sectionId) async {
+    if (sectionId == null || sectionId.isEmpty) return null;
+    try {
+      final snap = await fireStore.collection(CollectionName.sections).doc(sectionId).get();
+      return OrderAttachmentRules.modeOf(snap.data());
+    } catch (e, s) {
+      log('FireStoreUtils.getSectionAttachmentMode $e $s');
       return null;
     }
   }

@@ -4,6 +4,7 @@ import 'package:customer/models/order_pod.dart';
 import 'package:customer/models/tax_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/models/vendor_model.dart';
+import 'package:customer/utils/order_attachment.dart';
 
 import 'cart_product_model.dart';
 import 'cashback_model.dart';
@@ -60,6 +61,11 @@ class OrderModel with CancellationFields {
   /// Null on orders from before POD. Read-only here: [toJson] leaves it out,
   /// so no customer save can clear it or roll it back.
   OrderPod? pod;
+
+  /// Spec F52: the Attached Document (a prescription, for example), written
+  /// by the customer with the order. Read-only here: [toJson] leaves it out,
+  /// so no later save changes it.
+  OrderAttachment? attachment;
 
   OrderModel({
     this.address,
@@ -174,6 +180,7 @@ class OrderModel with CancellationFields {
     isPosOrder = json['isPosOrder'] ?? false;
     packagingChargeEnable = json['packagingChargeEnable'] ?? false;
     pod = OrderPod.tryParse(json['pod']);
+    attachment = OrderAttachment.fromJson(json['attachment']);
     readCancellation(json);
   }
 

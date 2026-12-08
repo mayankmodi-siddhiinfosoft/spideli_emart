@@ -1507,4 +1507,8 @@ const Map<String, String> enUS = {
   "The logo must be a JPG, PNG or WEBP image.": "The logo must be a JPG, PNG or WEBP image.",
   "The logo must be 2 MB or less.": "The logo must be 2 MB or less.",
   "The logo could not be uploaded. Please try again.": "The logo could not be uploaded. Please try again.",
+  // Spec F52: the Attached Document of an order.
+  "Attached Document": "Attached Document",
+  "The document could not be opened.": "The document could not be opened.",
+  "attachment_open": "Open",
 };

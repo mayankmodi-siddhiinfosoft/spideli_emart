@@ -4,6 +4,7 @@ import 'package:customer/widget/traffic_price_note.dart';
 import 'package:customer/widget/cancellation_info_view.dart';
 import 'package:customer/widget/delivery_code_card.dart';
 import 'package:customer/widget/line_addons_view.dart';
+import 'package:customer/widget/order_attachment_view.dart';
 import 'package:customer/widget/pod_info_view.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/order_details_controller.dart';
@@ -349,6 +350,12 @@ class OrderDetailsScreen extends StatelessWidget {
                           ],
                         ),
                       ),
+
+                      // ---------- attached document (spec F52) ----------
+                      if (order.attachment != null) ...[
+                        const DsGap(DsSpace.md),
+                        OrderAttachmentTile(document: order.attachment!),
+                      ],
 
                       // ---------- remarks ----------
                       if (order.notes != null && order.notes!.isNotEmpty) ...[

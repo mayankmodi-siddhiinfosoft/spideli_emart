@@ -45,6 +45,10 @@ class SectionModel {
   /// Read only.
   num? order;
 
+  /// Spec F52: whether checkout asks for an Attached Document: "off",
+  /// "optional" or "required" (OrderAttachmentRules.modeOf). Read only.
+  String? orderAttachment;
+
   /// Lower [order] first; a section without one goes last; ties by name.
   static int compareByOrder(SectionModel a, SectionModel b) {
     final num ao = a.order ?? double.infinity;
@@ -111,6 +115,7 @@ class SectionModel {
     regionIds = json['regionIds'] is List ? (json['regionIds'] as List).map((e) => e?.toString() ?? '').where((e) => e.isNotEmpty).toList() : null;
     serviceGroup = json['serviceGroup']?.toString();
     order = json['order'] is num ? json['order'] as num : num.tryParse(json['order']?.toString() ?? '');
+    orderAttachment = _text(json['orderAttachment']);
   }
 
   static String? _text(dynamic value) => value == null ? null : (value is String ? value : (value is Map || value is List ? null : value.toString()));
@@ -152,6 +157,7 @@ class SectionModel {
     if (regionIds != null) data['regionIds'] = regionIds;
     if (serviceGroup != null) data['serviceGroup'] = serviceGroup;
     if (order != null) data['order'] = order;
+    if (orderAttachment != null) data['orderAttachment'] = orderAttachment;
 
     return data;
   }

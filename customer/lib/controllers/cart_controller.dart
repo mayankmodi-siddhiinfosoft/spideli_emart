@@ -7,6 +7,8 @@ import 'package:customer/payment/hosted_gateway/hosted_gateway_checkout.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:customer/utils/gateway_charge.dart';
 import 'package:customer/utils/product_service_commission.dart';
+import 'package:customer/service/order_attachment_upload.dart';
+import 'package:customer/utils/order_attachment.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'dart:convert';
 import 'dart:developer';
@@ -138,6 +140,95 @@ class CartController extends GetxController {
   RxDouble platformTaxAmount = 0.0.obs;
   RxDouble totalTaxAmount = 0.0.obs;
 
+  // ---------- Spec F52: the Attached Document ----------
+
+  /// Whether the cart's section asks for one (the admin's setting).
+  final Rx<AttachmentMode> attachmentMode = AttachmentMode.off.obs;
+
+  /// The document sent with the order, once uploaded.
+  final Rxn<OrderAttachment> attachment = Rxn<OrderAttachment>();
+
+  /// The picked photo on this phone, for its small preview.
+  final RxnString attachmentPreview = RxnString();
+
+  final RxBool attachmentUploading = false.obs;
+
+  /// Replaced in tests.
+  @visibleForTesting
+  static Future<PickedDocument?> Function(AttachmentSource source) pickDocument = OrderAttachmentUpload.pick;
+  @visibleForTesting
+  static Future<OrderAttachment> Function(PickedDocument file) uploadAttachment = OrderAttachmentUpload.send;
+
+  /// Why the order cannot be placed yet because of the document (a text
+  /// key): still uploading, or required and missing.
+  String? get attachmentProblem => OrderAttachmentRules.placeOrderProblem(mode: attachmentMode.value, uploading: attachmentUploading.value, attached: attachment.value != null);
+
+  /// The customer picks the document: it is checked, then sent at once.
+  Future<void> pickAttachment(AttachmentSource source) async {
+    if (attachmentUploading.value || isOrderPlaced.value) return;
+    final PickedDocument? file;
+    try {
+      file = await pickDocument(source);
+    } catch (e) {
+      // No access to the camera or the files, or no picker available.
+      log("CartController.pickAttachment: $e");
+      ShowToastDialog.showToast("Could not open your files. Check that the app may access them, then try again.".tr);
+      return;
+    }
+    if (file != null) await attachFile(file);
+  }
+
+  /// Checks [file] (a photo or a PDF of 5 MB at most) and uploads it. A new
+  /// document replaces the one attached only once it is sent.
+  @visibleForTesting
+  Future<void> attachFile(PickedDocument file) async {
+    final String? problem = OrderAttachmentRules.fileProblem(contentType: file.contentType, size: file.size);
+    if (problem != null) {
+      ShowToastDialog.showToast(problem.tr);
+      return;
+    }
+    attachmentUploading.value = true;
+    try {
+      final OrderAttachment sent = await uploadAttachment(file);
+      attachment.value = sent;
+      attachmentPreview.value = sent.isImage ? file.path : null;
+    } catch (e) {
+      log("CartController.attachFile: $e");
+      ShowToastDialog.showToast(OrderAttachmentRules.failedMessage.tr);
+    } finally {
+      attachmentUploading.value = false;
+    }
+  }
+
+  void removeAttachment() {
+    if (attachmentUploading.value || isOrderPlaced.value) return;
+    attachment.value = null;
+    attachmentPreview.value = null;
+  }
+
+  /// What the order keeps of its document: nothing when there is none or the
+  /// section no longer asks for one.
+  @visibleForTesting
+  Map<String, dynamic> get attachmentFields {
+    final OrderAttachment? document = attachment.value;
+    if (document == null || attachmentMode.value == AttachmentMode.off) return const {};
+    return {OrderAttachmentRules.orderField: document.toJson()};
+  }
+
+  /// The section's mode, read once its store is known; the section as last
+  /// loaded when it cannot be read.
+  @visibleForTesting
+  Future<void> loadAttachmentMode() async {
+    final String? sectionId = _cartSectionId;
+    final AttachmentMode? mode = await FireStoreUtils.getSectionAttachmentMode(sectionId);
+    final known = Constant.sectionConstantModel;
+    if (mode != null) {
+      attachmentMode.value = mode;
+    } else if (known != null && (sectionId == null || known.id == sectionId)) {
+      attachmentMode.value = OrderAttachmentRules.modeOf(known.toJson());
+    }
+  }
+
   @override
   void onInit() {
     // TODO: implement onInit
@@ -171,6 +262,7 @@ class CartController extends GetxController {
           // settings/DeliveryCharge.
           await _loadProductDeliveryCharges();
           await _loadDeliveryCharge();
+          await loadAttachmentMode();
         }
       } catch (e, s) {
         log("CartController.getCartData: $e", stackTrace: s);
@@ -649,6 +741,9 @@ class CartController extends GetxController {
       final String? sectionId = _cartSectionId;
       final bool? customDelivery = await FireStoreUtils.getSectionDeliveryChargeCustomization(sectionId).timeout(_readLimit);
       if (customDelivery != null) productDeliveryChargeMode.value = customDelivery;
+      // Spec F52: the Attached Document as the admin sets it now.
+      final AttachmentMode? attachmentNow = await FireStoreUtils.getSectionAttachmentMode(sectionId).timeout(_readLimit);
+      if (attachmentNow != null) attachmentMode.value = attachmentNow;
       // Turned off since the cart opened: today's charge needs its setting.
       if (!productDeliveryChargeMode.value) await _loadDeliveryCharge().timeout(_readLimit);
       if (_productDeliverySectionId != sectionId) _productDeliveryTiers.clear();
@@ -704,6 +799,8 @@ class CartController extends GetxController {
     if (selectedFoodType.value == OrderTypeMode.delivery && (deliveryCharges.value - shownDeliveryCharge).abs() > 0.004) {
       problems.add("The delivery charge has been updated. Please check the new total before paying.".tr);
     }
+    final String? documentProblem = attachmentProblem;
+    if (documentProblem != null) problems.add(documentProblem.tr);
     if (problems.isEmpty) return true;
     Get.dialog(
       AlertDialog(
@@ -788,6 +885,13 @@ class CartController extends GetxController {
       ShowToastDialog.showToast(billFailedMessage.tr);
       return null;
     }
+    // Spec F52: never an order without its document still uploading, or
+    // without the one the section requires.
+    final String? documentProblem = attachmentProblem;
+    if (documentProblem != null) {
+      ShowToastDialog.showToast(documentProblem.tr);
+      return null;
+    }
     ShowToastDialog.showLoader("Please wait...".tr);
     try {
       return await _buildOrder();
@@ -813,6 +917,7 @@ class CartController extends GetxController {
       reMarkController.value.text,
       selectedCouponModel.value.id,
       deliveryTips.value,
+      if (attachment.value != null) attachment.value!.url,
     ]);
   }
 
@@ -901,6 +1006,9 @@ class CartController extends GetxController {
     // of its earnings, so nothing here changes what the customer pays or sees.
     final Map<String, dynamic> orderFields = {
       ...scheduledFields,
+      // Spec F52: the same for every payment; a gateway's order keeps it from
+      // here until it is written after the payment.
+      ...attachmentFields,
       ...ProductServiceCommission.orderFields(
         ProductServiceCommission.resolve(
           master: await FireStoreUtils.productServiceCommissionSwitch(),

@@ -39,6 +39,7 @@ import 'package:vendor/utils/store_order_transaction.dart';
 import 'package:vendor/utils/store_order_write.dart';
 import 'package:vendor/utils/transaction_guard.dart';
 import 'package:vendor/widget/cancel_reason_sheet.dart';
+import 'package:vendor/widget/order_attachment_view.dart';
 import 'package:vendor/utils/verified_store.dart';
 import 'package:vendor/utils/account_marks.dart';
 import 'package:vendor/utils/account_status.dart';
@@ -1192,6 +1193,13 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
           _StatusTrack(status: orderModel.status),
+          // Spec F52: the customer's document (a prescription), seen before
+          // the order is accepted.
+          if (orderModel.attachment != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.md, DsSpace.lg, 0),
+              child: OrderAttachmentTile(document: orderModel.attachment!),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.lg, DsSpace.lg, 0),
             child: Divider(height: 1, thickness: 1, color: c.divider),

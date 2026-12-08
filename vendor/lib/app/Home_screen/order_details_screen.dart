@@ -16,6 +16,7 @@ import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/pod_otp.dart';
 import 'package:vendor/utils/store_order_write.dart';
 import 'package:vendor/widget/cancellation_block.dart';
+import 'package:vendor/widget/order_attachment_view.dart';
 import 'package:vendor/widget/pod_block.dart';
 import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
@@ -304,6 +305,8 @@ class OrderDetailsScreen extends StatelessWidget {
 
         final List<Widget> primaryColumn = [
           statusHero,
+          // Spec F52: the customer's document (a prescription), at the top.
+          if (order.attachment != null) Padding(padding: const EdgeInsets.only(top: DsSpace.lg), child: OrderAttachmentTile(document: order.attachment!)),
           section(null, null, Padding(padding: const EdgeInsets.only(top: DsSpace.lg), child: customer)),
           section("Items".tr, Icons.receipt_long_outlined, items),
         ];
