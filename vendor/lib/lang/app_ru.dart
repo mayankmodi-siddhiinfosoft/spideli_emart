@@ -236,4 +236,11 @@ const Map<String, String> ruRU = {
   "The e-mail could not be sent now. Try again in a few minutes.": "Сейчас не удалось отправить письмо. Попробуйте ещё раз через несколько минут.",
   "Go to sign in": "Перейти ко входу",
   "Close": "Закрыть",
+  "Company logo": "Логотип компании",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG, PNG или WEBP, не более 2 МБ. Отображается квадратным в профиле магазина.",
+  "No logo yet": "Логотипа пока нет",
+  "Remove the logo": "Удалить логотип",
+  "The logo must be a JPG, PNG or WEBP image.": "Логотип должен быть изображением JPG, PNG или WEBP.",
+  "The logo must be 2 MB or less.": "Размер логотипа не должен превышать 2 МБ.",
+  "The logo could not be uploaded. Please try again.": "Не удалось загрузить логотип. Попробуйте ещё раз.",
 };

@@ -411,9 +411,6 @@ class _StoreHeroMedia extends StatelessWidget {
                   },
                 ),
           const DecoratedBox(decoration: BoxDecoration(gradient: DsGradients.imageScrim)),
-          // The company's logo, in the corner of its cover (client point 46).
-          // It takes no touch: the photos under it still swipe.
-          if (vendor.hasLogo) PositionedDirectional(start: DsSpace.lg, bottom: DsSpace.lg, child: IgnorePointer(child: StoreLogoBadge(vendor: vendor))),
           if (photos != null && photos!.isNotEmpty)
             Positioned(
               bottom: DsSpace.md,
@@ -463,6 +460,8 @@ class _StoreIdentityCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // The company's logo beside its name (client point 46, spec F46).
+              StoreLogoBadge(vendor: vendor, gap: DsSpace.md),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,

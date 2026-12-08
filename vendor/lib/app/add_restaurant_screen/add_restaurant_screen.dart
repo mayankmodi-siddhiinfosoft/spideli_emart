@@ -78,7 +78,7 @@ class AddRestaurantScreen extends StatelessWidget {
                           const DsGap(DsSpace.lg),
                           // ── Logo (client point 46) ──────────────────────
                           DsFormSection(
-                            title: "Store logo".tr,
+                            title: StoreLogo.title.tr,
                             icon: Icons.branding_watermark_outlined,
                             children: [
                               StoreLogoField(

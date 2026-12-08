@@ -2,6 +2,7 @@ import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:vendor/app/add_restaurant_screen/widgets/form_media_widgets.dart';
+import 'package:vendor/controller/add_restaurant_controller.dart' show StoreLogo;
 import 'package:vendor/themes/ds/ds.dart';
 
 /// The store's company logo on Store information (client point 46: "Each
@@ -32,7 +33,8 @@ class StoreLogoField extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text("Your company logo, shown on your store's page. A square image works best.".tr, style: t.caption),
+              if (!has) Text(StoreLogo.none.tr, style: t.bodyStrong),
+              Text(StoreLogo.help.tr, style: t.caption),
               const DsGap(DsSpace.sm),
               Wrap(
                 spacing: DsSpace.sm,
@@ -44,7 +46,7 @@ class StoreLogoField extends StatelessWidget {
                     size: DsButtonSize.sm,
                     onPressed: onChoose,
                   ),
-                  if (has) DsButton.dangerTonal(label: "Remove logo".tr, icon: Icons.delete_outline_rounded, size: DsButtonSize.sm, onPressed: onRemove),
+                  if (has) DsButton.dangerTonal(label: StoreLogo.remove.tr, icon: Icons.delete_outline_rounded, size: DsButtonSize.sm, onPressed: onRemove),
                 ],
               ),
             ],

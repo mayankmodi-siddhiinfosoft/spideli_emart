@@ -77,7 +77,8 @@ class VendorModel {
   String? logo;
 
   /// Whether the store has a logo to show.
-  bool get hasLogo => (logo ?? '').trim().isNotEmpty;
+  /// Only an `https://` address is shown (spec F46 §4).
+  bool get hasLogo => (logo ?? '').trim().startsWith('https://');
 
   VendorModel({
     this.author,

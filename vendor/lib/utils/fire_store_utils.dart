@@ -1702,7 +1702,8 @@ class FireStoreUtils {
     final Map<String, dynamic> data = vendor.toJson()
       ..remove('fcmToken')
       ..remove('reststatus');
-    if (withLogo) data['logo'] = vendor.hasLogo ? vendor.logo!.trim() : null;
+    // Spec F46: a removed logo is "", as the web panels write it.
+    if (withLogo) data['logo'] = vendor.hasLogo ? vendor.logo!.trim() : '';
     return await fireStore.collection(CollectionName.vendors).doc(vendor.id).setKnownFields(data).then((document) {
       Constant.vendorAdminCommission = vendor.adminCommission;
       return vendor;

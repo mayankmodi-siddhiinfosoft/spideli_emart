@@ -1133,4 +1133,11 @@ const Map<String, String> lnAr = {
   "Get started by adding your store details to manage your products and orders across the platform.": "ابدأ بإضافة بيانات متجرك لإدارة منتجاتك وطلباتك على المنصة.",
   "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:": "اطّلع على Spideli، تطبيقك الشامل للتسوق والتوصيل!\n\nGoogle Play:",
   "Log in to manage your store, products and orders.": "سجّل الدخول لإدارة متجرك ومنتجاتك وطلباتك.",
+  "Company logo": "شعار الشركة",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG أو PNG أو WEBP، بحد أقصى 2 ميغابايت. يظهر مربعًا في ملف المتجر.",
+  "No logo yet": "لا يوجد شعار بعد",
+  "Remove the logo": "إزالة الشعار",
+  "The logo must be a JPG, PNG or WEBP image.": "يجب أن يكون الشعار صورة JPG أو PNG أو WEBP.",
+  "The logo must be 2 MB or less.": "يجب ألا يتجاوز حجم الشعار 2 ميغابايت.",
+  "The logo could not be uploaded. Please try again.": "تعذر رفع الشعار. يرجى المحاولة مرة أخرى.",
 };

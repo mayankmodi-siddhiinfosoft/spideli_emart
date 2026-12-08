@@ -101,10 +101,6 @@ class DineInDetailsScreen extends StatelessWidget {
                                 },
                               ),
                         const DecoratedBox(decoration: BoxDecoration(gradient: DsGradients.imageScrim)),
-                        // The company's logo, in the corner of its cover, as on
-                        // the store's own page (client point 46). It takes no
-                        // touch: the photos under it still swipe.
-                        if (vendor.hasLogo) PositionedDirectional(start: DsSpace.lg, bottom: DsSpace.lg, child: IgnorePointer(child: StoreLogoBadge(vendor: vendor))),
                         Positioned(
                           bottom: DsSpace.md,
                           right: 0,
@@ -148,6 +144,9 @@ class DineInDetailsScreen extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.start,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // The company's logo beside its name, as on the
+                              // store's own page (client point 46, spec F46).
+                              StoreLogoBadge(vendor: vendor, gap: DsSpace.md),
                               Expanded(
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.start,

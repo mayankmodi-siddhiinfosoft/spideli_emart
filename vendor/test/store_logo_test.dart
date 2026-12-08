@@ -39,14 +39,18 @@ const String _logo = 'https://firebasestorage.example/profileImage/owner/logo_a.
 const String _newLogo = 'https://firebasestorage.example/profileImage/owner/logo_b.png';
 const String _photo = 'https://firebasestorage.example/profileImage/owner/photo.jpg';
 
-/// The texts this point added.
+/// The texts this point uses (spec F46 §3.3, as the web panels).
 const List<String> _texts = [
   'Store logo',
   'Upload logo',
   'Change logo',
-  'Remove logo',
-  "Your company logo, shown on your store's page. A square image works best.",
-  'The logo could not be uploaded. Check your connection and try again.',
+  StoreLogo.title,
+  StoreLogo.help,
+  StoreLogo.none,
+  StoreLogo.remove,
+  StoreLogo.wrongType,
+  StoreLogo.tooBig,
+  StoreLogo.uploadFailed,
   'The photos could not be uploaded. Check your connection and try again.',
 ];
 
@@ -64,6 +68,10 @@ void main() {
         expect(store.hasLogo, isFalse, reason: '$none');
       }
       expect(VendorModel.fromJson(const {'id': 's'}).hasLogo, isFalse);
+      // Only an https address is a logo the app shows (spec F46 §4).
+      for (final String address in ['http://example.com/logo.png', 'gs://bucket/logo.png', 'logo.png']) {
+        expect(VendorModel.fromJson({'id': 's', 'logo': address}).hasLogo, isFalse, reason: address);
+      }
     });
 
     test('the store\'s photos are not its logo', () {
@@ -130,7 +138,7 @@ void main() {
       await FireStoreUtils.updateVendor(VendorModel(id: 's', title: 'New'), withLogo: true);
       final Map<String, dynamic> after = await stored('s');
       expect(after.containsKey('logo'), isTrue);
-      expect(after['logo'], isNull);
+      expect(after['logo'], '', reason: 'as the web panels write a removed logo');
       expect(VendorModel.fromJson(after).hasLogo, isFalse);
     });
 
@@ -161,14 +169,30 @@ void main() {
       expect(StoreLogo.address(XFile('/tmp/picked.png')), isNull);
     });
 
-    test('a chosen logo is stored under its own name, marked as a logo, with the moment of its upload', () {
-      final DateTime at = DateTime.fromMicrosecondsSinceEpoch(1796467200000000);
-      expect(StoreLogo.fileName('/data/cache/image_picker_123.png', at: at), 'logo_1796467200000000_image_picker_123.png');
-      expect(StoreLogo.fileName('scaled_photo.jpg', at: at), 'logo_1796467200000000_scaled_photo.jpg');
-      expect(StoreLogo.fileName('', at: at), 'logo_1796467200000000_image');
-      // Never the name of one of the store's photos, which keep theirs; the
-      // ending stays, it says what kind of picture this is.
-      expect(StoreLogo.fileName('/a/photo.jpg'), allOf(startsWith('logo_'), endsWith('_photo.jpg')));
+    test('a chosen logo is stored as the web panels store one: store_logo_{ms}_{rand}.{ext}', () {
+      final DateTime at = DateTime.fromMillisecondsSinceEpoch(1796467200000);
+      final RegExp name = RegExp(r'^store_logo_1796467200000_[0-9a-z]+\.(jpg|png|webp)$');
+      expect(StoreLogo.fileName('/data/cache/image_picker_123.png', at: at), allOf(matches(name), endsWith('.png')));
+      expect(StoreLogo.fileName('scaled_photo.JPEG', at: at), allOf(matches(name), endsWith('.jpg')));
+      expect(StoreLogo.fileName('/a/logo.webp', at: at), endsWith('.webp'));
+      expect(StoreLogo.fileName('/a/no_ending', at: at, mimeType: 'image/png'), endsWith('.png'));
+      // Never the name of one of the store's photos.
+      expect(StoreLogo.isLogoFile(StoreLogo.fileName('/a/photo.jpg')), isTrue);
+      expect(StoreLogo.isLogoFile(StoreLogo.photoName('/a/photo.jpg')), isFalse);
+      expect(StoreLogo.isLogoFile('logo_1_old.png'), isTrue, reason: 'the logos this app stored before');
+    });
+
+    test('a JPG, PNG or WEBP of at most 2 MB; anything else is refused', () {
+      const int mb = 1024 * 1024;
+      expect(StoreLogo.refusal('/a/logo.png', mb), isNull);
+      expect(StoreLogo.refusal('/a/logo.jpg', 2 * mb), isNull, reason: '2 MB is allowed');
+      expect(StoreLogo.refusal('/a/logo.webp', 10), isNull);
+      expect(StoreLogo.refusal('/a/no_ending', 10, mimeType: 'image/jpeg'), isNull);
+      expect(StoreLogo.refusal('/a/logo.gif', 10), StoreLogo.wrongType);
+      expect(StoreLogo.refusal('/a/logo.heic', 10), StoreLogo.wrongType);
+      expect(StoreLogo.refusal('/a/no_ending', 10), StoreLogo.wrongType);
+      expect(StoreLogo.refusal('/a/logo.png', 3 * mb), StoreLogo.tooBig);
+      expect(StoreLogo.refusal('/a/logo.png', 2 * mb + 1), StoreLogo.tooBig);
     });
 
     test("two stores of one owner never share a stored logo, even picked from files of the same name", () {
@@ -199,6 +223,7 @@ void main() {
   group('saving Store information', () {
     late FakeFirebaseFirestore db;
     late List<String> uploaded;
+    late List<String> deleted;
 
     Future<Map<String, dynamic>> stored() async => (await db.doc('vendors/s1').get()).data()!;
 
@@ -232,6 +257,7 @@ void main() {
         uploaded.add(picked.path);
         return _newLogo;
       };
+      c.deleteLogo = (String url) async => deleted.add(url);
       c.uploadPhoto = (XFile picked) async {
         uploaded.add(picked.path);
         return 'https://firebasestorage.example/profileImage/owner/${picked.path.split('/').last}';
@@ -260,6 +286,7 @@ void main() {
       db = FakeFirebaseFirestore();
       FireStoreUtils.fireStore = db;
       uploaded = [];
+      deleted = [];
       Constant.userModel = UserModel(id: 'owner', role: 'vendor', vendorID: 's1');
     });
 
@@ -290,6 +317,7 @@ void main() {
       final Map<String, dynamic> after = await stored();
       expect(after['logo'], _logo);
       expect(after['description'], 'Phones, laptops and tablets');
+      expect(deleted, isEmpty);
     });
 
     testWidgets('changing the logo replaces the saved one', (tester) async {
@@ -298,6 +326,7 @@ void main() {
       await save(tester, c);
       expect(uploaded, ['/data/cache/image_picker_2.png']);
       expect((await stored())['logo'], _newLogo);
+      expect(deleted, [_logo], reason: 'the old file goes once the store no longer points at it');
     });
 
     testWidgets('removing the logo saves the store without one', (tester) async {
@@ -306,9 +335,10 @@ void main() {
       await save(tester, c);
       expect(uploaded, isEmpty);
       final Map<String, dynamic> after = await stored();
-      expect(after['logo'], isNull);
+      expect(after['logo'], '');
       expect(VendorModel.fromJson(after).hasLogo, isFalse);
       expect(after['photos'], [_photo], reason: 'its photos stay');
+      expect(deleted, [_logo]);
     });
 
     testWidgets('a logo that cannot be uploaded: nothing is saved, and the form keeps it to try again', (tester) async {
@@ -317,11 +347,12 @@ void main() {
       c.logo.value = picked;
       c.restaurantNameController.value.text = 'Renamed store';
       c.uploadLogo = (XFile _) async => throw Exception('no connection');
-      await save(tester, c, says: 'The logo could not be uploaded. Check your connection and try again.');
+      await save(tester, c, says: StoreLogo.uploadFailed);
       final Map<String, dynamic> after = await stored();
       expect(after['logo'], _logo, reason: 'the saved logo is still the old one');
       expect(after['title'], 'Tech store', reason: 'nothing else was saved either');
       expect(c.logo.value, same(picked));
+      expect(deleted, isEmpty, reason: 'the saved logo is still in use');
       expect(EasyLoading.isShow, isFalse, reason: 'the loader is not left spinning');
     });
 
@@ -405,7 +436,7 @@ void main() {
       expect(find.text('Change logo'), findsOneWidget);
       expect(find.text('Upload logo'), findsNothing);
       expect(find.byIcon(Icons.storefront_rounded), findsNothing);
-      await tester.tap(find.text('Remove logo'));
+      await tester.tap(find.text('Remove the logo'));
       expect(removed, 1);
       await tester.tap(find.text('Change logo'));
       expect(chosen, 1);

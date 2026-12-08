@@ -236,4 +236,11 @@ const Map<String, String> ptPO = {
   "The e-mail could not be sent now. Try again in a few minutes.": "Não foi possível enviar o e-mail agora. Tente novamente em alguns minutos.",
   "Go to sign in": "Ir para o login",
   "Close": "Fechar",
+  "Company logo": "Logotipo da empresa",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG, PNG ou WEBP, no máximo 2 MB. Exibido em formato quadrado no perfil da loja.",
+  "No logo yet": "Ainda sem logotipo",
+  "Remove the logo": "Remover o logotipo",
+  "The logo must be a JPG, PNG or WEBP image.": "O logotipo deve ser uma imagem JPG, PNG ou WEBP.",
+  "The logo must be 2 MB or less.": "O logotipo deve ter no máximo 2 MB.",
+  "The logo could not be uploaded. Please try again.": "Não foi possível enviar o logotipo. Tente novamente.",
 };

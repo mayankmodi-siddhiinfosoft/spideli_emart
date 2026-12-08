@@ -1478,4 +1478,11 @@ const Map<String, String> trFR = {
   "Get started by adding your store details to manage your products and orders across the platform.": "Commencez par ajouter les informations de votre boutique pour gérer vos produits et vos commandes sur la plateforme.",
   "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:": "Découvrez Spideli, votre application tout-en-un pour vos achats et vos livraisons ! \n\nGoogle Play :",
   "Log in to manage your store, products and orders.": "Connectez-vous pour gérer votre boutique, vos produits et vos commandes.",
+  "Company logo": "Logo de l'entreprise",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG, PNG ou WEBP, 2 Mo au maximum. Affiché en carré sur le profil du magasin.",
+  "No logo yet": "Pas encore de logo",
+  "Remove the logo": "Retirer le logo",
+  "The logo must be a JPG, PNG or WEBP image.": "Le logo doit être une image JPG, PNG ou WEBP.",
+  "The logo must be 2 MB or less.": "Le logo ne doit pas dépasser 2 Mo.",
+  "The logo could not be uploaded. Please try again.": "Le logo n'a pas pu être envoyé. Veuillez réessayer.",
 };

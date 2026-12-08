@@ -5,6 +5,7 @@ import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/verified_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/widget/store_logo_badge.dart';
 
 /// The green "Verified" badge shown right after the name of a verified
 /// customer, driver, provider, store or worker (client point 111,
@@ -125,19 +126,31 @@ class FutureVerifiedName extends StatelessWidget {
 /// `users/{author}` is read (cached for the session). The name alone while
 /// loading.
 class StoreAccountName extends StatelessWidget {
-  const StoreAccountName({super.key, required this.child, required this.vendor, this.size = 16, this.onDark = false});
+  const StoreAccountName({super.key, required this.child, required this.vendor, this.size = 16, this.onDark = false, this.logo = true});
 
   final Widget child;
   final VendorModel? vendor;
   final double size;
   final bool onDark;
 
+  /// The store's small logo before its name, when it has one (spec F46).
+  final bool logo;
+
   @override
   Widget build(BuildContext context) {
     final VendorModel? store = vendor;
     if (store == null) return child;
     final AccountMark? now = AccountMarks.storeNow(store);
-    if (now != null) return AccountName(mark: now, size: size, onDark: onDark, child: child);
-    return FutureAccountName(future: AccountMarks.store(store), size: size, onDark: onDark, child: child);
+    final Widget name = now != null
+        ? AccountName(mark: now, size: size, onDark: onDark, child: child)
+        : FutureAccountName(future: AccountMarks.store(store), size: size, onDark: onDark, child: child);
+    if (!logo || !store.hasLogo) return name;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StoreLogoBadge.small(vendor: store),
+        Flexible(child: name),
+      ],
+    );
   }
 }

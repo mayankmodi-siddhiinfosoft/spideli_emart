@@ -236,4 +236,11 @@ const Map<String, String> jaJP = {
   "The e-mail could not be sent now. Try again in a few minutes.": "今はメールを送信できませんでした。数分後にもう一度お試しください。",
   "Go to sign in": "ログインへ",
   "Close": "閉じる",
+  "Company logo": "会社のロゴ",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG、PNG、WEBP、最大2MB。ストアのプロフィールに正方形で表示されます。",
+  "No logo yet": "ロゴはまだありません",
+  "Remove the logo": "ロゴを削除",
+  "The logo must be a JPG, PNG or WEBP image.": "ロゴはJPG、PNG、WEBPの画像にしてください。",
+  "The logo must be 2 MB or less.": "ロゴは2MB以下にしてください。",
+  "The logo could not be uploaded. Please try again.": "ロゴをアップロードできませんでした。もう一度お試しください。",
 };

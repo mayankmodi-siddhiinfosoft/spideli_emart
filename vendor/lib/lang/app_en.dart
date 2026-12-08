@@ -1500,4 +1500,11 @@ const Map<String, String> enUS = {
   "Get started by adding your store details to manage your products and orders across the platform.": "Get started by adding your store details to manage your products and orders across the platform.",
   "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:": "Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:",
   "Log in to manage your store, products and orders.": "Log in to manage your store, products and orders.",
+  "Company logo": "Company logo",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.",
+  "No logo yet": "No logo yet",
+  "Remove the logo": "Remove the logo",
+  "The logo must be a JPG, PNG or WEBP image.": "The logo must be a JPG, PNG or WEBP image.",
+  "The logo must be 2 MB or less.": "The logo must be 2 MB or less.",
+  "The logo could not be uploaded. Please try again.": "The logo could not be uploaded. Please try again.",
 };

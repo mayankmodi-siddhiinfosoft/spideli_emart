@@ -236,4 +236,11 @@ const Map<String, String> deGR = {
   "The e-mail could not be sent now. Try again in a few minutes.": "Die E-Mail konnte gerade nicht gesendet werden. Versuchen Sie es in einigen Minuten erneut.",
   "Go to sign in": "Zur Anmeldung",
   "Close": "Schließen",
+  "Company logo": "Firmenlogo",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG, PNG oder WEBP, höchstens 2 MB. Wird im Profil des Geschäfts quadratisch angezeigt.",
+  "No logo yet": "Noch kein Logo",
+  "Remove the logo": "Logo entfernen",
+  "The logo must be a JPG, PNG or WEBP image.": "Das Logo muss ein JPG-, PNG- oder WEBP-Bild sein.",
+  "The logo must be 2 MB or less.": "Das Logo darf höchstens 2 MB groß sein.",
+  "The logo could not be uploaded. Please try again.": "Das Logo konnte nicht hochgeladen werden. Bitte versuchen Sie es erneut.",
 };

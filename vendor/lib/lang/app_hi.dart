@@ -236,4 +236,11 @@ const Map<String, String> hiIN = {
   "The e-mail could not be sent now. Try again in a few minutes.": "ई-मेल अभी नहीं भेजा जा सका। कुछ मिनट बाद फिर से प्रयास करें।",
   "Go to sign in": "साइन इन पर जाएं",
   "Close": "बंद करें",
+  "Company logo": "कंपनी का लोगो",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG, PNG या WEBP, अधिकतम 2 MB. स्टोर की प्रोफ़ाइल पर वर्गाकार दिखाया जाता है।",
+  "No logo yet": "अभी कोई लोगो नहीं",
+  "Remove the logo": "लोगो हटाएँ",
+  "The logo must be a JPG, PNG or WEBP image.": "लोगो JPG, PNG या WEBP छवि होना चाहिए।",
+  "The logo must be 2 MB or less.": "लोगो 2 MB या उससे कम होना चाहिए।",
+  "The logo could not be uploaded. Please try again.": "लोगो अपलोड नहीं हो सका। कृपया फिर से प्रयास करें।",
 };

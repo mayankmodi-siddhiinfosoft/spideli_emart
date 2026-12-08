@@ -4,7 +4,8 @@
 //
 // The store chooses its logo in the Store app (`vendors/{id}.logo`, an image
 // address). The Customer app reads it and shows it on the store's page, in
-// the corner of its cover; a store without a logo looks as before.
+// beside the store's name on its page and before its name in the store
+// lists (spec F46); a store without a logo looks as before.
 import 'package:customer/constant/constant.dart';
 import 'package:customer/lang/app_ar.dart';
 import 'package:customer/lang/app_en.dart';
@@ -15,6 +16,7 @@ import 'package:customer/screen_ui/multi_vendor_service/dine_in_screeen/dine_in_
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/store_logo_badge.dart';
+import 'package:customer/widget/verified_badge.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,19 +69,39 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('a store with a logo shows it, whole, in a square', (tester) async {
+    testWidgets('a store with a logo shows it, whole, in a square of about 72', (tester) async {
       await show(tester, VendorModel.fromJson({'id': 's', 'logo': _logo, 'photo': _photo}));
-      final DsImage image = tester.widget<DsImage>(find.byType(DsImage));
-      expect(image.url, _logo, reason: 'the logo, not the photo');
+      final Image image = tester.widget<Image>(find.byType(Image));
+      expect((image.image as NetworkImage).url, _logo, reason: 'the logo, not the photo');
       expect(image.fit, BoxFit.contain, reason: 'never cropped');
-      expect(tester.getSize(find.byType(StoreLogoBadge)), const Size(60, 60));
+      expect([image.width, image.height], [72, 72]);
       expect(find.bySemanticsLabel('Store logo'), findsOneWidget);
     });
 
     testWidgets('a store without a logo shows nothing there', (tester) async {
       await show(tester, VendorModel.fromJson({'id': 's', 'photo': _photo}));
-      expect(find.byType(DsImage), findsNothing);
+      expect(find.byType(Image), findsNothing);
       expect(tester.getSize(find.byType(StoreLogoBadge)), Size.zero);
+    });
+
+    testWidgets('only an https address is shown', (tester) async {
+      for (final String address in ['http://example.com/logo.png', 'gs://bucket/logo.png', 'logo.png']) {
+        final VendorModel store = VendorModel.fromJson({'id': 's', 'logo': address});
+        expect(store.hasLogo, isFalse, reason: address);
+        await show(tester, store);
+        expect(find.byType(Image), findsNothing, reason: address);
+      }
+    });
+
+    testWidgets('a logo that does not load is hidden, with the space after it', (tester) async {
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: StoreLogoBadge(vendor: VendorModel.fromJson({'id': 's', 'logo': _logo}), gap: 16),
+      ));
+      final Image image = tester.widget<Image>(find.byType(Image));
+      final Widget failed = image.errorBuilder!(tester.element(find.byType(Image)), Exception('404'), null);
+      expect(failed, isA<SizedBox>());
+      expect([(failed as SizedBox).width, failed.height], [0, 0]);
     });
 
     testWidgets('it is named in the customer\'s language', (tester) async {
@@ -109,18 +131,47 @@ void main() {
       }
     }
 
-    testWidgets('a store with a logo shows it on its cover, as on its own page', (tester) async {
+    testWidgets('a store with a logo shows it beside its name, as on its own page', (tester) async {
       await open(tester, VendorModel.fromJson({'id': 's', 'title': 'Chez Awa', 'logo': _logo, 'photo': _photo}));
-      expect(find.byType(StoreLogoBadge), findsOneWidget);
-      expect(tester.widget<DsImage>(find.descendant(of: find.byType(StoreLogoBadge), matching: find.byType(DsImage))).url, _logo);
+      final Finder logo = find.descendant(of: find.byType(StoreLogoBadge), matching: find.byType(Image));
+      expect((tester.widget<Image>(logo).image as NetworkImage).url, _logo);
+      // On the name's line, before it.
+      final Rect name = tester.getRect(find.text('Chez Awa').first);
+      final Rect mark = tester.getRect(logo);
+      expect(mark.right, lessThanOrEqualTo(name.left));
+      expect(mark.top, lessThan(name.bottom));
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a store without a logo shows its cover only', (tester) async {
+    testWidgets('a store without a logo shows its name as before', (tester) async {
       await open(tester, VendorModel.fromJson({'id': 's', 'title': 'Chez Awa', 'photo': _photo}));
       expect(find.byType(DineInDetailsScreen), findsOneWidget);
-      expect(find.byType(StoreLogoBadge), findsNothing);
+      expect(find.descendant(of: find.byType(StoreLogoBadge), matching: find.byType(Image)), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the small logo in the store lists', () {
+    Future<void> list(WidgetTester tester, VendorModel store, {bool logo = true}) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: DsTheme.light(),
+        home: Scaffold(body: SizedBox(width: 300, child: StoreAccountName(vendor: store, logo: logo, child: Text(store.title ?? '')))),
+      ));
+    }
+
+    testWidgets('before the store\'s name, about 24', (tester) async {
+      await list(tester, VendorModel.fromJson({'id': 's', 'title': 'Chez Awa', 'logo': _logo}));
+      final Image image = tester.widget<Image>(find.byType(Image));
+      expect([image.width, image.height, image.fit], [24, 24, BoxFit.contain]);
+      expect(tester.getRect(find.byType(Image)).right, lessThanOrEqualTo(tester.getRect(find.text('Chez Awa')).left));
+    });
+
+    testWidgets('a store without a logo: its name alone, as before', (tester) async {
+      await list(tester, VendorModel.fromJson({'id': 's', 'title': 'Chez Awa'}));
+      expect(find.byType(Image), findsNothing);
+      expect(find.byType(StoreLogoBadge), findsNothing);
+      await list(tester, VendorModel.fromJson({'id': 's', 'title': 'Chez Awa', 'logo': _logo}), logo: false);
+      expect(find.byType(StoreLogoBadge), findsNothing);
     });
   });
 

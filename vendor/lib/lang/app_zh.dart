@@ -236,4 +236,11 @@ const Map<String, String> zhCH = {
   "The e-mail could not be sent now. Try again in a few minutes.": "暂时无法发送邮件。请几分钟后重试。",
   "Go to sign in": "前往登录",
   "Close": "关闭",
+  "Company logo": "公司标志",
+  "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.": "JPG、PNG 或 WEBP，最大 2 MB。在店铺资料中以正方形显示。",
+  "No logo yet": "暂无标志",
+  "Remove the logo": "移除标志",
+  "The logo must be a JPG, PNG or WEBP image.": "标志必须是 JPG、PNG 或 WEBP 图片。",
+  "The logo must be 2 MB or less.": "标志不能超过 2 MB。",
+  "The logo could not be uploaded. Please try again.": "标志上传失败，请重试。",
 };

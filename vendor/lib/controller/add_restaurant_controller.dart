@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
+import 'dart:math' show Random;
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:dropdown_search/dropdown_search.dart';
@@ -370,7 +371,7 @@ class AddRestaurantController extends GetxController {
           } catch (e) {
             log('AddRestaurantController.saveDetails logo upload: $e');
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("The logo could not be uploaded. Check your connection and try again.".tr);
+            ShowToastDialog.showToast(StoreLogo.uploadFailed.tr);
             return;
           }
         }
@@ -433,6 +434,11 @@ class AddRestaurantController extends GetxController {
             ShowToastDialog.closeLoader();
             ShowToastDialog.showToast("Store details save successfully".tr);
           });
+          // Spec F46: the file of a logo replaced or removed goes once the
+          // store no longer points at it.
+          final String? previous = _savedLogo;
+          _savedLogo = vendorModel.value.hasLogo ? vendorModel.value.logo : null;
+          if (previous != null && previous != _savedLogo) unawaited(deleteLogo(previous));
         } else {
           vendorModel.value.adminCommission = selectedSectionModel.value.adminCommision!;
           vendorModel.value.workingHours = [
@@ -566,21 +572,33 @@ class AddRestaurantController extends GetxController {
       // A logo is shown small: this is plenty, and it loads fast in a list.
       final XFile? image = await _imagePicker.pickImage(source: source, maxWidth: StoreLogo.maxSide, maxHeight: StoreLogo.maxSide);
       if (image == null) return;
-      logo.value = image;
       Get.back();
+      // Spec F46: a JPG, PNG or WEBP of at most 2 MB, else nothing changes.
+      final String? refused = StoreLogo.refusal(image.path, await image.length(), mimeType: image.mimeType);
+      if (refused != null) {
+        ShowToastDialog.showToast(refused.tr);
+        return;
+      }
+      logo.value = image;
     } on PlatformException catch (e) {
       ShowToastDialog.showToast("${"Failed to Pick :".tr} \n $e");
     }
   }
 
   /// Puts [store]'s saved logo on the form, as it opens.
-  void loadLogo(VendorModel store) => logo.value = store.hasLogo ? store.logo : null;
+  void loadLogo(VendorModel store) => logo.value = _savedLogo = store.hasLogo ? store.logo : null;
+
+  /// The logo the store had when the form opened, or after its last save.
+  String? _savedLogo;
 
   /// Takes the logo off the form; the store loses it with the next save.
   void removeLogo() => logo.value = null;
 
   /// Uploads a chosen logo and answers its address. Replaceable in tests.
   Future<String> Function(XFile picked) uploadLogo = StoreLogo.upload;
+
+  /// Deletes a logo's file the store no longer uses. Replaceable in tests.
+  Future<void> Function(String url) deleteLogo = StoreLogo.deleteFile;
 
   /// Uploads a chosen photo and answers its address. Replaceable in tests.
   Future<String> Function(XFile picked) uploadPhoto = StoreLogo.uploadPhoto;
@@ -592,6 +610,37 @@ class StoreLogo {
 
   /// The longest side a chosen logo is uploaded with, in pixels.
   static const double maxSide = 1024;
+
+  /// Spec F46: a JPG, PNG or WEBP image of at most 2 MB.
+  static const int maxBytes = 2 * 1024 * 1024;
+
+  // Texts, as the web panels (spec F46 §3.3).
+  static const String title = 'Company logo';
+  static const String help = "JPG, PNG or WEBP, at most 2 MB. Shown square on the store's profile.";
+  static const String none = 'No logo yet';
+  static const String remove = 'Remove the logo';
+  static const String wrongType = 'The logo must be a JPG, PNG or WEBP image.';
+  static const String tooBig = 'The logo must be 2 MB or less.';
+  static const String uploadFailed = 'The logo could not be uploaded. Please try again.';
+
+  /// The kind of picture [path] is ('jpg', 'png' or 'webp'), from its name,
+  /// else its [mimeType]; null for any other kind.
+  static String? kindOf(String path, {String? mimeType}) {
+    final String name = path.split('/').last.toLowerCase();
+    final int dot = name.lastIndexOf('.');
+    final String ext = dot < 0 ? '' : name.substring(dot + 1);
+    if (ext.isNotEmpty) return const {'jpg': 'jpg', 'jpeg': 'jpg', 'png': 'png', 'webp': 'webp'}[ext];
+    return const {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'}[(mimeType ?? '').toLowerCase()];
+  }
+
+  /// Why a picked file cannot be the logo (a translation key), or null.
+  static String? refusal(String path, int bytes, {String? mimeType}) {
+    if (kindOf(path, mimeType: mimeType) == null) return wrongType;
+    if (bytes > maxBytes) return tooBig;
+    return null;
+  }
+
+  static const Map<String, String> _contentTypes = {'jpg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'};
 
   /// The saved address the form holds, or null when it holds none (or a
   /// picture that is not uploaded yet).
@@ -605,13 +654,15 @@ class StoreLogo {
   /// itself, Firebase keeps trying for ten minutes with no connection.
   static const Duration uploadLimit = Duration(minutes: 2);
 
-  /// The name a chosen logo is stored under: its own file name, marked as a
-  /// logo (it never replaces one of the store's photos) and with the moment
-  /// it is uploaded ([at]). An owner's stores share one folder, and Android
-  /// names a pick after the gallery file: without the moment, two stores
-  /// whose logos were picked from files of the same name would share one
-  /// stored picture, the second replacing the first.
-  static String fileName(String path, {DateTime? at}) => 'logo_${photoName(path, at: at)}';
+  /// The name a chosen logo is stored under, as the web panels name it (spec
+  /// F46): `store_logo_{ms}_{rand}.{jpg|png|webp}`. The moment ([at]) and a
+  /// random part keep two logos from ever sharing one file, and the prefix
+  /// keeps a logo from ever replacing a store photo.
+  static String fileName(String path, {DateTime? at, String? mimeType, Random? random}) {
+    final int ms = (at ?? DateTime.now()).millisecondsSinceEpoch;
+    final String rand = (random ?? Random.secure()).nextInt(1 << 32).toRadixString(36).padLeft(7, '0');
+    return 'store_logo_${ms}_$rand.${kindOf(path, mimeType: mimeType) ?? 'jpg'}';
+  }
 
   /// The name a chosen store photo is stored under: its own file name, after
   /// the moment it is uploaded ([at]), for the same reason as [fileName].
@@ -623,14 +674,34 @@ class StoreLogo {
   /// Uploads [picked], a logo, beside the owner's store photos and answers
   /// its address. After [uploadLimit] it fails (a `TimeoutException`) and the
   /// upload is stopped, so nothing goes on behind the form's message.
-  static Future<String> upload(XFile picked) => _upload(picked, fileName(picked.path));
+  static Future<String> upload(XFile picked) {
+    final String name = fileName(picked.path, mimeType: picked.mimeType);
+    final String kind = name.substring(name.lastIndexOf('.') + 1);
+    // Spec F46: `images/store_logo_{ms}_{rand}.{ext}`, as the web panels.
+    return _upload(picked, name, folder: 'images', contentType: _contentTypes[kind]);
+  }
+
+  /// Deletes the file of a logo this app or the web panels uploaded; any
+  /// other address is left alone, and a failure only logs.
+  static Future<void> deleteFile(String url) async {
+    try {
+      final Reference place = FirebaseStorage.instance.refFromURL(url);
+      if (!isLogoFile(place.name)) return;
+      await place.delete();
+    } catch (e) {
+      log('StoreLogo.deleteFile: $e');
+    }
+  }
+
+  /// A stored file name that is a store logo's (never a store photo's).
+  static bool isLogoFile(String name) => name.startsWith('store_logo_') || name.startsWith('logo_');
 
   /// Uploads [picked], a store photo, as [upload] does a logo.
   static Future<String> uploadPhoto(XFile picked) => _upload(picked, photoName(picked.path));
 
-  static Future<String> _upload(XFile picked, String name) async {
-    final Reference place = FirebaseStorage.instance.ref().child('profileImage/${FireStoreUtils.getCurrentUid()}/$name');
-    final UploadTask task = place.putFile(File(picked.path));
+  static Future<String> _upload(XFile picked, String name, {String? folder, String? contentType}) async {
+    final Reference place = FirebaseStorage.instance.ref().child('${folder ?? 'profileImage/${FireStoreUtils.getCurrentUid()}'}/$name');
+    final UploadTask task = place.putFile(File(picked.path), contentType == null ? null : SettableMetadata(contentType: contentType));
     try {
       await task.timeout(uploadLimit);
     } on TimeoutException {

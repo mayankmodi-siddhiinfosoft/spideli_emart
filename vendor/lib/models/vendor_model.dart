@@ -82,8 +82,9 @@ class VendorModel {
   /// and an order's copy of the store never freezes it.
   String? logo;
 
-  /// Whether the store has a logo.
-  bool get hasLogo => (logo ?? '').trim().isNotEmpty;
+  /// Whether the store has a logo the app shows: an `https://` address only
+  /// (spec F46 §4).
+  bool get hasLogo => (logo ?? '').trim().startsWith('https://');
 
   /// The picture that stands for the store in a small tile (the home header,
   /// My Stores, the store picker): its logo, else its first photo.
