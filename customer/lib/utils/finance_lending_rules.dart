@@ -869,8 +869,10 @@ class VoterAssessment {
 
   /// Whether [uid] is shown the credit assessment of [l] (the card, or "not
   /// available" without one): while its group votes on it, to a member who
-  /// votes. Never its borrower, its guarantor, a lender or anyone else, never
-  /// a Loan Centre loan (nobody votes on it), never once the vote is over.
+  /// votes, its guarantor included when they belong to the group. Never its
+  /// borrower, a guarantor from outside the group, a lender or anyone else,
+  /// never a Loan Centre loan (nobody votes on it), never once the vote is
+  /// over.
   static bool shownTo(Loan l, String uid) => LoanActions.hasVote(l) && uid.isNotEmpty && uid != l.borrowerId && l.eligibleVoterIds.contains(uid);
 
   /// The reasons the panel writes in English that the app translates (spec
