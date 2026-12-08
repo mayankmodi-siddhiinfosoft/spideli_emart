@@ -54,6 +54,7 @@ import 'package:driver/services/order_ringtone_service.dart';
 import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/driver_document_status.dart';
 import 'package:driver/themes/app_them_data.dart';
+import 'package:driver/utils/app_links.dart';
 import 'package:driver/utils/cancel_reason_list.dart';
 import 'package:driver/utils/legal_text.dart';
 import 'package:driver/utils/preferences.dart';
@@ -507,11 +508,12 @@ class FireStoreUtils {
 
       fireStore.collection(CollectionName.settings).doc("Version").snapshots().listen((event) {
         if (event.exists) {
-          Constant.googlePlayLink = event.data()!["googlePlayLink"] ?? '';
-          Constant.appStoreLink = event.data()!["appStoreLink"] ?? '';
           Constant.appVersion = event.data()!["app_version"] ?? '';
         }
       });
+
+      // Spec F53: the store links of "Rate the app" and "Share app".
+      AppLinks.listen();
 
       // fireStore.collection(CollectionName.settings).doc('referral_amount').get().then((value) {
       //   Constant.referralAmount = value.data()!['referralAmount'];

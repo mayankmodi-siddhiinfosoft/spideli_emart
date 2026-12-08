@@ -125,8 +125,6 @@ class Constant {
 
   static String distanceType = "km";
 
-  static String googlePlayLink = "";
-  static String appStoreLink = "";
   static String termsAndConditions = "";
   static String privacyPolicy = "";
   static String supportURL = "";

@@ -82,8 +82,6 @@ class Constant {
   static String distanceType = "km";
   static String? referralAmount = "0.0";
 
-  static String googlePlayLink = "";
-  static String appStoreLink = "";
   static String appVersion = "";
   static String termsAndConditions = "";
   static String privacyPolicy = "";

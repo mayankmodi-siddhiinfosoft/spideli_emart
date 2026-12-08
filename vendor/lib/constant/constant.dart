@@ -65,8 +65,6 @@ class Constant {
   static bool? isEmployeeManagement = true;
 
   static String placeholderImage = "";
-  static String googlePlayLink = "";
-  static String appStoreLink = "";
   static String appVersion = "";
   static String storeUrl = "";
   static String termsAndConditions = "";

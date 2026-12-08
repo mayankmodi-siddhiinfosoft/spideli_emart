@@ -4004,4 +4004,7 @@ const Map<String, String> frFR = {
   "The document could not be opened.": "Le document n'a pas pu être ouvert.",
   "attachment_remove": "Retirer",
   "attachment_open": "Ouvrir",
+  // Spec F53: "Share app" and "Rate the app" with the store links set in the admin.
+  "The store link is not available yet.": "Le lien du store n'est pas encore disponible.",
+  "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "Découvrez Spideli, la plateforme e-business multi-vendeurs tout-en-un ultime.",
 };

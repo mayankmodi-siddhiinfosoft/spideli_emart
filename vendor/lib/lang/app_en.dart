@@ -1513,4 +1513,9 @@ const Map<String, String> enUS = {
   "Attached Document": "Attached Document",
   "The document could not be opened.": "The document could not be opened.",
   "attachment_open": "Open",
+  // Spec F53: "Share app" and "Rate the app" with the store links set in the admin.
+  "The store link is not available yet.": "The store link is not available yet.",
+  "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.",
+  "Google Play:": "Google Play:",
+  "App Store:": "App Store:",
 };

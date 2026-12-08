@@ -2,14 +2,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
-import 'package:in_app_review/in_app_review.dart';
 import 'package:vendor/app/change_password_screen/change_password_screen.dart';
 import 'package:vendor/app/customer_subscription_screens/customer_subscription_screen.dart';
 import 'package:vendor/app/employee_role_screens/role_screen.dart';
 import 'package:vendor/app/employee_screens/employee_list_screen.dart';
 import 'package:vendor/app/help_support_screen/help_support_screen.dart';
 import 'package:vendor/themes/theme_controller.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:vendor/app/add_advertisement_screen/advertisement_list_screen.dart';
 import 'package:vendor/app/add_restaurant_screen/add_restaurant_screen.dart';
 import 'package:vendor/app/store_screens/my_stores_screen.dart';
@@ -40,6 +38,7 @@ import 'package:vendor/utils/verified_store.dart';
 import 'package:vendor/utils/account_status.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 import 'package:vendor/utils/store_chat_session.dart';
+import 'package:vendor/widget/app_link_actions.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -370,22 +369,14 @@ class ProfileScreen extends StatelessWidget {
               svg: "assets/icons/ic_share.svg",
               tone: DsTone.info,
               title: "Share app",
-              onPress: () {
-                Share.share(
-                  '${"Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:".tr} ${Constant.googlePlayLink} ${"\n\nApp Store:".tr} ${Constant.appStoreLink}',
-                  subject: 'Look what I made!'.tr,
-                );
-              },
+              onPress: AppLinkActions.share,
             ),
             _tile(
               context,
               svg: "assets/icons/ic_rate.svg",
               tone: DsTone.info,
               title: "Rate the app",
-              onPress: () {
-                final InAppReview inAppReview = InAppReview.instance;
-                inAppReview.requestReview();
-              },
+              onPress: AppLinkActions.rate,
             ),
           ]);
 

@@ -3629,4 +3629,7 @@ const Map<String, String> arAR = {
   "The document could not be opened.": "تعذر فتح المستند.",
   "attachment_remove": "إزالة",
   "attachment_open": "فتح",
+  // Spec F53: "Share app" and "Rate the app" with the store links set in the admin.
+  "The store link is not available yet.": "رابط المتجر غير متوفر بعد.",
+  "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "اطلع على Spideli، المنصة الشاملة متعددة البائعين للأعمال الإلكترونية.",
 };

@@ -64,6 +64,7 @@ import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/service/audio_player_service.dart';
 import 'package:vendor/service/order_ringtone_service.dart';
 import 'package:vendor/themes/app_them_data.dart';
+import 'package:vendor/utils/app_links.dart';
 import 'package:vendor/utils/cancel_reasons.dart';
 import 'package:vendor/utils/chat_unread.dart';
 import 'package:vendor/utils/legal_text.dart';
@@ -575,12 +576,13 @@ class FireStoreUtils {
 
       fireStore.collection(CollectionName.settings).doc("Version").snapshots().listen((event) {
         if (event.exists) {
-          Constant.googlePlayLink = event.data()!["googlePlayLink"] ?? '';
-          Constant.appStoreLink = event.data()!["appStoreLink"] ?? '';
           Constant.appVersion = event.data()!["app_version"] ?? '';
           Constant.storeUrl = event.data()!["storeUrl"] ?? '';
         }
       });
+
+      // Spec F53: the store links of "Rate the app" and "Share app".
+      AppLinks.listen();
 
       fireStore.collection(CollectionName.settings).doc("specialDiscountOffer").get().then((dineinresult) {
         if (dineinresult.exists) {

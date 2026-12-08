@@ -21,10 +21,9 @@ import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
 import 'package:driver/utils/account_status.dart';
 import 'package:driver/utils/driver_verified_badge.dart';
+import 'package:driver/widget/app_link_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:in_app_review/in_app_review.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../vehicle_information_screen/vehicle_information_screen.dart';
 
@@ -310,9 +309,7 @@ class DrawerView extends StatelessWidget {
                           showChevron: true,
                           onTap: () {
                             Get.back();
-                            Share.share(
-                                '${'Check out spideli, your ultimate food delivery application!'.tr} \n\n${'Google Play:'.tr} ${Constant.googlePlayLink} \n\n${'App Store:'.tr} ${Constant.appStoreLink}',
-                                subject: 'Look what I made!'.tr);
+                            AppLinkActions.share();
                           },
                         ),
                         DsListTile(
@@ -321,8 +318,7 @@ class DrawerView extends StatelessWidget {
                           showChevron: true,
                           onTap: () {
                             Get.back();
-                            final InAppReview inAppReview = InAppReview.instance;
-                            inAppReview.requestReview();
+                            AppLinkActions.rate();
                           },
                         ),
                       ],

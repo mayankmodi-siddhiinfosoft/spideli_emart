@@ -845,4 +845,7 @@ const Map<String, String> lnAr = {
   // F51: the one-time acceptance of a driver who has none on record.
   "Before you continue": "قبل المتابعة",
   "Please read and accept the Terms and Conditions and the Privacy Policy to keep using the app.": "يرجى قراءة الشروط والأحكام وسياسة الخصوصية والموافقة عليها لمواصلة استخدام التطبيق.",
+  // Spec F53: "Share app" and "Rate the app" with the store links set in the admin.
+  "The store link is not available yet.": "رابط المتجر غير متوفر بعد.",
+  "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "اطلع على Spideli، المنصة الشاملة متعددة البائعين للأعمال الإلكترونية.",
 };

@@ -1300,4 +1300,7 @@ const Map<String, String> trFR = {
   // F51: the one-time acceptance of a driver who has none on record.
   "Before you continue": "Avant de continuer",
   "Please read and accept the Terms and Conditions and the Privacy Policy to keep using the app.": "Veuillez lire et accepter les Conditions générales et la Politique de confidentialité pour continuer à utiliser l’application.",
+  // Spec F53: "Share app" and "Rate the app" with the store links set in the admin.
+  "The store link is not available yet.": "Le lien du store n’est pas encore disponible.",
+  "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "Découvrez Spideli, la plateforme e-business multi-vendeurs tout-en-un ultime.",
 };

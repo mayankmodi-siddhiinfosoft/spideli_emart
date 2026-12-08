@@ -15,6 +15,7 @@ import 'package:customer/models/rental_order_model.dart';
 import 'package:customer/models/rental_package_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/models/zone_model.dart';
+import 'package:customer/utils/app_links.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -1008,12 +1009,13 @@ class FireStoreUtils {
 
       fireStore.collection(CollectionName.settings).doc("Version").snapshots().listen((event) {
         if (event.exists && event.data() != null) {
-          Constant.googlePlayLink = event.data()?["googlePlayLink"] ?? '';
-          Constant.appStoreLink = event.data()?["appStoreLink"] ?? '';
           Constant.appVersion = event.data()?["app_version"] ?? '';
           Constant.websiteUrl = event.data()?["websiteUrl"] ?? '';
         }
       });
+
+      // Spec F53: the store links of "Rate the app" and "Share app".
+      AppLinks.listen();
 
       final storySnap = await fireStore.collection(CollectionName.settings).doc('story').get();
 

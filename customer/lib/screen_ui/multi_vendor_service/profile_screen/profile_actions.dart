@@ -5,28 +5,20 @@ import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
 import 'package:customer/utils/account_removal.dart';
 import 'package:customer/utils/push_token_sync.dart';
+import 'package:customer/widget/app_link_actions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:in_app_review/in_app_review.dart';
-import 'package:share_plus/share_plus.dart';
 
 /// The account actions of the profile screens - the app's Profile tab and
 /// Spideli Finance's Profile tab run the same code, so both behave alike.
 abstract final class ProfileActions {
-  /// Shares the store links of the app.
-  static void shareApp() {
-    SharePlus.instance.share(
-      ShareParams(
-        text:
-            '${'Check out spideli, the ultimate all-in-one multi-vendor eBusiness platform.'.tr} \n\n${'Google Play:'.tr} ${Constant.googlePlayLink} \n\n${'App Store:'.tr} ${Constant.appStoreLink}',
-        subject: 'Look what I made!'.tr,
-      ),
-    );
-  }
+  /// "Share app" (spec F53): the phone's share menu with the text to share
+  /// and this app's store links.
+  static Future<void> shareApp() => AppLinkActions.share();
 
-  /// Asks the store for the in-app rating sheet.
-  static void rateApp() => InAppReview.instance.requestReview();
+  /// "Rate the app" (spec F53): this phone's store page for the app.
+  static Future<void> rateApp() => AppLinkActions.rate();
 
   /// Asks first, then signs out on this phone and opens the login screen.
   static void confirmLogout(BuildContext context) {
