@@ -178,5 +178,25 @@ void main() {
       expect(c.selectedBrands.value.id, isNull);
       expect(c.isLoading.value, isFalse);
     });
+
+    test('the store app reads only its section\'s brands, never the whole list', () async {
+      expect([for (final b in await FireStoreUtils.getBrands(_electronics)) b.title], ['HP']);
+      expect([for (final b in await FireStoreUtils.getBrands(' $_fashion ')) b.title], unorderedEquals(['Adidas', 'NIKE']));
+      expect(await FireStoreUtils.getBrands(null), isEmpty);
+      expect(await FireStoreUtils.getBrands(''), isEmpty);
+    });
+
+    test('a store without a section is offered no brand rather than every brand', () async {
+      await db.doc('vendors/v1').update({'section_id': ''});
+      Constant.userModel = UserModel(id: 'u1', vendorID: 'v1');
+      Constant.selectedSection = SectionModel(serviceTypeFlag: 'ecommerce-service');
+      final c = await form();
+      expect(offered(c), isEmpty);
+    });
+
+    test('one brand by id, and null when it was deleted', () async {
+      expect((await FireStoreUtils.getBrandById('b1'))?.title, 'Adidas');
+      expect(await FireStoreUtils.getBrandById('deleted_brand'), isNull);
+    });
   });
 }

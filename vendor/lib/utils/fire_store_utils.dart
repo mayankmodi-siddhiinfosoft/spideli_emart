@@ -1405,15 +1405,26 @@ class FireStoreUtils {
     return attributeList;
   }
 
-  static Future<List<BrandsModel>> getBrands() async {
-    List<BrandsModel> attributeList = [];
-    await fireStore.collection(CollectionName.brands).get().then((value) {
-      for (var element in value.docs) {
-        BrandsModel favouriteModel = BrandsModel.fromJson(element.data());
-        attributeList.add(favouriteModel);
-      }
-    });
-    return attributeList;
+  /// The brands of [sectionId] (client point 43: a store is offered only its
+  /// own section's, never every brand). Without a section, none.
+  static Future<List<BrandsModel>> getBrands(String? sectionId) async {
+    final String section = (sectionId ?? '').trim();
+    if (section.isEmpty) return [];
+    final value = await fireStore.collection(CollectionName.brands).where('sectionId', isEqualTo: section).get();
+    return [for (final doc in value.docs) BrandsModel.fromJson(doc.data())];
+  }
+
+  /// One brand, or null when it no longer exists or cannot be read: the brand
+  /// an older product already has, which may be another section's.
+  static Future<BrandsModel?> getBrandById(String brandId) async {
+    try {
+      final doc = await fireStore.collection(CollectionName.brands).doc(brandId).get();
+      final Map<String, dynamic>? data = doc.data();
+      return data == null ? null : BrandsModel.fromJson(data);
+    } catch (e) {
+      log("FireStoreUtils.getBrandById: $e");
+      return null;
+    }
   }
 
   static Future<DeliveryCharge?> getDeliveryCharge() async {

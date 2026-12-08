@@ -200,8 +200,8 @@ class AddProductController extends GetxController {
     });
 
     // Client point 43: only the brands of the store's own section.
-    final List<BrandsModel> allBrands = await FireStoreUtils.getBrands();
-    brandsList.value = BrandsModel.ofSection(allBrands, storeSectionId);
+    final List<BrandsModel> sectionBrands = await FireStoreUtils.getBrands(storeSectionId);
+    brandsList.value = BrandsModel.ofSection(sectionBrands, storeSectionId);
 
     dynamic argumentData = Get.arguments;
     if (argumentData != null) {
@@ -278,7 +278,8 @@ class AddProductController extends GetxController {
           // stays on it, and in the list, until the store chooses another.
           // One that no longer exists leaves the product without a brand
           // instead of failing to open it.
-          brandsList.value = BrandsModel.ofSection(allBrands, storeSectionId, keep: brandId);
+          final BrandsModel? kept = sectionBrands.any((b) => b.id == brandId) ? null : await FireStoreUtils.getBrandById(brandId);
+          brandsList.value = BrandsModel.ofSection([...sectionBrands, ?kept], storeSectionId, keep: brandId);
           final BrandsModel? current = brandsList.where((b) => b.id == brandId).firstOrNull;
           if (current != null) selectedBrands.value = current;
         }

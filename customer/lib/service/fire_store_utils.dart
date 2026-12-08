@@ -700,11 +700,17 @@ class FireStoreUtils {
     return list;
   }
 
+  /// A brand's published products in the section the customer is in (client
+  /// point 43: a product shows in its own section only, even when a store
+  /// gave it another section's brand). Without a section, none.
   static Future<List<ProductModel>> getProductListByBrandId(String brandId) async {
     List<ProductModel> list = [];
+    final String sectionId = (Constant.sectionConstantModel?.id ?? '').trim();
+    if (sectionId.isEmpty) return list;
     await fireStore
         .collection(CollectionName.vendorProducts)
         .where('brandID', isEqualTo: brandId)
+        .where('section_id', isEqualTo: sectionId)
         .where('publish', isEqualTo: true)
         .get()
         .then((value) {

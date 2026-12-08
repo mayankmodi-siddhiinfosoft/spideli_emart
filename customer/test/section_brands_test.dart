@@ -113,4 +113,43 @@ void main() {
       expect(await shown(''), isEmpty);
     });
   });
+
+  group('a brand\'s products', () {
+    late FakeFirebaseFirestore db;
+
+    Future<List<String?>> listed(String? section, String brand) async {
+      Constant.sectionConstantModel = section == null ? null : SectionModel(id: section);
+      return [for (final p in await FireStoreUtils.getProductListByBrandId(brand)) p.name];
+    }
+
+    setUp(() async {
+      db = FakeFirebaseFirestore();
+      FireStoreUtils.fireStore = db;
+      for (final p in [
+        {'id': 'p1', 'name': 'Adidas shirt', 'brandID': 'b1', 'section_id': _fashion, 'publish': true},
+        // A store gave a laptop the Adidas brand before brands followed the section.
+        {'id': 'p2', 'name': 'Laptop', 'brandID': 'b1', 'section_id': _electronics, 'publish': true},
+        {'id': 'p3', 'name': 'Hidden shoe', 'brandID': 'b1', 'section_id': _fashion, 'publish': false},
+        {'id': 'p4', 'name': 'Nike cap', 'brandID': 'b3', 'section_id': _fashion, 'publish': true},
+      ]) {
+        await db.collection('vendor_products').doc(p['id'] as String).set(p);
+      }
+    });
+
+    tearDown(() => Constant.sectionConstantModel = null);
+
+    test('only the products of the section the customer is in', () async {
+      expect(await listed(_fashion, 'b1'), ['Adidas shirt']);
+      expect(await listed(_electronics, 'b1'), ['Laptop']);
+    });
+
+    test('no other brand\'s products and no unpublished product', () async {
+      expect(await listed(_fashion, 'b1'), isNot(contains('Nike cap')));
+      expect(await listed(_fashion, 'b1'), isNot(contains('Hidden shoe')));
+    });
+
+    test('before a section is chosen, none', () async {
+      expect(await listed(null, 'b1'), isEmpty);
+    });
+  });
 }
