@@ -8,6 +8,7 @@ import 'package:customer/screen_ui/finance/finance_dashboard_screen.dart';
 import 'package:customer/screen_ui/finance/finance_home_screen.dart';
 import 'package:customer/screen_ui/finance/finance_region_gate.dart';
 import 'package:customer/screen_ui/finance/finance_restriction.dart';
+import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/kyc_screen.dart';
 import 'package:customer/screen_ui/finance/security_screens.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart';
@@ -36,7 +37,6 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/account_status.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/widget/live_unread_badge.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -280,15 +280,37 @@ class _ProfileHeaderState extends State<_ProfileHeader> {
     if (mounted) setState(() {});
   }
 
-  /// Whether the user turned on two-step verification (an SMS second factor).
-  late final Future<bool> _twoStep = () async {
+  /// Whether the user turned on two-step verification (an SMS second factor),
+  /// read again when Finance > Security turns it on or off.
+  late Future<bool> _twoStep = _readTwoStep();
+
+  static Future<bool> _readTwoStep() async {
     try {
-      final u = FirebaseAuth.instance.currentUser;
+      final u = FinanceReauth.currentUser();
       return u != null && (await u.multiFactor.getEnrolledFactors()).isNotEmpty;
     } catch (_) {
       return false;
     }
-  }();
+  }
+
+  void _twoStepChanged() {
+    if (!mounted) return;
+    setState(() {
+      _twoStep = _readTwoStep();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FinanceTwoStep.changes.addListener(_twoStepChanged);
+  }
+
+  @override
+  void dispose() {
+    FinanceTwoStep.changes.removeListener(_twoStepChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -374,7 +396,7 @@ class _ProfileHeaderState extends State<_ProfileHeader> {
                     ),
                     fact(
                       "Two-step".tr,
-                      FutureBuilder<bool>(future: _twoStep, builder: (context, on) => Text(!on.hasData ? '…' : (on.data! ? "On".tr : "Turned off".tr))),
+                      FutureBuilder<bool>(future: _twoStep, builder: (context, on) => Text(!on.hasData ? '…' : (on.data! ? FinanceTwoStep.onKey : FinanceTwoStep.offKey).tr)),
                     ),
                   ]),
                 ]),

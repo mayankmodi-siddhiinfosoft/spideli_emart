@@ -13,6 +13,10 @@ abstract final class MfaErrors {
   static const String smsBlocked = 'SMS codes cannot be sent to this country yet. Please contact support.';
   static const String fallback = 'Could not complete two-step verification. Please try again.';
 
+  /// Spec F50 §3.2: a wrong code, and Firebase's `too-many-requests`.
+  static const String wrongCode = 'This code is not right.';
+  static const String tooManyTries = 'Too many tries. Try again later.';
+
   /// Codes arrive as 'operation-not-allowed', 'OPERATION_NOT_ALLOWED' or
   /// 'auth/operation-not-allowed' depending on the platform.
   static String normalize(String code) {
@@ -32,13 +36,13 @@ abstract final class MfaErrors {
         'unverified-email' => 'Verify your email address before turning on two-step verification.',
         'unsupported-first-factor' => 'Two-step verification is for accounts that sign in with an email address, Google, Apple or LinkedIn.',
         'unsupported-second-factor' => 'This account uses a second step this app does not offer. Please contact support.',
-        'invalid-verification-code' => 'Invalid code.',
+        'invalid-verification-code' => wrongCode,
         'missing-verification-code' => 'Enter the 6-digit code sent by SMS.',
         'session-expired' || 'code-expired' || 'invalid-verification-id' || 'missing-verification-id' => 'This code has expired. Send a new code.',
         'invalid-phone-number' || 'missing-phone-number' => 'Enter a valid phone number with its country code.',
         'second-factor-already-in-use' => 'This phone number already receives your codes.',
         'maximum-second-factor-count-exceeded' => 'You cannot add more phone numbers.',
-        'too-many-requests' => 'Too many attempts. Please try again later.',
+        'too-many-requests' => tooManyTries,
         'quota-exceeded' => 'Too many codes were sent. Please try again later.',
         'code-not-sent' => 'The code could not be sent. Please try again.',
         'network-request-failed' || 'unavailable' => 'No internet connection. Please check your connection and try again.',
@@ -70,11 +74,36 @@ abstract final class MfaPhone {
     return normalize('$cc$n') ?? '';
   }
 
-  /// "•••• 5678": a phone number without most of its digits (the label
-  /// saved with the factor, never the whole number).
+  /// The name the factor is enrolled with (spec F50 §3.1): data, kept in
+  /// English; the screens show the masked number instead.
+  static const String displayName = 'Phone';
+
+  /// The number the code sheet starts with (spec F50 §3.1): the profile's
+  /// phone; a profile number without its country code takes [regionDial]
+  /// ("+237", the country of the customer's region); no profile number, the
+  /// region's code alone for the customer to complete.
+  static String prefill({String? countryCode, String? number, String regionDial = ''}) {
+    final String own = fromProfile(countryCode, number);
+    if (own.isNotEmpty) return own;
+    final String dial = regionDial.trim();
+    if (dial.isEmpty) return '';
+    final String code = dial.startsWith('+') ? dial : '+$dial';
+    final String n = (number ?? '').trim();
+    // As stored: a leading 0 is part of the number in some countries (Côte
+    // d'Ivoire), the customer corrects the field where it is not.
+    if (n.isNotEmpty && (countryCode ?? '').trim().isEmpty) {
+      final String? full = normalize('$code$n');
+      if (full != null) return full;
+    }
+    return '$code ';
+  }
+
+  /// "••• 69": a phone number with only its last two digits (spec F50 §3.1).
+  /// Firebase already hides most of the number it gives at sign-in
+  /// ("+*******6969"), this is what the screens show of it.
   static String masked(String phone) {
     final String digits = phone.replaceAll(RegExp(r'\D'), '');
-    return digits.length < 4 ? phone : '•••• ${digits.substring(digits.length - 4)}';
+    return digits.length < 4 ? phone : '••• ${digits.substring(digits.length - 2)}';
   }
 
   /// When a factor was enrolled: Firebase gives seconds since the epoch

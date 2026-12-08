@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:customer/screen_ui/finance/fin_ds.dart';
+import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
@@ -79,6 +80,9 @@ class _MainWalletMoveButtonsState extends State<MainWalletMoveButtons> {
     // F36: a move either way is a new use of the Finance wallet: while the
     // admin has switched it off, the tap says why.
     if (!await FinanceUi.serviceOn(FinanceModules.wallet) || !mounted) return;
+    // Spec F50: from the main wallet, a move opens Finance's wallet: the
+    // 12-hour check first (inside Finance it was done at the entrance).
+    if (!widget.financeSide && (!await FinanceEntrance.check() || !mounted)) return;
     final moved = await Get.to<bool>(() => MainWalletMoveScreen(direction: d, load: widget.load));
     if (moved == true) widget.onMoved?.call();
     _reload();

@@ -130,7 +130,9 @@ void main() {
       expect(MfaErrors.messageKey('auth/operation-not-allowed'), MfaErrors.notAvailable);
       expect(MfaErrors.messageKey('requires-recent-login'), contains('confirm it is you'));
       expect(MfaErrors.messageKey('unverified-email'), contains('Verify your email'));
-      expect(MfaErrors.messageKey('invalid-verification-code'), 'Invalid code.');
+      // Spec F50 section 3.2.
+      expect(MfaErrors.messageKey('invalid-verification-code'), 'This code is not right.');
+      expect(MfaErrors.messageKey('TOO_MANY_REQUESTS'), 'Too many tries. Try again later.');
       expect(MfaErrors.messageKey('session-expired'), 'This code has expired. Send a new code.');
       expect(MfaErrors.messageKey('something-new'), MfaErrors.fallback);
     });
@@ -161,9 +163,22 @@ void main() {
       expect(MfaPhone.fromProfile('', '612'), '');
     });
 
+    test('the number reaching the profile, else the country of the region (spec F50)', () {
+      expect(MfaPhone.prefill(countryCode: '+237', number: '612345678', regionDial: '+241'), '+237612345678', reason: "the profile's own country");
+      expect(MfaPhone.prefill(countryCode: '', number: '612345678', regionDial: '+237'), '+237612345678');
+      expect(MfaPhone.prefill(number: '0707070707', regionDial: '225'), '+2250707070707', reason: 'a leading 0 is part of some numbers');
+      expect(MfaPhone.prefill(regionDial: '+237'), '+237 ', reason: 'the code alone, the customer completes it');
+      expect(MfaPhone.prefill(countryCode: '+237', number: '12', regionDial: '+237'), '+237 ');
+      expect(MfaPhone.prefill(), '');
+    });
+
     test('masked label and enrolment date', () {
-      expect(MfaPhone.masked('+237612345678'), '•••• 5678');
+      // Spec F50: "••• 69", also from the number Firebase hides at sign-in.
+      expect(MfaPhone.masked('+237612345669'), '••• 69');
+      expect(MfaPhone.masked('+*******6969'), '••• 69');
+      expect(MfaPhone.masked('•••• 5678'), '••• 78', reason: 'a label saved before F50');
       expect(MfaPhone.masked('12'), '12');
+      expect(MfaPhone.displayName, 'Phone');
       final at = DateTime.utc(2026, 10, 14, 9);
       expect(MfaPhone.enrolledAt(at.millisecondsSinceEpoch / 1000)!.toUtc(), at, reason: 'seconds');
       expect(MfaPhone.enrolledAt(at.millisecondsSinceEpoch)!.toUtc(), at, reason: 'milliseconds');

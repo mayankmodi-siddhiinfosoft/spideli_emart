@@ -1,6 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/screen_ui/finance/coach_screens.dart';
+import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/help_support_screen/help_support_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/profile_screen/profile_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
@@ -39,7 +40,14 @@ class HomeMenuBar extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  HomeMenuItem(icon: Icons.auto_awesome_outlined, label: "AI Assistant".tr, onTap: () => Get.to(() => const AiAssistantScreen())),
+                  HomeMenuItem(
+                    icon: Icons.auto_awesome_outlined,
+                    label: "AI Assistant".tr,
+                    // Finance's assistant: the 12-hour check first (spec F50).
+                    onTap: () async {
+                      if (await FinanceEntrance.check()) Get.to(() => const AiAssistantScreen());
+                    },
+                  ),
                   HomeMenuItem(icon: Icons.account_balance_wallet_outlined, label: "Wallet".tr, onTap: () => Get.to(() => const WalletScreen(showBack: true))),
                   HomeMenuItem(icon: Icons.support_agent_rounded, label: "Help".tr, onTap: () => Get.to(() => HelpSupportScreen(isNavigateViaNotification: false))),
                   HomeMenuItem(

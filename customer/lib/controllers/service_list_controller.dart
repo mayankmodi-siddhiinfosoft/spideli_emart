@@ -4,6 +4,7 @@ import 'dart:developer';
 import 'package:customer/models/provider_serivce_model.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/models/vendor_model.dart';
+import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/multi_vendor_service/restaurant_details_screen/restaurant_details_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.dart';
 import 'package:customer/screen_ui/events/event_details_screen.dart';
@@ -172,9 +173,12 @@ class ServiceListController extends GetxController {
     if (FinanceSection.isFinance(sectionModel)) {
       if (auth.FirebaseAuth.instance.currentUser == null) {
         Get.offAll(() => const LoginScreen());
-      } else {
-        await Get.to(() => const FinanceDashboardScreen());
+        return;
       }
+      // Spec F50: after 12 hours the customer confirms it is them first;
+      // cancelled, they stay here.
+      if (!await FinanceEntrance.check()) return;
+      await Get.to(() => const FinanceDashboardScreen());
       return;
     }
     try {

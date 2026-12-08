@@ -1,14 +1,18 @@
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
+import 'package:country_code_picker/country_code_picker.dart' show codes;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
+import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/email_verification.dart';
 import 'package:customer/utils/finance_rules.dart' show ltr;
 import 'package:customer/utils/finance_security_rules.dart';
 import 'package:customer/utils/mfa_challenge.dart';
+import 'package:customer/utils/region_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -21,17 +25,140 @@ String _day(DateTime d) => ltr(DateFormat('dd MMM yyyy').format(d));
 
 // ------------------------------------------------------------- security
 
-/// Finance > Profile > Security: two-step verification (Firebase Auth
-/// multi-factor, an SMS code at each sign-in). Shows whether it is on, the
-/// phone numbers that receive the codes, adds one (SMS code to confirm it)
-/// and removes one (after confirming it is the user).
+/// Two-step verification of Spideli Finance (spec F50): what the screens
+/// show and when Finance Home recommends it. The second factor lives in
+/// Firebase Authentication only; nothing about it is written to Firestore.
+abstract final class FinanceTwoStep {
+  /// The status, in the feminine of "la validation" in French (translation keys).
+  static const String onKey = 'two_step_on';
+  static const String offKey = 'two_step_off';
+
+  /// Texts of spec F50 section 3.4 (translation keys).
+  static const String onWith = 'On: a code is sent to @phone when you sign in';
+  static const String banner = 'Protect your Finance account: turn on two-step verification.';
+  static const String phoneAccount = 'Your sign-in already uses an SMS code. Spideli Finance asks it again when you open Finance.';
+  static const String confirmEmailFirst = 'Confirm your e-mail first, then come back.';
+  static const String turnedOn = 'Two-step verification is on. We will send you a code when you sign in.';
+  static const String lessProtected = 'Your Finance account will be less protected.';
+
+  /// Bumped when it is turned on or off: the banner and the profile follow.
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
+  /// Whether Finance Home recommends turning it on. Replaced by tests.
+  static Future<bool> Function() recommended = _recommended;
+
+  static Future<bool> _recommended() async {
+    try {
+      final User? user = FinanceReauth.currentUser();
+      if (user == null) return false;
+      final List<MultiFactorInfo> factors = await user.multiFactor.getEnrolledFactors();
+      return FinanceTwoStepRules.recommend(enrolledFactors: factors.length, eligibility: eligibilityOf(user));
+    } catch (_) {
+      // Unknown: no banner rather than a wrong one.
+      return false;
+    }
+  }
+
+  static MfaEligibility eligibilityOf(User user) =>
+      MfaEligibility.of(providerIds: user.providerData.map((p) => p.providerId), email: user.email, emailVerified: user.emailVerified);
+
+  /// Whether the account signs in with its phone number.
+  static bool phoneSignIn(User user) => user.providerData.any((p) => p.providerId == 'phone');
+
+  /// What is shown of a factor's number: its last two digits.
+  static String shown(MultiFactorInfo f) => MfaPhone.masked(f is PhoneMultiFactorInfo && f.phoneNumber.isNotEmpty ? f.phoneNumber : (f.displayName ?? ''));
+}
+
+/// Finance Home: recommends two-step verification while it is off (spec
+/// F50 section 2), and opens Finance > Security.
+class FinanceTwoStepBanner extends StatefulWidget {
+  const FinanceTwoStepBanner({super.key});
+
+  @override
+  State<FinanceTwoStepBanner> createState() => _FinanceTwoStepBannerState();
+}
+
+class _FinanceTwoStepBannerState extends State<FinanceTwoStepBanner> {
+  late Future<bool> _show = FinanceTwoStep.recommended();
+
+  @override
+  void initState() {
+    super.initState();
+    FinanceTwoStep.changes.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    FinanceTwoStep.changes.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    setState(() {
+      _show = FinanceTwoStep.recommended();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: _show,
+      builder: (context, snap) {
+        if (snap.data != true) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: DsSpace.lg),
+          child: DsInlineAlert(
+            tone: DsTone.info,
+            icon: Icons.shield_outlined,
+            message: FinanceTwoStep.banner.tr,
+            actionLabel: "Turn on".tr,
+            onAction: () async {
+              await Get.to(() => const FinanceSecurityScreen());
+              _reload();
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Finance > Profile > Security: two-step verification (spec F50 section
+/// 3.1): Firebase Auth multi-factor, an SMS code at each sign-in. On (the
+/// number that receives the codes, masked) or Off; turning it on confirms
+/// the e-mail first when Firebase needs it, then the phone number by SMS;
+/// turning it off asks to confirm and sign in again.
 ///
 /// Needs Identity Platform with SMS multi-factor turned on for the Firebase
-/// project; until then adding a number says "Two-step verification is not
-/// available yet." Firebase also requires a verified email address and does
-/// not offer a second factor to accounts that sign in with a phone number.
+/// project (it is, since October 2026), and the countries of the regions in
+/// its SMS region policy. Firebase does not offer a second factor to
+/// accounts that sign in with a phone number: they are told the code is
+/// already their sign-in, and asked again when they open Finance.
 class FinanceSecurityScreen extends StatefulWidget {
   const FinanceSecurityScreen({super.key});
+
+  /// Sends the e-mail confirmation link (spec F39). Replaced by tests.
+  @visibleForTesting
+  static Future<bool> Function(User user) sendEmailLink = EmailVerification.sendLink;
+
+  /// "+237", the country of the customer's Finance region, for the number
+  /// the form starts with. Replaced by tests.
+  @visibleForTesting
+  static String Function() regionDial = _regionDial;
+
+  static String _regionDial() {
+    try {
+      final String iso = (RegionService.regionById(FinanceRegion.currentId)?.countryCode ?? '').trim().toUpperCase();
+      if (iso.isEmpty) return '';
+      for (final Map<String, String> country in codes) {
+        if (country['code'] == iso) return country['dial_code'] ?? '';
+      }
+    } catch (_) {
+      // Regions not loaded: the customer types the code.
+    }
+    return '';
+  }
 
   @override
   State<FinanceSecurityScreen> createState() => _FinanceSecurityScreenState();
@@ -44,6 +171,8 @@ class _Account {
   final List<MultiFactorInfo> factors;
 
   const _Account(this.user, this.eligibility, this.factors);
+
+  bool get on => factors.isNotEmpty;
 }
 
 class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
@@ -52,20 +181,23 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
   /// An action is running: its button is disabled.
   bool _busy = false;
 
+  /// What turning it on said about the e-mail (a translation key), shown
+  /// until the screen is left.
+  String? _emailNote;
+
   /// Null when nobody is signed in.
   Future<_Account?> _load() async {
-    final User? current = FirebaseAuth.instance.currentUser;
+    final User? current = FinanceReauth.currentUser();
     if (current == null) return null;
     try {
-      // The email may just have been verified (link opened in the mail app).
+      // The e-mail may just have been confirmed (link opened in the mail app).
       await current.reload();
     } catch (_) {
       // Offline: the last known state.
     }
-    final User user = FirebaseAuth.instance.currentUser ?? current;
+    final User user = FinanceReauth.currentUser() ?? current;
     final List<MultiFactorInfo> factors = await user.multiFactor.getEnrolledFactors();
-    final MfaEligibility eligibility = MfaEligibility.of(providerIds: user.providerData.map((p) => p.providerId), email: user.email, emailVerified: user.emailVerified);
-    return _Account(user, eligibility, factors);
+    return _Account(user, FinanceTwoStep.eligibilityOf(user), factors);
   }
 
   void _refresh() {
@@ -74,6 +206,12 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
         _future = _load();
       });
     }
+  }
+
+  /// Turned on or off: this screen, Finance Home's banner and the profile.
+  void _changed() {
+    _refresh();
+    FinanceTwoStep.changes.value++;
   }
 
   @override
@@ -98,55 +236,52 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
 
   Widget _content(BuildContext context, _Account a) {
     final c = DsColors.of(context);
-    final bool on = a.factors.isNotEmpty;
+    final bool on = a.on;
+    // Phone-number accounts cannot add a second factor (spec F50 section 3.1.2).
+    final bool cannot = !on && a.eligibility == MfaEligibility.unsupportedSignIn;
     return FinBody(children: [
       FinHeader(
         icon: on ? Icons.verified_user_outlined : Icons.shield_outlined,
         overline: "Sign-in security".tr,
         title: "Two-step verification".tr,
         subtitle: on
-            ? "On: each sign-in also asks for a code sent by SMS to your phone.".tr
-            : "Off: turn it on to be asked for a code sent by SMS each time you sign in, in addition to your password.".tr,
+            ? FinanceTwoStep.onWith.trParams({'phone': ltr(FinanceTwoStep.shown(a.factors.first))})
+            : cannot
+                ? null
+                : FinanceTwoStep.banner.tr,
         status: on ? 'active' : 'off',
-        statusLabel: on ? "On".tr : "Turned off".tr,
+        statusLabel: (on ? FinanceTwoStep.onKey : FinanceTwoStep.offKey).tr,
       ),
-      if (a.eligibility == MfaEligibility.unsupportedSignIn)
+      if (cannot)
         FinNotice(
-          "You sign in with your phone number: each sign-in already asks for a code sent by SMS. Two-step verification is for accounts that sign in with an email address, Google, Apple or LinkedIn.".tr,
+          FinanceTwoStep.phoneSignIn(a.user) ? FinanceTwoStep.phoneAccount.tr : MfaErrors.messageKey('unsupported-first-factor').tr,
         ),
-      if (a.eligibility == MfaEligibility.emailUnverified) ...[
-        FinNotice(
-          "Two-step verification needs a verified email address. Open the link we send to @email, then come back here.".trParams({'email': a.user.email ?? ''}),
-          title: "Verify your email address".tr,
-          tone: DsTone.warning,
-          actionLabel: "Send verification email".tr,
-          onAction: _sendVerification,
+      if (!on && _emailNote != null) FinNotice(_emailNote!.tr, title: EmailVerification.title.tr, tone: DsTone.warning),
+      if (on)
+        FinSection(
+          title: "Phone numbers for codes".tr,
+          divided: true,
+          footnote: "Keep a number you can always receive SMS on. If you lose access to it, contact support.".tr,
+          children: [for (final f in a.factors) _factorTile(f)],
         ),
-        const DsGap(DsSpace.sm),
-        DsButton.ghost(label: "I have verified my email".tr, icon: Icons.refresh_rounded, expand: true, onPressed: _refresh),
-      ],
-      FinSection(
-        title: "Phone numbers for codes".tr,
-        divided: true,
-        footnote: on ? "Keep a number you can always receive SMS on. If you lose access to it, contact support.".tr : null,
-        children: on
-            ? [for (final f in a.factors) _factorTile(context, f, a.factors.length)]
-            : [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
-                  child: Text("No phone number yet.".tr, style: DsTypography.body.copyWith(color: c.textSecondary)),
-                ),
-              ],
-      ),
-      if (a.eligibility == MfaEligibility.ready) ...[
+      if (!cannot) ...[
         const DsGap(DsSpace.lg),
-        DsButton.primary(
-          label: on ? "Add another phone number".tr : "Turn on two-step verification".tr,
-          icon: on ? Icons.add_rounded : Icons.lock_outline_rounded,
-          expand: true,
-          loading: _busy,
-          onPressed: _busy ? null : () => _enroll(first: !on),
-        ),
+        if (on)
+          DsButton.dangerTonal(
+            label: "Turn off two-step verification".tr,
+            icon: Icons.lock_open_rounded,
+            expand: true,
+            loading: _busy,
+            onPressed: _busy ? null : () => _turnOff(a),
+          )
+        else
+          DsButton.primary(
+            label: "Turn on two-step verification".tr,
+            icon: Icons.lock_outline_rounded,
+            expand: true,
+            loading: _busy,
+            onPressed: _busy ? null : () => _turnOn(a),
+          ),
       ],
       FinSection(
         title: "Good to know".tr,
@@ -163,59 +298,58 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
     ]);
   }
 
-  Widget _factorTile(BuildContext context, MultiFactorInfo f, int count) {
+  /// A number that receives the codes: shown masked, read only.
+  Widget _factorTile(MultiFactorInfo f) {
     final DateTime? added = MfaPhone.enrolledAt(f.enrollmentTimestamp);
     return FinListTile(
       icon: Icons.sms_outlined,
       iconTone: DsTone.success,
-      title: ltr(_phoneOf(f)),
+      title: ltr(FinanceTwoStep.shown(f)),
       subtitle: added == null ? null : '${"Added on".tr} ${_day(added)}',
-      // The whole row removes it: one target, read as one by screen readers.
-      trailing: Text("Remove".tr, style: DsTypography.label.copyWith(color: DsColors.of(context).dangerStrong)),
-      onTap: _busy ? null : () => _remove(f, count),
     );
   }
 
-  static String _phoneOf(MultiFactorInfo f) => f is PhoneMultiFactorInfo && f.phoneNumber.isNotEmpty ? f.phoneNumber : (f.displayName ?? "Phone".tr);
+  // ── Turn on ───────────────────────────────────────────────────────────
 
-  Future<void> _sendVerification() async {
-    final User? user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    String message;
-    ShowToastDialog.showLoader("Please wait...".tr);
-    try {
-      await user.sendEmailVerification();
-      message = "Verification email sent. Open the link it contains, then come back here.";
-    } on FirebaseAuthException catch (e) {
-      message = MfaErrors.messageKey(e.code);
-    } catch (_) {
-      message = MfaErrors.fallback;
-    }
-    ShowToastDialog.closeLoader();
-    ShowToastDialog.showToast(message.tr);
-  }
-
-  // ── Add a phone number ────────────────────────────────────────────────
-
-  Future<void> _enroll({required bool first}) async {
-    final String? phone = await finSheet<String>(
-      title: "Add a phone number".tr,
-      child: _PhoneForm(initial: MfaPhone.fromProfile(Constant.userModel?.countryCode, Constant.userModel?.phoneNumber)),
-    );
-    if (phone == null || !mounted) return;
+  Future<void> _turnOn(_Account a) async {
     setState(() => _busy = true);
     try {
-      await _enrollPhone(phone, first: first, retried: false);
+      // Firebase adds a second factor only to a confirmed e-mail (spec F50
+      // section 3.1.1): the link is sent, and the customer comes back.
+      if (a.eligibility == MfaEligibility.emailUnverified && !await _emailConfirmedNow(a.user)) {
+        final bool sent = await FinanceSecurityScreen.sendEmailLink(a.user);
+        if (mounted) setState(() => _emailNote = sent ? FinanceTwoStep.confirmEmailFirst : EmailVerification.resendFailed);
+        return;
+      }
+      if (mounted) setState(() => _emailNote = null);
+      final String? phone = await finSheet<String>(
+        title: "Add a phone number".tr,
+        child: _PhoneForm(
+          initial: MfaPhone.prefill(countryCode: Constant.userModel?.countryCode, number: Constant.userModel?.phoneNumber, regionDial: FinanceSecurityScreen.regionDial()),
+        ),
+      );
+      if (phone == null || !mounted) return;
+      await _enrollPhone(phone, retried: false);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    _refresh();
+    _changed();
   }
 
-  Future<void> _enrollPhone(String phone, {required bool first, required bool retried}) async {
+  /// Whether Firebase says the e-mail is confirmed now; offline, the last known answer.
+  Future<bool> _emailConfirmedNow(User user) async {
+    try {
+      await user.reload();
+    } catch (_) {
+      // Offline.
+    }
+    return (FinanceReauth.currentUser() ?? user).emailVerified;
+  }
+
+  Future<void> _enrollPhone(String phone, {required bool retried}) async {
     // Firebase adds a second factor only after a recent sign-in.
     if (!await FinanceReauth.confirm(force: retried)) return;
-    final User? user = FirebaseAuth.instance.currentUser;
+    final User? user = FinanceReauth.currentUser();
     if (user == null) return;
     try {
       final MultiFactorSession session = await user.multiFactor.getSession();
@@ -226,20 +360,17 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
         sheet: _financeSheet,
         complete: (credential) async {
           try {
-            // The label keeps only the last digits (it is shown at sign-in).
-            await user.multiFactor.enroll(PhoneMultiFactorGenerator.getAssertion(credential), displayName: MfaPhone.masked(phone));
+            await user.multiFactor.enroll(PhoneMultiFactorGenerator.getAssertion(credential), displayName: MfaPhone.displayName);
             return null;
           } on FirebaseAuthException catch (e) {
             return MfaErrors.messageKey(e.code);
           }
         },
       );
-      if (done) {
-        ShowToastDialog.showToast((first ? "Two-step verification is on. Each sign-in will ask for a code sent by SMS." : "Phone number added.").tr);
-      }
+      if (done) ShowToastDialog.showToast(FinanceTwoStep.turnedOn.tr);
     } on FirebaseAuthException catch (e) {
       // The sign-in was not recent enough after all: confirm it is the user, once.
-      if (MfaErrors.normalize(e.code) == 'requires-recent-login' && !retried) return _enrollPhone(phone, first: first, retried: true);
+      if (MfaErrors.normalize(e.code) == 'requires-recent-login' && !retried) return _enrollPhone(phone, retried: true);
       // Which Firebase setting is missing, for whoever reads the device log.
       debugPrint("Two-step verification not started: ${e.code}: ${e.message}");
       ShowToastDialog.showToast(MfaErrors.messageKey(e.code, message: e.message).tr);
@@ -248,46 +379,53 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
     }
   }
 
-  // ── Remove a phone number ─────────────────────────────────────────────
+  // ── Turn off ──────────────────────────────────────────────────────────
 
-  Future<void> _remove(MultiFactorInfo f, int count) async {
-    final bool last = count <= 1;
+  Future<void> _turnOff(_Account a) async {
     final bool ok = await finConfirm(
-      title: (last ? "Turn off two-step verification?" : "Remove this phone number?").tr,
-      message: (last ? "Signing in will no longer ask for a code sent by SMS: your account will be less protected." : "Codes will no longer be sent to this number.").tr,
-      lines: [("Phone number".tr, ltr(_phoneOf(f)))],
-      confirmLabel: (last ? "Turn off" : "Remove").tr,
+      title: "Turn off two-step verification?".tr,
+      message: FinanceTwoStep.lessProtected.tr,
+      confirmLabel: "Turn off".tr,
       destructive: true,
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
     try {
-      await _unenroll(f, last: last, retried: false);
+      await _unenroll([...a.factors], retried: false);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    _refresh();
+    _changed();
   }
 
-  Future<void> _unenroll(MultiFactorInfo f, {required bool last, required bool retried}) async {
+  /// Removes every number that receives codes (one, unless added before
+  /// spec F50), after confirming it is the customer.
+  Future<void> _unenroll(List<MultiFactorInfo> left, {required bool retried}) async {
     // Firebase removes a second factor only after a recent sign-in.
     if (!await FinanceReauth.confirm(force: retried)) return;
-    final User? user = FirebaseAuth.instance.currentUser;
+    final User? user = FinanceReauth.currentUser();
     if (user == null) return;
     String message;
     ShowToastDialog.showLoader("Please wait...".tr);
     try {
-      await user.multiFactor.unenroll(factorUid: f.uid);
-      message = last ? "Two-step verification is off." : "Phone number removed.";
+      while (left.isNotEmpty) {
+        await user.multiFactor.unenroll(factorUid: left.first.uid);
+        left.removeAt(0);
+      }
+      message = "Two-step verification is off.";
     } on FirebaseAuthException catch (e) {
       final String code = MfaErrors.normalize(e.code);
       if (code == 'requires-recent-login' && !retried) {
         ShowToastDialog.closeLoader();
-        return _unenroll(f, last: last, retried: true);
+        return _unenroll(left, retried: true);
       }
-      // Firebase ends the sessions that used the removed factor: it is
-      // removed, but this device has to sign in again.
-      message = code == 'user-token-expired' ? "Phone number removed. Sign in again to continue." : MfaErrors.messageKey(e.code);
+      // Firebase ends the sessions that used a removed factor: this phone
+      // has to sign in again.
+      message = code != 'user-token-expired'
+          ? MfaErrors.messageKey(e.code)
+          : left.length <= 1
+              ? "Two-step verification is off. Sign in again to continue."
+              : "Sign in again to continue.";
     } catch (_) {
       message = MfaErrors.fallback;
     }
@@ -296,7 +434,8 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
   }
 }
 
-/// The number to add: international format, prefilled from the profile.
+/// The number that receives the codes: international format, prefilled
+/// from the profile (the country of the region when it has none).
 class _PhoneForm extends StatefulWidget {
   final String initial;
 

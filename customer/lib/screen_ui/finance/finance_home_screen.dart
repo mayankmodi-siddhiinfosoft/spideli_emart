@@ -1,4 +1,5 @@
 import 'package:customer/screen_ui/finance/finance_banners.dart';
+import 'package:customer/screen_ui/finance/security_screens.dart';
 import 'package:customer/utils/finance_banner_rules.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/finance/bill_screens.dart';
@@ -63,6 +64,8 @@ class FinanceHomeScreen extends StatelessWidget {
             Obx(() => FinGreeting(firstName: Constant.userModel?.firstName, mark: financeSelfMark())),
             const FinanceRestrictionNotice(),
             const _VerificationNotice(),
+            // Spec F50: recommended while it is off.
+            const FinanceTwoStepBanner(),
             // The admin's banners (F7): top, middle and bottom.
             const FinanceBannerArea(screen: FinanceBannerScreen.home, place: FinanceBannerPlace.top),
             _BalanceHero(summary: s),

@@ -1,10 +1,13 @@
 /// Spideli Finance account security, the pure rules
 /// (.claude/FINANCE-DIRECT-FIRESTORE.md section 3.12): the blacklist
-/// (`users/{uid}.financeRestriction`, written by the admin only) and the
+/// (`users/{uid}.financeRestriction`, written by the admin only), the
 /// customer's notification preferences (`users/{uid}.financeNotificationPrefs`,
-/// written by the customer). Pure Dart (no Flutter, no Firebase), unit tested
-/// in test/finance_security_test.dart.
+/// written by the customer) and two-step verification at the entrance
+/// (spec F50). Pure Dart (no Flutter, no Firebase), unit tested in
+/// test/finance_security_test.dart and test/finance_two_step_test.dart.
 library;
+
+import 'auth_security_rules.dart' show MfaEligibility;
 
 /// The admin's restriction of a user in a situation of insolvency
 /// (blacklist): `{status: "restricted", reason, since, scopes: [...]}`.
@@ -158,4 +161,38 @@ abstract final class FinanceNotificationPrefs {
   }
 
   static bool? _bool(Object? v) => v is bool ? v : null;
+}
+
+/// Spideli Finance's two-step verification (spec F50): optional, recommended
+/// while it is off, and asked again when Finance is opened after 12 hours.
+/// The second factor itself lives in Firebase Authentication only: nothing
+/// about it is written to Firestore (spec section 4).
+abstract final class FinanceTwoStepRules {
+  /// How long a check opens Finance without asking again (spec section 3.3).
+  static const Duration window = Duration(hours: 12);
+
+  /// A check stamped further ahead of the phone's clock than this is not
+  /// believed: the clock was set back since, and the window would grow.
+  static const Duration skew = Duration(minutes: 5);
+
+  /// Finance Home recommends it while it is off and the account can turn it
+  /// on (an unconfirmed e-mail is confirmed on the way); never to an account
+  /// that signs in with a phone number, which cannot (spec section 3.1.2).
+  static bool recommend({required int enrolledFactors, required MfaEligibility eligibility}) =>
+      enrolledFactors == 0 && eligibility != MfaEligibility.unsupportedSignIn;
+
+  /// Whether Finance opens without asking: the last check is less than
+  /// [window] old. [authTime] is the ID token's (the last sign-in or
+  /// confirmation, Firebase's clock), [checkedAt] this phone's own stamp of
+  /// the last confirmation at the entrance (its clock), [now] the phone's
+  /// clock. Either may answer, when it is not ahead of [now] by more than
+  /// [skew]; a stamp of this phone that is ahead says the clock was set back:
+  /// asked again. A phone whose clock is behind Firebase's is asked once after
+  /// signing in, then its own stamp answers.
+  static bool fresh({DateTime? authTime, DateTime? checkedAt, required DateTime now}) {
+    final DateTime latest = now.add(skew);
+    if (checkedAt != null && checkedAt.isAfter(latest)) return false;
+    bool recent(DateTime? at) => at != null && !at.isAfter(latest) && now.difference(at) < window;
+    return recent(checkedAt) || recent(authTime);
+  }
 }

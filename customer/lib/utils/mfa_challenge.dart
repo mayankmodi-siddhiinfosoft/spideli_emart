@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
@@ -105,7 +106,13 @@ abstract final class MfaChallenge {
     }
     try {
       final MfaSheet open = sheet ?? _appSheet;
-      final bool? ok = await open(_CodeForm(sms: sms, phone: phoneNumber ?? factor?.phoneNumber ?? '', complete: complete), title ?? "Two-step verification".tr);
+      // Adding a number: the number just typed, so a typo shows. Signing in:
+      // its last two digits only (spec F50 section 3.2).
+      final String shown = phoneNumber ?? MfaPhone.masked(factor?.phoneNumber ?? '');
+      final bool? ok = await open(
+        MfaCodeForm(phone: shown, verificationId: () => sms.verificationId, resend: sms.send, auto: sms.auto, complete: complete),
+        title ?? "Two-step verification".tr,
+      );
       return ok == true;
     } finally {
       sms.dispose();
@@ -175,42 +182,75 @@ class _SmsSession {
   }
 }
 
-/// The code sheet: the 6-digit code, Verify, Send a new code.
-class _CodeForm extends StatefulWidget {
-  final _SmsSession sms;
+/// The code sheet: the 6-digit code, Verify, and "Resend the code" once a
+/// minute has passed since the last code was sent (spec F50 section 3.2).
+class MfaCodeForm extends StatefulWidget {
+  /// Where the code went, as shown: "••• 69" at sign-in, the number just
+  /// typed when adding it.
   final String phone;
+
+  /// The verification id of the last code sent.
+  final String? Function() verificationId;
+
+  /// Sends a new code; throws a [FirebaseAuthException] when it cannot.
+  final Future<void> Function() resend;
+
+  /// Android read the SMS itself: the form completes with it.
+  final ValueListenable<PhoneAuthCredential?>? auto;
+
+  /// Null when done, else the message key shown under the code.
   final Future<String?> Function(PhoneAuthCredential credential) complete;
 
-  const _CodeForm({required this.sms, required this.phone, required this.complete});
+  const MfaCodeForm({super.key, required this.phone, required this.verificationId, required this.resend, this.auto, required this.complete});
+
+  /// Seconds between two codes.
+  static const int resendAfter = 60;
 
   @override
-  State<_CodeForm> createState() => _CodeFormState();
+  State<MfaCodeForm> createState() => _MfaCodeFormState();
 }
 
-class _CodeFormState extends State<_CodeForm> {
+class _MfaCodeFormState extends State<MfaCodeForm> {
   final TextEditingController _code = TextEditingController();
   String? _error;
   String? _info;
   bool _busy = false;
   bool _resending = false;
 
+  /// Seconds before a new code may be asked; the code was sent just before
+  /// the sheet opened.
+  int _wait = MfaCodeForm.resendAfter;
+  Timer? _tick;
+
   @override
   void initState() {
     super.initState();
-    widget.sms.auto.addListener(_onAuto);
+    _startWait();
+    widget.auto?.addListener(_onAuto);
     // Already verified before the sheet opened (Android instant verification).
-    if (widget.sms.auto.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onAuto());
+    if (widget.auto?.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onAuto());
   }
 
   @override
   void dispose() {
-    widget.sms.auto.removeListener(_onAuto);
+    _tick?.cancel();
+    widget.auto?.removeListener(_onAuto);
     _code.dispose();
     super.dispose();
   }
 
+  void _startWait() {
+    _tick?.cancel();
+    _wait = MfaCodeForm.resendAfter;
+    _tick = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _wait--);
+      if (_wait <= 0) t.cancel();
+    });
+  }
+
   void _onAuto() {
-    final PhoneAuthCredential? credential = widget.sms.auto.value;
+    final PhoneAuthCredential? credential = widget.auto?.value;
     if (credential == null || _busy || !mounted) return;
     if ((credential.smsCode ?? '').isNotEmpty) _code.text = credential.smsCode!;
     _submit(credential);
@@ -218,7 +258,7 @@ class _CodeFormState extends State<_CodeForm> {
 
   Future<void> _verify() async {
     final String code = _code.text.trim();
-    final String? id = widget.sms.verificationId;
+    final String? id = widget.verificationId();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       setState(() => _error = "Enter the 6-digit code sent by SMS.");
       return;
@@ -258,7 +298,7 @@ class _CodeFormState extends State<_CodeForm> {
     });
     String? error;
     try {
-      await widget.sms.send();
+      await widget.resend();
     } on FirebaseAuthException catch (e) {
       error = MfaErrors.messageKey(e.code, message: e.message);
     } catch (_) {
@@ -270,16 +310,20 @@ class _CodeFormState extends State<_CodeForm> {
       _error = error;
       _info = error == null ? "A new code was sent." : null;
     });
+    // A new code: a new minute. Not sent: the customer may try again now.
+    if (error == null) _startWait();
   }
 
   @override
   Widget build(BuildContext context) {
     final c = DsColors.of(context);
+    final bool waiting = _wait > 0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text("${"Enter the code sent by SMS to".tr} ${widget.phone}", style: DsTypography.body.copyWith(color: c.textPrimary)),
+        // The number reads left to right in Arabic too.
+        Text("Enter the code sent to @phone".trParams({'phone': '\u2066${widget.phone}\u2069'}), style: DsTypography.body.copyWith(color: c.textPrimary)),
         const DsGap(DsSpace.md),
         DsTextField(
           label: "Code".tr,
@@ -300,7 +344,12 @@ class _CodeFormState extends State<_CodeForm> {
         ),
         DsButton.primary(label: "Verify".tr, expand: true, loading: _busy, onPressed: _busy ? null : _verify),
         const DsGap(DsSpace.xs),
-        DsButton.ghost(label: "Send a new code".tr, expand: true, loading: _resending, onPressed: _busy || _resending ? null : _resend),
+        DsButton.ghost(
+          label: waiting ? "Resend the code in @seconds s".trParams({'seconds': '$_wait'}) : "Resend the code".tr,
+          expand: true,
+          loading: _resending,
+          onPressed: _busy || _resending || waiting ? null : _resend,
+        ),
       ],
     );
   }

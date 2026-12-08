@@ -1,4 +1,5 @@
 import 'package:customer/screen_ui/finance/bill_screens.dart';
+import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/financing_screens.dart';
 import 'package:customer/screen_ui/finance/insurance_screens.dart';
 import 'package:customer/screen_ui/finance/intelligence_screens.dart';
@@ -24,6 +25,8 @@ import 'package:get/get.dart';
 /// service's settings opens its list when they cannot be read.
 abstract final class FinancePushOpener {
   static Future<void> open(({FinanceTapKind kind, String id}) target) async {
+    // Spec F50: Finance opens after the 12-hour check (Help is not Finance).
+    if (target.kind != FinanceTapKind.support && !await FinanceEntrance.check()) return;
     final String id = target.id;
     final Widget page = switch (target.kind) {
       FinanceTapKind.kyc => const KycScreen(),
