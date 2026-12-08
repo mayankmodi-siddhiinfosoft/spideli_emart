@@ -863,13 +863,15 @@ class FireStoreUtils {
     return vendorCategoryModel;
   }
 
-  static Future<List<GiftCardsModel>> getGiftCard() async {
+  /// The enabled gift cards offered in [regionId], the customer's region
+  /// (spec F45): a card with no region is offered everywhere.
+  static Future<List<GiftCardsModel>> getGiftCard({String? regionId}) async {
     List<GiftCardsModel> giftCardModelList = [];
     QuerySnapshot<Map<String, dynamic>> currencyQuery = await fireStore.collection(CollectionName.giftCards).where("isEnable", isEqualTo: true).get();
     await Future.forEach(currencyQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
       try {
-        log(document.data().toString());
-        giftCardModelList.add(GiftCardsModel.fromJson(document.data()));
+        final GiftCardsModel card = GiftCardsModel.fromJson(document.data());
+        if (card.offeredIn(regionId)) giftCardModelList.add(card);
       } catch (e) {
         debugPrint('FireStoreUtils.get Currency Parse error $e');
       }

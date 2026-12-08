@@ -1,8 +1,8 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/history_gift_card_controller.dart';
+import 'package:customer/controllers/redeem_gift_card_controller.dart';
 import 'package:customer/models/gift_cards_order_model.dart';
 import 'package:customer/themes/ds/ds.dart';
-import 'package:customer/utils/region_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -82,7 +82,7 @@ class _VoucherCard extends StatelessWidget {
                 ),
                 const DsGap(DsSpace.md),
                 Text(
-                  Constant.amountShow(amount: giftCardOrderModel.price.toString(), currency: RegionService.customerCurrency),
+                  Constant.amountShow(amount: giftCardOrderModel.price.toString(), currency: HistoryGiftCardController.currencyOf(giftCardOrderModel)),
                   style: t.title.tabular.withColor(Colors.white),
                 ),
               ],
@@ -123,6 +123,18 @@ class _VoucherCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                // Spec F45: where the card can be used (cards bought before
+                // regions can be used anywhere and show none).
+                if (giftCardOrderModel.regionId != null) ...[
+                  const DsGap(DsSpace.sm),
+                  Row(
+                    children: [
+                      Expanded(child: Text("Region".tr, style: t.bodySecondary)),
+                      const DsGap(DsSpace.md),
+                      Flexible(child: Text(RedeemGiftCardController.regionName(giftCardOrderModel.regionId), textAlign: TextAlign.end, style: t.titleSm)),
+                    ],
+                  ),
+                ],
                 const DsDivider(spacing: DsSpace.md),
                 Row(
                   children: [
@@ -137,6 +149,7 @@ class _VoucherCard extends StatelessWidget {
                           giftCardOrderModel.message.toString(),
                           giftCardOrderModel.price.toString(),
                           giftCardOrderModel.expireDate!,
+                          currency: HistoryGiftCardController.currencyOf(giftCardOrderModel),
                         );
                       },
                     ),

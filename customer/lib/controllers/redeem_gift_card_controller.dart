@@ -9,6 +9,7 @@ import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/dash_board_screens/dash_board_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -16,6 +17,13 @@ import 'package:get/get.dart';
 /// The gift card was redeemed by someone else meanwhile.
 class GiftCardRedeemedException implements Exception {
   const GiftCardRedeemedException();
+}
+
+/// A translation key, and its parameters, saying why a card is refused.
+class GiftCardRefusal {
+  final String key;
+  final Map<String, String>? params;
+  const GiftCardRefusal(this.key, [this.params]);
 }
 
 class RedeemGiftCardController extends GetxController {
@@ -39,20 +47,18 @@ class RedeemGiftCardController extends GetxController {
     ShowToastDialog.showLoader("Please wait...".tr);
     final int mark = TransactionGuard.mark();
     String? refusal;
+    Map<String, String>? refusalParams;
     Object? error;
     try {
       await TransactionGuard.requireOnline();
+      await RegionService.ensureLoaded();
       final GiftCardsOrderModel? card = await FireStoreUtils.checkRedeemCode(giftCodeController.value.text.replaceAll(" ", "")).timeout(const Duration(seconds: 15));
-      if (card == null) {
-        refusal = "Invalid Gift Code";
-      } else if (card.redeem == true && TransactionGuard.pendingOf(scopeOf(card)) == null) {
-        refusal = "Gift voucher already redeemed";
-      } else if (card.giftPin != giftPinController.value.text) {
-        refusal = "Gift Pin Invalid";
-      } else if (card.expireDate!.toDate().isBefore(DateTime.now())) {
-        refusal = "Gift Voucher expire";
+      final GiftCardRefusal? refused = refusalFor(card, giftPinController.value.text, RegionService.customerRegionId);
+      if (refused != null) {
+        refusal = refused.key;
+        refusalParams = refused.params;
       } else {
-        await credit(card, FireStoreUtils.getCurrentUid());
+        await credit(card!, FireStoreUtils.getCurrentUid());
       }
     } on GiftCardRedeemedException {
       refusal = "Gift voucher already redeemed";
@@ -68,7 +74,7 @@ class RedeemGiftCardController extends GetxController {
       return;
     }
     if (refusal != null) {
-      ShowToastDialog.showToast(refusal.tr);
+      ShowToastDialog.showToast(refusalParams == null ? refusal.tr : refusal.trParams(refusalParams));
       return;
     }
     if (Constant.walletSetting == true && !TransactionGuard.leftSince(mark)) {
@@ -80,6 +86,27 @@ class RedeemGiftCardController extends GetxController {
   }
 
   static String scopeOf(GiftCardsOrderModel card) => 'redeem:${card.id}';
+
+  /// Why [card] cannot be redeemed with [pin] by a customer in
+  /// [customerRegionId], or null when it can. The region comes last (spec
+  /// F45), and a refusal writes nothing.
+  static GiftCardRefusal? refusalFor(GiftCardsOrderModel? card, String pin, String? customerRegionId, {DateTime? now}) {
+    if (card == null) return const GiftCardRefusal("Invalid Gift Code");
+    if (card.redeem == true && TransactionGuard.pendingOf(scopeOf(card)) == null) return const GiftCardRefusal("Gift voucher already redeemed");
+    if (card.giftPin != pin) return const GiftCardRefusal("Gift Pin Invalid");
+    if (card.expireDate!.toDate().isBefore(now ?? DateTime.now())) return const GiftCardRefusal("Gift Voucher expire");
+    if (!card.usableIn(customerRegionId)) return GiftCardRefusal(wrongRegion, {'region': regionName(card.regionId)});
+    return null;
+  }
+
+  /// Spec F45: a card bought in one region, redeemed in another.
+  static const String wrongRegion = 'This gift card can only be used in @region.';
+
+  /// A region's name for the customer, else its id.
+  static String regionName(String? regionId) {
+    final String? name = RegionService.regionById(regionId)?.name;
+    return (name == null || name.trim().isEmpty) ? (regionId ?? '') : name.trim();
+  }
 
   /// The credit, its wallet row and the card's `redeem` flag in ONE
   /// transaction, which refuses a card already redeemed.

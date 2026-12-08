@@ -95,7 +95,9 @@ class GiftCardController extends GetxController {
   Rx<UserModel> userModel = UserModel().obs;
 
   Future<void> getGiftCard() async {
-    await FireStoreUtils.getGiftCard().then((value) {
+    // The region the card prices, the purchase and the redeem all use.
+    await RegionService.ensureLoaded();
+    await FireStoreUtils.getGiftCard(regionId: RegionService.customerRegionId).then((value) {
       giftCardList = value;
       if (giftCardList.isNotEmpty) {
         selectedGiftCard.value = giftCardList.first;
@@ -195,6 +197,11 @@ class GiftCardController extends GetxController {
     giftCardsOrderModel.createdDate = Timestamp.now();
     giftCardsOrderModel.expireDate = Timestamp.fromDate(DateTime.now().add(Duration(days: validity)));
     giftCardsOrderModel.userid = userId;
+    // Spec F45: bought in the customer's region, in its currency; redeemed
+    // there only.
+    final String? regionId = RegionService.customerRegionId;
+    giftCardsOrderModel.regionId = regionId;
+    giftCardsOrderModel.currency = RegionService.currencyForRegion(regionId)?.code;
     return GiftCardPurchase(scope: scope, price: price, card: giftCardsOrderModel, write: FireStoreUtils.giftCardOrderWrite(giftCardsOrderModel));
   }
 

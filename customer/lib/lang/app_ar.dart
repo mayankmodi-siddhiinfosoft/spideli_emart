@@ -3579,4 +3579,5 @@ const Map<String, String> arAR = {
   "Please add a rating for the product.": "يرجى إضافة تقييم للمنتج.",
   "The store will be closed at the selected scheduled time. Please choose a different date and time.": "سيكون المتجر مغلقًا في الوقت المحدد المختار. يرجى اختيار تاريخ ووقت آخرين.",
   "Your cart already contains items from another store. Would you like to replace them with items from this store instead?": "تحتوي سلتك بالفعل على منتجات من متجر آخر. هل تريد استبدالها بمنتجات من هذا المتجر؟",
+  "This gift card can only be used in @region.": "لا يمكن استخدام بطاقة الهدية هذه إلا في @region.",
 };
