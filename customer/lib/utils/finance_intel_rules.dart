@@ -252,14 +252,32 @@ class FxRate {
     if (!_iso3(from) || !_iso3(to) || rate == null || rate <= 0 || source.isEmpty || at == null) return null;
     return FxRate(from: from, to: to, rate: rate, source: source, kind: m['kind']?.toString() ?? 'indicative', observedAt: at);
   }
+
+  /// The same rate the other way: 1 [to] = 1 / [rate] [from]. The panel
+  /// posts one direction per pair (`USD_XAF`, `XAF_INR`); the other is its
+  /// inverse, never a rate of its own (spec F47).
+  FxRate get inverse => FxRate(from: to, to: from, rate: 1 / rate, source: source, kind: kind, observedAt: observedAt);
 }
 
 abstract final class FxConverter {
-  /// The newest rate per `from` currency into [base] (snapshots in any order).
+  /// A rate's history from both directions of its pair, as [from] -> [to],
+  /// oldest first, at most [limit] points.
+  static List<FxRate> history(List<FxRate> snapshots, String from, String to, {int limit = 90}) {
+    final List<FxRate> points = [
+      for (final r in snapshots)
+        if (r.from == from && r.to == to) r else if (r.from == to && r.to == from) r.inverse,
+    ]..sort((a, b) => a.observedAt!.compareTo(b.observedAt!));
+    return points.length > limit ? points.sublist(points.length - limit) : points;
+  }
+
+  /// The newest rate per currency into [base] (snapshots in any order): the
+  /// pair into [base], or the inverse of the pair out of it, whichever is
+  /// newer (spec F47: one direction is posted per pair).
   static Map<String, FxRate> latest(List<FxRate> snapshots, String base) {
     final out = <String, FxRate>{};
-    for (final r in snapshots) {
-      if (r.to != base) continue;
+    for (final posted in snapshots) {
+      final FxRate r = posted.from == base ? posted.inverse : posted;
+      if (r.to != base || r.from == base) continue;
       final cur = out[r.from];
       if (cur == null || r.observedAt!.isAfter(cur.observedAt!)) out[r.from] = r;
     }

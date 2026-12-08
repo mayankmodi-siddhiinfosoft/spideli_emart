@@ -2849,6 +2849,7 @@ const Map<String, String> arAR = {
   "Could not reach Spideli Finance. Check your connection and try again.": "تعذّر الوصول إلى Spideli Finance. تحقّق من اتصالك وأعد المحاولة.",
   "This service is not available right now.": "هذه الخدمة غير متاحة حاليًا.",
   "No exchange rate is available for these currencies right now.": "لا يتوفر سعر صرف لهاتين العملتين حاليًا.",
+  "Conversion is not available right now. Please try again later.": "التحويل غير متاح حاليًا. يرجى المحاولة لاحقًا.",
   "Several accounts use this number. Enter it with the country code.": "يستخدم عدة حسابات هذا الرقم. أدخله مع رمز الدولة.",
   "This transfer can no longer be cancelled.": "لم يعد من الممكن إلغاء هذا التحويل.",
   "Check the number: money sent to the wrong account may not be recoverable.": "تحقّق من الرقم: قد لا يمكن استرداد المال المرسل إلى حساب خاطئ.",

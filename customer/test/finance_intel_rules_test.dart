@@ -62,6 +62,42 @@ void main() {
     expect(FxRate.fromMap({'from': 'EUR', 'to': 'XAF', 'rate': 655.957, 'observedAt': DateTime(2026)}, _d), isNull);
   });
 
+  // Spec F47: the panel posts one direction per pair (USD_XAF, XAF_INR); the
+  // other is its inverse.
+  group('F47: a pair posted from the base', () {
+    FxRate r(String from, String to, double rate, int hour, {String source = 'fxapi.app'}) =>
+        FxRate.fromMap({'from': from, 'to': to, 'rate': rate, 'source': source, 'observedAt': DateTime(2026, 12, 7, hour)}, _d)!;
+
+    test('the rate screen shows it inverted, and converts with it', () {
+      final latest = FxConverter.latest([r('USD', 'XAF', 600, 9), r('XAF', 'INR', 0.15, 10)], 'XAF');
+      expect(latest.keys, unorderedEquals(['USD', 'INR']));
+      expect(latest['INR']!.rate, closeTo(1 / 0.15, 1e-9));
+      expect([latest['INR']!.from, latest['INR']!.to, latest['INR']!.source], ['INR', 'XAF', 'fxapi.app']);
+      expect(latest['INR']!.observedAt, DateTime(2026, 12, 7, 10));
+      expect(FxConverter.convert(100, 'INR', 'XAF', 'XAF', latest), closeTo(100 / 0.15, 1e-6));
+      expect(FxConverter.convert(1, 'USD', 'INR', 'XAF', latest), closeTo(600 * 0.15, 1e-9));
+    });
+
+    test('the newer of the pair and its inverse wins', () {
+      final hand = r('EUR', 'XAF', 655.957, 8, source: 'BEAC');
+      final fxapi = r('XAF', 'EUR', 1 / 656.1, 11);
+      expect(FxConverter.latest([hand, fxapi], 'XAF')['EUR']!.rate, closeTo(656.1, 1e-9));
+      expect(FxConverter.latest([r('EUR', 'XAF', 655.957, 12, source: 'BEAC'), fxapi], 'XAF')['EUR']!.source, 'BEAC');
+    });
+
+    test('a rate of the base into itself, or of other currencies, is not listed', () {
+      expect(FxConverter.latest([r('XAF', 'XAF', 1, 9), r('EUR', 'USD', 1.1, 9)], 'XAF'), isEmpty);
+    });
+
+    test('a pair\'s history merges both directions, oldest first', () {
+      final h = FxConverter.history([r('XAF', 'INR', 0.16, 11), r('INR', 'XAF', 6.5, 9), r('EUR', 'XAF', 655, 10)], 'INR', 'XAF');
+      expect([for (final p in h) p.observedAt!.hour], [9, 11]);
+      expect(h.last.rate, closeTo(1 / 0.16, 1e-9));
+      expect(h.every((p) => p.from == 'INR' && p.to == 'XAF'), isTrue);
+      expect(FxConverter.history([for (var i = 0; i < 5; i++) r('USD', 'XAF', 600.0 + i, i)], 'USD', 'XAF', limit: 3).map((p) => p.rate), [602, 603, 604]);
+    });
+  });
+
   group('matching', () {
     final now = DateTime(2026, 10, 13);
     final p = InvestorProfile.fromMap({

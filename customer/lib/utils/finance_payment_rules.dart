@@ -251,7 +251,7 @@ abstract final class FinancePayErrors {
     'offline': TransactionGuard.offlineMessage,
     'already_done': 'Already done.',
     'service_unavailable': 'This service is not available right now.',
-    'rate_unavailable': 'No exchange rate is available for these currencies right now.',
+    'rate_unavailable': 'Conversion is not available right now. Please try again later.',
     'recipient_ambiguous': 'Several accounts use this number. Enter it with the country code.',
     'not_cancellable': 'This transfer can no longer be cancelled.',
     // F4: a biller of another region (or none), e.g. a saved bill after a region change.

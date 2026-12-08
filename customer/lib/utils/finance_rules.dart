@@ -317,7 +317,7 @@ abstract final class FinanceErrors {
     'service_off': 'This service is not available at the moment.',
     'finance_region_unavailable': 'Spideli Finance is not available in this region.',
     'biller_not_in_region': 'This biller is not available in your region.',
-    'rate_unavailable': 'No exchange rate is available for these currencies right now.',
+    'rate_unavailable': 'Conversion is not available right now. Please try again later.',
     'recipient_ambiguous': 'Several accounts use this number. Enter it with the country code.',
     'not_cancellable': 'This transfer can no longer be cancelled.',
     'fund_closed': 'This fund does not accept new investments at the moment.',

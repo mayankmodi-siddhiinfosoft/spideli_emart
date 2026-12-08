@@ -189,7 +189,7 @@ abstract final class FinanceWalletService {
 
   /// Converts [amount] of the [from] wallet into the [to] wallet at the
   /// latest rate ([expected]: the conversion the user confirmed; refused
-  /// with `rate_unavailable` when the rate moved since).
+  /// with `state_changed` when the rate moved since).
   static Future<Map<String, dynamic>> convert({required WalletConfig config, required String from, required String to, required int amount, WalletConversion? expected}) async {
     final cc = config.convert;
     if (!cc.enabled || !cc.currencies.contains(from) || !cc.currencies.contains(to) || from == to) throw const FinanceException('service_unavailable');
@@ -198,7 +198,8 @@ abstract final class FinanceWalletService {
     if (r == null) throw const FinanceException('rate_unavailable');
     final c = WalletRules.conversion(amount: amount, from: from, to: to, rate: r.rate, feePercent: cc.feePercent);
     if (c == null) throw const FinanceException('amount_out_of_range');
-    if (expected != null && expected.receive != c.receive) throw const FinanceException('rate_unavailable');
+    // The rate moved since the customer confirmed: they confirm the new amount.
+    if (expected != null && expected.receive != c.receive) throw const FinanceException('state_changed');
     // Not the rate's: a retry after the rate moved is the same conversion.
     final String intent = 'wallet.convert:$from:$to:$amount';
     return FinanceRequestKeys.run(intent, (id) => _convert(id, c, r, from, to, amount));

@@ -347,8 +347,10 @@ class _ConvertFormState extends State<_ConvertForm> {
       title: "Convert?".tr,
       lines: [
         ("From".tr, FinanceMoney.format(c.amount, c.from)),
-        ("Fee".tr, c.fee == 0 ? "Free".tr : FinanceMoney.format(c.fee, c.from)),
+        ("Fee".tr, c.fee == 0 ? "Free".tr : '${FinanceMoney.format(c.fee, c.from)} (${_percent(widget.config.convert.feePercent)})'),
         ("Exchange rate".tr, _rateText(c.from, c.to, r.rate)),
+        // Spec F47: the rate's source and age, before the customer confirms.
+        ("Source".tr, [if (r.source.isNotEmpty) r.source, FinanceUi.ago(r.observedAt)].join(' · ')),
       ],
       total: ("You receive".tr, FinanceMoney.format(c.receive, c.to)),
       confirmLabel: "Convert".tr,
@@ -370,6 +372,8 @@ class _ConvertFormState extends State<_ConvertForm> {
       });
     }
   }
+
+  static String _percent(num p) => ltr('${NumberFormat('#,##0.##').format(p)} %');
 
   static String _rateText(String from, String to, double rate) => ltr('1 $from = ${NumberFormat('#,##0.######').format(rate)} $to');
 
@@ -435,17 +439,17 @@ class _ConvertFormState extends State<_ConvertForm> {
                         _rate = _loadRate();
                       }))
                 else if (r == null)
-                  FinNotice("No exchange rate is available for these currencies right now.".tr, tone: DsTone.warning)
+                  FinNotice("Conversion is not available right now. Please try again later.".tr, tone: DsTone.warning)
                 else
                   FinSection(
                     title: "Summary".tr,
-                    footnote: '${"Rate published".tr}: ${FinanceUi.date(r.observedAt)}${r.source.isEmpty ? '' : ' · ${r.source}'}',
+                    footnote: '${"Rate published".tr}: ${FinanceUi.ago(r.observedAt)}${r.source.isEmpty ? '' : ' · ${r.source}'}',
                     children: [
                       FinRow("Exchange rate".tr, _rateText(_from, _to, r.rate)),
                       FinRow(
                         "Fee".tr,
                         conversion == null
-                            ? ltr('${NumberFormat('#,##0.##').format(cc.feePercent)} %')
+                            ? _percent(cc.feePercent)
                             : (conversion.fee == 0 ? "Free".tr : FinanceMoney.format(conversion.fee, _from)),
                       ),
                       if (conversion != null) ...[

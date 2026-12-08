@@ -422,7 +422,7 @@ class _RatesState extends State<_Rates> {
   late String _to = widget.config.base;
 
   /// Held here: the converter rebuilds at every typed digit.
-  late Stream<List<FxRate>> _rates = FinanceIntelService.rates(widget.config.base);
+  late Stream<List<FxRate>> _rates = FinanceIntelService.rates(widget.config.base, widget.config.quotes);
 
   @override
   void dispose() {
@@ -440,7 +440,7 @@ class _RatesState extends State<_Rates> {
     return StreamBuilder<List<FxRate>>(
       stream: _rates,
       builder: (context, snap) {
-        if (snap.hasError) return FinState.error("Could not load the exchange rates.".tr, onRetry: () => setState(() => _rates = FinanceIntelService.rates(cfg.base)));
+        if (snap.hasError) return FinState.error("Could not load the exchange rates.".tr, onRetry: () => setState(() => _rates = FinanceIntelService.rates(cfg.base, cfg.quotes)));
         if (!snap.hasData) return FinState.loading(rows: 4);
         final latest = FxConverter.latest(snap.data!, cfg.base);
         final double? amount = double.tryParse(_amount.text.replaceAll(',', '.').replaceAll(' ', ''));
@@ -530,7 +530,7 @@ class _RatesState extends State<_Rates> {
                       icon: Icons.currency_exchange_rounded,
                       iconTone: DsTone.brand,
                       title: ltr('1 $q'),
-                      subtitle: '${"Source".tr}: ${latest[q]!.source} · ${_dateTime(latest[q]!.observedAt)}',
+                      subtitle: '${"Source".tr}: ${latest[q]!.source} · ${FinanceUi.ago(latest[q]!.observedAt)}',
                       amount: ltr(_fmt(latest[q]!.rate, cfg.base)),
                       status: latest[q]!.kind,
                       statusLabel: _kind(latest[q]!),
@@ -580,7 +580,7 @@ class RateScreen extends StatelessWidget {
                 footnote: "Indicative rates for information. The rate applied to a payment or transfer is the one shown when you confirm it.".tr,
                 children: [
                   FinRow("Published by".tr, last.source),
-                  FinRow("Updated".tr, _dateTime(last.observedAt)),
+                  FinRow("Updated".tr, '${FinanceUi.ago(last.observedAt)} · ${_dateTime(last.observedAt)}'),
                 ],
               ),
             ]);

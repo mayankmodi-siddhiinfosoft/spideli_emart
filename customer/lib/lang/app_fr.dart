@@ -2843,6 +2843,7 @@ const Map<String, String> frFR = {
   "Could not reach Spideli Finance. Check your connection and try again.": "Impossible de joindre Spideli Finance. Vérifiez votre connexion et réessayez.",
   "This service is not available right now.": "Ce service n'est pas disponible pour le moment.",
   "No exchange rate is available for these currencies right now.": "Aucun taux de change n'est disponible pour ces devises pour le moment.",
+  "Conversion is not available right now. Please try again later.": "La conversion n'est pas disponible pour le moment. Veuillez réessayer plus tard.",
   "Several accounts use this number. Enter it with the country code.": "Plusieurs comptes utilisent ce numéro. Entrez-le avec l'indicatif pays.",
   "This transfer can no longer be cancelled.": "Ce transfert ne peut plus être annulé.",
   "Check the number: money sent to the wrong account may not be recoverable.": "Vérifiez le numéro : l'argent envoyé sur le mauvais compte peut ne pas être récupérable.",

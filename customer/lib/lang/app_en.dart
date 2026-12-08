@@ -2851,6 +2851,7 @@ const Map<String, String> enUS = {
   "Could not reach Spideli Finance. Check your connection and try again.": "Could not reach Spideli Finance. Check your connection and try again.",
   "This service is not available right now.": "This service is not available right now.",
   "No exchange rate is available for these currencies right now.": "No exchange rate is available for these currencies right now.",
+  "Conversion is not available right now. Please try again later.": "Conversion is not available right now. Please try again later.",
   "Several accounts use this number. Enter it with the country code.": "Several accounts use this number. Enter it with the country code.",
   "This transfer can no longer be cancelled.": "This transfer can no longer be cancelled.",
   "Check the number: money sent to the wrong account may not be recoverable.": "Check the number: money sent to the wrong account may not be recoverable.",

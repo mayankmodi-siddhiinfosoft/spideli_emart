@@ -38,6 +38,18 @@ abstract final class FinanceUi {
   static DateTime? toDate(dynamic value) => value is Timestamp ? value.toDate() : (value is DateTime ? value : null);
 
   /// Date and time: "05 Oct 2026, 14:30", from a Timestamp or a DateTime.
+  /// How long ago [at] was: "Just now", "12 min ago", "5 h ago" (up to 48 h),
+  /// then the date and time ([date]). Spec F47: a rate's age next to its
+  /// source.
+  static String ago(DateTime? at, {DateTime? now}) {
+    if (at == null) return '-';
+    final Duration age = (now ?? DateTime.now()).difference(at);
+    if (age.inMinutes < 1) return 'Just now'.tr;
+    if (age.inMinutes < 60) return '@n min ago'.trParams({'n': '${age.inMinutes}'});
+    if (age.inHours < 48) return '@n h ago'.trParams({'n': '${age.inHours}'});
+    return date(at);
+  }
+
   static String date(dynamic value) {
     final DateTime? d = value is DateTime ? value : toDate(value);
     if (d == null) return '-';

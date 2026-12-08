@@ -63,22 +63,50 @@ abstract final class FinanceIntelService {
               if (d.data()['value'] is num) (d.data()['period']?.toString() ?? '', (d.data()['value'] as num).toDouble()),
           ]);
 
-  static Stream<List<FxRate>> rates(String base) => _db
-      .collection('exchange_rate_snapshots')
-      .where('to', isEqualTo: base)
-      .orderBy('observedAt', descending: true)
-      .limit(200)
-      .snapshots()
-      .map((s) => s.docs.map((d) => FxRate.fromMap(d.data(), _toDate)).whereType<FxRate>().toList());
+  /// The newest rate of each [quotes] currency with [base], in both
+  /// directions: the panel posts one per pair (`USD_XAF`, `XAF_INR`; spec
+  /// F47), and [FxConverter.latest] inverts the one out of [base]. Read pair
+  /// by pair, as the wallet's conversion reads its rate.
+  static Stream<List<FxRate>> rates(String base, List<String> quotes) => _pairs([
+        for (final q in quotes) ...['${q}_$base', '${base}_$q'],
+      ], 1);
 
-  /// One pair over time, oldest first.
-  static Stream<List<FxRate>> rateHistory(String from, String to) => _db
-      .collection('exchange_rate_snapshots')
-      .where('pair', isEqualTo: '${from}_$to')
-      .orderBy('observedAt', descending: true)
-      .limit(90)
-      .snapshots()
-      .map((s) => s.docs.reversed.map((d) => FxRate.fromMap(d.data(), _toDate)).whereType<FxRate>().toList());
+  /// One pair over time, from both of its directions, oldest first
+  /// ([FxConverter.history]).
+  static Stream<List<FxRate>> rateHistory(String from, String to) =>
+      _pairs(['${from}_$to', '${to}_$from'], 90).map((all) => FxConverter.history(all, from, to));
+
+  /// The newest [limit] snapshots of each pair in [pairs], together, kept
+  /// current. An error of any pair is the stream's.
+  static Stream<List<FxRate>> _pairs(List<String> pairs, int limit) {
+    late final StreamController<List<FxRate>> out;
+    final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>> subscriptions = [];
+    final Map<String, List<FxRate>> byPair = {};
+    out = StreamController<List<FxRate>>(
+      onListen: () {
+        for (final pair in pairs.toSet()) {
+          subscriptions.add(_db
+              .collection('exchange_rate_snapshots')
+              .where('pair', isEqualTo: pair)
+              .orderBy('observedAt', descending: true)
+              .limit(limit)
+              .snapshots()
+              .listen((s) {
+            byPair[pair] = s.docs.map((d) => FxRate.fromMap(d.data(), _toDate)).whereType<FxRate>().toList();
+            // Once every pair has answered, so a screen never shows half.
+            if (byPair.length == pairs.toSet().length) out.add([for (final rates in byPair.values) ...rates]);
+          }, onError: out.addError));
+        }
+        if (pairs.isEmpty) out.add(const []);
+      },
+      onCancel: () async {
+        for (final s in subscriptions) {
+          await s.cancel();
+        }
+      },
+    );
+    return out.stream;
+  }
 
   // ── Opportunities and matching ─────────────────────────────────────────
 
