@@ -385,4 +385,6 @@ const Map<String, String> lnAr = {
   "The e-mail could not be sent now. Try again in a few minutes.": "تعذّر إرسال البريد الآن. حاول مرة أخرى بعد بضع دقائق.",
   "Go to sign in": "الانتقال إلى تسجيل الدخول",
   "Close": "إغلاق",
+  // Spec F51: a legal page the admin left empty.
+  "Not available right now.": "غير متاح حاليًا.",
 };

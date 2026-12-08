@@ -5,8 +5,10 @@ import 'package:customer/controllers/sign_up_controller.dart';
 import 'package:customer/lang/app_ar.dart';
 import 'package:customer/lang/app_en.dart';
 import 'package:customer/models/user_model.dart';
+import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/widget/terms_acceptance.dart';
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,6 +105,57 @@ void main() {
       tapLink(TermsAcceptance.privacy);
       expect(opened, ['terms', 'privacy']);
       expect(changes, isEmpty);
+    });
+  });
+
+  group('spec F51: the acceptance, with the server\'s time', () {
+    late FakeFirebaseFirestore db;
+
+    setUp(() {
+      db = FakeFirebaseFirestore();
+      FireStoreUtils.fireStore = db;
+      FireStoreUtils.signedInUid = () => 'u1';
+    });
+
+    test('written with the new profile when the box was ticked; a later save leaves it', () async {
+      final UserModel user = UserModel(id: 'u1', firstName: 'Ama');
+      expect(await FireStoreUtils.updateUser(user, create: true, acceptedTerms: true), isTrue);
+      final Object? at = (await db.doc('users/u1').get()).data()?['termsAcceptedAt'];
+      expect(at, isA<Timestamp>());
+      expect(user.termsAcceptedAt, isNull, reason: 'the phone\'s time is never sent');
+      user.firstName = 'Ama B';
+      expect(await FireStoreUtils.updateUser(user), isTrue);
+      final Map<String, dynamic> saved = (await db.doc('users/u1').get()).data()!;
+      expect((saved['firstName'], saved['termsAcceptedAt']), ('Ama B', at));
+    });
+
+    test('nothing without the box', () async {
+      expect(await FireStoreUtils.updateUser(UserModel(id: 'u2', firstName: 'Kofi'), create: true), isTrue);
+      expect((await db.doc('users/u2').get()).data()!.containsKey('termsAcceptedAt'), isFalse);
+    });
+
+    test('one LegalText in the four apps; only their sign-ups send the acceptance, never the phone\'s time', () {
+      final String legal = File('lib/utils/legal_text.dart').readAsStringSync();
+      for (final String app in const ['driver', 'vendor', 'spideli_provider']) {
+        expect(File('../$app/lib/utils/legal_text.dart').readAsStringSync(), legal, reason: app);
+      }
+      const Map<String, String> signUps = {
+        '.': 'lib/controllers/sign_up_controller.dart',
+        '../driver': 'lib/controllers/signup_controller.dart',
+        '../vendor': 'lib/controller/signup_controller.dart',
+        '../spideli_provider': 'lib/controller/signup_controller.dart',
+      };
+      signUps.forEach((String app, String signUp) {
+        final Map<String, int> senders = {};
+        for (final FileSystemEntity f in Directory('$app/lib').listSync(recursive: true)) {
+          if (f is! File || !f.path.endsWith('.dart')) continue;
+          final String code = f.readAsStringSync();
+          final int sends = 'acceptedTerms: true'.allMatches(code).length;
+          if (sends > 0) senders[f.path.substring('$app/'.length)] = sends;
+          expect(code.contains('termsAcceptedAt = Timestamp.now()'), isFalse, reason: f.path);
+        }
+        expect(senders, {signUp: 2}, reason: app);
+      });
     });
   });
 }

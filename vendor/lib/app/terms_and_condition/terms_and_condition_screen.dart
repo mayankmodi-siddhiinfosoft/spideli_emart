@@ -3,6 +3,7 @@ import 'package:flutter_html/flutter_html.dart';
 import 'package:get/get.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
+import 'package:vendor/utils/legal_text.dart';
 
 class TermsAndConditionScreen extends StatelessWidget {
   final String? type;
@@ -54,7 +55,8 @@ class TermsAndConditionScreen extends StatelessWidget {
                 future: FireStoreUtils.legalDocument(privacy: isPrivacy),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState != ConnectionState.done) return DsShimmer(child: DsSkeleton.line());
-                  if ((snapshot.data ?? '').trim().isEmpty) return Text("Not available right now.".tr, style: t.bodySm);
+                  // An empty paragraph from the admin's editor is nothing to read.
+                  if (!LegalText.hasContent(snapshot.data)) return Text("Not available right now.".tr, style: t.bodySm);
                   return Html(
                     shrinkWrap: true,
                     data: snapshot.data,

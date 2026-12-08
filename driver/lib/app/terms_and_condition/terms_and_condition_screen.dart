@@ -1,5 +1,6 @@
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/legal_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:get/get.dart';
@@ -27,7 +28,8 @@ class TermsAndConditionScreen extends StatelessWidget {
         final String data = snapshot.data ?? '';
         return Scaffold(
           backgroundColor: c.background,
-          body: data.trim().isEmpty
+          // An empty paragraph from the admin's editor is nothing to read.
+          body: !LegalText.hasContent(data)
               ? Center(
                   child: DsEmptyState(icon: Icons.description_outlined, title: isPrivacy ? "Privacy Policy".tr : "Terms and Conditions".tr, message: "Not available right now.".tr),
                 )

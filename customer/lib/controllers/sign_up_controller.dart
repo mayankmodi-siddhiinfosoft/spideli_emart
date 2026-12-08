@@ -121,7 +121,6 @@ class SignUpController extends GetxController {
       userModel.value.countryCode = countryCodeEditingController.value.text;
       userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
       userModel.value.createdAt = Timestamp.now();
-      userModel.value.termsAcceptedAt = Timestamp.now();
       userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
 
       await FireStoreUtils.getReferralUserByCode(referralCodeEditingController.value.text).then((value) async {
@@ -134,7 +133,7 @@ class SignUpController extends GetxController {
         }
       });
 
-      await FireStoreUtils.updateUser(userModel.value, create: true).then((value) {
+      await FireStoreUtils.updateUser(userModel.value, create: true, acceptedTerms: true).then((value) {
         if (!value) {
           ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
           return;
@@ -168,7 +167,6 @@ class SignUpController extends GetxController {
           userModel.value.countryCode = countryCodeEditingController.value.text;
           userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
           userModel.value.createdAt = Timestamp.now();
-          userModel.value.termsAcceptedAt = Timestamp.now();
           userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
           userModel.value.provider = 'email';
           // Spec F39: the admin may ask new e-mail accounts to confirm the
@@ -185,7 +183,7 @@ class SignUpController extends GetxController {
             }
           });
 
-          await FireStoreUtils.updateUser(userModel.value, create: true).then((value) async {
+          await FireStoreUtils.updateUser(userModel.value, create: true, acceptedTerms: true).then((value) async {
             if (!value) {
               // No account without its profile: the login goes too, so trying
               // again does not meet "email already in use".

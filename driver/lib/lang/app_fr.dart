@@ -82,7 +82,7 @@ const Map<String, String> trFR = {
   "Share app": "Partager l’application",
   "Rate the app": "Évaluer l’application",
   "Legal": "Informations légales",
-  "Terms and Conditions": "Conditions Générales d’Utilisation",
+  "Terms and Conditions": "Conditions générales",
   "Privacy Policy": "Politique de confidentialité",
   "Check out spideli, your ultimate food delivery application!": "Découvrez spideli, votre application incontournable pour vos courses et livraisons !",
   "Google Play:": "Google Play :",
@@ -1151,7 +1151,7 @@ const Map<String, String> trFR = {
   // Words added to the app after the translated file was made (5 Nov 2026):
   // not reviewed by the translator yet.
   "I accept the @terms and the @privacy": "J’accepte les @terms et la @privacy",
-  "Please accept the Terms and Conditions and the Privacy Policy.": "Veuillez accepter les Conditions Générales d’Utilisation et la Politique de confidentialité.",
+  "Please accept the Terms and Conditions and the Privacy Policy.": "Veuillez accepter les Conditions générales et la Politique de confidentialité.",
   "cash_final_fare": "Le tarif final est de @amount. Confirmez-vous avoir reçu la somme exacte en espèces de la part du client ?",
   "Traffic charge": "Frais de trafic",
   "Enter Kilometer Reading": "Saisir le relevé kilométrique",
@@ -1297,4 +1297,7 @@ const Map<String, String> trFR = {
   "Badge: not verified": "Non vérifié",
   "Badge: deleted account": "Compte supprimé",
   "This account was deleted": "Ce compte a été supprimé",
+  // F51: the one-time acceptance of a driver who has none on record.
+  "Before you continue": "Avant de continuer",
+  "Please read and accept the Terms and Conditions and the Privacy Policy to keep using the app.": "Veuillez lire et accepter les Conditions générales et la Politique de confidentialité pour continuer à utiliser l’application.",
 };

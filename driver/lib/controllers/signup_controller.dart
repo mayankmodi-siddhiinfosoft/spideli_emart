@@ -356,7 +356,7 @@ class SignupController extends GetxController {
         }
         userModel.value.id = uid;
         final List<String> failedFiles = isCompany ? await _uploadCompanyFiles(uid) : const [];
-        final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true);
+        final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true);
         ShowToastDialog.closeLoader();
         if (!saved) {
           ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
@@ -382,7 +382,7 @@ class SignupController extends GetxController {
       userModel.value.id = credential.user!.uid;
       _populateUserModel();
       final List<String> failedFiles = isCompany ? await _uploadCompanyFiles(credential.user!.uid) : const [];
-      final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true);
+      final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true);
       ShowToastDialog.closeLoader();
       if (!saved) {
         ShowToastDialog.showToast("Your account was created but its details could not be saved. Please sign in and complete your profile.".tr);
@@ -450,7 +450,6 @@ class SignupController extends GetxController {
     userModel.value.countryCode = countryCodeEditingController.value.text;
     userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
     userModel.value.createdAt = Timestamp.now();
-    userModel.value.termsAcceptedAt = Timestamp.now();
     if (isCompany) {
       // Report Doc 43: every zone the company serves, and the first one in
       // `zoneId` for the readers of the single field.

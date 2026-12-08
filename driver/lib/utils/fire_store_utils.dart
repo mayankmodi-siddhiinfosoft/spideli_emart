@@ -55,6 +55,7 @@ import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/driver_document_status.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/cancel_reason_list.dart';
+import 'package:driver/utils/legal_text.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/utils/transaction_guard.dart';
@@ -240,11 +241,16 @@ class FireStoreUtils {
   /// through `NotificationService.saveToken` (a field-level write). A copy
   /// read a moment earlier, written back whole, put a stale token over the
   /// one the device had just saved, and pushes stopped reaching it.
-  static Future<bool> updateUser(UserModel userModel, {bool isNew = false}) async {
+  /// [acceptedTerms]: the sign-up's box was ticked; the acceptance is saved
+  /// with the server's time in the same write (spec F51), never by a later
+  /// save, which leaves it as it is. Not for a driver a company creates:
+  /// they accept at their first sign-in (TermsAtSignIn).
+  static Future<bool> updateUser(UserModel userModel, {bool isNew = false, bool acceptedTerms = false}) async {
     try {
       final docRef = fireStore.collection(CollectionName.users).doc(userModel.id);
 
       final Map<String, dynamic> data = userSaveData(userModel, isNew: isNew);
+      if (acceptedTerms) data[LegalText.acceptedAtField] = FieldValue.serverTimestamp();
 
       if (isNew) {
         await docRef.set(data, SetOptions(merge: true));
@@ -439,13 +445,21 @@ class FireStoreUtils {
 
   /// The Terms or the Privacy Policy, read when they are opened if the settings
   /// did not bring them: registration opens them before anything else is sure to
-  /// have loaded, and a legal link must not show a blank page.
+  /// have loaded, and a legal link must not show a blank page. The drivers'
+  /// own texts, else the Customers texts (spec F51).
   static Future<String> legalDocument({required bool privacy}) async {
     final String known = privacy ? Constant.privacyPolicy : Constant.termsAndConditions;
-    if (known.trim().isNotEmpty) return known;
-    final doc = await fireStore.collection(CollectionName.settings).doc(privacy ? "privacyPolicy" : "termsAndConditions").get();
-    return doc.data()?[privacy ? "privacy_policy" : "terms_and_condition"]?.toString() ?? '';
+    if (LegalText.hasContent(known)) return known;
+    final doc = await fireStore.collection(CollectionName.settings).doc(privacy ? LegalText.privacyDoc : LegalText.termsDoc).get();
+    return LegalText.pick(doc.data(), LegalText.drivers, privacy: privacy);
   }
+
+  /// F51: a driver asked at sign-in (TermsAtSignIn) accepted the Terms and
+  /// the Privacy Policy: the server's time, alone in its write, on the
+  /// profile that had none. A later save of the profile leaves it as it is:
+  /// the session's copy keeps null, which [updateUser] leaves out.
+  static Future<void> recordTermsAccepted(String uid) =>
+      fireStore.collection(CollectionName.users).doc(uid).update({LegalText.acceptedAtField: FieldValue.serverTimestamp()});
 
   static Future<void> getSettings() async {
     listenNotificationSettings();
@@ -479,15 +493,15 @@ class FireStoreUtils {
         }
       });
 
-      fireStore.collection(CollectionName.settings).doc("privacyPolicy").snapshots().listen((event) {
+      fireStore.collection(CollectionName.settings).doc(LegalText.privacyDoc).snapshots().listen((event) {
         if (event.exists) {
-          Constant.privacyPolicy = event.data()!["privacy_policy"];
+          Constant.privacyPolicy = LegalText.pick(event.data(), LegalText.drivers, privacy: true);
         }
       });
 
-      fireStore.collection(CollectionName.settings).doc("termsAndConditions").snapshots().listen((event) {
+      fireStore.collection(CollectionName.settings).doc(LegalText.termsDoc).snapshots().listen((event) {
         if (event.exists) {
-          Constant.termsAndConditions = event.data()?["terms_and_condition"] ?? '';
+          Constant.termsAndConditions = LegalText.pick(event.data(), LegalText.drivers, privacy: false);
         }
       });
 

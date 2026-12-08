@@ -1,5 +1,6 @@
 import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:customer/utils/legal_text.dart';
 import 'package:customer/utils/ride_paid_price.dart';
 import 'package:customer/utils/product_service_commission.dart';
 import 'dart:async';
@@ -342,7 +343,10 @@ class FireStoreUtils {
   /// [create]: sign-up only. Every other save leaves a missing profile
   /// missing (an update, refused by the server): it was deleted (spec F30),
   /// and must not come back.
-  static Future<bool> updateUser(UserModel userModel, {bool create = false}) async {
+  /// [acceptedTerms]: the sign-up's box was ticked; the acceptance is saved
+  /// with the server's time in the same write (spec F51), never by a later
+  /// save, which leaves it as it is.
+  static Future<bool> updateUser(UserModel userModel, {bool create = false, bool acceptedTerms = false}) async {
     bool isUpdate = false;
     bool isNew = false;
     // Sign-up creates the user through here: give a NEW document an explicit
@@ -366,6 +370,7 @@ class FireStoreUtils {
     if (isMine) userModel.fcmToken = PushToken.preferDevice(userModel.fcmToken);
     final ref = fireStore.collection(CollectionName.users).doc(userModel.id);
     final Map<String, dynamic> data = _userWriteData(userModel, includeFcmToken: isNew && isMine);
+    if (acceptedTerms) data[LegalText.acceptedAtField] = FieldValue.serverTimestamp();
     // Not a sign-up: an update, which fails on a missing profile - also when
     // it was queued offline and reaches the server after the deletion - where
     // a merge would make it again. Top-level keys only, as setKnownFields.
@@ -968,15 +973,15 @@ class FireStoreUtils {
         Constant.mapType = driverNearBySnap.data()?["mapType"] ?? "";
       }
 
-      fireStore.collection(CollectionName.settings).doc("privacyPolicy").snapshots().listen((event) {
+      fireStore.collection(CollectionName.settings).doc(LegalText.privacyDoc).snapshots().listen((event) {
         if (event.exists && event.data() != null) {
-          Constant.privacyPolicy = event.data()?["privacy_policy"] ?? "";
+          Constant.privacyPolicy = LegalText.pick(event.data(), LegalText.customers, privacy: true);
         }
       });
 
-      fireStore.collection(CollectionName.settings).doc("termsAndConditions").snapshots().listen((event) {
+      fireStore.collection(CollectionName.settings).doc(LegalText.termsDoc).snapshots().listen((event) {
         if (event.exists && event.data() != null) {
-          Constant.termsAndConditions = event.data()?["termsAndConditions"] ?? "";
+          Constant.termsAndConditions = LegalText.pick(event.data(), LegalText.customers, privacy: false);
         }
       });
 

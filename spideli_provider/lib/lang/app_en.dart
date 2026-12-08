@@ -933,4 +933,6 @@ const Map<String, String> enUS = {
   "Sent again. Check your inbox and your spam folder.": "Sent again. Check your inbox and your spam folder.",
   "The e-mail could not be sent now. Try again in a few minutes.": "The e-mail could not be sent now. Try again in a few minutes.",
   "Go to sign in": "Go to sign in",
+  // Spec F51: a legal page the admin left empty.
+  "Not available right now.": "Not available right now.",
 };

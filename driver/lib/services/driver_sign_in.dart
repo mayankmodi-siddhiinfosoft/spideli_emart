@@ -2,16 +2,19 @@ import 'dart:async';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/app/auth_screen/terms_at_sign_in_screen.dart';
 import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/dashboard_navigation.dart';
+import 'package:driver/services/terms_at_sign_in.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/launch_session.dart';
 import 'package:driver/utils/login_validation.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:driver/utils/account_status.dart';
+import 'package:get/get.dart';
 
 /// What happened when a signed-in user's driver account was opened.
 enum AccountOutcome {
@@ -106,12 +109,24 @@ class DriverSignIn {
       // Client point 19: the token (field-level) and the topics, on every
       // sign-in. Not awaited: on iOS it may wait for the APNs token.
       unawaited(NotificationService.syncSignedInDevice(userModel));
-      openDashboard(userModel);
+      openAfterSignIn(userModel, askTerms: TermsAtSignIn.needed(data, pendingWrites: snapshot.metadata.hasPendingWrites));
       return const AccountResult(AccountOutcome.opened);
     } catch (e) {
       log("Opening the driver account failed: $e");
       await signOutQuietly();
       return const AccountResult(AccountOutcome.failed, "Something went wrong. Please try again.");
+    }
+  }
+
+  /// The dashboard, or first the Terms and the Privacy Policy when the
+  /// profile holds no acceptance ([askTerms], F51): a driver a company or the
+  /// admin created, or one who signed up before the app saved it, accepts
+  /// once, then the dashboard opens.
+  static void openAfterSignIn(UserModel userModel, {required bool askTerms}) {
+    if (askTerms) {
+      Get.offAll(() => TermsAtSignInScreen(user: userModel));
+    } else {
+      openDashboard(userModel);
     }
   }
 

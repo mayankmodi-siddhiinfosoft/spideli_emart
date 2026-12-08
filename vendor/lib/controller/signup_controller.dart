@@ -82,7 +82,6 @@ class SignupController extends GetxController {
       userModel.value.countryCode = countryCodeEditingController.value.text;
       userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
       userModel.value.createdAt = Timestamp.now();
-      userModel.value.termsAcceptedAt = Timestamp.now();
       userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
       // Report Doc 37: never "verified" before the administrator approved
       // anything; verification switched off is `isAutoVerify`.
@@ -90,7 +89,7 @@ class SignupController extends GetxController {
       userModel.value.isDocumentVerify = verification.isDocumentVerify;
       userModel.value.isAutoVerify = verification.isAutoVerify;
 
-      await FireStoreUtils.updateUser(userModel.value, isNew: true).then((value) async {
+      await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true).then((value) async {
         if (!value) {
           ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
           return;
@@ -144,7 +143,6 @@ class SignupController extends GetxController {
           userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
           userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
           userModel.value.createdAt = Timestamp.now();
-          userModel.value.termsAcceptedAt = Timestamp.now();
           userModel.value.provider = 'email';
           // Spec F39: the admin may ask new e-mail store accounts to confirm
           // the address first. Read while signed in; unreadable = off.
@@ -154,7 +152,7 @@ class SignupController extends GetxController {
           userModel.value.isDocumentVerify = verification.isDocumentVerify;
           userModel.value.isAutoVerify = verification.isAutoVerify;
 
-          await FireStoreUtils.updateUser(userModel.value, isNew: true).then((value) async {
+          await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true).then((value) async {
             if (!value) {
               // No account without its profile: the login goes too, so trying
               // again does not meet "email already in use".

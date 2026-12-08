@@ -66,6 +66,7 @@ import 'package:vendor/service/order_ringtone_service.dart';
 import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/utils/cancel_reasons.dart';
 import 'package:vendor/utils/chat_unread.dart';
+import 'package:vendor/utils/legal_text.dart';
 import 'package:vendor/utils/store_chat.dart';
 import 'package:vendor/utils/tax_country.dart';
 import 'package:vendor/utils/customer_notification.dart';
@@ -237,8 +238,10 @@ class FireStoreUtils {
   }
 
   /// Saves the signed-in user. [isNew] only from sign-up, where the document
-  /// is created ([userWriteData]).
-  static Future<bool> updateUser(UserModel userModel, {bool isNew = false}) async {
+  /// is created ([userWriteData]). [acceptedTerms]: the sign-up's box was
+  /// ticked; the acceptance is saved with the server's time in the same write
+  /// (spec F51), never by a later save, which leaves it as it is.
+  static Future<bool> updateUser(UserModel userModel, {bool isNew = false, bool acceptedTerms = false}) async {
     bool isUpdate = false;
     final ref = fireStore.collection(CollectionName.users).doc(userModel.id);
     // Never the FCM token: it is written field by field by
@@ -246,6 +249,7 @@ class FireStoreUtils {
     // in-memory copy put an old (or empty) token back over the one the
     // device had just saved, and that phone stopped receiving pushes.
     final data = userWriteData(userModel, isNew: isNew)..remove('fcmToken');
+    if (acceptedTerms) data[LegalText.acceptedAtField] = FieldValue.serverTimestamp();
     // Only sign-up creates the document: `update` cannot bring back the
     // profile of an account deleted meanwhile, on another phone (spec F30).
     await (isNew ? ref.setKnownFields(data) : ref.update(data))
@@ -494,12 +498,13 @@ class FireStoreUtils {
 
   /// The Terms or the Privacy Policy, read when they are opened if the settings
   /// did not bring them: registration opens them before anything else is sure to
-  /// have loaded, and a legal link must not show a blank page.
+  /// have loaded, and a legal link must not show a blank page. The stores'
+  /// own texts, else the Customers texts (spec F51).
   static Future<String> legalDocument({required bool privacy}) async {
     final String known = privacy ? Constant.privacyPolicy : Constant.termsAndConditions;
-    if (known.trim().isNotEmpty) return known;
-    final doc = await fireStore.collection(CollectionName.settings).doc(privacy ? "privacyPolicy" : "termsAndConditions").get();
-    return doc.data()?[privacy ? "privacy_policy" : "terms_and_condition"]?.toString() ?? '';
+    if (LegalText.hasContent(known)) return known;
+    final doc = await fireStore.collection(CollectionName.settings).doc(privacy ? LegalText.privacyDoc : LegalText.termsDoc).get();
+    return LegalText.pick(doc.data(), LegalText.stores, privacy: privacy);
   }
 
   static Future<void> getSettings() async {
@@ -599,9 +604,9 @@ class FireStoreUtils {
         Constant.isStoreVerification = value.data()!['isStoreVerification'];
       });
 
-      fireStore.collection(CollectionName.settings).doc("privacyPolicy").get().then((event) {
+      fireStore.collection(CollectionName.settings).doc(LegalText.privacyDoc).get().then((event) {
         if (event.exists) {
-          Constant.privacyPolicy = event.data()!["privacy_policy"];
+          Constant.privacyPolicy = LegalText.pick(event.data(), LegalText.stores, privacy: true);
         }
       });
 
@@ -611,9 +616,9 @@ class FireStoreUtils {
         }
       });
 
-      fireStore.collection(CollectionName.settings).doc("termsAndConditions").get().then((event) {
+      fireStore.collection(CollectionName.settings).doc(LegalText.termsDoc).get().then((event) {
         if (event.exists) {
-          Constant.termsAndConditions = event.data()!["terms_and_condition"];
+          Constant.termsAndConditions = LegalText.pick(event.data(), LegalText.stores, privacy: false);
         }
       });
 

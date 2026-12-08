@@ -1,6 +1,7 @@
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/legal_text.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:flutter_html/flutter_html.dart';
@@ -27,19 +28,12 @@ class _TermsAndConditionScreenState extends State<TermsAndConditionScreen> {
     _fetchContent();
   }
 
+  /// The Customers text (spec F51: the field every app read before).
   Future<void> _fetchContent() async {
+    final bool privacy = widget.type == "privacy";
     try {
-      if (widget.type == "privacy") {
-        final doc = await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("privacyPolicy").get();
-        if (doc.exists && doc.data() != null) {
-          _content = doc.data()?["privacy_policy"] ?? "";
-        }
-      } else {
-        final doc = await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("termsAndConditions").get();
-        if (doc.exists && doc.data() != null) {
-          _content = doc.data()?["terms_and_condition"] ?? "";
-        }
-      }
+      final doc = await FireStoreUtils.fireStore.collection(CollectionName.settings).doc(privacy ? LegalText.privacyDoc : LegalText.termsDoc).get();
+      _content = LegalText.pick(doc.data(), LegalText.customers, privacy: privacy);
     } catch (_) {}
     if (mounted) setState(() => _isLoading = false);
   }
@@ -61,7 +55,8 @@ class _TermsAndConditionScreenState extends State<TermsAndConditionScreen> {
       body: DsAsync(
         isLoading: _isLoading,
         skeleton: const _DocumentSkeleton(),
-        isEmpty: _content.trim().isEmpty,
+        // An empty paragraph from the admin's editor is nothing to read.
+        isEmpty: !LegalText.hasContent(_content),
         empty: DsEmptyState(icon: Icons.description_outlined, title: title, message: "Nothing to show here yet.".tr),
         builder: (_) => SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.lg, DsSpace.lg, DsSpace.xxxl),

@@ -1286,4 +1286,7 @@ const Map<String, String> enUS = {
   "Badge: not verified": "Not verified",
   "Badge: deleted account": "Deleted account",
   "This account was deleted": "This account was deleted",
+  // F51: the one-time acceptance of a driver who has none on record.
+  "Before you continue": "Before you continue",
+  "Please read and accept the Terms and Conditions and the Privacy Policy to keep using the app.": "Please read and accept the Terms and Conditions and the Privacy Policy to keep using the app.",
 };

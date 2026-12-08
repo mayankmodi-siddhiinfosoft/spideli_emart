@@ -87,8 +87,8 @@ const Map<String, String> lnAr = {
   "Share app": "Share app",
   "Rate the app": "Rate the app",
   "Legal": "Legal",
-  "Terms and Conditions": "Terms and Conditions",
-  "Privacy Policy": "Privacy Policy",
+  "Terms and Conditions": "الشروط والأحكام",
+  "Privacy Policy": "سياسة الخصوصية",
   "Check out spideli, your ultimate food delivery application!": "Check out spideli, your ultimate food delivery application!",
   "Google Play:": "Google Play:",
   "App Store:": "App Store:",
@@ -842,4 +842,7 @@ const Map<String, String> lnAr = {
   "Badge: not verified": "غير موثّق",
   "Badge: deleted account": "حساب محذوف",
   "This account was deleted": "تم حذف هذا الحساب",
+  // F51: the one-time acceptance of a driver who has none on record.
+  "Before you continue": "قبل المتابعة",
+  "Please read and accept the Terms and Conditions and the Privacy Policy to keep using the app.": "يرجى قراءة الشروط والأحكام وسياسة الخصوصية والموافقة عليها لمواصلة استخدام التطبيق.",
 };

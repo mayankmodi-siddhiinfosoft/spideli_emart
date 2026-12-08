@@ -84,16 +84,14 @@ class SignUpController extends GetxController {
   /// A management zone is mandatory as soon as the admin panel defines some.
   bool get regionRequired => regions.isNotEmpty;
 
-  /// Writes `users.regionId` (+ company name, and when the Terms were accepted)
-  /// on the new account. Separate from the model's toJson, which never writes
-  /// regionId.
+  /// Writes `users.regionId` (+ company name) on the new account. Separate
+  /// from the model's toJson, which never writes regionId. The acceptance of
+  /// the Terms goes with the profile itself (spec F51).
   Future<void> writeRegistrationFields(User user) async {
     final String companyName = companyNameEditingController.value.text.trim();
-    user.termsAcceptedAt = Timestamp.now();
     final Map<String, dynamic> data = {
       if (selectedRegionId.value.isNotEmpty) 'regionId': selectedRegionId.value,
       if (companyName.isNotEmpty) 'companyName': companyName,
-      'termsAcceptedAt': user.termsAcceptedAt,
     };
     if (user.id.isEmpty) return;
     try {
@@ -145,7 +143,7 @@ class SignUpController extends GetxController {
       await writeRegistrationFields(userModel.value);
 
       // Creates the profile of a Google, Apple or phone sign-up.
-      await FireStoreUtils.updateCurrentUser(userModel.value, create: true).then((value) async {
+      await FireStoreUtils.updateCurrentUser(userModel.value, create: true, acceptedTerms: true).then((value) async {
         if (auto_approve_provider == true) {
           if (value?.active == true) {
             value?.active = true;
@@ -183,7 +181,8 @@ class SignUpController extends GetxController {
     } else {
       ShowToastDialog.showLoader('Creating new account, Please wait...'.tr);
       dynamic result = await FireStoreUtils.firebaseSignUpWithEmailAndPassword(emailEditingController.value.text.toString().trim(), passwordEditingController.value.text.toString().trim(), image,
-          firstNameEditingController.value.text.toString(), lastNameEditingController.value.text.toString(), phoneNUmberEditingController.value.text.toString(), auto_approve_provider);
+          firstNameEditingController.value.text.toString(), lastNameEditingController.value.text.toString(), phoneNUmberEditingController.value.text.toString(), auto_approve_provider,
+          acceptedTerms: true);
       ShowToastDialog.closeLoader();
       if (result != null && result is User) {
         await writeRegistrationFields(result);

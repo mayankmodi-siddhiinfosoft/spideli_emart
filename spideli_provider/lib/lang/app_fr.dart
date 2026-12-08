@@ -933,4 +933,6 @@ const Map<String, String> frFR = {
   "Sent again. Check your inbox and your spam folder.": "E-mail renvoyé. Vérifiez votre boîte de réception et vos spams.",
   "The e-mail could not be sent now. Try again in a few minutes.": "L'e-mail n'a pas pu être envoyé pour le moment. Réessayez dans quelques minutes.",
   "Go to sign in": "Aller à la connexion",
+  // Spec F51: a legal page the admin left empty.
+  "Not available right now.": "Indisponible pour le moment.",
 };

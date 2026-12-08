@@ -130,4 +130,50 @@ void main() {
       expect(changes, isEmpty);
     });
   });
+
+  group('spec F51', () {
+    late FakeFirebaseFirestore db;
+
+    setUp(() {
+      db = FakeFirebaseFirestore();
+      FireStoreUtils.fireStore = db;
+      Constant.termsAndConditions = '';
+      Constant.privacyPolicy = '';
+    });
+
+    tearDown(() {
+      Constant.termsAndConditions = '';
+      Constant.privacyPolicy = '';
+    });
+
+    test('the stores\' own texts, else the Customers texts', () async {
+      await db.doc('settings/termsAndConditions').set({'terms_and_condition': '<p>Customers</p>', 'terms_and_condition_store': '<p>Own</p>'});
+      await db.doc('settings/privacyPolicy').set({'privacy_policy': '<p>Customers privacy</p>', 'privacy_policy_store': '<p><br></p>'});
+      expect(await FireStoreUtils.legalDocument(privacy: false), '<p>Own</p>');
+      expect(await FireStoreUtils.legalDocument(privacy: true), '<p>Customers privacy</p>');
+    });
+
+    test('an empty paragraph the settings brought is read again', () async {
+      Constant.termsAndConditions = '<p><br></p>';
+      await db.doc('settings/termsAndConditions').set({'terms_and_condition': '<p>Customers</p>'});
+      expect(await FireStoreUtils.legalDocument(privacy: false), '<p>Customers</p>');
+    });
+
+    test('the acceptance goes with the new profile, with the server\'s time; a later save leaves it', () async {
+      final UserModel user = UserModel(id: 'v1', role: 'vendor', firstName: 'A');
+      expect(await FireStoreUtils.updateUser(user, isNew: true, acceptedTerms: true), isTrue);
+      final Object? at = (await db.doc('users/v1').get()).data()?['termsAcceptedAt'];
+      expect(at, isA<Timestamp>());
+      expect(user.termsAcceptedAt, isNull, reason: 'the phone\'s time is never sent');
+      user.firstName = 'B';
+      expect(await FireStoreUtils.updateUser(user), isTrue);
+      final Map<String, dynamic> saved = (await db.doc('users/v1').get()).data()!;
+      expect((saved['firstName'], saved['termsAcceptedAt']), ('B', at));
+    });
+
+    test('nothing without the box: a delivery man or employee the store creates', () async {
+      expect(await FireStoreUtils.updateUser(UserModel(id: 'v2', role: 'vendor', firstName: 'C'), isNew: true), isTrue);
+      expect((await db.doc('users/v2').get()).data()!.containsKey('termsAcceptedAt'), isFalse);
+    });
+  });
 }

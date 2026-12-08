@@ -47,6 +47,7 @@ import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/utils/email_verification.dart';
+import 'package:spideliprovider/utils/legal_text.dart';
 import 'package:spideliprovider/utils/product_service_commission.dart';
 import 'package:spideliprovider/utils/provider_credit_reversal.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
@@ -117,7 +118,9 @@ class FireStoreUtils {
   static Reference storage = FirebaseStorage.instance.ref();
   static FirebaseMessaging firebaseMessaging = FirebaseMessaging.instance;
 
-  static firebaseSignUpWithEmailAndPassword(String emailAddress, String password, File? image, String firstName, String lastName, String mobile, bool? auto_approve_restaurant) async {
+  /// [acceptedTerms]: the sign-up's box was ticked (spec F51).
+  static firebaseSignUpWithEmailAndPassword(String emailAddress, String password, File? image, String firstName, String lastName, String mobile, bool? auto_approve_restaurant,
+      {bool acceptedTerms = false}) async {
     try {
       auth.UserCredential result = await auth.FirebaseAuth.instance.createUserWithEmailAndPassword(email: emailAddress, password: password);
       // Spec F39: the admin may ask new e-mail provider accounts to confirm
@@ -144,7 +147,7 @@ class FireStoreUtils {
           createdAt: Timestamp.now(),
           emailVerificationRequired: mustConfirm,
           profilePictureURL: profilePicUrl);
-      String? errorMessage = await firebaseCreateNewUser(user);
+      String? errorMessage = await firebaseCreateNewUser(user, acceptedTerms: acceptedTerms);
       if (errorMessage == null) {
         return user;
       } else {
@@ -183,7 +186,13 @@ class FireStoreUtils {
     return downloadUrl.toString();
   }
 
-  static Future<String?> firebaseCreateNewUser(User user) async => await firestore.collection(USERS).doc(user.id).set(user.toJson()).then((value) => null, onError: (e) => e);
+  /// [acceptedTerms]: a sign-up whose box was ticked. The acceptance is saved
+  /// with the server's time in the same write as the profile (spec F51).
+  static Future<String?> firebaseCreateNewUser(User user, {bool acceptedTerms = false}) async => await firestore
+      .collection(USERS)
+      .doc(user.id)
+      .set({...user.toJson(), if (acceptedTerms) LegalText.acceptedAtField: FieldValue.serverTimestamp()})
+      .then((value) => null, onError: (e) => e);
 
   static Future<dynamic> loginWithEmailAndPassword(String email, String password) async {
     try {
@@ -228,7 +237,8 @@ class FireStoreUtils {
   ///
   /// [create] only at sign-up. Otherwise an `update`: a profile deleted
   /// meanwhile (spec F30) is not created again, and null is returned.
-  static Future<User?> updateCurrentUser(User user, {bool create = false}) async {
+  /// [acceptedTerms] only with [create], when the sign-up's box was ticked.
+  static Future<User?> updateCurrentUser(User user, {bool create = false, bool acceptedTerms = false}) async {
     final Map<String, dynamic> data = user.toJson();
     final String? token = tokenForUserWrite(
       deviceToken: user.id == _signedInUid() ? NotificationService.deviceToken : null,
@@ -243,6 +253,9 @@ class FireStoreUtils {
     // The balance moves only through its own transactions: a profile save
     // from a copy loaded earlier wrote an old balance back.
     if (!create) data.remove('wallet_amount');
+    // Spec F51: the acceptance, with the server's time, in the same write as
+    // the new profile. The model keeps none, so a later save leaves it alone.
+    if (acceptedTerms) data[LegalText.acceptedAtField] = FieldValue.serverTimestamp();
     final DocumentReference<Map<String, dynamic>> ref = firestore.collection(USERS).doc(user.id);
     if (create) {
       await ref.setKnownFields(data);

@@ -1,5 +1,6 @@
 import 'package:spideliprovider/controller/terms_condition_controller.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/utils/legal_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:get/get.dart';
@@ -15,7 +16,9 @@ class TermsAndCondition extends StatelessWidget {
       init: TermsConditionController(),
       builder: (controller) {
         final String html = controller.termsAndCondition.value;
-        final bool ready = controller.termsAndCondition.isNotEmpty;
+        // An empty paragraph from the admin's editor is nothing to read.
+        final bool ready = LegalText.hasContent(html);
+        final bool loaded = controller.termsLoaded.value;
         return Scaffold(
           backgroundColor: c.background,
           body: SingleChildScrollView(
@@ -64,7 +67,9 @@ class TermsAndCondition extends StatelessWidget {
                             ),
                           ),
                         )
-                      : const _LegalSkeleton(),
+                      : loaded
+                          ? Text('Not available right now.'.tr, textAlign: TextAlign.center, style: t.bodySecondary)
+                          : const _LegalSkeleton(),
                   const DsGap(DsSpace.xxxl),
                 ]),
               ),
