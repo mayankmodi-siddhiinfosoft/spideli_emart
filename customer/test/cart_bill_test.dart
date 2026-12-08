@@ -81,6 +81,28 @@ void main() {
     expect(controller.deliveryCharges.value, closeTo(controller.totalDistance.value * 100, 0.01));
   });
 
+  test('an e-commerce section with no delivery charge set still has its bill: delivery free', () async {
+    // Found on the emulator, 7 Dec 2026: the admin's empty charge ('') failed
+    // the whole bill, every total showed 0 and the order could not be paid.
+    for (final String? charge in const ['', '  ', null]) {
+      Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', deliveryCharge: charge);
+      final CartController controller = cart();
+      await controller.calculatePrice();
+      expect(controller.billWorkedOut, isTrue, reason: '"$charge"');
+      expect(controller.deliveryCharges.value, 0, reason: '"$charge"');
+      expect(controller.totalAmount.value, 2200, reason: '"$charge"');
+    }
+  });
+
+  test("an e-commerce section's flat delivery charge is charged", () async {
+    Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', deliveryCharge: '1000');
+    final CartController controller = cart();
+    await controller.calculatePrice();
+    expect(controller.billWorkedOut, isTrue);
+    expect(controller.deliveryCharges.value, 1000);
+    expect(controller.totalAmount.value, 3200);
+  });
+
   test('a bill that fails is not worked out, and says so', () async {
     final CartController controller = cart(withAddress: false);
     await controller.calculatePrice();

@@ -7,6 +7,7 @@ import 'package:customer/controllers/dash_board_controller.dart';
 import 'package:customer/models/gift_cards_order_model.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/screen_ui/multi_vendor_service/dash_board_screens/dash_board_screen.dart';
+import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/wallet_screen.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/region_service.dart';
@@ -78,9 +79,18 @@ class RedeemGiftCardController extends GetxController {
       return;
     }
     if (Constant.walletSetting == true && !TransactionGuard.leftSince(mark)) {
-      Get.offAll(const DashBoardScreen());
-      DashBoardController controller = Get.put(DashBoardController());
-      controller.selectedIndex.value = 2;
+      if (Constant.sectionConstantModel != null) {
+        // Inside a store section: its dashboard, on the Wallet tab.
+        Get.offAll(const DashBoardScreen());
+        DashBoardController controller = Get.put(DashBoardController());
+        controller.selectedIndex.value = 2;
+      } else {
+        // Opened from the main Profile or Spideli Finance: no section is
+        // open, and the section dashboard cannot be built without one (it
+        // failed with a null check after the card was credited). The
+        // wallet on its own, as the home's menu bar opens it.
+        Get.off(() => const WalletScreen(showBack: true));
+      }
     }
     ShowToastDialog.showToast("Voucher redeem successfully".tr);
   }

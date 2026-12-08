@@ -469,7 +469,10 @@ class CartController extends GetxController {
           // the store's delivery charge) times its quantity, summed.
           deliveryCharges.value = _productDeliveryCharge();
         } else if (Constant.sectionConstantModel?.serviceType == 'Ecommerce Service') {
-          deliveryCharges.value = double.parse(Constant.sectionConstantModel?.deliveryCharge ?? '0.0');
+          // The section's flat charge; none set in the admin reads as '' and
+          // costs nothing (a strict parse failed the whole bill: every total
+          // showed 0 and the order could not be paid).
+          deliveryCharges.value = double.tryParse(Constant.sectionConstantModel?.deliveryCharge?.trim() ?? '') ?? 0.0;
         } else if (vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true) {
           deliveryCharges.value = 0.0;
         } else if (deliveryChargeModel.value.vendorCanModify == false) {

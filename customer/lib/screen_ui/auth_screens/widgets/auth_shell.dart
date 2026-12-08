@@ -336,7 +336,9 @@ class AuthPasswordField extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          DsFieldLabel(label, required: true),
+          // The label's own "*" (as in "Password*") is dropped: the required
+          // mark is added here, and both showed ("Password* *").
+          DsFieldLabel(label.replaceFirst(RegExp(r'\s*\*+\s*$'), ''), required: true),
           TextFormField(
             controller: controller,
             focusNode: focusNode,
