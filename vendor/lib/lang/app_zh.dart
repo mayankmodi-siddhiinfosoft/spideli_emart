@@ -227,4 +227,13 @@ const Map<String, String> zhCH = {
   "Your company logo, shown on your store's page. A square image works best.": "您的公司标志，显示在您的店铺页面上。建议使用正方形图片。",
   "The logo could not be uploaded. Check your connection and try again.": "无法上传标志。请检查网络连接后重试。",
   "The photos could not be uploaded. Check your connection and try again.": "无法上传照片。请检查网络连接后重试。",
+  "Confirm your e-mail": "请确认您的邮箱",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "我们已向 @email 发送了一个链接：请点击链接确认您的邮箱，然后登录。也请检查垃圾邮件文件夹。",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "暂时无法发送确认邮件。请前往登录并使用“重新发送邮件”。",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "您的邮箱尚未确认。请点击我们发送到 @email 的链接，然后重新登录。",
+  "Resend the e-mail": "重新发送邮件",
+  "Sent again. Check your inbox and your spam folder.": "已重新发送。请检查收件箱和垃圾邮件文件夹。",
+  "The e-mail could not be sent now. Try again in a few minutes.": "暂时无法发送邮件。请几分钟后重试。",
+  "Go to sign in": "前往登录",
+  "Close": "关闭",
 };

@@ -227,4 +227,13 @@ const Map<String, String> ruRU = {
   "Your company logo, shown on your store's page. A square image works best.": "Логотип вашей компании, отображается на странице вашего магазина. Лучше всего подходит квадратное изображение.",
   "The logo could not be uploaded. Check your connection and try again.": "Не удалось загрузить логотип. Проверьте соединение и повторите попытку.",
   "The photos could not be uploaded. Check your connection and try again.": "Не удалось загрузить фотографии. Проверьте соединение и повторите попытку.",
+  "Confirm your e-mail": "Подтвердите e-mail",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "Мы отправили ссылку на @email: нажмите на неё, чтобы подтвердить e-mail, затем войдите. Проверьте также папку «Спам».",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "Сейчас не удалось отправить письмо с подтверждением. Перейдите ко входу и нажмите «Отправить письмо ещё раз».",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "Ваш e-mail ещё не подтверждён. Нажмите на ссылку, которую мы отправили на @email, затем войдите снова.",
+  "Resend the e-mail": "Отправить письмо ещё раз",
+  "Sent again. Check your inbox and your spam folder.": "Отправлено ещё раз. Проверьте входящие и папку «Спам».",
+  "The e-mail could not be sent now. Try again in a few minutes.": "Сейчас не удалось отправить письмо. Попробуйте ещё раз через несколько минут.",
+  "Go to sign in": "Перейти ко входу",
+  "Close": "Закрыть",
 };

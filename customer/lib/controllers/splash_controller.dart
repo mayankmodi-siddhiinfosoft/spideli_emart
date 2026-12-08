@@ -4,6 +4,7 @@ import 'package:customer/constant/constant.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/utils/maintenance_mode.dart';
 import 'package:customer/screen_ui/service_home_screen/service_list_screen.dart';
+import 'package:customer/utils/email_verification.dart';
 import 'package:customer/utils/launch_session.dart';
 import 'package:customer/utils/push_token_sync.dart';
 import 'package:customer/utils/preferences.dart';
@@ -15,6 +16,7 @@ import '../screen_ui/location_enable_screens/location_permission_screen.dart';
 import '../screen_ui/on_boarding_screen/on_boarding_screen.dart';
 import '../service/fire_store_utils.dart';
 import '../service/verified_self.dart';
+import '../themes/show_toast_dialog.dart';
 
 class SplashController extends GetxController {
   static const Duration _retryDelay = Duration(seconds: 5);
@@ -96,7 +98,13 @@ class SplashController extends GetxController {
           if (value != null) {
             UserModel userModel = value;
             if (userModel.role == Constant.userRoleCustomer) {
-              if (userModel.active == true) {
+              final User? me = FirebaseAuth.instance.currentUser;
+              if (me != null && userModel.emailVerificationRequired && !await EmailVerification.confirmedNow(me)) {
+                // Spec F39 (3.3): kept signed in by an older version before
+                // the e-mail was confirmed.
+                await _toLogin();
+                ShowToastDialog.showToast(EmailVerification.notConfirmed.trParams({'email': me.email ?? userModel.email ?? ''}));
+              } else if (userModel.active == true) {
                 // Bounded: offline the write waits in its queue and must not hold the home back.
                 await FireStoreUtils.updateUser(userModel).timeout(const Duration(seconds: 8), onTimeout: () => false);
                 // This device's token, field-level (never '' over a good one).

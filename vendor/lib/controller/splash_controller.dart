@@ -14,6 +14,7 @@ import 'package:vendor/constant/collection_name.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/models/vendor_model.dart';
+import 'package:vendor/utils/email_verification.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/launch_session.dart';
 import 'package:vendor/utils/notification_service.dart';
@@ -83,7 +84,13 @@ class SplashController extends GetxController {
         await FireStoreUtils.getUserProfile(uid).then((value) async {
           if (value != null) {
             Constant.userModel = value;
-            if (Constant.userModel?.role == Constant.userRoleVendor) {
+            final User? me = FirebaseAuth.instance.currentUser;
+            if (Constant.userModel?.role == Constant.userRoleVendor && me != null && value.emailVerificationRequired && !await EmailVerification.confirmedNow(me)) {
+              // Spec F39 (3.3): kept signed in before the e-mail was confirmed.
+              await FirebaseAuth.instance.signOut();
+              Get.offAll(const LoginScreen());
+              ShowToastDialog.showToast(EmailVerification.notConfirmed.trParams({'email': me.email ?? value.email ?? ''}));
+            } else if (Constant.userModel?.role == Constant.userRoleVendor) {
               if (Constant.userModel?.active == true) {
                 // The token is saved field by field and never as '' (it used to be
                 // written here as '' on iOS, before the APNs token existed).

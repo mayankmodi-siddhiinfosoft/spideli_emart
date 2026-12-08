@@ -227,4 +227,13 @@ const Map<String, String> hiIN = {
   "Your company logo, shown on your store's page. A square image works best.": "आपकी कंपनी का लोगो, जो आपके स्टोर के पेज पर दिखता है। चौकोर छवि सबसे अच्छी रहती है।",
   "The logo could not be uploaded. Check your connection and try again.": "लोगो अपलोड नहीं हो सका। अपना कनेक्शन जांचें और फिर से प्रयास करें।",
   "The photos could not be uploaded. Check your connection and try again.": "फ़ोटो अपलोड नहीं हो सकीं। अपना कनेक्शन जांचें और फिर से प्रयास करें।",
+  "Confirm your e-mail": "अपना ई-मेल पुष्टि करें",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "हमने @email पर एक लिंक भेजा है: अपना ई-मेल पुष्टि करने के लिए उस पर क्लिक करें, फिर साइन इन करें। अपना स्पैम फ़ोल्डर भी देखें।",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "पुष्टि ई-मेल अभी नहीं भेजा जा सका। साइन इन पर जाएं और “ई-मेल फिर से भेजें” का उपयोग करें।",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "आपका ई-मेल अभी पुष्टि नहीं हुआ है। @email पर भेजे गए लिंक पर क्लिक करें, फिर दोबारा साइन इन करें।",
+  "Resend the e-mail": "ई-मेल फिर से भेजें",
+  "Sent again. Check your inbox and your spam folder.": "फिर से भेजा गया। अपना इनबॉक्स और स्पैम फ़ोल्डर देखें।",
+  "The e-mail could not be sent now. Try again in a few minutes.": "ई-मेल अभी नहीं भेजा जा सका। कुछ मिनट बाद फिर से प्रयास करें।",
+  "Go to sign in": "साइन इन पर जाएं",
+  "Close": "बंद करें",
 };

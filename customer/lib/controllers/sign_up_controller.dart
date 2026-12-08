@@ -10,11 +10,13 @@ import 'package:get/get.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import '../constant/constant.dart';
 import '../models/referral_model.dart';
+import '../screen_ui/auth_screens/login_screen.dart';
 import '../screen_ui/service_home_screen/service_list_screen.dart';
 import '../service/fire_store_utils.dart';
 import '../service/verified_self.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/push_token.dart';
+import '../utils/email_verification.dart';
 import '../utils/push_token_sync.dart';
 import '../utils/social_sign_in.dart';
 import '../widget/terms_acceptance.dart';
@@ -169,6 +171,9 @@ class SignUpController extends GetxController {
           userModel.value.termsAcceptedAt = Timestamp.now();
           userModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
           userModel.value.provider = 'email';
+          // Spec F39: the admin may ask new e-mail accounts to confirm the
+          // address first. Read while signed in; unreadable = off.
+          userModel.value.emailVerificationRequired = await EmailVerification.requiredAtSignUp(EmailVerification.customers);
 
           await FireStoreUtils.getReferralUserByCode(referralCodeEditingController.value.text).then((value) async {
             if (value != null) {
@@ -186,6 +191,17 @@ class SignUpController extends GetxController {
               // again does not meet "email already in use".
               await credential.user!.delete().catchError((Object e) => debugPrint("Sign-up: the new login stayed: $e"));
               ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
+              return;
+            }
+            if (userModel.value.emailVerificationRequired) {
+              // Not usable until the link is clicked: send it, sign out, and
+              // send the customer to sign in.
+              final String email = credential.user!.email ?? userModel.value.email ?? '';
+              final bool sent = await EmailVerification.sendLink(credential.user!);
+              await FirebaseAuth.instance.signOut();
+              ShowToastDialog.closeLoader();
+              await EmailVerification.showLinkSent(email, sent: sent);
+              Get.offAll(() => const LoginScreen());
               return;
             }
             unawaited(PushTokenSync.syncForCurrentUser());

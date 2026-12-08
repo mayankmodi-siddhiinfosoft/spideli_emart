@@ -8,7 +8,9 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/preferences.dart';
 import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
+import 'package:spideliprovider/utils/email_verification.dart';
 import 'package:spideliprovider/utils/maintenance_mode.dart';
+import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/ui/on_boarding_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_plan_screen.dart';
@@ -70,7 +72,12 @@ class SplashController extends GetxController {
       if (firebaseUser != null) {
         User? user = await FireStoreUtils.getCurrentUser(firebaseUser.uid);
 
-        if (user != null && user.role == USER_ROLE_PROVIDER) {
+        if (user != null && user.role == USER_ROLE_PROVIDER && user.emailVerificationRequired && !await EmailVerification.confirmedNow(firebaseUser)) {
+          // Spec F39 (3.3): kept signed in before the e-mail was confirmed.
+          await auth.FirebaseAuth.instance.signOut();
+          Get.offAll(AuthScreen());
+          ShowToastDialog.showToast(EmailVerification.notConfirmed.trParams({'email': firebaseUser.email ?? user.email}));
+        } else if (user != null && user.role == USER_ROLE_PROVIDER) {
           if (user.active == true) {
             user.active = true;
             user.role = USER_ROLE_PROVIDER;

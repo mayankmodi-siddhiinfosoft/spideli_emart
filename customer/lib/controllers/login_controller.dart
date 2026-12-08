@@ -14,6 +14,7 @@ import '../screen_ui/service_home_screen/service_list_screen.dart';
 import '../service/fire_store_utils.dart';
 import '../service/verified_self.dart';
 import '../themes/show_toast_dialog.dart';
+import '../utils/email_verification.dart';
 import '../utils/login_validation.dart';
 import '../utils/mfa_challenge.dart';
 import '../utils/push_token_sync.dart';
@@ -63,6 +64,8 @@ class LoginController extends GetxController {
 
     String? message;
     bool signedIn = false;
+    // Spec F39: signed in, but the e-mail is not confirmed yet.
+    User? unconfirmed;
     try {
       isLoading.value = true;
       ShowToastDialog.showLoader("Logging in...".tr);
@@ -76,7 +79,11 @@ class LoginController extends GetxController {
       final userModel = await FireStoreUtils.getUserProfile(credential.user!.uid);
 
       if (userModel != null && userModel.role == Constant.userRoleCustomer) {
-        if (userModel.active == true) {
+        if (EmailVerification.blocks(marked: userModel.emailVerificationRequired, emailVerified: credential.user!.emailVerified)) {
+          // Checked before "disabled", as the panels do. Still signed in, so
+          // the link can be sent again; signed out below.
+          unconfirmed = credential.user;
+        } else if (userModel.active == true) {
           await FireStoreUtils.updateUser(userModel);
           // This device's token, field-level (never '' over a good one).
           unawaited(PushTokenSync.syncForCurrentUser());
@@ -120,6 +127,12 @@ class LoginController extends GetxController {
     } finally {
       isLoading.value = false;
       ShowToastDialog.closeLoader();
+    }
+    final User? waiting = unconfirmed;
+    if (waiting != null) {
+      await EmailVerification.showNotConfirmed(waiting.email ?? email, () => EmailVerification.sendLink(waiting));
+      await _signOutQuietly();
+      return;
     }
     // Shown after the loader closes: EasyLoading has one overlay, so a toast
     // shown before closeLoader() was dismissed with it.

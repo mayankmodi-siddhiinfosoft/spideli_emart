@@ -227,4 +227,13 @@ const Map<String, String> ptPO = {
   "Your company logo, shown on your store's page. A square image works best.": "O logo da sua empresa, exibido na página da sua loja. Uma imagem quadrada funciona melhor.",
   "The logo could not be uploaded. Check your connection and try again.": "Não foi possível enviar o logo. Verifique sua conexão e tente novamente.",
   "The photos could not be uploaded. Check your connection and try again.": "Não foi possível enviar as fotos. Verifique sua conexão e tente novamente.",
+  "Confirm your e-mail": "Confirme seu e-mail",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "Enviamos um link para @email: clique nele para confirmar seu e-mail e depois entre. Verifique também sua pasta de spam.",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "Não foi possível enviar o e-mail de confirmação agora. Vá para o login e use Reenviar o e-mail.",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "Seu e-mail ainda não foi confirmado. Clique no link que enviamos para @email e entre novamente.",
+  "Resend the e-mail": "Reenviar o e-mail",
+  "Sent again. Check your inbox and your spam folder.": "Enviado novamente. Verifique sua caixa de entrada e sua pasta de spam.",
+  "The e-mail could not be sent now. Try again in a few minutes.": "Não foi possível enviar o e-mail agora. Tente novamente em alguns minutos.",
+  "Go to sign in": "Ir para o login",
+  "Close": "Fechar",
 };

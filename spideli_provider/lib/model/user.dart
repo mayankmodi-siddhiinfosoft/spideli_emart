@@ -21,6 +21,10 @@ class User with ChangeNotifier {
   /// When they accepted the Terms and the Privacy Policy at registration
   /// (client point 103). Absent on accounts older than that.
   Timestamp? termsAcceptedAt;
+
+  /// Created by e-mail while the admin asked new provider accounts to confirm
+  /// their address (spec F39). Written once, at sign-up; never changed after.
+  bool emailVerificationRequired;
   Timestamp lastOnlineTimestamp;
 
   num reviewsCount;
@@ -83,6 +87,7 @@ class User with ChangeNotifier {
       Timestamp? lastOnlineTimestamp,
       this.createdAt,
       this.termsAcceptedAt,
+      this.emailVerificationRequired = false,
       this.reviewsCount = 0,
       this.reviewsSum = 0,
       this.latitude = 0.1,
@@ -137,6 +142,7 @@ class User with ChangeNotifier {
       role: json['role'] ?? '',
       createdAt: json['createdAt'],
       termsAcceptedAt: json['termsAcceptedAt'] is Timestamp ? json['termsAcceptedAt'] : null,
+      emailVerificationRequired: json['emailVerificationRequired'] == true,
       lastOnlineTimestamp: json['lastOnlineTimestamp'] ?? Timestamp.now(),
       reviewsCount: json['reviewsCount'] == null ? 0 : (json['reviewsCount'] is String ? int.tryParse(json['reviewsCount']) ?? 0 : json['reviewsCount']),
       reviewsSum: json['reviewsSum'] == null ? 0 : (json['reviewsSum'] is String ? int.tryParse(json['reviewsSum']) ?? 0 : json['reviewsSum']),
@@ -197,6 +203,8 @@ class User with ChangeNotifier {
       'appIdentifier': appIdentifier,
       'createdAt': createdAt,
       if (termsAcceptedAt != null) 'termsAcceptedAt': termsAcceptedAt,
+      // Only ever true, and only from sign-up: an update writes the same value.
+      if (emailVerificationRequired) 'emailVerificationRequired': true,
       'lastOnlineTimestamp': lastOnlineTimestamp,
       'reviewsCount': reviewsCount,
       'reviewsSum': reviewsSum,

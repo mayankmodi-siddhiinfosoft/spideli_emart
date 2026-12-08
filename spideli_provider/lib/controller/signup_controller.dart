@@ -11,7 +11,10 @@ import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/ui/documents/provider_documents_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_plan_screen.dart';
+import 'package:spideliprovider/ui/login/login_screen.dart';
+import 'package:spideliprovider/utils/email_verification.dart';
 import 'package:spideliprovider/widgets/terms_acceptance.dart';
+import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../constant/constants.dart';
@@ -184,6 +187,16 @@ class SignUpController extends GetxController {
       ShowToastDialog.closeLoader();
       if (result != null && result is User) {
         await writeRegistrationFields(result);
+        final auth.User? created = auth.FirebaseAuth.instance.currentUser;
+        if (result.emailVerificationRequired && created != null) {
+          // Spec F39: not usable until the link is clicked (and, when the
+          // admin approves providers, approved): send it, sign out, sign in.
+          final bool sent = await EmailVerification.sendLink(created);
+          await auth.FirebaseAuth.instance.signOut();
+          await EmailVerification.showLinkSent(created.email ?? result.email, sent: sent);
+          Get.offAll(() => const LoginScreen());
+          return;
+        }
         if (auto_approve_provider == true) {
           if (result.active == true) {
             result.active = true;

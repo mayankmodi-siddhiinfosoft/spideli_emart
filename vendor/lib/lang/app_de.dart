@@ -227,4 +227,13 @@ const Map<String, String> deGR = {
   "Your company logo, shown on your store's page. A square image works best.": "Ihr Firmenlogo, angezeigt auf der Seite Ihres Geschäfts. Ein quadratisches Bild eignet sich am besten.",
   "The logo could not be uploaded. Check your connection and try again.": "Das Logo konnte nicht hochgeladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
   "The photos could not be uploaded. Check your connection and try again.": "Die Fotos konnten nicht hochgeladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "Confirm your e-mail": "Bestätigen Sie Ihre E-Mail",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "Wir haben einen Link an @email gesendet: Klicken Sie darauf, um Ihre E-Mail zu bestätigen, und melden Sie sich dann an. Prüfen Sie auch Ihren Spam-Ordner.",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "Die Bestätigungs-E-Mail konnte gerade nicht gesendet werden. Gehen Sie zur Anmeldung und verwenden Sie „E-Mail erneut senden“.",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "Ihre E-Mail ist noch nicht bestätigt. Klicken Sie auf den Link, den wir an @email gesendet haben, und melden Sie sich dann erneut an.",
+  "Resend the e-mail": "E-Mail erneut senden",
+  "Sent again. Check your inbox and your spam folder.": "Erneut gesendet. Prüfen Sie Ihren Posteingang und Ihren Spam-Ordner.",
+  "The e-mail could not be sent now. Try again in a few minutes.": "Die E-Mail konnte gerade nicht gesendet werden. Versuchen Sie es in einigen Minuten erneut.",
+  "Go to sign in": "Zur Anmeldung",
+  "Close": "Schließen",
 };

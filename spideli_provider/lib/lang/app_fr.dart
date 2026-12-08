@@ -925,4 +925,12 @@ const Map<String, String> frFR = {
   "Badge: not verified": "Non vérifié",
   "Badge: deleted account": "Compte supprimé",
   "This account was deleted": "Ce compte a été supprimé",
+  "Confirm your e-mail": "Confirmez votre e-mail",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "Nous avons envoyé un lien à @email : cliquez dessus pour confirmer votre e-mail, puis connectez-vous. Pensez aussi à vérifier vos spams.",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "L'e-mail de confirmation n'a pas pu être envoyé pour le moment. Allez à la connexion et utilisez Renvoyer l'e-mail.",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "Votre e-mail n'est pas encore confirmé. Cliquez sur le lien envoyé à @email, puis reconnectez-vous.",
+  "Resend the e-mail": "Renvoyer l'e-mail",
+  "Sent again. Check your inbox and your spam folder.": "E-mail renvoyé. Vérifiez votre boîte de réception et vos spams.",
+  "The e-mail could not be sent now. Try again in a few minutes.": "L'e-mail n'a pas pu être envoyé pour le moment. Réessayez dans quelques minutes.",
+  "Go to sign in": "Aller à la connexion",
 };

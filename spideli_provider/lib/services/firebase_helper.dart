@@ -46,6 +46,7 @@ import 'package:spideliprovider/services/customer_notification.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/push_message.dart';
 import 'package:spideliprovider/services/region_service.dart';
+import 'package:spideliprovider/utils/email_verification.dart';
 import 'package:spideliprovider/utils/product_service_commission.dart';
 import 'package:spideliprovider/utils/provider_credit_reversal.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
@@ -119,6 +120,9 @@ class FireStoreUtils {
   static firebaseSignUpWithEmailAndPassword(String emailAddress, String password, File? image, String firstName, String lastName, String mobile, bool? auto_approve_restaurant) async {
     try {
       auth.UserCredential result = await auth.FirebaseAuth.instance.createUserWithEmailAndPassword(email: emailAddress, password: password);
+      // Spec F39: the admin may ask new e-mail provider accounts to confirm
+      // the address first. Read while signed in; unreadable = off.
+      final bool mustConfirm = await EmailVerification.requiredAtSignUp(EmailVerification.providers);
       String profilePicUrl = '';
       if (image != null) {
         ShowToastDialog.showLoader('Uploading image, Please wait...'.tr);
@@ -138,6 +142,7 @@ class FireStoreUtils {
           // token arrived, which failed the sign-up after the account existed.
           fcmToken: await NotificationService.getToken(),
           createdAt: Timestamp.now(),
+          emailVerificationRequired: mustConfirm,
           profilePictureURL: profilePicUrl);
       String? errorMessage = await firebaseCreateNewUser(user);
       if (errorMessage == null) {

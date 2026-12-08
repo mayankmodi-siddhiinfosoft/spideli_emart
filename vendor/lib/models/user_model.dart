@@ -25,6 +25,10 @@ class UserModel {
   /// When they accepted the Terms and the Privacy Policy at registration
   /// (client point 103). Absent on accounts older than that.
   Timestamp? termsAcceptedAt;
+
+  /// Created by e-mail while the admin asked new store accounts to confirm
+  /// their address (spec F39). Written once, at sign-up; never changed after.
+  bool emailVerificationRequired = false;
   String? role;
   UserLocation? location;
   UserBankDetails? userBankDetails;
@@ -142,6 +146,7 @@ class UserModel {
 
     createdAt = json['createdAt'] is Timestamp ? json['createdAt'] : null;
     termsAcceptedAt = json['termsAcceptedAt'] is Timestamp ? json['termsAcceptedAt'] : null;
+    emailVerificationRequired = json['emailVerificationRequired'] == true;
 
     active = json['active'];
     isActive = json['isActive'];
@@ -209,6 +214,8 @@ class UserModel {
     data['wallet_amount'] = walletAmount ?? 0;
     data['createdAt'] = createdAt;
     if (termsAcceptedAt != null) data['termsAcceptedAt'] = termsAcceptedAt;
+    // Only ever true, and only from sign-up: an update writes the same value.
+    if (emailVerificationRequired) data['emailVerificationRequired'] = true;
     data['active'] = active;
     data['isActive'] = isActive ?? false;
     data['role'] = role;

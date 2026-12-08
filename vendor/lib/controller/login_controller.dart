@@ -18,6 +18,7 @@ import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/store_selector_controller.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/models/vendor_model.dart';
+import 'package:vendor/utils/email_verification.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/login_validation.dart';
 import 'package:vendor/utils/notification_service.dart';
@@ -64,12 +65,18 @@ class LoginController extends GetxController {
     _signingIn = true;
     ShowToastDialog.showLoader("Please wait.".tr);
     String? message;
+    // Spec F39: signed in, but the e-mail is not confirmed yet.
+    User? unconfirmed;
     try {
       final credential = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
       UserModel? userModel = await FireStoreUtils.getUserProfile(credential.user!.uid);
       if (userModel != null) {
         if (userModel.role == Constant.userRoleVendor) {
-          if (userModel.active == true) {
+          if (EmailVerification.blocks(marked: userModel.emailVerificationRequired, emailVerified: credential.user!.emailVerified)) {
+            // Checked before "waiting for approval", as the panels do. Still
+            // signed in, so the link can be sent again; signed out below.
+            unconfirmed = credential.user;
+          } else if (userModel.active == true) {
             await FireStoreUtils.updateUser(userModel);
             // The token is saved on its own, field by field (and never as ''),
             // so a slow APNs token on iOS cannot hold up the sign-in.
@@ -140,6 +147,12 @@ class LoginController extends GetxController {
     } finally {
       ShowToastDialog.closeLoader();
       _signingIn = false;
+    }
+    final User? waiting = unconfirmed;
+    if (waiting != null) {
+      await EmailVerification.showNotConfirmed(waiting.email ?? email, () => EmailVerification.sendLink(waiting));
+      await FirebaseAuth.instance.signOut().catchError((Object e) => log("Sign out after F39 stop: $e"));
+      return;
     }
     // Shown after the loader closes: EasyLoading has one overlay, so a toast
     // shown before closeLoader() was dismissed with it. The form keeps the

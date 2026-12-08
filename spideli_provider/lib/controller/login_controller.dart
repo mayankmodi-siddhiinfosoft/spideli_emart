@@ -9,6 +9,7 @@ import 'package:spideliprovider/services/helper.dart';
 import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/subscription_plan_screen.dart';
+import 'package:spideliprovider/utils/email_verification.dart';
 import 'package:spideliprovider/utils/login_validation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -92,7 +93,13 @@ class LoginController extends GetxController {
   Future<void> _loginWithEmailAndPassword(String email, String password) async {
     dynamic result = await FireStoreUtils.loginWithEmailAndPassword(email, password);
     ShowToastDialog.closeLoader();
-    if (result != null && result is User && result.role == 'provider') {
+    final signedIn = FirebaseAuth.instance.currentUser;
+    if (result != null && result is User && result.role == 'provider' && signedIn != null && EmailVerification.blocks(marked: result.emailVerificationRequired, emailVerified: signedIn.emailVerified)) {
+      // Spec F39, checked before "not active yet", as the panels do. Still
+      // signed in, so the link can be sent again; then signed out.
+      await EmailVerification.showNotConfirmed(signedIn.email ?? email, () => EmailVerification.sendLink(signedIn));
+      await FirebaseAuth.instance.signOut();
+    } else if (result != null && result is User && result.role == 'provider') {
       if (result.active == true) {
         result.active = true;
         // The password is not kept on the device: the FirebaseAuth session

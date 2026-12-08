@@ -3944,4 +3944,12 @@ const Map<String, String> enUS = {
   "Professional tontine salary cap: ⅓ of salary (@amount)": "Professional tontine salary cap: ⅓ of salary (@amount)",
   "Requests in the Loan Centre are open to all platform members.": "Requests in the Loan Centre are open to all platform members.",
   "A guarantor is optional. If you name one, an invitation will be sent to confirm their guarantee.": "A guarantor is optional. If you name one, an invitation will be sent to confirm their guarantee.",
+  "Confirm your e-mail": "Confirm your e-mail",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.",
+  "Resend the e-mail": "Resend the e-mail",
+  "Sent again. Check your inbox and your spam folder.": "Sent again. Check your inbox and your spam folder.",
+  "The e-mail could not be sent now. Try again in a few minutes.": "The e-mail could not be sent now. Try again in a few minutes.",
+  "Go to sign in": "Go to sign in",
 };

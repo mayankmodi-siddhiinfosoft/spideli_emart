@@ -1117,4 +1117,12 @@ const Map<String, String> lnAr = {
   "Your company logo, shown on your store's page. A square image works best.": "شعار شركتك، يظهر في صفحة متجرك. الصورة المربعة هي الأنسب.",
   "The logo could not be uploaded. Check your connection and try again.": "تعذّر رفع الشعار. تحقق من اتصالك وحاول مرة أخرى.",
   "The photos could not be uploaded. Check your connection and try again.": "تعذّر رفع الصور. تحقق من اتصالك وحاول مرة أخرى.",
+  "Confirm your e-mail": "أكّد بريدك الإلكتروني",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "أرسلنا رابطًا إلى @email: اضغط عليه لتأكيد بريدك الإلكتروني، ثم سجّل الدخول. تحقّق من مجلد الرسائل غير المرغوب فيها أيضًا.",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "تعذّر إرسال رسالة التأكيد الآن. انتقل إلى تسجيل الدخول واستخدم «إعادة إرسال البريد».",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "لم يتم تأكيد بريدك الإلكتروني بعد. اضغط على الرابط الذي أرسلناه إلى @email، ثم سجّل الدخول مرة أخرى.",
+  "Resend the e-mail": "إعادة إرسال البريد",
+  "Sent again. Check your inbox and your spam folder.": "تم الإرسال مرة أخرى. تحقّق من صندوق الوارد ومجلد الرسائل غير المرغوب فيها.",
+  "The e-mail could not be sent now. Try again in a few minutes.": "تعذّر إرسال البريد الآن. حاول مرة أخرى بعد بضع دقائق.",
+  "Go to sign in": "الانتقال إلى تسجيل الدخول",
 };

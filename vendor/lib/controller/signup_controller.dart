@@ -13,6 +13,7 @@ import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/models/user_model.dart';
 import 'package:vendor/utils/account_verification.dart';
+import 'package:vendor/utils/email_verification.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/notification_service.dart';
 import 'package:vendor/widget/terms_acceptance.dart';
@@ -145,6 +146,9 @@ class SignupController extends GetxController {
           userModel.value.createdAt = Timestamp.now();
           userModel.value.termsAcceptedAt = Timestamp.now();
           userModel.value.provider = 'email';
+          // Spec F39: the admin may ask new e-mail store accounts to confirm
+          // the address first. Read while signed in; unreadable = off.
+          userModel.value.emailVerificationRequired = await EmailVerification.requiredAtSignUp(EmailVerification.stores);
           // Report Doc 37: see the branch above.
           final verification = AccountVerification.newStoreOwner(storeVerificationOn: Constant.isStoreVerification);
           userModel.value.isDocumentVerify = verification.isDocumentVerify;
@@ -156,6 +160,17 @@ class SignupController extends GetxController {
               // again does not meet "email already in use".
               await credential.user!.delete().catchError((Object e) => debugPrint("Sign-up: the new login stayed: $e"));
               ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
+              return;
+            }
+            if (userModel.value.emailVerificationRequired) {
+              // Not usable until the link is clicked (and, when the admin
+              // approves stores, approved): send it, sign out, go to sign in.
+              final String email = credential.user!.email ?? userModel.value.email ?? '';
+              final bool sent = await EmailVerification.sendLink(credential.user!);
+              await FirebaseAuth.instance.signOut();
+              ShowToastDialog.closeLoader();
+              await EmailVerification.showLinkSent(email, sent: sent);
+              Get.offAll(const LoginScreen());
               return;
             }
             // Once the profile exists: the token is saved field by field.

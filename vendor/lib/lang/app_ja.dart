@@ -227,4 +227,13 @@ const Map<String, String> jaJP = {
   "Your company logo, shown on your store's page. A square image works best.": "店舗ページに表示される会社のロゴです。正方形の画像が最適です。",
   "The logo could not be uploaded. Check your connection and try again.": "ロゴをアップロードできませんでした。接続を確認して、もう一度お試しください。",
   "The photos could not be uploaded. Check your connection and try again.": "写真をアップロードできませんでした。接続を確認して、もう一度お試しください。",
+  "Confirm your e-mail": "メールアドレスを確認してください",
+  "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "@email にリンクを送信しました。リンクをクリックしてメールアドレスを確認してから、ログインしてください。迷惑メールフォルダもご確認ください。",
+  "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "確認メールを今は送信できませんでした。ログイン画面で「メールを再送信」を使ってください。",
+  "Your e-mail is not confirmed yet. Click the link we sent to @email, then sign in again.": "メールアドレスはまだ確認されていません。@email に送信したリンクをクリックしてから、もう一度ログインしてください。",
+  "Resend the e-mail": "メールを再送信",
+  "Sent again. Check your inbox and your spam folder.": "再送信しました。受信トレイと迷惑メールフォルダをご確認ください。",
+  "The e-mail could not be sent now. Try again in a few minutes.": "今はメールを送信できませんでした。数分後にもう一度お試しください。",
+  "Go to sign in": "ログインへ",
+  "Close": "閉じる",
 };
