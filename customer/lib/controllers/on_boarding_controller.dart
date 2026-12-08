@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../models/on_boarding_model.dart';
+import '../screen_ui/auth_screens/login_screen.dart';
 import '../service/fire_store_utils.dart';
+import '../utils/preferences.dart';
 
 class OnboardingController extends GetxController {
   RxInt currentPage = 0.obs;
@@ -33,6 +35,14 @@ class OnboardingController extends GetxController {
       onboardingList.value = value;
     });
     isLoading.value = false;
+    // None set up in the admin: straight to sign-in, not an empty page with
+    // Skip / Next. It counts as done, as Skip did: the start asks for
+    // onboarding before the account, so a signed-in user would otherwise be
+    // sent back to sign-in at every start.
+    if (onboardingList.isEmpty) {
+      await Preferences.setBoolean(Preferences.isFinishOnBoardingKey, true);
+      Get.offAll(() => const LoginScreen());
+    }
   }
 
   @override

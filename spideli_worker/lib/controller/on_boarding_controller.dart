@@ -1,5 +1,7 @@
 import 'package:spideliworker/model/on_boarding_model.dart';
 import 'package:spideliworker/services/firebase_helper.dart';
+import 'package:spideliworker/services/preferences.dart';
+import 'package:spideliworker/ui/login/login_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -24,6 +26,14 @@ class OnBoardingController extends GetxController {
       isLoading.value = false;
     });
     update();
+    // None set up in the admin: straight to sign-in, not an empty page with
+    // Skip / Next. It counts as done, as Skip did: the start asks for
+    // onboarding before the account, so a signed-in user would otherwise be
+    // sent back to sign-in at every start.
+    if (onBoardingList.isEmpty) {
+      await Preferences.setBoolean(Preferences.isFinishOnBoardingKey, true);
+      Get.offAll(() => const LoginScreen());
+    }
   }
   // getOnBoardingData() async {
   //   onBoardingList.add(OnBoardingModel(
