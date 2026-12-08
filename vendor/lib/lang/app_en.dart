@@ -786,6 +786,8 @@ const Map<String, String> enUS = {
   "Add your own custom product": "Add your own custom product",
   "Import products from Global Menu": "Import products from Global Menu",
   "Select from admin created Food products": "Select from admin created Food products",
+  "Import products from the global catalogue": "Import products from the global catalogue",
+  "Select from products created by the admin": "Select from products created by the admin",
   "Get started by adding your store details to manage your menu, orders.": "Get started by adding your store details to manage your menu, orders.",
   "Please enter valid email'id": "Please enter a valid email ID",
   "Change Password": "Change Password",

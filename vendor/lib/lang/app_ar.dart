@@ -778,6 +778,8 @@ const Map<String, String> lnAr = {
   "Add your own custom product": "إضافة منتج مخصص خاص بك",
   "Import products from Global Menu": "استيراد المنتجات من القائمة العالمية",
   "Select from admin created Food products": "اختر من منتجات الطعام التي أنشأها المدير",
+  "Import products from the global catalogue": "استيراد المنتجات من الكتالوج العام",
+  "Select from products created by the admin": "اختر من المنتجات التي أنشأها المدير",
   "Get started by adding your store details to manage your menu, orders.": "ابدأ بإضافة تفاصيل متجرك لإدارة قائمتك والطلبات.",
   "Please enter valid email'id": "يرجى إدخال بريد إلكتروني صالح",
   "Change Password": "تغيير كلمة المرور",

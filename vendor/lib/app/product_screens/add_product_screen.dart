@@ -361,15 +361,15 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                               const DsGap(DsSpace.sm),
                                               Column(
                                                 crossAxisAlignment: CrossAxisAlignment.end,
+                                                // No reduced price (0): the normal price is the
+                                                // price, shown alone, as customers see it.
                                                 children: [
                                                   Text(
-                                                    (controller.discountPrice.value == 0.0
-                                                            ? Constant.amountShow(amount: "0.0")
-                                                            : Constant.amountShow(amount: controller.discountPrice.value.toString()))
-                                                        .tr,
+                                                    Constant.amountShow(amount: controller.previewPrice.toString()),
                                                     style: t.titleSm.withColor(c.brandStrong).tabular,
                                                   ),
-                                                  Text(Constant.amountShow(amount: controller.regularPrice.value.toString()), style: t.caption.strike),
+                                                  if (controller.previewStrikesRegular)
+                                                    Text(Constant.amountShow(amount: controller.regularPrice.value.toString()), style: t.caption.strike),
                                                 ],
                                               ),
                                             ],
@@ -1288,7 +1288,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
           },
           style: t.bodyStrong,
           items: controller.digitalProduct.map((item) {
-            return DropdownMenuItem<String>(value: item, child: Text(item.toString(), style: t.bodyStrong));
+            // The value stays "Yes" / "No"; only its label is translated.
+            return DropdownMenuItem<String>(value: item, child: Text(item.tr, style: t.bodyStrong));
           }).toList(),
         ),
         const DsGap(DsSpace.md),

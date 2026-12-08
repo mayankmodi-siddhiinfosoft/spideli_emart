@@ -12,6 +12,7 @@ import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/product_list_controller.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
+import 'package:vendor/utils/section_words.dart';
 
 /// Catalogue (archetype B – list/feed): collapsing title, catalogue health
 /// summary, image-led product cards (1 column on phones, 2–3 on tablets).
@@ -691,8 +692,10 @@ class AddProductBottomSheet extends StatelessWidget {
                 context: context,
                 icon: Icons.cloud_download_rounded,
                 tone: DsTone.info,
-                title: "Import products from Global Menu",
-                subtitle: "Select from admin created Food products",
+                // Menu and food are restaurant words (client point 44): other
+                // stores import from the same list under a neutral name.
+                title: SectionWords.restaurant ? "Import products from Global Menu" : "Import products from the global catalogue",
+                subtitle: SectionWords.restaurant ? "Select from admin created Food products" : "Select from products created by the admin",
                 onTap: () {
                   Get.back();
                   // Navigate to Admin Product List Screen

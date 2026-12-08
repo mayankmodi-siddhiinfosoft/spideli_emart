@@ -5,13 +5,18 @@
 // dine-in plan feature are offered in a restaurant section only.
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:vendor/app/product_screens/product_list_screen.dart';
 import 'package:vendor/constant/constant.dart';
+import 'package:vendor/controller/product_list_controller.dart';
 import 'package:vendor/controller/special_discount_controller.dart';
 import 'package:vendor/lang/app_ar.dart';
 import 'package:vendor/lang/app_en.dart';
 import 'package:vendor/lang/app_fr.dart';
 import 'package:vendor/models/section_model.dart';
+import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/cancellation.dart';
 import 'package:vendor/utils/section_words.dart';
 
@@ -29,6 +34,8 @@ const List<String> _neutral = [
   'Inbox',
   'Check out Spideli, your all-in-one app for shopping and deliveries! \n\nGoogle Play:',
   'Log in to manage your store, products and orders.',
+  'Import products from the global catalogue',
+  'Select from products created by the admin',
 ];
 
 final RegExp _restaurantWords = RegExp(r'restaurant|\bmenu\b|cuisine|dîner|végé|\bplats?\b|repas|aliment|مطعم|طعام|قائمة', caseSensitive: false);
@@ -91,5 +98,28 @@ void main() {
     expect(form, contains('isProductDetails == true && SectionWords.restaurant'));
     final String plans = File('lib/app/subscription_plan_screen/subscription_plan_screen.dart').readAsStringSync();
     expect(plans, contains("entry.key != 'dineIn' || SectionWords.restaurant"));
+  });
+
+  // Found on the emulator, 8 Dec 2026: an Electronics store's Add product sheet
+  // offered to import "from the Global Menu", "admin created Food products".
+  testWidgets('the Add product sheet imports from the global catalogue outside restaurants, from the Global Menu in them', (tester) async {
+    Future<void> sheet(SectionModel section) async {
+      Constant.selectedSection = section;
+      await tester.pumpWidget(GetMaterialApp(
+        key: UniqueKey(),
+        theme: DsTheme.light(),
+        home: Scaffold(body: AddProductBottomSheet(controller: ProductListController())),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await sheet(_grocery);
+    expect(find.text('Import products from the global catalogue'), findsOneWidget);
+    expect(find.text('Select from products created by the admin'), findsOneWidget);
+    expect(find.textContaining(RegExp('Menu|Food')), findsNothing);
+
+    await sheet(_restaurants);
+    expect(find.text('Import products from Global Menu'), findsOneWidget);
+    expect(find.text('Select from admin created Food products'), findsOneWidget);
   });
 }

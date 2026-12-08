@@ -769,6 +769,8 @@ const Map<String, String> trFR = {
   "Add your own custom product": "Ajouter votre propre produit personnalisé",
   "Import products from Global Menu": "Importer des produits depuis le menu global",
   "Select from admin created Food products": "Sélectionner parmi les produits alimentaires créés par l’administrateur",
+  "Import products from the global catalogue": "Importer des produits depuis le catalogue général",
+  "Select from products created by the admin": "Sélectionner parmi les produits créés par l’administrateur",
   "Get started by adding your store details to manage your menu, orders.": "Commencez par ajouter les informations de votre magasin pour gérer votre menu et vos commandes.",
   "Please enter valid email'id": "Veuillez saisir une adresse e-mail valide",
   "Change Password": "Changer le mot de passe",

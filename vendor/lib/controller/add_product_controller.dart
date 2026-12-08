@@ -131,6 +131,14 @@ class AddProductController extends GetxController {
   RxDouble regularPrice = 0.0.obs;
   RxDouble discountPrice = 0.0.obs;
 
+  /// The price the form's preview shows as the customer's: the reduced price
+  /// when one is set, else the normal price (a reduced price of 0 is none).
+  double get previewPrice => discountPrice.value > 0 ? discountPrice.value : regularPrice.value;
+
+  /// Whether the preview strikes the normal price through: only beside a
+  /// reduced price.
+  bool get previewStrikesRegular => discountPrice.value > 0;
+
   void priceAndDiscountPriceListen() {
     regularPriceController.value.addListener(() {
       regularPrice.value = double.parse(regularPriceController.value.text.trim().isEmpty ? '0.0' : regularPriceController.value.text.trim());
