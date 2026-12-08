@@ -9,6 +9,7 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
+import 'package:customer/utils/app_language.dart';
 import 'package:customer/utils/finance_kyc_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart' show FinanceModules, FinanceRegionRules;
 import 'package:customer/utils/finance_rules.dart';
@@ -179,6 +180,7 @@ class _StartViewState extends State<_StartView> {
             children: [
               for (final (i, level) in levels.indexed)
                 _LevelTile(
+                  settings: widget.settings,
                   level: level,
                   primary: i == 0,
                   upgrade: verified,
@@ -194,12 +196,13 @@ class _StartViewState extends State<_StartView> {
 /// One level the user can start: its name, the documents it asks for
 /// ("one of" groups on one line) and the start action.
 class _LevelTile extends StatelessWidget {
+  final KycSettings settings;
   final KycLevel level;
   final bool primary;
   final bool upgrade;
   final VoidCallback onStart;
 
-  const _LevelTile({required this.level, required this.primary, required this.upgrade, required this.onStart});
+  const _LevelTile({required this.settings, required this.level, required this.primary, required this.upgrade, required this.onStart});
 
   @override
   Widget build(BuildContext context) {
@@ -235,7 +238,7 @@ class _LevelTile extends StatelessWidget {
                   const DsGap(DsSpace.sm),
                   Expanded(
                     child: Text(
-                      group.map((t) => KycLabels.documentType(t).tr).join(' ${"or".tr} '),
+                      group.map((t) => settings.documentName(t, AppLanguage.inUse)).join(' ${"or".tr} '),
                       style: DsTypography.body.copyWith(color: c.textSecondary),
                     ),
                   ),
@@ -356,7 +359,7 @@ class _ApplicationViewState extends State<_ApplicationView> {
         final missingFields = editable ? (_form.currentState?.missingFields() ?? _DetailsFormState.missingIn(app)) : const <String>[];
         final missing = [
           ...missingFields,
-          for (final g in missingDocs) g.map((t) => KycLabels.documentType(t).tr).join(' ${"or".tr} '),
+          for (final g in missingDocs) g.map((t) => settings.documentName(t, AppLanguage.inUse)).join(' ${"or".tr} '),
         ];
         return FinScaffold(
           title: "Identity verification".tr,
@@ -756,7 +759,7 @@ class _DocumentsSection extends StatelessWidget {
     return FinListTile(
       icon: type == 'selfie' ? Icons.face_retouching_natural_outlined : Icons.badge_outlined,
       iconTone: FinStatus.tone(chip),
-      title: multiSide ? '${KycLabels.documentType(type).tr} · ${KycLabels.side(side).tr}' : KycLabels.documentType(type).tr,
+      title: _documentTitle(settings, type, multiSide ? side : null),
       subtitle: note.isEmpty ? null : note,
       status: chip,
       statusLabel: label.tr,
@@ -799,7 +802,7 @@ class _DocumentsDecided extends StatelessWidget {
             return FinListTile(
               icon: type == 'selfie' ? Icons.face_retouching_natural_outlined : Icons.badge_outlined,
               iconTone: FinStatus.tone(chip),
-              title: multiSide ? '${KycLabels.documentType(type).tr} · ${KycLabels.side(d['side']?.toString()).tr}' : KycLabels.documentType(type).tr,
+              title: _documentTitle(settings, type, multiSide ? d['side']?.toString() : null),
               subtitle: note.isEmpty ? null : note,
               status: chip,
               statusLabel: switch (status) { 'accepted' => 'Accepted', 'rejected' => 'Rejected', _ => 'Added' }.tr,
@@ -875,24 +878,26 @@ class _HistoryRow extends StatelessWidget {
   }
 }
 
+/// A document's title: its type's name in the customer's language (F34: the
+/// name the region's admin gave it) and, for a type with several sides, the
+/// side ("Permis de conduire · Recto").
+String _documentTitle(KycSettings settings, String type, String? side) {
+  final String name = settings.documentName(type, AppLanguage.inUse);
+  return side == null ? name : '$name · ${KycLabels.side(side).tr}';
+}
+
 /// Translation keys of the configured identifiers. An identifier the app does
-/// not know is shown readable ("utility_bill" -> "Utility bill").
+/// not know is shown readable ("utility_bill" -> "Utility bill"). Document
+/// types are named by [KycSettings.documentName].
 abstract final class KycLabels {
   static String _humanize(String? id) {
     final s = (id ?? '').replaceAll('_', ' ').trim();
     return s.isEmpty ? '-' : s[0].toUpperCase() + s.substring(1);
   }
 
-  static String documentType(String? id) => const {
-        'national_id': 'National ID card',
-        'passport': 'Passport',
-        'selfie': 'Photo of your face',
-        'proof_of_address': 'Proof of address',
-        'business_registration': 'Business registration document',
-      }[id] ??
-      _humanize(id);
-
-  static String side(String? id) => const {'front': 'Front', 'back': 'Back'}[id] ?? _humanize(id);
+  /// The side of a document: Front / Recto, Back / Verso (its own key: the
+  /// app's "Back" means go back, "Retour").
+  static String side(String? id) => const {'front': 'Front', 'back': 'kyc_side_back'}[id] ?? _humanize(id);
 
   static String level(String? id) => const {
         'basic': 'Basic verification',

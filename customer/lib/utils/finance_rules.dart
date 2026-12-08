@@ -6,6 +6,7 @@
 /// is missing before calling it.
 library;
 
+import 'package:customer/models/service_group_model.dart' show ServiceGroupModel;
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/verified_rules.dart';
 
@@ -172,12 +173,18 @@ abstract final class KycLevels {
 }
 
 class KycSettings {
+  /// The document types the region's admin set up (F34: any code, not a
+  /// fixed list), with the sides each one asks for.
   final Map<String, List<String>> documentSides;
+
+  /// F34: each type's name per language (`documentTypes.{code}.names`), as
+  /// the admin typed it. Read through [documentName].
+  final Map<String, Map<String, String>> documentNames;
   final Map<String, KycLevel> levels;
   final List<String> allowedContentTypes;
   final int maxFileBytes;
 
-  const KycSettings({required this.documentSides, required this.levels, required this.allowedContentTypes, required this.maxFileBytes});
+  const KycSettings({required this.documentSides, this.documentNames = const {}, required this.levels, required this.allowedContentTypes, required this.maxFileBytes});
 
   /// Null when the configuration is missing or malformed (the server refuses too).
   static KycSettings? parse(Map<String, dynamic>? raw) {
@@ -186,10 +193,21 @@ class KycSettings {
     final levels = raw['levels'];
     if (types is! Map || levels is! Map) return null;
     final Map<String, List<String>> sides = {};
+    final Map<String, Map<String, String>> names = {};
     for (final e in types.entries) {
       final s = (e.value is Map) ? (e.value as Map)['sides'] : null;
       if (s is! List || s.isEmpty) return null;
       sides[e.key.toString()] = s.map((x) => x.toString()).toList();
+      // A name missing or not text is left out: the next one in
+      // [documentName]'s order is shown instead.
+      final n = (e.value as Map)['names'];
+      if (n is Map) {
+        final Map<String, String> byLanguage = {
+          for (final l in n.entries)
+            if (l.value is String && (l.value as String).trim().isNotEmpty) l.key.toString(): ServiceGroupModel.decodeHtmlEntities((l.value as String).trim()),
+        };
+        if (byLanguage.isNotEmpty) names[e.key.toString()] = byLanguage;
+      }
     }
     final Map<String, KycLevel> parsed = {};
     for (final e in levels.entries) {
@@ -210,8 +228,13 @@ class KycSettings {
     final ct = raw['allowedContentTypes'];
     final max = raw['maxFileBytes'];
     if (ct is! List || ct.isEmpty || max is! num || max <= 0) return null;
-    return KycSettings(documentSides: sides, levels: parsed, allowedContentTypes: ct.map((x) => x.toString()).toList(), maxFileBytes: max.toInt());
+    return KycSettings(documentSides: sides, documentNames: names, levels: parsed, allowedContentTypes: ct.map((x) => x.toString()).toList(), maxFileBytes: max.toInt());
   }
+
+  /// F34: what the customer reads for the document type [code], in
+  /// [language] ("fr"): see [KycDocumentNames.of]. The code itself is what
+  /// the application stores.
+  String documentName(String? code, String language) => KycDocumentNames.of(code, language, documentNames[code]);
 
   /// The levels offered to an account type, in configuration order.
   List<KycLevel> levelsFor(String accountType) => levels.values.where((l) => l.accountTypes.contains(accountType)).toList();
@@ -235,6 +258,32 @@ class KycSettings {
     final accepted = docs.where((d) => d.status == 'accepted').toList();
     bool complete(String type) => (documentSides[type] ?? const []).every((side) => accepted.any((d) => d.type == type && d.side == side));
     return lvl.requiredDocuments.every((g) => g.any(complete));
+  }
+}
+
+/// F34: the names of the KYC document types customers read.
+abstract final class KycDocumentNames {
+  /// The names of the five first types, the admin panel's defaults: shown
+  /// when the region has none for a type (not saved since F34).
+  static const Map<String, Map<String, String>> builtIn = {
+    'national_id': {'en': 'National ID card', 'fr': "Carte nationale d'identité", 'ar': 'بطاقة الهوية الوطنية'},
+    'passport': {'en': 'Passport', 'fr': 'Passeport', 'ar': 'جواز السفر'},
+    'selfie': {'en': 'Selfie', 'fr': 'Selfie', 'ar': 'صورة شخصية'},
+    'proof_of_address': {'en': 'Proof of address', 'fr': 'Justificatif de domicile', 'ar': 'إثبات العنوان'},
+    'business_registration': {'en': 'Business registration', 'fr': 'Registre du commerce', 'ar': 'السجل التجاري'},
+  };
+
+  /// The type [code]'s name in [language]: the admin's name in that
+  /// language ([names]), else their English one, else the built-in name of a
+  /// known type, else the code as words ("utility_bill" -> "Utility bill").
+  static String of(String? code, String language, Map<String, String>? names) {
+    final String? named = names?[language] ?? names?['en'];
+    if (named != null) return named;
+    final String id = (code ?? '').trim();
+    final Map<String, String>? known = builtIn[id];
+    if (known != null) return known[language] ?? known['en']!;
+    final String words = id.replaceAll('_', ' ').trim();
+    return words.isEmpty ? '-' : words[0].toUpperCase() + words.substring(1);
   }
 }
 

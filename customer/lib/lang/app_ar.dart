@@ -1095,6 +1095,7 @@ const Map<String, String> arAR = {
   "Documents": "المستندات",
   "Finish your verification and submit it.": "أكمل التحقق وأرسله.",
   "Front": "الوجه الأمامي",
+  "kyc_side_back": "الوجه الخلفي",
   "Full name (as on your document)": "الاسم الكامل (كما في المستند)",
   "Full verification": "التحقق الكامل",
   "Identity verification": "التحقق من الهوية",

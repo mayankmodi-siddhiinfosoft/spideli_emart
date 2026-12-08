@@ -1096,6 +1096,7 @@ const Map<String, String> frFR = {
   "Documents": "Documents",
   "Finish your verification and submit it.": "Terminez votre vérification et soumettez-la.",
   "Front": "Recto",
+  "kyc_side_back": "Verso",
   "Full name (as on your document)": "Nom complet (tel que sur votre document)",
   "Full verification": "Vérification complète",
   "Identity verification": "Vérification d'identité",

@@ -1098,6 +1098,8 @@ const Map<String, String> enUS = {
   "Documents": "Documents",
   "Finish your verification and submit it.": "Finish your verification and submit it.",
   "Front": "Front",
+  // F34: the back of a document (its own key: the app's "Back" means go back).
+  "kyc_side_back": "Back",
   "Full name (as on your document)": "Full name (as on your document)",
   "Full verification": "Full verification",
   "Identity verification": "Identity verification",
