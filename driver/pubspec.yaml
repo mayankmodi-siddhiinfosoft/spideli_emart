@@ -61,6 +61,8 @@ dependencies:
   google_sign_in: ^7.2.0
 
   image_picker: ^1.2.1
+  # Spideli Real Estate: the proof of ownership (an image or a PDF).
+  file_picker: ^13.1.0
   intl: ^0.20.2
   # Held on 9.x: 10.x reads material_ui's Theme (app uses SDK material), so unset MaterialPinTheme colors/text fall back to default palette - changelog says stay on ^9.4.0.
   pin_code_fields: ^9.4.0

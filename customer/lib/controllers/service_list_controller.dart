@@ -9,6 +9,9 @@ import 'package:customer/screen_ui/multi_vendor_service/restaurant_details_scree
 import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.dart';
 import 'package:customer/screen_ui/events/event_details_screen.dart';
 import 'package:customer/screen_ui/events/events_home_screen.dart';
+import 'package:customer/models/real_estate_model.dart';
+import 'package:customer/screen_ui/real_estate/property_details_screen.dart';
+import 'package:customer/screen_ui/real_estate/real_estate_home_screen.dart';
 import 'package:customer/utils/event_rules.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:customer/models/service_group_model.dart';
@@ -140,6 +143,11 @@ class ServiceListController extends GetxController {
       Get.to(() => EventDetailsScreen(eventId: id));
       return;
     }
+    if (target == BannerTarget.property) {
+      // Spideli Real Estate: the property's page reads the property itself.
+      Get.to(() => PropertyDetailsScreen(propertyId: id));
+      return;
+    }
     ShowToastDialog.showLoader("Please wait...".tr);
     try {
       if (target == BannerTarget.service) {
@@ -252,6 +260,9 @@ class ServiceListController extends GetxController {
     } else if (EventSection.isEvent(sectionModel)) {
       // Spideli F5 (APP-SPEC-F5-EVENT-TICKETS 2.1): the Events home.
       Get.to(() => EventsHomeScreen(section: sectionModel));
+    } else if (isRealEstateFlag(sectionModel.serviceTypeFlag)) {
+      // Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE 2.1, 4.1).
+      Get.to(() => RealEstateHomeScreen(section: sectionModel));
     } else {
       Get.to(() => DashBoardScreen());
     }

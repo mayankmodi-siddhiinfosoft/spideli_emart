@@ -11,6 +11,7 @@ import 'package:customer/screen_ui/multi_vendor_service/chat_screens/driver_inbo
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/restaurant_inbox_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_inbox_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/worker_inbox_screen.dart';
+import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
 import 'package:customer/service/customer_notification_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/push_message.dart';
@@ -277,6 +278,8 @@ class NotificationService {
         case PushTapTarget.onDemandBookings:
           // The booking's details, or the bookings list without a usable id.
           await OnDemandBookingOpener.open(OnDemandPush.orderIdOf(data));
+        case PushTapTarget.propertyRequests:
+          await Get.to(() => const MyPropertyRequestsScreen());
       }
     } catch (e) {
       log('push: tap routing failed (${e.runtimeType})');

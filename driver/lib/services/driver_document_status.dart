@@ -108,10 +108,11 @@ abstract final class DocumentRecordType {
 /// (translation keys): `driver` documents and `vehicle` documents are their
 /// own types; a company driver's document is never shown as `worker`.
 abstract final class DocumentTypeLabel {
-  static String of(String? type) => switch ((type ?? '').trim()) {
+  static String of(String? type, {bool propertyOwner = false}) => switch ((type ?? '').trim()) {
         DocumentRecordType.driver => 'Driver',
         'vehicle' => 'Vehicle',
-        DocumentRecordType.owner => 'Company',
+        // A Real Estate owner's documents are not a delivery company's.
+        DocumentRecordType.owner => propertyOwner ? 'Property owner' : 'Company',
         _ => 'Driver',
       };
 }

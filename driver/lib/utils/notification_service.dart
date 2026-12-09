@@ -31,6 +31,7 @@ import 'package:driver/services/owner_verification_service.dart';
 import 'package:driver/services/order_ringtone_service.dart';
 import 'package:driver/services/order_ringtone.dart';
 import 'package:driver/services/push_message.dart';
+import 'package:driver/services/real_estate_owner_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -779,6 +780,10 @@ class NotificationService {
       // company owner's Orders list; any other account just opens the app.
       final UserModel? me = Constant.userModel ?? await FireStoreUtils.getUserProfile(uid);
       if (me?.isOwner == true) await DashboardNavigation.openOwnerPage(DashboardNavigation.ownerOrdersPage, me!);
+    } else if (type == reRequestNewPush) {
+      // Spideli Real Estate: a client's new request on the owner's property.
+      final UserModel? me = Constant.userModel ?? await FireStoreUtils.getUserProfile(uid);
+      if (me?.isOwner == true) await DashboardNavigation.openRealEstateRequests(me!);
     } else if (type == OwnerVerificationPush.driverDataType || type == OwnerVerificationPush.ownerDataType) {
       await _openDocumentPush(uid, type: type, driverId: driverId);
     } else if (type == 'orderChat') {

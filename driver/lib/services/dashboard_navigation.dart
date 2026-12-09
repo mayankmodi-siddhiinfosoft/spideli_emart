@@ -5,6 +5,8 @@ import 'package:driver/app/dash_board_screen/dash_board_screen.dart';
 import 'package:driver/app/multi_service/multi_service_dashboard_screen.dart';
 import 'package:driver/app/owner_screen/owner_dashboard_screen.dart';
 import 'package:driver/app/parcel_screen/parcel_dashboard_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_requests_screen.dart';
+import 'package:driver/app/real_estate_owner/real_estate_owner_dashboard_screen.dart';
 import 'package:driver/app/rental_service/rental_dashboard_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/controllers/cab_dashboard_controller.dart';
@@ -12,6 +14,7 @@ import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/controllers/owner_dashboard_controller.dart';
 import 'package:driver/controllers/owner_order_list_controller.dart';
 import 'package:driver/controllers/parcel_dashboard_controller.dart';
+import 'package:driver/controllers/real_estate_owner_controller.dart';
 import 'package:driver/controllers/rental_dashboard_controller.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/online_status_rules.dart';
@@ -46,6 +49,7 @@ abstract final class DashboardNavigation {
       Get.isRegistered<ParcelDashboardController>() ||
       Get.isRegistered<RentalDashboardController>() ||
       Get.isRegistered<OwnerDashboardController>() ||
+      Get.isRegistered<RealEstateOwnerController>() ||
       Get.isRegistered<MultiServiceDashboardController>();
 
   static String layoutOf(UserModel user) => OnlineStatusRules.dashboardLayout(isOwner: user.isOwner == true, modules: user.serviceModules);
@@ -53,6 +57,8 @@ abstract final class DashboardNavigation {
   /// The dashboard screen of [user]. An empty service list (a driver created
   /// without one) opens the delivery dashboard.
   static Widget pageFor(UserModel user) {
+    // A Real Estate owner with no other service: the owner mode (spec RE 5).
+    if (user.isOwner == true && OnlineStatusRules.isRealEstateOnly(user.serviceModules)) return const RealEstateOwnerDashboardScreen();
     if (user.isOwner == true) return OwnerDashboardScreen();
     if (user.serviceModules.length > 1) return const MultiServiceDashboardScreen();
     // Read through the spec's aliases (`parcel-service` is the parcel module).
@@ -133,12 +139,34 @@ abstract final class DashboardNavigation {
     }
   }
 
+  /// The Real Estate requests the owner answers (a `re_request_new` push):
+  /// the owner mode's page, or its own screen over the company dashboard of
+  /// an owner with other services.
+  static Future<void> openRealEstateRequests(UserModel owner) async {
+    if (OnlineStatusRules.isRealEstateOnly(owner.serviceModules)) {
+      if (!Get.isRegistered<RealEstateOwnerController>()) {
+        await open(owner);
+        await _waitFor(() => Get.isRegistered<RealEstateOwnerController>());
+      } else {
+        Get.until((route) => route.isFirst);
+      }
+      if (Get.isRegistered<RealEstateOwnerController>()) Get.find<RealEstateOwnerController>().drawerIndex.value = ReOwnerPage.requests;
+      return;
+    }
+    if (!running) {
+      await open(owner);
+      await _waitFor(() => running);
+    }
+    await Get.to(() => const ReOwnerRequestsScreen(standalone: true), preventDuplicates: false);
+  }
+
   static void _toHome() {
     if (Get.isRegistered<DashBoardController>()) Get.find<DashBoardController>().drawerIndex.value = 0;
     if (Get.isRegistered<CabDashBoardController>()) Get.find<CabDashBoardController>().drawerIndex.value = 0;
     if (Get.isRegistered<ParcelDashboardController>()) Get.find<ParcelDashboardController>().drawerIndex.value = 0;
     if (Get.isRegistered<RentalDashboardController>()) Get.find<RentalDashboardController>().drawerIndex.value = 0;
     if (Get.isRegistered<OwnerDashboardController>()) Get.find<OwnerDashboardController>().drawerIndex.value = 0;
+    if (Get.isRegistered<RealEstateOwnerController>()) Get.find<RealEstateOwnerController>().drawerIndex.value = ReOwnerPage.home;
     Get.until((route) => route.isFirst);
   }
 

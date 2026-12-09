@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// =============================================================================
+// Spideli (spideli-870b0) - Cloud Storage rules for Spideli Real Estate -
+// DRAFT, 9 Dec 2026 (APP-SPEC-RE-REAL-ESTATE-MODULE section 6).
+//
+// NOT DEPLOYED, and not referenced by any firebase.json. The live Storage
+// rules are open today (any signed-in user reads and writes every file):
+// these are the two Real Estate folders only. To publish:
+//   1. Copy the live rules (Firebase console > Storage > Rules) and add the
+//      two `match` blocks below inside `match /b/{bucket}/o`.
+//   2. Storage rules are OR-ed like Firestore's: a broad match left in the
+//      live rules (match /{allPaths=**} { allow read, write: if
+//      request.auth != null; }) still opens real_estate_private to every
+//      signed-in user. Replace it with one that names the top folder and
+//      leaves these two out, as finance/qa-env/storage.rules does:
+//        match /{top}/{rest=**} {
+//          allow read, write: if request.auth != null
+//            && !(top in ['real_estate', 'real_estate_private']);
+//        }
+//      (and keep a match /{file} for files at the top, if the apps have any).
+//   3. Test on the emulator first (finance/qa-env/storage.rules has the same
+//      two blocks) - .claude/FIRESTORE-RULES-DRAFT.md section 1.14.
+//
+// What the apps and the website write: the Driver app's property owner
+// uploads the photos to real_estate/{uid}/photos/{propertyId}_{ms}_{i}.jpg,
+// the website a client's estimate photos to real_estate/estimates/{uid}/, and
+// the owner the proof of
+// ownership to real_estate_private/{uid}/{propertyId}_{ms}.{pdf|jpg|png|...}.
+// Both keep the download URL (photos: re_properties/{id}.photos, public; the
+// proof: re_properties/{id}/private/ownership, which only the owner, the
+// agency's users and the admin read). A download URL carries its own token:
+// these rules bind the SDK reads, not a URL already handed out.
+// =============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() { return request.auth != null; }
+    // The admin's custom claim, or users/{uid}.role == 'admin' (the
+    // Firestore draft's isAdmin()).
+    function isAdmin() {
+      return signedIn() && (request.auth.token.get('admin', false) == true
+        || firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin');
+    }
+    function image(maxMb) {
+      return request.resource.size < maxMb * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+    }
+
+    // Property photos: read by anyone (the listing is public, guests too);
+    // a new file by any signed-in user (spec 6: the apps and the panel);
+    // replaced or deleted only in the uploader's own folder, or by the admin.
+    // An existing file is overwritten only in one's own folder, whether the
+    // write is checked as an update (live) or as a create (the Storage
+    // emulator checks every upload as a create).
+    match /real_estate/{folder}/{rest=**} {
+      allow read: if true;
+      allow create: if signedIn() && folder != 'estimates' && (resource == null || request.auth.uid == folder) && image(10);
+      allow update: if (signedIn() && folder != 'estimates' && request.auth.uid == folder && image(10)) || isAdmin();
+      allow delete: if (signedIn() && folder != 'estimates' && request.auth.uid == folder) || isAdmin();
+    }
+
+    // The photos a client adds to a paid estimate on the website (RE3b 2):
+    // real_estate/estimates/{customerUid}/{ms}_{random}.{jpg|png|webp}, 8 MB
+    // at most, written and removed by that client only; read with their
+    // download links (the client, the agency and the admin see them).
+    match /real_estate/estimates/{uid}/{file} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+    }
+
+    // Proofs of ownership: read by the uploader and the admin only; written
+    // by the uploader in their own folder (an image or a PDF under 15 MB).
+    match /real_estate_private/{uid}/{rest=**} {
+      allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.size < 15 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+    }
+  }
+}

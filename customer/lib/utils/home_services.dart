@@ -23,7 +23,7 @@ class ServiceGroupView {
 }
 
 /// What a tap on a banner opens, on top of the banner's service.
-enum BannerTarget { none, link, store, product, service, event }
+enum BannerTarget { none, link, store, product, service, event, property }
 
 /// A home banner image, optionally linking to a service, and in it to a store,
 /// a product or a service.
@@ -50,6 +50,8 @@ class HomeBanner {
     // Spideli F5 (APP-SPEC-F5-EVENT-TICKETS 2.4): an Event section's banner
     // opens the event `redirect_id`.
     if (redirectType == 'event') return BannerTarget.event;
+    // Spideli Real Estate: a banner may open the property `redirect_id`.
+    if (redirectType == 'property') return BannerTarget.property;
     if (redirectType == 'service' || serviceTypeFlag == 'ondemand-service') return BannerTarget.service;
     if (redirectType == 'store') return BannerTarget.store;
     if (redirectType == 'product') return BannerTarget.product;

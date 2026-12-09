@@ -22,6 +22,10 @@ rules_version = '2';
 // borrower pays the guarantor back (loan_guarantor_debts, guarantor_reimbursement,
 // the guarantor_paid restriction lifted), the guarantor reads the loan's schedule
 // and their own payments - APP-SPEC-F35-GUARANTOR-PAYS section 4;
+// 9 Dec 2026: Spideli Real Estate - re_property_types, re_settings,
+// re_agencies, re_properties (+ private/ownership), re_requests, and on
+// users: agencyId the admin's, a property owner's sign-up, its sections and
+// services - APP-SPEC-RE-REAL-ESTATE-MODULE section 6, section 1.14;
 // 4 Dec 2026: F30 - account deletion (no client deletes a profile, a store,
 // an order, a wallet row or a payout; who owns an account is locked) -
 // section 1.11. Its profile and store deletes must be published ONLY WITH OR
@@ -286,17 +290,44 @@ service cloud.firestore {
       let d = newU();
       let role = txt(d, 'role');
       return selfServiceRole(role)
-        && (!flag(d, 'active') || autoApproved(role))
+        && (!flag(d, 'active') || autoApproved(role) || reOwnerSignup(d))
         && !flag(d, 'isDocumentVerify')
         && (!flag(d, 'isAutoVerify') || verificationOff(role, flag(d, 'isOwner')))
         && (!flag(d, 'isOwner') || role == 'driver')
         && txt(d, 'ownerId') == ''
         && txt(d, 'employeePermissionId') == ''
         && txt(d, 'carrierId') == ''
+        && txt(d, 'agencyId') == ''
         && vendorIdOk()
         && !hasPlan(d)
         && (val(d, 'businessProfile') == null || pendingProfile(val(d, 'businessProfile')))
         && walletShapeOk();
+    }
+
+    // Spideli Real Estate (spec RE 5.1): a property owner - an owner whose
+    // only service is Real Estate, in one Real Estate section - starts
+    // switched on; the admin reviews its documents and properties instead
+    // (reServicesKept stops it taking another service itself).
+    function reOwnerSignup(d) {
+      let s = d.get('sectionIds', []);
+      return txt(d, 'role') == 'driver' && flag(d, 'isOwner')
+        && d.get('serviceTypes', []) == ['real-estate-service']
+        && s is list && s.size() == 1 && s[0] is string && s[0] != ''
+        && exists(reSectionDoc(s[0]))
+        && get(reSectionDoc(s[0])).data.get('serviceTypeFlag', '') == 'real-estate-service';
+    }
+
+    // The sections and services of an account with the Real Estate service
+    // are the admin's (spec RE 6): nobody adds Real Estate to their own
+    // account, and a property owner never takes a delivery service itself.
+    function reServicesKept(ch) {
+      return !ch.hasAny(['sectionIds', 'serviceTypes'])
+        || !(reHasService(oldU()) || reHasService(newU()))
+        || (sameVal('sectionIds') && sameVal('serviceTypes'));
+    }
+    function reHasService(m) {
+      let s = m.get('serviceTypes', []);
+      return s is list && 'real-estate-service' in s;
     }
 
     function newWalletZero() {
@@ -316,6 +347,9 @@ service cloud.firestore {
       return ['role', 'active', 'isDocumentVerify', 'isAutoVerify', 'isOwner', 'ownerId', 'vendorID',
               'employeePermissionId', 'carrierId', 'subscriptionPlanId', 'subscriptionExpiryDate',
               'subscription_plan', 'businessProfile', 'accountType',
+              // Spideli Real Estate (spec RE 6): an agency's users read its
+              // properties, requests and proofs: the admin's to set.
+              'agencyId',
               // Client point 104: the level is the admin job's, never the driver's.
               'driverLevel', 'driverLevelMonth', 'driverLevelAt'];
     }
@@ -352,7 +386,8 @@ service cloud.firestore {
     }
 
     function selfUpdateFieldsOk(ch) {
-      return !ch.hasAny(privilegedKeys().concat(['wallet_amount'])) || selfPrivilegedOk(ch);
+      return (!ch.hasAny(privilegedKeys().concat(['wallet_amount'])) || selfPrivilegedOk(ch))
+        && reServicesKept(ch);
     }
 
     // "Set up your carrier" (13 Oct 2026): an owner without a carrier binds
@@ -375,6 +410,7 @@ service cloud.firestore {
         // would become an independent driver).
         && (!('isOwner' in ch) || sameFlag('isOwner'))
         && (!('ownerId' in ch) || sameTxt('ownerId'))
+        && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('employeePermissionId' in ch) || sameTxt('employeePermissionId'))
         && (!('carrierId' in ch) || sameTxt('carrierId') || ownCarrierLinkOk())
         && (!('vendorID' in ch) || vendorIdOk())
@@ -418,6 +454,7 @@ service cloud.firestore {
         && (!('isOwner' in ch) || sameFlag('isOwner'))
         && (!('ownerId' in ch) || sameTxt('ownerId'))
         && (!('vendorID' in ch) || sameTxt('vendorID'))
+        && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('employeePermissionId' in ch) || sameTxt('employeePermissionId'))
         && (!('carrierId' in ch) || sameTxt('carrierId'))
         && (!('subscriptionPlanId' in ch) || sameTxt('subscriptionPlanId'))
@@ -463,6 +500,7 @@ service cloud.firestore {
         && (!('ownerId' in ch) || sameTxt('ownerId'))
         && (!('isOwner' in ch) || sameFlag('isOwner'))
         && (!('isAutoVerify' in ch) || notRaised('isAutoVerify'))
+        && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carrierId' in ch) || sameTxt('carrierId'))
         && (!('subscriptionPlanId' in ch) || sameTxt('subscriptionPlanId'))
         && otherMapsSame(ch)
@@ -507,7 +545,7 @@ service cloud.firestore {
 
     function notPrivilegedAtCreate(d) {
       return !flag(d, 'isOwner') && !flag(d, 'isAutoVerify') && !flag(d, 'isDocumentVerify') && !hasPlan(d)
-        && txt(d, 'carrierId') == '' && val(d, 'businessProfile') == null
+        && txt(d, 'carrierId') == '' && txt(d, 'agencyId') == '' && val(d, 'businessProfile') == null
         && (val(d, 'wallet_amount') == null || d.wallet_amount == 0);
     }
 
@@ -1623,6 +1661,274 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if signedIn() && (eventCheckoutOk(checkoutId) || isAdmin());
       allow update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE sections 2, 3, 5, 6;
+    // .claude/FIRESTORE-RULES-DRAFT.md section 1.14). The admin panel writes
+    // the property types, the region settings and the agencies, and reviews
+    // the properties (status, review, refusedReason, featured, publishedAt);
+    // the agencies' panel and every payment work through the server (Admin
+    // SDK, no rules). In the apps: a property owner (Driver app) writes their
+    // own properties and proofs of ownership and answers the requests on them;
+    // a customer sends a request and cancels it while it is new. Estimates
+    // (spec 2.9) are not open to the apps: the admin only.
+    // -------------------------------------------------------------------------
+    function rePropDoc(id) { return /databases/$(database)/documents/re_properties/$(id); }
+    function reProofDoc(id) { return /databases/$(database)/documents/re_properties/$(id)/private/ownership; }
+    function reSectionDoc(id) { return /databases/$(database)/documents/sections/$(id); }
+
+    // re_settings/{regionId}; {} when the region has none (the defaults:
+    // review on, 15 photos).
+    function reSettingsOf(regionId) {
+      return regionId is string && regionId != '' && exists(/databases/$(database)/documents/re_settings/$(regionId))
+        ? get(/databases/$(database)/documents/re_settings/$(regionId)).data : {};
+    }
+    // Review is on unless the admin switched it off (the apps' reading).
+    function reReviewOff(s) {
+      let r = s.get('reviewProperties', true);
+      return r == false || r == 'false' || r == 0;
+    }
+    function reMaxPhotos(s) {
+      let m = s.get('maxPhotos', 15);
+      return m is number && m >= 1 ? m : 15;
+    }
+
+    // A user of agency [agencyId]: users/{uid}.agencyId, which only the admin
+    // sets (privilegedKeys).
+    function reAgencyUser(agencyId) {
+      return signedIn() && agencyId is string && agencyId != '' && hasProfile() && txt(myProfile(), 'agencyId') == agencyId;
+    }
+
+    // The account is approved: the admin checked its documents, or the region
+    // does not ask for them (spec 2.5).
+    function reOwnerApproved() {
+      return hasProfile() && (flag(myProfile(), 'isDocumentVerify') || flag(myProfile(), 'isAutoVerify'));
+    }
+
+    // A Real Estate section the owner belongs to.
+    function reOwnSection(sectionId) {
+      return sectionId is string && sectionId != '' && exists(reSectionDoc(sectionId))
+        && get(reSectionDoc(sectionId)).data.get('serviceTypeFlag', '') == 'real-estate-service'
+        && hasProfile() && myProfile().get('sectionIds', []) is list && sectionId in myProfile().get('sectionIds', []);
+    }
+
+    // What an owner's app writes on a property (RealEstateRules.ownerPropertyWrite).
+    function reOwnerKeys() {
+      return ['id', 'sectionId', 'regionId', 'currency', 'typeId', 'purpose', 'title', 'description',
+              'rent', 'sale', 'address', 'city', 'district', 'location', 'features', 'photos', 'videoUrl',
+              'availableFrom', 'managedBy', 'ownerId', 'agencyId', 'agentId', 'status', 'featured',
+              'publishedAt', 'updatedAt'];
+    }
+
+    function reContentOk(d) {
+      return d.purpose in ['rent', 'sale', 'both']
+        && d.typeId is string && d.currency is string && d.city is string
+        && d.title is string && d.title.size() <= 120
+        && d.description is string && d.description.size() <= 5000
+        && d.videoUrl is string && (d.videoUrl == '' || d.videoUrl.matches('https://.+'))
+        && (val(d, 'rent') == null || d.rent is map)
+        && (val(d, 'sale') == null || d.sale is map)
+        && (val(d, 'location') == null || d.location is map)
+        && (val(d, 'availableFrom') == null || d.availableFrom is timestamp)
+        && d.address is map && d.features is map && d.photos is list;
+    }
+
+    // Spec 2.7: a draft stays a draft (a new property, or a draft saved
+    // without sending); "Send" needs a photo and the proof and gives
+    // pending, or published at once when the region's review is off, the
+    // owner approved and the proof there. Never refused, rented, sold or
+    // archived: those are the admin's.
+    function reOwnerStatusOk(d, old) {
+      let s = reSettingsOf(d.regionId);
+      return d.photos.size() <= reMaxPhotos(s)
+        && (d.status == 'draft'
+          ? old in ['', 'draft']
+          : (d.status in ['pending', 'published'] && d.photos.size() >= 1 && existsAfter(reProofDoc(d.id))
+            && (d.status == 'pending' || (reReviewOff(s) && reOwnerApproved()))));
+    }
+
+    function reOwnerCreateOk(id) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(reOwnerKeys().concat(['createdBy', 'createdAt']))
+        && d.id == id && id.matches('rep_[0-9]+_[a-z0-9]{1,10}')
+        && d.managedBy == 'owner' && d.ownerId == uid()
+        && d.agencyId == '' && d.agentId == '' && d.featured == false
+        && d.createdBy == 'owner:' + uid() && d.createdAt == request.time && d.updatedAt == request.time
+        && reOwnSection(d.sectionId)
+        && d.regionId is string && d.regionId != '' && d.regionId == txt(myProfile(), 'regionId')
+        && (d.status == 'published' ? d.publishedAt == request.time : !('publishedAt' in d))
+        && reContentOk(d)
+        && reOwnerStatusOk(d, '');
+    }
+
+    // The owner changes their own property: never an agency's (read-only to
+    // them), never once rented / sold / archived, never who owns or manages
+    // it, its section or region; changing it takes `featured` off.
+    function reOwnerUpdateOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let ch = changedKeys();
+      return txt(o, 'managedBy') == 'owner' && txt(o, 'ownerId') == uid()
+        && !(txt(o, 'status') in ['rented', 'sold', 'archived'])
+        && ch.hasOnly(reOwnerKeys())
+        && !ch.hasAny(['id', 'ownerId', 'agencyId', 'agentId', 'managedBy', 'sectionId', 'regionId'])
+        && d.featured == false && d.updatedAt == request.time
+        && (d.status == 'published' ? d.publishedAt == request.time : !('publishedAt' in ch))
+        && reContentOk(d)
+        && reOwnerStatusOk(d, txt(o, 'status'));
+    }
+
+    match /re_property_types/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /re_settings/{regionId} { allow read: if true; allow write: if isAdmin(); }
+    // Public fields only: an agency's private data is never kept in this
+    // document (a subcollection is the admin's alone, see the wildcard).
+    match /re_agencies/{agencyId} { allow read: if true; allow write: if isAdmin(); }
+
+    // A published property is read by anyone, signed out too (guests browse:
+    // the Customer app's sectionId + status == 'published' query); any other
+    // by its owner (ownerId == me queries) and its agency's users. A get of
+    // a missing property reads as missing (the owner's first save).
+    match /re_properties/{propertyId} {
+      allow get: if resource == null || resource.data.status == 'published'
+        || (signedIn() && (resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId)))
+        || isAdmin();
+      allow list: if resource.data.status == 'published'
+        || (signedIn() && (resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId)))
+        || isAdmin();
+      allow create: if signedIn() && (reOwnerCreateOk(propertyId) || isAdmin());
+      allow update: if signedIn() && (reOwnerUpdateOk() || isAdmin());
+      allow delete: if isAdmin();
+
+      // private/ownership: the proof of ownership {type, url, uploadedAt,
+      // uploadedBy}, read and written by the property's owner and its
+      // agency's users only (and the admin). A missing proof reads as missing.
+      match /private/{docId} {
+        allow get: if (signedIn() && (resource == null || reProofReader(propertyId))) || isAdmin();
+        allow list: if isAdmin();
+        allow create, update: if signedIn() && ((docId == 'ownership' && reProofWriteOk(propertyId)) || isAdmin());
+        allow delete: if isAdmin();
+      }
+    }
+
+    function reProofReader(id) {
+      let p = get(rePropDoc(id)).data;
+      return txt(p, 'ownerId') == uid() || reAgencyUser(txt(p, 'agencyId'));
+    }
+
+    // Written with the property (same transaction) or after it: the property
+    // as it will be is the owner's own (owner-managed) or its agency's, and
+    // not rented / sold / archived.
+    function reProofWriteOk(id) {
+      let p = getAfter(rePropDoc(id)).data;
+      let d = request.resource.data;
+      let owner = txt(p, 'managedBy') == 'owner' && txt(p, 'ownerId') == uid();
+      let agency = txt(p, 'managedBy') == 'agency' && reAgencyUser(txt(p, 'agencyId'));
+      return (owner || agency)
+        && !(txt(p, 'status') in ['rented', 'sold', 'archived'])
+        && d.keys().hasOnly(['type', 'url', 'uploadedAt', 'uploadedBy'])
+        && d.type is string && d.type.size() > 0 && d.type.size() <= 100
+        && d.url is string && d.url.size() <= 2048 && d.url.matches('https?://.+')
+        && d.uploadedBy == (owner ? 'owner:' : 'agency:') + uid()
+        && ((resource != null && d.url == resource.data.url && d.uploadedAt == resource.data.uploadedAt)
+          || d.uploadedAt == request.time);
+    }
+
+    // re_requests: what a client sends (RealEstateRules.newRequest).
+    function reRequestKeys() {
+      return ['id', 'kind', 'propertyId', 'sectionId', 'regionId', 'currency', 'clientId', 'ownerId',
+              'agencyId', 'agentId', 'message', 'preferredSlots', 'offeredPrice', 'status', 'source',
+              'createdAt', 'updatedAt'];
+    }
+
+    // Spec 3, 4.3: a signed-in client, on a published property that is not
+    // their own, a kind the property takes; its owner / agency / agent, section,
+    // region and currency copied from it; status new, no answer, no payment
+    // field. One open request per client, kind and property is the app's
+    // check (rules cannot query).
+    function reRequestCreateOk(id) {
+      let d = request.resource.data;
+      let p = get(rePropDoc(d.propertyId)).data;
+      return d.keys().hasOnly(reRequestKeys())
+        && d.id == id && id.matches('rer_[0-9]+_[a-z0-9]{10}')
+        && d.clientId == uid() && d.status == 'new' && d.source == 'app'
+        && d.createdAt == request.time && d.updatedAt == request.time
+        && d.kind in ['visit', 'rent', 'buy']
+        && p.status == 'published'
+        && d.ownerId == txt(p, 'ownerId') && d.agencyId == txt(p, 'agencyId') && d.agentId == txt(p, 'agentId')
+        && d.sectionId == txt(p, 'sectionId') && d.regionId == txt(p, 'regionId') && d.currency == txt(p, 'currency')
+        && uid() != txt(p, 'ownerId') && uid() != txt(p, 'agentId')
+        && (d.kind == 'visit'
+          || (d.kind == 'rent' && p.purpose in ['rent', 'both'])
+          || (d.kind == 'buy' && p.purpose in ['sale', 'both']))
+        && d.message is string && d.message.size() <= 1000
+        && d.preferredSlots is list && d.preferredSlots.size() <= 2
+        && (d.kind != 'visit' || d.preferredSlots.size() >= 1)
+        && (val(d, 'offeredPrice') == null || (d.kind == 'buy' && d.offeredPrice is number && d.offeredPrice > 0));
+    }
+
+    // The client cancels while the request is new (spec 2.8), never a paid
+    // estimate (RE3 4: the server refunds it when the agency refuses or does
+    // not answer in time).
+    function reClientCancelOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      return o.clientId == uid() && o.status == 'new' && txt(o, 'kind') != 'estimate'
+        && changedKeys().hasOnly(['status', 'cancelledAt', 'updatedAt'])
+        && d.status == 'cancelled' && d.cancelledAt == request.time && d.updatedAt == request.time;
+    }
+
+    // Spec 2.8: new -> in_progress / visit_planned / done / refused;
+    // in_progress -> visit_planned / done / refused; visit_planned -> done /
+    // refused. Never cancelled (the client's).
+    function reAnswerNext(from, to) {
+      return (from == 'new' && to in ['in_progress', 'visit_planned', 'done', 'refused'])
+        || (from == 'in_progress' && to in ['visit_planned', 'done', 'refused'])
+        || (from == 'visit_planned' && to in ['done', 'refused']);
+    }
+
+    // The owner answers a request on their property that no agency handles:
+    // status, answer {text, visitAt?, by: 'owner:<uid>'}, answeredAt,
+    // updatedAt. Visit planned needs the visit's date; refused needs a text.
+    function reOwnerAnswerOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let a = d.answer;
+      return o.ownerId == uid() && txt(o, 'agencyId') == ''
+        && changedKeys().hasOnly(['status', 'answer', 'answeredAt', 'updatedAt'])
+        && reAnswerNext(o.status, d.status)
+        && a is map && a.keys().hasOnly(['text', 'visitAt', 'by'])
+        && a.by == 'owner:' + uid()
+        && a.text is string && a.text.size() <= 1000
+        && (d.status != 'refused' || a.text.trim().size() > 0)
+        && (a.get('visitAt', null) == null || a.visitAt is timestamp)
+        && (d.status != 'visit_planned' || a.get('visitAt', null) is timestamp)
+        && d.answeredAt == request.time && d.updatedAt == request.time;
+    }
+
+    // Read by its client, the property's owner and its agency's users (lists
+    // filter on clientId, ownerId or agencyId). A get of a missing request
+    // reads as missing (the app's read after a lost answer).
+    //
+    // Paid estimates (APP-SPEC-RE3-PAID-ESTIMATE 2.2, 4): kind 'estimate',
+    // created by the website's server at payment (no app creates one: the
+    // create above takes visit / rent / buy only), read by their client and
+    // the agency's users (ownerId is ""), answered and refunded by the
+    // servers (the money moves with the answer), never cancelled by the
+    // client. The money fields (price, commission, agencyEarning,
+    // commissionRate, payment*, paidAt, answerBy, settledAt, refundedAt,
+    // refundReason) and the status 'expired' are in no app write: the
+    // create, the cancel and the owner's answer list what they change.
+    // re_estimate_checkouts/{id} (the payment before the request exists):
+    // server only, so no match here (the admin's wildcard at the end).
+    match /re_requests/{requestId} {
+      allow get: if (signedIn() && (resource == null || resource.data.clientId == uid() || resource.data.ownerId == uid()
+          || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.clientId == uid() || resource.data.ownerId == uid()
+          || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow create: if signedIn() && (reRequestCreateOk(requestId) || isAdmin());
+      allow update: if signedIn() && (reClientCancelOk() || reOwnerAnswerOk() || isAdmin());
+      allow delete: if isAdmin();
     }
 
     // People and money around them.

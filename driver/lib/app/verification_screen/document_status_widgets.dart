@@ -1,5 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:driver/constant/constant.dart';
+import 'package:driver/models/user_model.dart';
 import 'package:driver/services/driver_document_status.dart';
+import 'package:driver/services/online_status_rules.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -67,8 +70,10 @@ class DocumentTypeBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final UserModel? me = Constant.userModel;
+    final bool propertyOwner = me != null && me.isOwner == true && OnlineStatusRules.isRealEstateOnly(me.serviceModules);
     return DsBadge(
-      label: DocumentTypeLabel.of(type).tr,
+      label: DocumentTypeLabel.of(type, propertyOwner: propertyOwner).tr,
       tone: DsTone.brand,
       style: DsBadgeStyle.outline,
       icon: (type ?? '').trim() == 'vehicle' ? Icons.directions_car_outlined : Icons.badge_outlined,

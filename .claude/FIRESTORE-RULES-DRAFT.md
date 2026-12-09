@@ -86,12 +86,14 @@ the apps' `fromJson` defaults write them back that way.
 | Field | The account itself | Someone else | Brand-new account (self sign-up) |
 |---|---|---|---|
 | `role` | never changes it | never (store manager / fleet owner neither) | `''`, `customer`, `user`, `driver`, `vendor`, `provider` only. Never `admin` / `employee` |
-| `active` | may drop, never raise (legacy provider docs with only `isActive: true` may write `active: true`) | store owner on its own drivers / employees; fleet owner on its drivers; nobody else | `true` only if the app's auto-approve setting is on (`DriverNearBy.auto_approve_driver`, `vendor.auto_approve_vendor`, `provider.auto_approve_provider`; customers always) |
+| `active` | may drop, never raise (legacy provider docs with only `isActive: true` may write `active: true`) | store owner on its own drivers / employees; fleet owner on its drivers; nobody else | `true` only if the app's auto-approve setting is on (`DriverNearBy.auto_approve_driver`, `vendor.auto_approve_vendor`, `provider.auto_approve_provider`; customers always), or for a **property owner** (Spideli Real Estate, section 1.14): role `driver`, `isOwner`, `serviceTypes == ['real-estate-service']` and one `sectionIds` entry that is a Real Estate section |
 | `isDocumentVerify` (the green "Verified" badge of drivers, providers and store owners, client point 111) | may drop, never raise | the admin; a fleet owner on its own company drivers (its document review, `owner_verification_service`), true or false; a store owner / employee may only lower it on its staff; nobody else | never `true`, also when verification is off (the apps carry that in `isAutoVerify`) |
 | `isAutoVerify` | may drop, never raise | never raised by anyone | `true` only if that verification is switched off in `document_verification_settings` |
 | `kycLevel`, `kycStatus`, `financeRestriction` (the customer's badge reads `kycStatus` / `kycLevel`) | never | never (the admin only) | never |
 | `isOwner` | never changed: not raised, not dropped (F30) | never changed | `true` only with role `driver` (company sign-up) |
 | `ownerId`, `carrierId`, `employeePermissionId` | never changed | `employeePermissionId` by the store owner; `ownerId` / `carrierId` never (the admin links a company to its carrier, COMPANY-CARRIER-LINK.md) | must be empty |
+| `agencyId` (Spideli Real Estate: an agency's users read its properties, requests and proofs) | never changed | never (the admin only) | must be empty |
+| `sectionIds`, `serviceTypes` of an account with the Real Estate service (before or after the write) | never changed (a property owner starts switched on, so it may not take a delivery service itself; nobody adds Real Estate to their own account) | as any other field | see `active` |
 | `vendorID` | role `vendor` only: may point at a store it **authors** (`vendors/{id}.author == uid`), or be cleared once its store is gone. An employee or a delivery man never changes it, whatever store it authors (F30) | never | `''` or a store it authors |
 | `subscriptionPlanId`, `subscriptionExpiryDate`, `subscription_plan` | only to an existing, enabled plan of the right kind (`planFor == 'customer'` for customers, anything else for vendor / provider) with an expiry at most one plan period (+1 day) after now, or after the current expiry when renewing early; never-expiring plans (`expiryDay "-1"`) with a null expiry. Customers: the snapshot's `features` / `expiryDay` must equal the plan's | never | no plan |
 | `businessProfile` | unchanged, cleared, or (re)submitted as `status: 'pending'` without any review field | never | null or pending |
@@ -400,6 +402,51 @@ the admin audit's; open invitations are not counted against `membersLimit`; the
 `changes` entries are not checked one by one. The member rule now picks its
 branch with ternaries: as `||` branches, a refused member write passed the
 1000-expression limit on the emulator.
+
+### 1.14 Spideli Real Estate
+
+APP-SPEC-RE-REAL-ESTATE-MODULE section 6 and APP-SPEC-RE3-PAID-ESTIMATE section 4; tested by
+`finance/rules-test/test/real_estate.test.js` (15 tests). The admin panel writes the types, the region
+settings and the agencies and reviews the properties (`status`, `review`, `refusedReason`, `featured`,
+`publishedAt`); the agencies' panel and every payment work through the server (Admin SDK, no rules).
+Paid estimates (RE3, 9 Dec 2026: `kind 'estimate'`) are created by the website's server at payment,
+answered and refunded by the servers (the money moves with the answer) and only read by the apps:
+an app's create refuses the kind, the client's cancel refuses an estimate (added 9 Dec), and the
+money fields (`price`, `commission`, `agencyEarning`, `commissionRate`, `payment*`, `paidAt`,
+`answerBy`, `settledAt`, `refundedAt`, `refundReason`) and the status `expired` are in no app write.
+`re_estimate_checkouts` has no match: the server's and the admin's (the final wildcard).
+
+| Path | Read | Write |
+|---|---|---|
+| `re_property_types/{id}`, `re_settings/{regionId}` | everyone, signed out too | the admin |
+| `re_agencies/{id}` | everyone (keep only public fields in it: a subcollection is the admin's alone) | the admin (and the service account) |
+| `re_properties/{id}` | a published one (`status == 'published'`): everyone, signed out too (the Customer app's `sectionId` + `status == 'published'` query); any other: its `ownerId`, a user whose `users/{uid}.agencyId` is its `agencyId`, the admin; a missing one reads as missing | create by the owner: exactly the app's fields (`RealEstateRules.ownerPropertyWrite`), `id` = doc id (`rep_<ms>_<1..10 a-z0-9>`), `managedBy 'owner'`, `ownerId` = me, `agencyId` / `agentId` `''`, `featured false`, `createdBy 'owner:<uid>'`, `createdAt` / `updatedAt` server time, a Real Estate section of mine, my `regionId`. Status (spec 2.7): `draft` (new, or a draft saved again); `pending` with 1..`maxPhotos` photos and `private/ownership` there after the write; `published` (+ `publishedAt` = server time) only when the region's `reviewProperties` is off, I am approved (`isDocumentVerify` or `isAutoVerify`) and the proof is there. Update by the owner: an owner-managed property of mine, not `rented` / `sold` / `archived`; only the app's keys; never `id`, `ownerId`, `agencyId`, `agentId`, `managedBy`, `sectionId`, `regionId`; `featured false`; the same status rule (a published or refused property becomes `pending`; never back to `draft`). Never `review`, `refusedReason`, `refused`, `rented`, `sold`, `archived`. Delete: the admin |
+| `re_properties/{id}/private/ownership` | the property's owner, its agency's users, the admin; a missing proof reads as missing (the owner's first save reads it in its transaction) | `{type, url, uploadedAt, uploadedBy}` only, by the owner of the owner-managed property as it is after the write (same transaction) with `uploadedBy 'owner:<uid>'`, or by its agency's user with `'agency:<uid>'`; `url` http(s); `uploadedAt` server time unless the url is kept (changing only `type`); never on a rented / sold / archived property. Other `private/*` documents: the admin |
+| `re_requests/{id}` | its client, the property's `ownerId`, its agency's users, the admin (lists filter on `clientId`, `ownerId` or `agencyId`); a missing request reads as missing | create by the client: exactly the app's 17 fields (`RealEstateRules.newRequest`), `id` = doc id (`rer_<ms>_<10>`), `clientId` = me, `status 'new'`, `source 'app'`, server times; the property published, not mine (`ownerId`, `agentId`), its `ownerId` / `agencyId` / `agentId` / `sectionId` / `regionId` / `currency` copied; `kind` visit always, rent when its purpose is rent / both, buy when sale / both; message <= 1000; 0..2 preferred dates (1..2 for a visit); `offeredPrice` null, or > 0 on a buy. No answer, no payment field. Cancel by the client while `new`, never a paid estimate: only `status 'cancelled'`, `cancelledAt`, `updatedAt` (server time). Answer by the owner when `agencyId == ''`: only `status`, `answer {text, visitAt?, by 'owner:<uid>'}`, `answeredAt`, `updatedAt` (server time); new -> in_progress / visit_planned / done / refused, in_progress -> visit_planned / done / refused, visit_planned -> done / refused; `visit_planned` needs `visitAt`, `refused` a text; never `cancelled`. Delete: the admin |
+
+Decisions and limits:
+
+- **One open request per client, kind and property** is the app's check: rules cannot query (the ids
+  are `rer_<ms>_<random>` as the spec fixes them). The server can enforce it on write if needed.
+- **An agency answers** its requests through its panel (server or admin): the rules give its users read
+  access only. Add an `agency:<uid>` answer branch if the panel answers from a client session.
+- **Proofs in Storage**: `storage.rules.draft` (repo root) - `real_estate/**` public read, new files by
+  signed-in users, replaced or deleted in one's own folder; `real_estate_private/{uid}/**` read and
+  written by its uploader and the admin only. The live Storage rules are open today: merge with care
+  (the file's header says how); `finance/qa-env/storage.rules` has the same two blocks. Checked on
+  the Storage emulator (9 Dec 2026): photo upload / read, a PDF as a photo refused, signed-out refused,
+  proof read by its uploader only, proof in another's folder refused. The emulator checks every upload
+  as a `create`, an overwrite too, so `create` allows an existing file only in one's own folder
+  (`resource == null || request.auth.uid == folder`): the same result live, where it is an `update`.
+  The website's estimate photos (RE3b) go to `real_estate/estimates/{customerUid}/`: their own match
+  (the client writes and removes JPG / PNG / WEBP under 8 MB in their folder, anyone reads with the
+  link), and the general `real_estate/{folder}` match leaves the `estimates` folder out, else any
+  signed-in user could add files there (its folder name is never a uid).
+- **Lister on the property page**: a guest cannot read `users/{ownerId}`, so the Customer app shows
+  "Owner" without a name for a signed-out visitor; an `ownerFirstName` on the property (written by the
+  owner's app, and by the admin for older ones) would fix it.
+- `sectionIds` / `serviceTypes` are locked only for accounts with the Real Estate service, so a delivery
+  driver's "Change sections" keeps working; for other companies they stay free as before.
 
 ---
 

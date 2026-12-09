@@ -246,12 +246,15 @@ class FireStoreUtils {
   /// with the server's time in the same write (spec F51), never by a later
   /// save, which leaves it as it is. Not for a driver a company creates:
   /// they accept at their first sign-in (TermsAtSignIn).
-  static Future<bool> updateUser(UserModel userModel, {bool isNew = false, bool acceptedTerms = false}) async {
+  static Future<bool> updateUser(UserModel userModel, {bool isNew = false, bool acceptedTerms = false, Map<String, dynamic>? newAccountFields}) async {
     try {
       final docRef = fireStore.collection(CollectionName.users).doc(userModel.id);
 
       final Map<String, dynamic> data = userSaveData(userModel, isNew: isNew);
       if (acceptedTerms) data[LegalText.acceptedAtField] = FieldValue.serverTimestamp();
+      // Fields the model does not hold (a Real Estate owner's `ownerAddress`,
+      // explicit nulls), in the same first write.
+      if (isNew && newAccountFields != null) data.addAll(newAccountFields);
 
       if (isNew) {
         await docRef.set(data, SetOptions(merge: true));

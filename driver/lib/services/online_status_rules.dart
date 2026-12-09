@@ -64,16 +64,28 @@ abstract final class OnlineStatusRules {
     return OnlineSwitchStep.checkDocuments;
   }
 
-  /// The dashboards a driver gets: a company account its own, everyone
+  /// The dashboards a driver gets: a company account its own (a Real Estate
+  /// owner, with no other service, the Real Estate owner mode), everyone
   /// else one per service module (each once, in order; none = delivery).
   static String dashboardLayout({required bool isOwner, required List<String> modules}) {
-    if (isOwner) return 'owner';
+    if (isOwner) return isRealEstateOnly(modules) ? 'owner-real-estate' : 'owner';
     final List<String> unique = <String>[];
     for (final String module in modules) {
       if (module.isNotEmpty && !unique.contains(module)) unique.add(module);
     }
     return unique.isEmpty ? 'delivery-service' : unique.join('|');
   }
+
+  /// An owner whose only service is Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE
+  /// section 5): the owner mode, never the delivery company's dashboard.
+  static bool isRealEstateOnly(List<String> modules) {
+    final List<String> known = [for (final m in modules) if (m.trim().isNotEmpty) m.trim().toLowerCase()];
+    return known.isNotEmpty && known.every((m) => m == 'real-estate-service');
+  }
+
+  /// Whether [modules] include Real Estate (an owner with delivery services
+  /// too reaches its pages from the company dashboard).
+  static bool hasRealEstate(List<String> modules) => modules.any((m) => m.trim().toLowerCase() == 'real-estate-service');
 
   /// How to show the dashboards of [wanted] layout. Navigating with
   /// `Get.offAll` onto a dashboard that is already running made the new

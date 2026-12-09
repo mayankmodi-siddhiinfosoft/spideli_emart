@@ -11,6 +11,7 @@ import 'package:driver/controllers/cab_dashboard_controller.dart';
 import 'package:driver/controllers/home_controller.dart';
 import 'package:driver/controllers/owner_dashboard_controller.dart';
 import 'package:driver/controllers/parcel_dashboard_controller.dart';
+import 'package:driver/controllers/real_estate_owner_controller.dart';
 import 'package:driver/controllers/rental_dashboard_controller.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/driver_assignment_watcher.dart';
@@ -44,6 +45,7 @@ class DriverSessions {
     if (Get.isRegistered<ParcelDashboardController>()) await Get.find<ParcelDashboardController>().stopSession();
     if (Get.isRegistered<RentalDashboardController>()) await Get.find<RentalDashboardController>().stopSession();
     if (Get.isRegistered<OwnerDashboardController>()) await Get.find<OwnerDashboardController>().stopSession();
+    if (Get.isRegistered<RealEstateOwnerController>()) await Get.find<RealEstateOwnerController>().stopSession();
     if (Get.isRegistered<HomeController>()) await Get.find<HomeController>().stopSession();
     // Their listeners write to `users/{uid}` too (spec F30).
     DriverAssignmentWatcher.stop();
@@ -63,6 +65,7 @@ class DriverSessions {
     if (Get.isRegistered<ParcelDashboardController>()) Get.find<ParcelDashboardController>().getUser();
     if (Get.isRegistered<RentalDashboardController>()) Get.find<RentalDashboardController>().getUser();
     if (Get.isRegistered<OwnerDashboardController>()) Get.find<OwnerDashboardController>().getUser();
+    if (Get.isRegistered<RealEstateOwnerController>()) Get.find<RealEstateOwnerController>().getUser();
     if (Get.isRegistered<HomeController>()) Get.find<HomeController>().getDriver();
     // The watchers start again from the dashboards' next snapshot.
   }

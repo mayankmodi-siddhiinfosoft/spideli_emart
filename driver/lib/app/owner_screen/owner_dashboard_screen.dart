@@ -14,6 +14,10 @@ import 'package:driver/app/owner_screen/owner_cash_settlements_screen.dart';
 import 'package:driver/app/owner_screen/owner_driver_verification_list_screen.dart';
 import 'package:driver/app/owner_screen/driver_location_screen.dart';
 import 'package:driver/app/owner_screen/owner_home_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_properties_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_region_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_requests_screen.dart';
+import 'package:driver/services/online_status_rules.dart';
 import 'package:driver/app/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:driver/app/verification_screen/verification_screen.dart';
 import 'package:driver/app/wallet_screen/wallet_screen.dart';
@@ -321,6 +325,44 @@ class DrawerView extends StatelessWidget {
                           ),
                       ],
                     ),
+                    // Spideli Real Estate (spec RE 5): an owner with the Real
+                    // Estate service besides delivery ones reaches its pages here
+                    // (an owner with Real Estate only has the owner mode).
+                    Obx(() {
+                      if (!OnlineStatusRules.hasRealEstate(controller.userModel.value.serviceModules)) return const SizedBox.shrink();
+                      return DsTileGroup(
+                        title: 'Real Estate'.tr,
+                        children: [
+                          DsListTile(
+                            leadingIcon: Icons.home_work_outlined,
+                            title: 'My properties'.tr,
+                            showChevron: true,
+                            onTap: () {
+                              Get.back();
+                              Get.to(() => const ReOwnerPropertiesScreen(standalone: true));
+                            },
+                          ),
+                          DsListTile(
+                            leadingIcon: Icons.assignment_outlined,
+                            title: 'Requests received'.tr,
+                            showChevron: true,
+                            onTap: () {
+                              Get.back();
+                              Get.to(() => const ReOwnerRequestsScreen(standalone: true));
+                            },
+                          ),
+                          DsListTile(
+                            leadingIcon: Icons.place_outlined,
+                            title: 'Region and address'.tr,
+                            showChevron: true,
+                            onTap: () {
+                              Get.back();
+                              Get.to(() => const ReOwnerRegionScreen(standalone: true));
+                            },
+                          ),
+                        ],
+                      );
+                    }),
                     // Inbox stays hidden (as before); kept outside the group so it
                     // does not leave an empty divider in the card.
                     Visibility(

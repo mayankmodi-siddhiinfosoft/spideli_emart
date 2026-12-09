@@ -96,6 +96,16 @@ void main() {
       expect(OnlineStatusRules.dashboardLayout(isOwner: false, modules: const ['cab-service', 'delivery-service']), isNot('delivery-service|cab-service'));
     });
 
+    test('a property owner (Real Estate only) gets the owner mode; a company with Real Estate too keeps its dashboard', () {
+      expect(OnlineStatusRules.dashboardLayout(isOwner: true, modules: const ['real-estate-service']), 'owner-real-estate');
+      expect(OnlineStatusRules.dashboardLayout(isOwner: true, modules: const [' Real-Estate-Service ']), 'owner-real-estate');
+      expect(OnlineStatusRules.dashboardLayout(isOwner: true, modules: const ['delivery-service', 'real-estate-service']), 'owner');
+      expect(OnlineStatusRules.dashboardLayout(isOwner: true, modules: const []), 'owner');
+      expect(OnlineStatusRules.isRealEstateOnly(const ['real-estate-service', '']), isTrue);
+      expect(OnlineStatusRules.hasRealEstate(const ['delivery-service', 'real-estate-service']), isTrue);
+      expect(OnlineStatusRules.hasRealEstate(const ['delivery-service']), isFalse);
+    });
+
     test('nothing running: opened (sign-in, app start)', () {
       expect(OnlineStatusRules.dashboardRoute(running: false, openLayout: null, wanted: 'cab-service'), DashboardRoute.open);
       expect(OnlineStatusRules.dashboardRoute(running: false, openLayout: 'cab-service', wanted: 'cab-service', rebuild: true), DashboardRoute.open);

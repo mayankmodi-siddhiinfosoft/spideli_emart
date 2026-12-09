@@ -36,6 +36,7 @@ import '../../subscriptions/business_account_screen.dart';
 import '../../subscriptions/my_plan_screen.dart';
 import '../../subscriptions/my_store_subscriptions_screen.dart';
 import '../../subscriptions/saved_payment_methods_screen.dart';
+import '../../real_estate/my_property_requests_screen.dart';
 
 
 /// Archetype **H — profile / settings**: an identity header card followed by
@@ -226,6 +227,10 @@ class ProfileScreen extends StatelessWidget {
                                 // sign-out themselves.
                                 _tile(context, null, icon: Icons.notifications_none_rounded, "Notifications".tr, badge: LiveUnreadBadge.notifications(), () {
                                   Get.to(() => const NotificationCenterScreen());
+                                }),
+                                // Spideli Real Estate (spec 4.4): the visit, rent and purchase requests.
+                                _tile(context, null, icon: Icons.home_work_outlined, "My property requests".tr, subtitle: "Your visit, rent and purchase requests".tr, () {
+                                  Get.to(() => const MyPropertyRequestsScreen());
                                 }),
                                 _tile(context, null, icon: Icons.storefront_outlined, "Store Inbox".tr, badge: LiveUnreadBadge.inbox(InboxKind.store), () {
                                   Get.to(const RestaurantInboxScreen());

@@ -8,16 +8,19 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/car_makes.dart';
 import 'package:driver/models/car_model.dart';
+import 'package:driver/models/real_estate_model.dart';
 import 'package:driver/models/region_model.dart';
 import 'package:driver/models/section_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/vehicle_type.dart';
 import 'package:driver/models/zone_model.dart';
 import 'package:driver/services/dashboard_navigation.dart';
+import 'package:driver/services/real_estate_owner_service.dart';
 import 'package:driver/utils/company_profile.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
+import 'package:driver/utils/real_estate_rules.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/widget/terms_acceptance.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -78,8 +81,44 @@ class SignupController extends GetxController {
   RxList<RegionModel> regionList = <RegionModel>[].obs;
   Rx<RegionModel?> selectedRegion = Rx<RegionModel?>(null);
 
-  /// A region must be picked whenever the admin has created regions.
-  bool get regionRequired => regionList.isNotEmpty;
+  /// A region must be picked whenever the admin has created regions (for a
+  /// property owner: whenever the Real Estate section serves some).
+  bool get regionRequired => isPropertyOwner ? ownerRegions.isNotEmpty : regionList.isNotEmpty;
+
+  // ── Property owner (Spideli Real Estate, APP-SPEC-RE-REAL-ESTATE-MODULE 5.1) ─
+  static const String propertyOwnerRole = 'PropertyOwner';
+
+  bool get isPropertyOwner => selectedValue.value == propertyOwnerRole;
+
+  /// The Real Estate sections a property owner signs up in.
+  RxList<ReSectionInfo> realEstateSections = <ReSectionInfo>[].obs;
+  Rx<ReSectionInfo?> selectedRealEstateSection = Rx<ReSectionInfo?>(null);
+
+  /// `ownerAddress {address, city, zipCode}` (never `location`: a driver's
+  /// live position).
+  Rx<TextEditingController> ownerAddressController = TextEditingController().obs;
+  Rx<TextEditingController> ownerCityController = TextEditingController().obs;
+  Rx<TextEditingController> ownerZipController = TextEditingController().obs;
+
+  /// The regions a property owner picks from: the Real Estate section's (a
+  /// section listing none serves every region).
+  List<RegionModel> get ownerRegions {
+    final ReSectionInfo? section = selectedRealEstateSection.value;
+    if (section == null) return const [];
+    if (section.regionIds.isEmpty) return regionList.toList();
+    return regionList.where((r) => section.regionIds.contains(r.id)).toList();
+  }
+
+  void chooseRealEstateSection(ReSectionInfo section) {
+    selectedRealEstateSection.value = section;
+    _keepOwnerRegion();
+    update();
+  }
+
+  void _keepOwnerRegion() {
+    final RegionModel? region = selectedRegion.value;
+    if (region != null && !ownerRegions.any((r) => r.id == region.id)) selectedRegion.value = null;
+  }
 
   // ── Company identification (spec 4.11) ──────────────────────────────────────
   Rx<TextEditingController> companyNameController = TextEditingController().obs;
@@ -178,9 +217,13 @@ class SignupController extends GetxController {
   /// Cab, Parcel and Rental, exactly like an Individual.
   List<SectionModel> get visibleSections => allSections;
 
-  /// Called when switching between Individual / Company.
+  /// Called when switching between Individual / Company / Property owner.
   void onRoleChanged(String role) {
     selectedValue.value = role;
+    if (role == propertyOwnerRole) {
+      if (selectedRealEstateSection.value == null && realEstateSections.length == 1) selectedRealEstateSection.value = realEstateSections.first;
+      _keepOwnerRegion();
+    }
     update();
   }
 
@@ -231,6 +274,14 @@ class SignupController extends GetxController {
       FireStoreUtils.getCarMakes().then((v) => carMakesList.value = v),
       FireStoreUtils.getAllActiveSections().then((v) => allSections.value = v),
       RegionService.ensureLoaded().then((_) => regionList.value = RegionService.regions),
+      RealEstateOwnerService.sections().then((v) {
+        realEstateSections.value = v;
+        if (isPropertyOwner && selectedRealEstateSection.value == null && v.length == 1) selectedRealEstateSection.value = v.first;
+        return v;
+      }).catchError((Object e) {
+        log("Real Estate sections not loaded: $e");
+        return <ReSectionInfo>[];
+      }),
     ]);
     filterZones();
   }
@@ -335,12 +386,16 @@ class SignupController extends GetxController {
       ShowToastDialog.showToast(TermsAcceptance.required.tr);
       return;
     }
-    if (selectedSections.isEmpty) {
+    if (isPropertyOwner && selectedRealEstateSection.value == null) {
+      ShowToastDialog.showToast("Please choose the Real Estate section.".tr);
+      return;
+    }
+    if (!isPropertyOwner && selectedSections.isEmpty) {
       ShowToastDialog.showToast("Please select at least one section.".tr);
       return;
     }
     ShowToastDialog.showLoader("Please wait".tr);
-    await _resolveRegionId();
+    if (!isPropertyOwner) await _resolveRegionId();
     // The admin's verification setting decides `isAutoVerify` for good: read
     // it now rather than rely on the background settings load.
     await FireStoreUtils.loadDocumentVerificationSettings();
@@ -356,7 +411,7 @@ class SignupController extends GetxController {
         }
         userModel.value.id = uid;
         final List<String> failedFiles = isCompany ? await _uploadCompanyFiles(uid) : const [];
-        final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true);
+        final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true, newAccountFields: _propertyOwnerFields());
         ShowToastDialog.closeLoader();
         if (!saved) {
           ShowToastDialog.showToast("Your account could not be saved. Please check your connection and try again.".tr);
@@ -382,7 +437,7 @@ class SignupController extends GetxController {
       userModel.value.id = credential.user!.uid;
       _populateUserModel();
       final List<String> failedFiles = isCompany ? await _uploadCompanyFiles(credential.user!.uid) : const [];
-      final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true);
+      final bool saved = await FireStoreUtils.updateUser(userModel.value, isNew: true, acceptedTerms: true, newAccountFields: _propertyOwnerFields());
       ShowToastDialog.closeLoader();
       if (!saved) {
         ShowToastDialog.showToast("Your account was created but its details could not be saved. Please sign in and complete your profile.".tr);
@@ -450,6 +505,10 @@ class SignupController extends GetxController {
     userModel.value.countryCode = countryCodeEditingController.value.text;
     userModel.value.countryISOCode = countryISOCodeEditingController.value.text;
     userModel.value.createdAt = Timestamp.now();
+    if (isPropertyOwner) {
+      _populatePropertyOwner();
+      return;
+    }
     if (isCompany) {
       // Report Doc 43: every zone the company serves, and the first one in
       // `zoneId` for the readers of the single field.
@@ -521,9 +580,63 @@ class SignupController extends GetxController {
     log(userModel.value.toJson().toString());
   }
 
+  /// A property owner (spec RE 2.5, 5.1): an owner of the Real Estate section
+  /// in the chosen region, switched on (`active`) and waiting for the admin's
+  /// approval (`isDocumentVerify: false`; `isAutoVerify` when owner
+  /// verification is off), with no zone, vehicle, company or store.
+  void _populatePropertyOwner() {
+    final ReSectionInfo section = selectedRealEstateSection.value!;
+    final UserModel u = userModel.value;
+    u.isOwner = true;
+    u.active = true;
+    final flags = DocumentVerification.initialFlags(isCompany: true);
+    u.isDocumentVerify = flags.isDocumentVerify;
+    u.isAutoVerify = flags.isAutoVerify;
+    u.sectionIds = [section.id];
+    u.serviceTypes = [realEstateFlag];
+    u.sectionNames = {section.id: section.name.isEmpty ? section.id : section.name};
+    if (selectedRegion.value?.id != null) u.regionId = selectedRegion.value!.id;
+    u.zoneId = null;
+    u.zoneIds = null;
+    u.driverType = null;
+    u.vehicleDetails = null;
+    u.userBankDetails = UserBankDetails();
+    u.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
+    u.provider = type.value.isEmpty ? 'email' : type.value;
+    // Spec RE 2.5: the number with its country code ("+2376..."), as the
+    // admin's and the website's owners have it; no photo yet.
+    u.phoneNumber = ReRules.phoneOf(countryCodeEditingController.value.text, phoneNUmberEditingController.value.text);
+    u.profilePictureURL ??= '';
+  }
+
+  /// The property owner's fields the user model does not hold, written with
+  /// the account (null for the other roles).
+  Map<String, dynamic>? _propertyOwnerFields() {
+    if (!isPropertyOwner) return null;
+    return {
+      'ownerAddress': {
+        'address': ownerAddressController.value.text.trim(),
+        'city': ownerCityController.value.text.trim(),
+        'zipCode': ownerZipController.value.text.trim(),
+        'location': null,
+      },
+      'vehicleDetails': null,
+      'ownerId': null,
+      'vendorID': null,
+      // A sign-up by the owner alone, as the website's ("self:<uid>").
+      'createdBy': 'self:${userModel.value.id ?? ''}',
+    };
+  }
+
   // ── Navigation ─────────────────────────────────────────────────────────────
 
   void _navigateAfterSignup(UserModel user) {
+    // A property owner is switched on at once and sends their documents from
+    // the owner mode (spec RE 5.1, 5.2).
+    if (isPropertyOwner) {
+      navigateByUserModel(user);
+      return;
+    }
     if (!(Constant.autoApproveDriver ?? false)) {
       ShowToastDialog.showToast("Thank you for sign up, your application is under approval so please wait till that approve.".tr);
       Get.offAll(const LoginScreen());

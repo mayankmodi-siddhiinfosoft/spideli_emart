@@ -29,6 +29,7 @@ import 'package:customer/models/payment_model/xendit.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/service/event_ticket_service.dart';
+import 'package:customer/service/real_estate_service.dart';
 import 'package:customer/themes/app_them_data.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
@@ -196,6 +197,10 @@ class WalletController extends GetxController {
       // Spideli F5: an event purchase or refund is priced in its event order's region.
       try {
         orderRegions.addAll(await EventTicketService.walletOrderRegions(walletTransactionList));
+      } catch (_) {}
+      // Spideli Real Estate (RE3 2.3): a paid estimate is priced in its request's region.
+      try {
+        orderRegions.addAll(await RealEstateService.walletOrderRegions(walletTransactionList));
       } catch (_) {}
       await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid()).then((value) {
         if (value != null) {

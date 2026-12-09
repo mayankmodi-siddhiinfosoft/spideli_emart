@@ -6,6 +6,8 @@ import 'package:customer/models/event_ticket_model.dart';
 import 'package:customer/screen_ui/events/my_event_tickets_screen.dart';
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/payment_list_screen.dart';
+import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
+import 'package:customer/screen_ui/real_estate/real_estate_widgets.dart';
 import 'package:customer/themes/ds/ds.dart';
 import '../../../constant/collection_name.dart';
 import '../../../models/cab_order_model.dart';
@@ -154,7 +156,7 @@ class WalletScreen extends StatelessWidget {
     return DsCard.outlined(
       margin: const EdgeInsets.only(bottom: DsSpace.sm),
       padding: const EdgeInsets.all(DsSpace.md),
-      semanticLabel: EventWalletLine.labelKey(transactionModel)?.tr ?? transactionModel.note.toString(),
+      semanticLabel: (ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.labelKey(transactionModel))?.tr ?? transactionModel.note.toString(),
       onTap: () async {
         // Spideli F5: an event purchase or refund; its order id is an event
         // order or checkout, never a food, store, ride or parcel order.
@@ -162,6 +164,12 @@ class WalletScreen extends StatelessWidget {
           Get.to(() => const MyEventTicketsScreen());
           return;
         }
+        // A paid estimate (Real Estate RE3): its order id is a request.
+        if (ReWalletLine.opensRequests(transactionModel)) {
+          Get.to(() => const MyPropertyRequestsScreen());
+          return;
+        }
+        if (ReWalletLine.isEstimate(transactionModel)) return;
         final orderId = transactionModel.orderId.toString();
         final orderData = await FireStoreUtils.getOrderByIdFromAllCollections(orderId);
 
@@ -220,7 +228,8 @@ class WalletScreen extends StatelessWidget {
               children: [
                 // A note that is a known phrase ("To Spideli Finance") reads in the app's language.
                 // An event line reads "Event tickets" / "Event tickets refunded" (EventWalletLine).
-                Text(EventWalletLine.titleKey(transactionModel).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                // A paid estimate's line reads "Real Estate estimate" / "... refunded" (ReWalletLine).
+                Text((ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.titleKey(transactionModel)).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
                 const DsGap(DsSpace.xxs),
                 Text(transactionModel.date == null ? '' : Constant.timestampToDateTime(transactionModel.date!), style: t.caption.tabular),
               ],

@@ -288,6 +288,15 @@ void main() {
       expect(DocumentTypeLabel.of(null), 'Driver');
     });
 
+    test('owner documents: a company, or a property owner (Real Estate)', () {
+      expect(DocumentTypeLabel.of('owner'), 'Company');
+      expect(DocumentTypeLabel.of('owner', propertyOwner: true), 'Property owner');
+      expect(DocumentTypeLabel.of('driver', propertyOwner: true), 'Driver', reason: 'only the owner type changes');
+      for (final map in [enUS, trFR, lnAr]) {
+        expect(map['Property owner']?.trim(), isNotEmpty);
+      }
+    });
+
     test('statuses: keys for the panel, labels for the screens', () {
       expect(DocumentOverallStatus.values.map((s) => s.key), ['not_submitted', 'pending', 'action_required', 'verified']);
       expect(DocumentOverallStatus.values.map((s) => s.label), ['Not submitted', 'Pending', 'Action required', 'Verified']);
