@@ -148,9 +148,10 @@ class OwnerDashboardScreen extends StatelessWidget {
                                             ? const TermsAndConditionScreen(type: "temsandcondition")
                                             : controller.drawerIndex.value == 8
                                                 ? const TermsAndConditionScreen(type: "privacy")
-                                                : controller.drawerIndex.value == 9
-                                                    ? TermsAndConditionScreen()
-                                                    : ChangePasswordScreen(),
+                                                // 9: Change Password (this menu has no Help &
+                                                // Support, so its items sit one lower than the
+                                                // delivery dashboard's). It opened Terms before.
+                                                : ChangePasswordScreen(),
           );
         },
       );

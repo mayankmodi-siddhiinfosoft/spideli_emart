@@ -3,6 +3,7 @@ import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_run_screen.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
 import 'package:driver/app/change_language/change_language_screen.dart';
+import 'package:driver/app/change_password_screen/change_password_screen.dart';
 import 'package:driver/app/chat_screens/driver_inbox_screen.dart';
 import 'package:driver/app/change_section_screen/change_section_screen.dart';
 import 'package:driver/app/edit_profile_screen/edit_profile_screen.dart';
@@ -137,7 +138,8 @@ class ParcelDashboardScreen extends StatelessWidget {
                                             ? const TermsAndConditionScreen(type: "temsandcondition")
                                             : controller.drawerIndex.value == 8
                                                 ? const TermsAndConditionScreen(type: "privacy")
-                                                : TermsAndConditionScreen(),
+                                                // 9: Change Password. It opened Terms before.
+                                                : ChangePasswordScreen(),
           );
         },
       );
