@@ -30,6 +30,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Flutter's date and time pickers, dialogs, tooltips and field counters in
+  # the app's language (they were English in French and Arabic), as in the
+  # Customer app: see MyApp.localizationsDelegates in main.dart.
+  flutter_localizations:
+    sdk: flutter
 
 
   cupertino_icons: ^1.0.9

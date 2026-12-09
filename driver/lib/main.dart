@@ -24,6 +24,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:get/get.dart';
 
@@ -138,7 +139,16 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
           localizationsDelegates: const [
             CountryLocalizations.delegate,
+            // Flutter's own words (the date and time pickers' Cancel / OK and
+            // months, dialogs, tooltips, field counters) in the app's language:
+            // they were English in French and Arabic. No
+            // GlobalWidgetsLocalizations: the text direction stays GetX's.
+            GlobalMaterialLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
           ],
+          // Without the app's languages here, Flutter resolved every language to
+          // English for the delegates above (and the country picker's names).
+          supportedLocales: LocalizationService.locales,
           locale: AppLanguage.startLocale,
           // GetX's own observer changes the app's language when the phone's
           // changes: the phone's never decides (spec F26).
