@@ -95,24 +95,40 @@ class RegionService {
         _db.collection(CollectionName.currencies).get(),
         _db.collection(CollectionName.zone).get(),
       ]);
-      _regions.clear();
-      for (final doc in results[0].docs) {
-        final region = RegionModel.fromJson(doc.data(), docId: doc.id);
-        if (region.id != null) _regions[region.id!] = region;
+      final bool fromCache = results.any((r) => r.metadata.isFromCache);
+      if (keepsSnapshot(fromCache: fromCache, empty: results[0].docs.isEmpty)) {
+        _regions.clear();
+        for (final doc in results[0].docs) {
+          final region = RegionModel.fromJson(doc.data(), docId: doc.id);
+          if (region.id != null) _regions[region.id!] = region;
+        }
       }
-      _currencies.clear();
-      for (final doc in results[1].docs) {
-        final currency = CurrencyModel.fromJson(doc.data());
-        _currencies[doc.id] = currency;
-        if (currency.id.isNotEmpty && currency.id != doc.id) _currencies[currency.id] = currency;
+      if (keepsSnapshot(fromCache: fromCache, empty: results[1].docs.isEmpty)) {
+        _currencies.clear();
+        for (final doc in results[1].docs) {
+          final currency = CurrencyModel.fromJson(doc.data());
+          _currencies[doc.id] = currency;
+          if (currency.id.isNotEmpty && currency.id != doc.id) _currencies[currency.id] = currency;
+        }
       }
-      _zones.clear();
-      for (final doc in results[2].docs) {
-        final zone = ZoneModel.fromJson(doc.data());
-        zone.id ??= doc.id;
-        _zones[doc.id] = zone;
+      if (keepsSnapshot(fromCache: fromCache, empty: results[2].docs.isEmpty)) {
+        _zones.clear();
+        for (final doc in results[2].docs) {
+          final zone = ZoneModel.fromJson(doc.data());
+          zone.id ??= doc.id;
+          _zones[doc.id] = zone;
+        }
       }
-      _loaded = true;
+      // Firestore unreachable: the read falls back to the device cache without
+      // an error (EMPTY on a fresh install). Kept for now, but not taken as
+      // loaded: the next ensureLoaded() reads the server again. Before, a
+      // first start offline left the regions, currencies and zones empty
+      // until the app was restarted.
+      if (fromCache) {
+        _loading = null;
+      } else {
+        _loaded = true;
+      }
     } catch (e, s) {
       log("RegionService load failed: $e", stackTrace: s);
       _loading = null;
@@ -129,6 +145,11 @@ class RegionService {
     // nothing waits on it (the ladder simply skips the rung until it lands).
     unawaited(ensureCustomerCountry());
   }
+
+  /// Whether a read replaces what is held: always from the server; from the
+  /// device cache only when it holds something (an empty cache never wipes
+  /// regions read earlier).
+  static bool keepsSnapshot({required bool fromCache, required bool empty}) => !fromCache || !empty;
 
   // ---------------------------------------------------------------------------
   // Regions
