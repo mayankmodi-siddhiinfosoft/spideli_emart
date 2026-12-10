@@ -10,6 +10,8 @@ import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.da
 import 'package:customer/screen_ui/events/event_details_screen.dart';
 import 'package:customer/screen_ui/events/events_home_screen.dart';
 import 'package:customer/models/real_estate_model.dart';
+import 'package:customer/models/carpool_model.dart';
+import 'package:customer/screen_ui/carpool/carpool_home_screen.dart';
 import 'package:customer/screen_ui/real_estate/property_details_screen.dart';
 import 'package:customer/screen_ui/real_estate/real_estate_home_screen.dart';
 import 'package:customer/utils/event_rules.dart';
@@ -263,6 +265,9 @@ class ServiceListController extends GetxController {
     } else if (isRealEstateFlag(sectionModel.serviceTypeFlag)) {
       // Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE 2.1, 4.1).
       Get.to(() => RealEstateHomeScreen(section: sectionModel));
+    } else if (isCarpoolFlag(sectionModel.serviceTypeFlag)) {
+      // Spideli Carpool for people (OF3 a, APP-SPEC-CARPOOL-PEOPLE-2).
+      Get.to(() => CarpoolHomeScreen(section: sectionModel));
     } else {
       Get.to(() => DashBoardScreen());
     }

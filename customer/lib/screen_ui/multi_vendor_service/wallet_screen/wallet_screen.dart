@@ -7,6 +7,9 @@ import 'package:customer/screen_ui/events/my_event_tickets_screen.dart';
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/payment_list_screen.dart';
 import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
+import 'package:customer/screen_ui/carpool/my_carpool_rides_screen.dart';
+import 'package:customer/screen_ui/carpool/my_carpool_trips_screen.dart';
+import 'package:customer/utils/carpool_rules.dart';
 import 'package:customer/screen_ui/real_estate/real_estate_widgets.dart';
 import 'package:customer/themes/ds/ds.dart';
 import '../../../constant/collection_name.dart';
@@ -156,7 +159,7 @@ class WalletScreen extends StatelessWidget {
     return DsCard.outlined(
       margin: const EdgeInsets.only(bottom: DsSpace.sm),
       padding: const EdgeInsets.all(DsSpace.md),
-      semanticLabel: (ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.labelKey(transactionModel))?.tr ?? transactionModel.note.toString(),
+      semanticLabel: (CpWalletLine.titleKey(transactionModel) ?? ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.labelKey(transactionModel))?.tr ?? transactionModel.note.toString(),
       onTap: () async {
         // Spideli F5: an event purchase or refund; its order id is an event
         // order or checkout, never a food, store, ride or parcel order.
@@ -170,6 +173,16 @@ class WalletScreen extends StatelessWidget {
           return;
         }
         if (ReWalletLine.isEstimate(transactionModel)) return;
+        // Spideli Carpool (spec 2.5): a seat, its refund or the driver's
+        // earning; its order id is a booking (or a checkout), never an order.
+        if (CpWalletLine.isCarpool(transactionModel)) {
+          if (CpWalletLine.isEarning(transactionModel)) {
+            Get.to(() => const MyCarpoolRidesScreen());
+          } else if (!CpWalletLine.isReturned(transactionModel)) {
+            Get.to(() => const MyCarpoolTripsScreen());
+          }
+          return;
+        }
         final orderId = transactionModel.orderId.toString();
         final orderData = await FireStoreUtils.getOrderByIdFromAllCollections(orderId);
 
@@ -229,7 +242,8 @@ class WalletScreen extends StatelessWidget {
                 // A note that is a known phrase ("To Spideli Finance") reads in the app's language.
                 // An event line reads "Event tickets" / "Event tickets refunded" (EventWalletLine).
                 // A paid estimate's line reads "Real Estate estimate" / "... refunded" (ReWalletLine).
-                Text((ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.titleKey(transactionModel)).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                // A carpool line reads "Carpool seat" / "... refunded" / "Carpool ride earning" (CpWalletLine).
+                Text((CpWalletLine.titleKey(transactionModel) ?? ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.titleKey(transactionModel)).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
                 const DsGap(DsSpace.xxs),
                 Text(transactionModel.date == null ? '' : Constant.timestampToDateTime(transactionModel.date!), style: t.caption.tabular),
               ],

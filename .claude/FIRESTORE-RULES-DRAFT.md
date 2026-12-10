@@ -448,6 +448,37 @@ Decisions and limits:
 - `sectionIds` / `serviceTypes` are locked only for accounts with the Real Estate service, so a delivery
   driver's "Change sections" keeps working; for other companies they stay free as before.
 
+### 1.15 Spideli Carpool for people
+
+APP-SPEC-CARPOOL-PEOPLE-2-BOOKING-AND-MONEY section 4; tested by `finance/rules-test/test/carpool.test.js`
+(8 tests). A customer the admin approved publishes rides from the Customer app: `users/{uid}.carpoolDocumentVerify`
+is now a privileged key (nobody raises it on their own document or at sign-up; no other account, store or
+fleet owner changes it; dropping it on one's own document is allowed, like `isDocumentVerify`). Passengers book
+and pay on the website: its server writes `carpool_checkouts`, `carpool_bookings`, `carpool_rides.bookedSeats`
+and the wallet lines (Admin SDK, no rules), and its job `carpool:money` refunds and pays out from the statuses.
+The apps write statuses only.
+
+| Path | Read | Write |
+|---|---|---|
+| `carpool_rides/{id}` | any signed-in user (get); lists: `status == 'published'` (the search) or `driverId == me` (My rides) | create by an approved customer: exactly the app's 17 fields (`CpRules.newRide`): id `cpr_<ms>_<10 chars>`, `driverId` me, `status 'published'`, server times, a section whose `serviceTypeFlag` is `carpool-service`, a departure ahead and within 183 days, 1 to 8 seats, at most 5 stop-overs and one price per leg, the car with its plate; never `bookedSeats`. The driver: published → ongoing from 2 hours before departure; ongoing → completed; published / ongoing → cancelled with `cancelledBy 'driver'`, a reason (1 to 300) and `cancelledAt` the server's time; each with `updatedAt` only. The admin: anything (`completedBy 'admin'`, `completedAt`). |
+| `carpool_bookings/{id}` | its `passengerId` and its `driverId` (lists filter on one of them), the admin; a missing booking reads as missing | created by the server only; the driver: requested → accepted before `departureAt` while the ride is published or ongoing, requested → refused; the passenger: requested / accepted → cancelled with `cancelledBy 'passenger'`, a reason and `cancelledAt` the server's time, while the ride is published and before its departure; each with `updatedAt` only: never an amount, `paymentStatus`, `seats` or `refundReason` |
+| `carpool_checkouts/{id}` | the admin | the server (no match: the final wildcard) |
+| `wallet/{id}`, carpool lines | as before | no app creates or changes one: `serviceType 'carpool-service'`, ids `refund_carpool_*`, `earning_carpool_*`, `cpb_*_c`, `cpc_*_r`, or an `order_id` `cpb_*` / `cpc_*`; the admin may |
+
+Decisions and limits:
+
+- **The plate** is in the ride, which every signed-in user reads (section 4, item 16): the apps show it only
+  once the driver accepts (spec 3.4).
+- **The start window** (2 hours before departure) keeps a driver from closing the passengers' free
+  cancellation by starting the ride days ahead (a passenger cancels only while the ride is published).
+- **A finished ride is the driver's word**: the rules cannot check that it took place; the admin completes or
+  cancels forgotten rides.
+- **Field names** of the ride (`seats`, `car {brand, model, color, plate}`, `notes`, `legs [{price}]`,
+  `stopOvers`, `pricePerSeat`) are the Customer app's: check them against APP-SPEC-CARPOOL-PEOPLE.md
+  (phase 1) and the website before merging.
+- **Expression budget**: a ride with 5 stop-overs and 6 legs passes. Each point is checked by its size and
+  types: `keys().hasOnly` on every point used up the 1000 expressions a request may evaluate.
+
 ---
 
 ## 2. What each app writes on its own profile (checked, so no flow breaks)
@@ -486,6 +517,8 @@ the website are **not** in this table (check them before merging, section 5).
 | `booked_table` | RW |  | RW |  |  | TODO open, no delete (1.11) |
 | `brands` | R |  | R |  |  | TODO open |
 | `car_make`, `car_model` |  | R |  |  |  | config |
+| `carpool_bookings` | RWt |  |  |  |  | passenger / driver; statuses only (1.15) |
+| `carpool_rides` | RWt |  |  |  |  | approved customer; statuses only (1.15) |
 | `cashback` | R |  |  |  |  | config |
 | `cashback_redeem` | RW |  | RD |  |  | TODO open |
 | `chat` (+ `thread`) | t | t | t | RWDt | RWDt | TODO open |
@@ -640,6 +673,10 @@ Server only: `push_rate_limits` (sendPush), `parcel_sms_outbox`, `sms_log`
     `smsSent` at parcel creation, or the store panel assigns a platform driver
     / writes `Driver Pending` while signed in as a vendor (not the admin),
     the draft refuses it. Check both before merging (section 5).
+16. **A carpool car's plate** (`carpool_rides/{id}.car.plate`) is readable by
+    every signed-in user; the apps show it to a passenger only once the
+    driver accepts (spec 3.4). Hiding it needs the plate out of the ride: a
+    private subdocument the server copies onto the accepted bookings.
 
 App bugs seen while checking (for the app owners, not rules):
 
