@@ -14,6 +14,7 @@ import 'package:driver/app/owner_screen/owner_cash_settlements_screen.dart';
 import 'package:driver/app/owner_screen/owner_driver_verification_list_screen.dart';
 import 'package:driver/app/owner_screen/driver_location_screen.dart';
 import 'package:driver/app/owner_screen/owner_home_screen.dart';
+import 'package:driver/app/company_routes/company_route_menus.dart';
 import 'package:driver/app/real_estate_owner/re_owner_properties_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_region_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_requests_screen.dart';
@@ -326,6 +327,9 @@ class DrawerView extends StatelessWidget {
                           ),
                       ],
                     ),
+                    // Routes between companies (COMPANY-ROUTES-4 3.1): an approved
+                    // delivery company, where its region turned them on.
+                    const CrOwnerMenu(),
                     // Spideli Real Estate (spec RE 5): an owner with the Real
                     // Estate service besides delivery ones reaches its pages here
                     // (an owner with Real Estate only has the owner mode).

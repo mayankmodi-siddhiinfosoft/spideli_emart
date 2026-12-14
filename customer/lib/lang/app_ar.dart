@@ -978,6 +978,8 @@ const Map<String, String> arAR = {
   "No parcel found for this number.": "لم يتم العثور على طرد بهذا الرقم.",
   "No pickup point is available here yet.": "لا تتوفر نقطة استلام هنا بعد.",
   "No tracking events yet": "لا توجد أحداث تتبع بعد",
+  "Handed over to @company": "مُسلَّم إلى @company",
+  "Handed over to another company": "مُسلَّم إلى شركة أخرى",
   "Opening hours": "ساعات العمل",
   "Other city": "مدينة أخرى",
   "Other country": "دولة أخرى",

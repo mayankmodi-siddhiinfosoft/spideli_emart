@@ -64,11 +64,17 @@ void main() async {
   } else {
     FireStoreUtils.instance.init(firebaseApp, databaseId: 'staging');
   }
-  await FirebaseAppCheck.instance.activate(
-    webProvider: ReCaptchaV3Provider('recaptcha-v3-site-key'),
-    androidProvider: AndroidProvider.playIntegrity,
-    appleProvider: AppleProvider.appAttest,
-  );
+  // Not with the local emulators: they never check an App Check token, and a
+  // test build can never pass Play Integrity, so each new attempt (once the
+  // SDK's back-off ran out) held every Firestore request for up to 31 s on the
+  // AVD, past the app's 30 s limit (11 Dec 2026). Release builds are unchanged.
+  if (!const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) {
+    await FirebaseAppCheck.instance.activate(
+      webProvider: ReCaptchaV3Provider('recaptcha-v3-site-key'),
+      androidProvider: AndroidProvider.playIntegrity,
+      appleProvider: AppleProvider.appAttest,
+    );
+  }
   await Preferences.initPref();
   // The language of this start: the user's choice, else the admin's default
   // (spec F26). Read before the first screen.

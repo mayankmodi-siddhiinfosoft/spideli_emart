@@ -74,6 +74,19 @@ void main() {
       expect(ParcelAmounts.walletUserFor(snapshotOwnerId: '', myOwnerId: '', myUid: 'd1'), 'd1');
     });
 
+    test('an order handed over to another company (COMPANY-ROUTES-4): the sending company keeps its earnings', () {
+      // B's driver completes it: the driver snapshot and the driver's owner are B's.
+      expect(ParcelAmounts.walletUserFor(snapshotOwnerId: 'ownerB', myOwnerId: 'ownerB', myUid: 'driverB', handedOverFrom: 'ownerA'), 'ownerA');
+      expect(ParcelAmounts.walletUserFor(snapshotOwnerId: 'ownerB', myOwnerId: 'ownerB', myUid: 'driverB', handedOverFrom: ' '), 'ownerB');
+      final ParcelOrderModel handed = ParcelOrderModel.fromJson({'id': 'p1', 'companyOwnerId': 'ownerA', 'companyHandoverId': 'crh_1', 'handedOverToOwnerId': 'ownerB', 'weightKg': 10});
+      expect(handed.isHandedOver, isTrue);
+      expect(handed.handedOverFromOwnerId, 'ownerA');
+      expect(handed.weightKg, 10);
+      final ParcelOrderModel own = ParcelOrderModel.fromJson({'id': 'p2', 'companyOwnerId': 'ownerA'});
+      expect(own.isHandedOver, isFalse);
+      expect(own.handedOverFromOwnerId, isNull);
+    });
+
     test('report net revenue deducts the SMS fee like the wallet does', () {
       final ParcelAmounts a = ParcelAmounts.of(ParcelOrderModel.fromJson({
         'id': 'p', 'subTotal': '1000', 'platformFee': '100', 'parcelScopeTax': 500, 'sendReceiverSms': true, 'smsCharge': 50,

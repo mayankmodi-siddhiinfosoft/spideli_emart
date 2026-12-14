@@ -16,6 +16,7 @@ import '../../models/rental_order_model.dart';
 import '../../models/section_model.dart';
 import '../../models/user_model.dart';
 import '../../themes/ds/ds.dart';
+import '../../utils/fire_store_utils.dart';
 import '../cab_screen/cab_order_details.dart';
 import '../order_list_screen/order_details_screen.dart';
 import '../parcel_screen/parcel_order_details.dart';
@@ -695,6 +696,25 @@ class OwnerOrderListScreen extends StatelessWidget {
   }
 
   Widget _parcelDriverRow(BuildContext context, OwnerOrderListController controller, ParcelOrderModel order) {
+    // Routes between companies (COMPANY-ROUTES-4 3.2): the sending company
+    // sees that another company carries its order...
+    if (order.isHandedOver && order.handedOverToOwnerId != FireStoreUtils.getCurrentUid()) {
+      return Text("Handed over to another company".tr, key: Key('cr_handed_over_${order.id}'), style: context.dsText.bodySm.w600);
+    }
+    final Widget line = _parcelDriverLine(context, controller, order);
+    if (!order.isHandedOver) return line;
+    // ...and the carrying company, which lists it through its driver, sees
+    // whose parcel it is and that driver.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text("Carried for another company".tr, key: Key('cr_carried_for_${order.id}'), style: context.dsText.bodySm.w600),
+        line,
+      ],
+    );
+  }
+
+  Widget _parcelDriverLine(BuildContext context, OwnerOrderListController controller, ParcelOrderModel order) {
     final UserModel? driver = controller.driverOf(order);
     final bool hasDriver = (order.driverId ?? '').isNotEmpty;
     final bool waitingForDriver = CarrierParcelRules.awaitsDriver(status: order.status, driverId: order.driverId);

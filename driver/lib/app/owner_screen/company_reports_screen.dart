@@ -108,9 +108,13 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
             .where('status', isEqualTo: Constant.orderCompleted)
             .get();
         for (final doc in driverOrders.docs) {
-          if (seenIds.add(doc.id)) {
-            orders.add(ParcelOrderModel.fromJson(doc.data()));
-          }
+          final ParcelOrderModel o = ParcelOrderModel.fromJson(doc.data());
+          // A parcel another company handed over to this one
+          // (COMPANY-ROUTES-4): its amounts are that company's revenue; this
+          // one earns the route's price, a wallet line, not the order.
+          final String? from = o.handedOverFromOwnerId;
+          if (from != null && from != _ownerUid) continue;
+          if (seenIds.add(doc.id)) orders.add(o);
         }
       }
     }

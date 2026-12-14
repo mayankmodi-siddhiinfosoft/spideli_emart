@@ -62,13 +62,18 @@ void main() async {
   // token (finance/README.md). Debug builds use the debug provider (register
   // its token in the Firebase console); activating it changes nothing for the
   // rest of the app until App Check enforcement is turned on in the console.
-  try {
-    await FirebaseAppCheck.instance.activate(
-      providerAndroid: kDebugMode ? const AndroidDebugProvider() : const AndroidPlayIntegrityProvider(),
-      providerApple: kDebugMode ? const AppleDebugProvider() : const AppleAppAttestWithDeviceCheckFallbackProvider(),
-    );
-  } catch (e) {
-    debugPrint('App Check not activated: $e');
+  // Not with the local emulators: they never check the token, and a test build
+  // can never pass Play Integrity, so each new attempt held every Firestore
+  // request for up to 31 s (seen in the Driver on the AVD, 11 Dec 2026).
+  if (!const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) {
+    try {
+      await FirebaseAppCheck.instance.activate(
+        providerAndroid: kDebugMode ? const AndroidDebugProvider() : const AndroidPlayIntegrityProvider(),
+        providerApple: kDebugMode ? const AppleDebugProvider() : const AppleAppAttestWithDeviceCheckFallbackProvider(),
+      );
+    } catch (e) {
+      debugPrint('App Check not activated: $e');
+    }
   }
 
   // Push: one top-level background handler, registered before runApp, and the

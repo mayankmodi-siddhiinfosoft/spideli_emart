@@ -979,6 +979,8 @@ const Map<String, String> frFR = {
   "No parcel found for this number.": "Aucun colis trouvé pour ce numéro.",
   "No pickup point is available here yet.": "Aucun point relais n'est disponible ici pour le moment.",
   "No tracking events yet": "Aucun événement de suivi pour le moment",
+  "Handed over to @company": "Confié à @company",
+  "Handed over to another company": "Confié à une autre société",
   "Opening hours": "Heures d'ouverture",
   "Other city": "Autre ville",
   "Other country": "Autre pays",

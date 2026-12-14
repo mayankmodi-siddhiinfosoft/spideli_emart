@@ -1,4 +1,5 @@
 import 'package:driver/app/widgets/cancellation_block.dart';
+import 'package:driver/app/company_routes/hand_over_screen.dart';
 import 'package:driver/models/parcel_order_model.dart';
 import 'package:driver/services/parcel_tracking_service.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_shipment_info_card.dart';
@@ -345,6 +346,9 @@ class ParcelOrderDetails extends StatelessWidget {
                             ],
                           ),
                         ),
+                        // Routes between companies (COMPANY-ROUTES-4 3.2): the
+                        // company's owner hands the order over to another one.
+                        CrOrderHandoverBlock(key: ValueKey('cr_order_${controller.parcelOrder.value.id}'), order: controller.parcelOrder.value),
                         const DsGap(DsSpace.xxl),
                       ]),
                     ),

@@ -6,6 +6,19 @@ import 'package:driver/utils/address_format.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+/// A tracking note as shown. The note the app writes when a company's driver
+/// collects a parcel handed over to it ("Handed over to <company>",
+/// COMPANY-ROUTES-4 3.4, kept in English for the panel) reads in the app's
+/// language (it showed in English on the French AVD, 11 Dec 2026); any other
+/// note as it was written.
+String parcelEventNote(String note) {
+  final String n = note.trim();
+  if (n == 'Handed over to another company') return n.tr;
+  const String prefix = 'Handed over to ';
+  if (n.startsWith(prefix) && n.length > prefix.length) return 'Handed over to @company'.trParams({'company': n.substring(prefix.length).trim()});
+  return note;
+}
+
 /// Shipment details of the parcel/mail contract: type, scope, route, methods, pickup points,
 /// tracking number and the tracking timeline. Renders nothing for parcels created before the contract.
 ///
@@ -132,7 +145,7 @@ class ParcelShipmentInfoCard extends StatelessWidget {
                     subtitle: [
                       if (events[i].at != null) Constant.timestampToDateTime(events[i].at!),
                       if (events[i].role != null) events[i].role!.tr,
-                      if (events[i].note != null) events[i].note!,
+                      if (events[i].note != null) parcelEventNote(events[i].note!),
                     ].join(' · '),
                     state: i == 0 ? DsStepState.current : DsStepState.done,
                   ),

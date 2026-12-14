@@ -13,6 +13,7 @@ import 'package:driver/app/incoming_offer/incoming_offer_dialog.dart';
 import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/driver_job_queue_service.dart';
 import 'package:driver/services/incoming_offer_service.dart';
+import 'package:driver/services/parcel_tracking_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
 import 'package:flutter/material.dart';
@@ -335,6 +336,11 @@ class _ParcelJobCard extends StatelessWidget {
     // it showed "Deliver Parcel", which refuses an un-collected parcel.
     final bool isAccepted = order.status == Constant.driverAccepted || order.status == Constant.orderShipped;
     final bool showTrack = order.status == Constant.driverAccepted || order.status == Constant.orderInTransit;
+    // Handed over to another company (COMPANY-ROUTES-4 2.4): that company's
+    // driver collects and delivers it and the rules refuse this driver's
+    // updates, so the card says so instead of offering a step that can only
+    // fail (AVD, 11 Dec 2026: "Un problème technique est survenu").
+    final bool handedOver = ParcelTrackingService.handedOverElsewhere(order);
     return DsCard.outlined(
       onTap: onOpen,
       padding: EdgeInsets.zero,
@@ -413,7 +419,14 @@ class _ParcelJobCard extends StatelessWidget {
                   ],
                 ),
                 const DsGap(DsSpace.lg),
-                isAccepted
+                handedOver
+                    ? DsInlineAlert(
+                        key: Key('parcel_handed_over_${order.id}'),
+                        icon: Icons.swap_horiz_rounded,
+                        title: "Handed over to another company".tr,
+                        message: "That company's driver collects this parcel from you and delivers it.".tr,
+                      )
+                    : isAccepted
                     ? DsButton.success(
                         label: "Pickup Parcel".tr,
                         icon: Icons.inventory_2_outlined,

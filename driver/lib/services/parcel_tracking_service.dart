@@ -100,23 +100,33 @@ class ParcelTrackingService {
 
   /// Accepts a `qrValue` (a `track-parcel/{id}` URL or `spideli:parcel:<id>`),
   /// a raw `trackingNumber` or a raw order id.
-  static Future<ParcelOrderModel?> resolveScan(String raw) async {
+  /// [allowOrderId] false: a bare order id (shown in the app) is not
+  /// accepted, only what is printed on the parcel (QR, tracking number).
+  static Future<ParcelOrderModel?> resolveScan(String raw, {bool allowOrderId = true}) async {
+    final r = await resolveScanDetailed(raw);
+    return r.byOrderId && !allowOrderId ? null : r.order;
+  }
+
+  /// [resolveScan], saying whether the parcel was found by a bare order id
+  /// (typed from the app) rather than by its label (QR, tracking number,
+  /// tracking link).
+  static Future<({ParcelOrderModel? order, bool byOrderId})> resolveScanDetailed(String raw) async {
     final value = raw.trim();
-    if (value.isEmpty) return null;
+    if (value.isEmpty) return (order: null, byOrderId: false);
     try {
       if (value.toLowerCase().startsWith(qrPrefix)) {
-        return await getById(value.substring(qrPrefix.length).trim());
+        return (order: await getById(value.substring(qrPrefix.length).trim()), byOrderId: false);
       }
       final String? fromUrl = orderIdFromTrackingUrl(value);
-      if (fromUrl != null) return await getById(fromUrl);
+      if (fromUrl != null) return (order: await getById(fromUrl), byOrderId: false);
       for (final candidate in {value, value.toUpperCase()}) {
         final q = await FireStoreUtils.fireStore.collection(CollectionName.parcelOrders).where('trackingNumber', isEqualTo: candidate).limit(1).get();
-        if (q.docs.isNotEmpty) return ParcelOrderModel.fromJson(q.docs.first.data());
+        if (q.docs.isNotEmpty) return (order: ParcelOrderModel.fromJson(q.docs.first.data()), byOrderId: false);
       }
-      return await getById(value);
+      return (order: await getById(value), byOrderId: true);
     } catch (e) {
       debugPrint('ParcelTrackingService.resolveScan $e');
-      return null;
+      return (order: null, byOrderId: false);
     }
   }
 
@@ -145,6 +155,18 @@ class ParcelTrackingService {
   }
 
   static bool isAssignedToMe(ParcelOrderModel o) => o.driverId != null && o.driverId == TransactionGuard.uid();
+
+  /// True when [o] was handed over to another company than this user's
+  /// (COMPANY-ROUTES-4 2.4): that company's drivers move it now, and the
+  /// rules refuse the sending company's updates.
+  static bool handedOverElsewhere(ParcelOrderModel o) => o.isHandedOver && myCompanyId() != o.handedOverToOwnerId;
+
+  /// Why this user may not move the order whose live fields are [data]: it
+  /// was handed over to another company. Null otherwise.
+  static String? _handedOverRefusal(Map<String, dynamic>? data) {
+    final String to = (data?['handedOverToOwnerId'] ?? '').toString().trim();
+    return to.isNotEmpty && to != myCompanyId() ? 'This parcel was handed over to another company.' : null;
+  }
 
   /// Assigned to me, or to a driver of my company (hand-over scans only).
   static bool isInMyFleet(ParcelOrderModel o) {
@@ -175,6 +197,12 @@ class ParcelTrackingService {
   /// The statuses this driver may record next (spec 4.2 steps 8–9, contract "Driver app").
   static ParcelNextActions nextActions(ParcelOrderModel o) {
     if (_isCancelled(o)) return const ParcelNextActions([], 'This parcel was cancelled.');
+    // Handed over to another company (COMPANY-ROUTES-4 3.4): that company's
+    // drivers carry it on; the sending company's drivers no longer move it
+    // (the rules refuse their updates).
+    if (handedOverElsewhere(o)) {
+      return const ParcelNextActions([], 'This parcel was handed over to another company.');
+    }
     if (!isInMyFleet(o)) return const ParcelNextActions([], 'This parcel is not assigned to you or your company.');
     // Final step recorded but the completion (Order Completed + earnings) did not go through: allow a retry.
     if (awaitingCompletion(o)) return ParcelNextActions([driverFinalStatus(o)]);
@@ -362,16 +390,23 @@ class ParcelTrackingService {
     // In a transaction on the live order: only this driver's accepted job
     // moves to In Transit (ParcelPickupRules), never a cancelled / completed
     // / reassigned one.
+    // Handed over to another company (COMPANY-ROUTES-4 2.4): say so, not a
+    // refused write's "Something went wrong. Please try again." (AVD, 11 Dec
+    // 2026), from the list's copy or, when that copy is older than the
+    // handover, from the live order below.
+    if (handedOverElsewhere(o)) return 'This parcel was handed over to another company.';
     final String uid = TransactionGuard.uid();
     await TransactionGuard.requireOnline();
-    final bool allowed = await FireStoreUtils.fireStore.runTransaction<bool>((tx) async {
+    final String refusal = await FireStoreUtils.fireStore.runTransaction<String>((tx) async {
       final snap = await tx.get(_doc(o.id!));
+      final String? handedOver = _handedOverRefusal(snap.data());
+      if (handedOver != null) return handedOver;
       final Map<String, dynamic>? fields = ParcelPickupRules.pickupFields(snap.data(), uid);
-      if (fields == null) return false;
+      if (fields == null) return 'This parcel can no longer be picked up.';
       if (fields.isNotEmpty) tx.update(_doc(o.id!), fields);
-      return true;
+      return '';
     }).timeout(TransactionGuard.firestoreLimit);
-    if (!allowed) return 'This parcel can no longer be picked up.';
+    if (refusal.isNotEmpty) return refusal;
     o.status = Constant.orderInTransit;
     try {
       if (ParcelTrackingStatus.rank(current) <= 1) {
@@ -393,6 +428,7 @@ class ParcelTrackingService {
     if (fresh == null) throw 'Parcel not found.';
     if (_isCancelled(fresh) || fresh.parcelStatus == ParcelTrackingStatus.returned) throw 'This parcel was cancelled or returned.';
     if (fresh.status == Constant.orderCompleted) throw 'This delivery is already completed.';
+    if (handedOverElsewhere(fresh)) throw 'This parcel was handed over to another company.';
     if (!isAssignedToMe(fresh)) throw 'Only the assigned driver can complete this delivery.';
     final finalStatus = driverFinalStatus(fresh);
     if (nextActions(fresh).statuses.contains(finalStatus)) return fresh;
@@ -621,7 +657,10 @@ class ParcelTrackingService {
     }
 
     final String walletUserId = ParcelAmounts.walletUserFor(
-        snapshotOwnerId: orderModel.driver?.ownerId, myOwnerId: Constant.userModel?.ownerId, myUid: TransactionGuard.uid());
+        snapshotOwnerId: orderModel.driver?.ownerId,
+        myOwnerId: Constant.userModel?.ownerId,
+        myUid: TransactionGuard.uid(),
+        handedOverFrom: orderModel.handedOverFromOwnerId);
 
     // Fixed intercity / intercountry tax: platform revenue, outside subTotal (never credited to the driver).
     final double scopeTax = (orderModel.parcelScopeTax ?? 0).toDouble();

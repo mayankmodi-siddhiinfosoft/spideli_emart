@@ -1154,6 +1154,47 @@ service cloud.firestore {
             && smsShapeOk(request.resource.data));
     }
 
+    // Routes between delivery companies (APP-SPEC-CARPOOL-COMPANY-ROUTES-4
+    // sections 2.4 and 4) on parcel_orders. companyHandoverId and
+    // handedOverToOwnerId are the server's (set when company B accepted and
+    // company A paid, cleared on a refund): no app writes them. While they
+    // name B, the delivery fields are changed only by B, B's drivers, the
+    // order's customer (its cancel) or the admin. B's driver takes the order
+    // it collects (spec 3.4) in the same write as the handover becoming
+    // `collected` by them: the driver fields name the caller, the status
+    // moves on to In Transit (or stays Order Shipped), a "Collected" step.
+    function crHandoverDoc(id) { return /databases/$(database)/documents/company_handovers/$(id); }
+    function crParcelDoc(id) { return /databases/$(database)/documents/parcel_orders/$(id); }
+
+    function crOrderCreateOk() {
+      return !request.resource.data.keys().hasAny(['companyHandoverId', 'handedOverToOwnerId']);
+    }
+
+    function crOrderUpdateOk() {
+      let ch = request.resource.data.diff(resource.data).affectedKeys();
+      let to = txt(resource.data, 'handedOverToOwnerId');
+      return !ch.hasAny(['companyHandoverId', 'handedOverToOwnerId'])
+        && (to == ''
+          || !ch.hasAny(['status', 'parcelStatus', 'trackingEvents', 'driverId', 'driverID', 'driver', 'deliveryProof', 'driverCredited', 'creditPending', 'receiverPickupDateTime'])
+          || uid() == to || txt(resource.data, 'authorID') == uid() || txt(myProfile(), 'ownerId') == to);
+    }
+
+    // The handover [hid] of the order [id] collected by the caller, after this write.
+    function crCollectedByMe(hid, id) {
+      let h = getAfter(crHandoverDoc(hid)).data;
+      return h.status == 'collected' && h.collectedByDriverId == uid() && h.orderId == id;
+    }
+
+    function crTakeOk(id) {
+      let d = request.resource.data;
+      return txt(resource.data, 'companyHandoverId') != ''
+        && !(ordStatus(resource.data) in ['Order Completed', 'Order Cancelled', 'Order Rejected'])
+        && d.diff(resource.data).affectedKeys().hasOnly(['driverId', 'driverID', 'driver', 'status', 'parcelStatus', 'trackingEvents'])
+        && txt(d, 'driverId') == uid() && txt(d, 'driverID') == uid()
+        && ordStatus(d) in ['In Transit', 'Order Shipped']
+        && crCollectedByMe(resource.data.companyHandoverId, id);
+    }
+
     // Delete: the admin only (F30; no app deletes a parcel). TODO (driver
     // writes): the driver app updates only status, driverId, driverID,
     // driver, rejectedByDrivers, driverRejections, receiverPickupDateTime,
@@ -1164,8 +1205,8 @@ service cloud.firestore {
     match /parcel_orders/{id} {
       allow read: if signedIn();
       allow delete: if isAdmin();
-      allow create: if signedIn() && (parcelSmsCreateOk() || isAdmin());
-      allow update: if signedIn() && ((dispatchUpdateOk('parcel_orders') && parcelSmsUpdateOk()) || isAdmin());
+      allow create: if signedIn() && ((parcelSmsCreateOk() && crOrderCreateOk()) || isAdmin());
+      allow update: if signedIn() && ((((dispatchUpdateOk('parcel_orders') && parcelSmsUpdateOk()) || crTakeOk(id)) && crOrderUpdateOk()) || isAdmin());
     }
 
     // =========================================================================
@@ -1188,6 +1229,15 @@ service cloud.firestore {
         || (o is string && o.matches('cp[bc]_.+'));
     }
 
+    // Routes between delivery companies (COMPANY-ROUTES-4 2.5, 4): a
+    // handover's charge (company_handover_{id}_c), its refund
+    // (refund_company_handover_{id}) and the carrying company's earning
+    // (earning_company_handover_{id}) are the server's lines: no app writes one.
+    function crWalletLine(d, id) {
+      return d.get('serviceType', '') == 'company-routes'
+        || id.matches('company_handover_.+_c|(refund|earning)_company_handover_.+');
+    }
+
     match /wallet/{rowId} {
       allow get: if signedIn() && (
         resource == null
@@ -1200,10 +1250,12 @@ service cloud.firestore {
 
       // TODO: tie a row for someone else to an order the writer is part of.
       allow create: if signedIn() && request.resource.data.get('id', rowId) == rowId
-        && (!cpWalletLine(request.resource.data, rowId) || isAdmin());
+        && (!cpWalletLine(request.resource.data, rowId) || isAdmin())
+        && (!crWalletLine(request.resource.data, rowId) || isAdmin());
       allow update: if signedIn() && (isBusinessActor() || isAdmin())
         && val(request.resource.data, 'user_id') == val(resource.data, 'user_id')
-        && (isAdmin() || !(cpWalletLine(resource.data, rowId) || cpWalletLine(request.resource.data, rowId)));
+        && (isAdmin() || !(cpWalletLine(resource.data, rowId) || cpWalletLine(request.resource.data, rowId)))
+        && (isAdmin() || !(crWalletLine(resource.data, rowId) || crWalletLine(request.resource.data, rowId)));
       allow delete: if isAdmin();
     }
 
@@ -1240,6 +1292,144 @@ service cloud.firestore {
         && request.resource.data.status in ['confirmed', 'rejected']
         && request.resource.data.verifiedBy == uid()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'confirmedAt', 'verifiedBy', 'rejectionReason']));
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // Routes between delivery companies (APP-SPEC-CARPOOL-COMPANY-ROUTES-4
+    // section 4, Driver app owner mode): company_routes, company_handovers.
+    // =========================================================================
+    // An approved delivery company (D21: users.isOwner and isDocumentVerify)
+    // publishes its routes (B) in a region where regions/{id}.companyRoutes
+    // .enabled is true, and hands one of its parcel orders over to another
+    // company's route (A). B accepts or refuses, then chooses which of its
+    // drivers collects (assignedDriverId, an app field beside the spec's);
+    // B's driver (or B) collects a paid handover with the order's QR code, in
+    // the same write as the order (parcel_orders, crTakeOk). The money is the
+    // server's (the company:handovers job): bookedKg, price, pricePerKg,
+    // total, commission, commissionRate, currency, paymentStatus, ownerEarning,
+    // every *Reason and *At, refusedBy; no app writes one, nor deletes a doc.
+
+    function crRegionOn(regionId) {
+      let path = /databases/$(database)/documents/regions/$(regionId);
+      return regionId is string && regionId != '' && exists(path)
+        && get(path).data.get('companyRoutes', {}).get('enabled', false) == true;
+    }
+
+    function crApprovedOwner(p) { return flag(p, 'isOwner') && flag(p, 'isDocumentVerify'); }
+
+    // {name, address?, latitude, longitude} (CrPoint.toJson).
+    function crPointOk(p) {
+      return p.keys().hasOnly(['name', 'address', 'latitude', 'longitude'])
+        && p.name > '' && p.latitude is number && p.longitude is number;
+    }
+
+    // At most 5 stop-overs (unrolled; the size first).
+    function crStopsOk(s) {
+      return s is list && s.size() <= 5
+        && (s.size() < 1 || crPointOk(s[0])) && (s.size() < 2 || crPointOk(s[1]))
+        && (s.size() < 3 || crPointOk(s[2])) && (s.size() < 4 || crPointOk(s[3]))
+        && (s.size() < 5 || crPointOk(s[4]));
+    }
+
+    // CrRules.newRoute: the app's fields exactly, never bookedKg.
+    function crRouteCreateOk(id) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['id', 'ownerId', 'regionId', 'currency', 'from', 'to', 'stopOvers', 'departureAt', 'capacityKg', 'pricePerKg', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && d.id == id && d.ownerId == uid() && d.status == 'published'
+        && d.currency is string
+        && crPointOk(d.from) && crPointOk(d.to) && crStopsOk(d.get('stopOvers', []))
+        && d.departureAt is timestamp && d.departureAt > request.time
+        && d.capacityKg is number && d.capacityKg > 0 && d.capacityKg <= 100000
+        && d.pricePerKg is number && d.pricePerKg >= 0
+        && d.get('notes', '') is string && d.get('notes', '').size() <= 500
+        && d.createdAt == request.time && d.updatedAt == request.time
+        && crApprovedOwner(myProfile()) && crRegionOn(d.regionId);
+    }
+
+    // B cancels its published route, or completes it once it left: the status only.
+    function crRouteUpdateOk() {
+      let d = request.resource.data;
+      return resource.data.ownerId == uid() && resource.data.status == 'published'
+        && d.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (d.status == 'cancelled' || (d.status == 'completed' && resource.data.departureAt <= request.time))
+        && d.updatedAt == request.time
+        && crApprovedOwner(myProfile());
+    }
+
+    match /company_routes/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && (crRouteCreateOk(id) || isAdmin());
+      allow update: if signedIn() && (crRouteUpdateOk() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // CrRules.newHandover: A's own company's order (companyOwnerId, or
+    // carrierOwnerId), not ended nor handed over already, on another
+    // company's published route of a region where routes are on, leaving
+    // later, with the room; requested; no money field.
+    function crHandoverCreateOk(id) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['id', 'orderId', 'routeId', 'fromOwnerId', 'toOwnerId', 'weightKg', 'status', 'createdAt', 'updatedAt'])
+        && d.id == id && d.fromOwnerId == uid() && d.toOwnerId != uid() && d.status == 'requested'
+        && d.weightKg is number && d.weightKg > 0
+        && d.createdAt == request.time && d.updatedAt == request.time
+        && d.orderId is string && d.orderId != '' && d.routeId is string && d.routeId != ''
+        && crApprovedOwner(myProfile())
+        && crOrderMine(get(crParcelDoc(d.orderId)).data)
+        && crRouteTakes(get(/databases/$(database)/documents/company_routes/$(d.routeId)).data, d);
+    }
+
+    function crOrderMine(o) {
+      return (txt(o, 'companyOwnerId') == uid() || txt(o, 'carrierOwnerId') == uid())
+        && !(ordStatus(o) in ['Order Completed', 'Order Cancelled', 'Order Rejected'])
+        && txt(o, 'companyHandoverId') == '';
+    }
+
+    function crRouteTakes(r, d) {
+      return r.status == 'published' && r.ownerId == d.toOwnerId
+        && r.departureAt > request.time
+        && r.capacityKg - r.get('bookedKg', 0) >= d.weightKg
+        && crRegionOn(r.regionId);
+    }
+
+    // B's driver (users.ownerId == toOwnerId) or B collects a paid, accepted
+    // handover it may collect (the one chosen, or anyone of B when nobody
+    // was), taking the order in the same write.
+    function crCollectOk(o, d, ch) {
+      return o.status == 'accepted' && o.get('paymentStatus', '') == 'paid'
+        && d.status == 'collected' && d.collectedByDriverId == uid() && d.collectedAt == request.time
+        && ch.hasOnly(['status', 'collectedByDriverId', 'collectedAt', 'updatedAt'])
+        && o.get('assignedDriverId', '') in ['', uid()]
+        && (o.toOwnerId == uid() || o.toOwnerId == txt(myProfile(), 'ownerId'))
+        && txt(getAfter(crParcelDoc(o.orderId)).data, 'driverId') == uid();
+    }
+
+    function crHandoverUpdateOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let ch = d.diff(o).affectedKeys();
+      return d.updatedAt == request.time && (
+        // A cancels before the parcel is collected.
+        (o.fromOwnerId == uid() && o.status in ['requested', 'accepted'] && d.status == 'cancelled' && ch.hasOnly(['status', 'updatedAt']))
+        // B accepts or refuses a request.
+        || (o.toOwnerId == uid() && o.status == 'requested' && d.status in ['accepted', 'refused'] && ch.hasOnly(['status', 'updatedAt']))
+        // B chooses one of its drivers, once accepted.
+        || (o.toOwnerId == uid() && o.status == 'accepted' && ch.hasOnly(['assignedDriverId', 'updatedAt'])
+          && d.assignedDriverId is string && d.assignedDriverId != ''
+          && txt(get(userDoc(d.assignedDriverId)).data, 'ownerId') == uid())
+        || crCollectOk(o, d, ch));
+    }
+
+    match /company_handovers/{id} {
+      // A, B, B's drivers (the company's own: users.ownerId == toOwnerId), the admin.
+      allow read: if signedIn() && (resource == null
+        || resource.data.fromOwnerId == uid() || resource.data.toOwnerId == uid()
+        || resource.data.get('assignedDriverId', '') == uid() || resource.data.get('collectedByDriverId', '') == uid()
+        || resource.data.toOwnerId == txt(myProfile(), 'ownerId')
+        || isAdmin());
+      allow create: if signedIn() && (crHandoverCreateOk(id) || isAdmin());
+      allow update: if signedIn() && (crHandoverUpdateOk() || isAdmin());
       allow delete: if isAdmin();
     }
 

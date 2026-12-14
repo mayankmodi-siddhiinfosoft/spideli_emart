@@ -191,6 +191,23 @@ class ParcelOrderModel {
   List<ParcelTrackingEvent> trackingEvents = [];
   Map<String, dynamic>? deliveryProof;
 
+  /// The parcel's weight in kg as the customer app writes it (`weightKg`).
+  /// Read-only here, like the contract fields.
+  num? weightKg;
+
+  /// Routes between delivery companies (APP-SPEC-CARPOOL-COMPANY-ROUTES-4
+  /// 2.4), the server's: the paid handover of this order and the carrying
+  /// company (B). Read-only: no app writes them.
+  String? companyHandoverId;
+  String? handedOverToOwnerId;
+
+  /// Handed over to another company, paid: that company's drivers deliver it.
+  bool get isHandedOver => (handedOverToOwnerId ?? '').trim().isNotEmpty;
+
+  /// The company that handed the order over (its earnings stay its own), or
+  /// null when the order was not handed over.
+  String? get handedOverFromOwnerId => isHandedOver && (carrierOwnerId ?? '').trim().isNotEmpty ? carrierOwnerId!.trim() : null;
+
   /// Cancel-reason contract fields (`cancelReason`, `cancelledBy`, ...) and
   /// the drivers' `driverRejections`; written back only when known.
   CancellationInfo cancellation = CancellationInfo();
@@ -327,6 +344,9 @@ class ParcelOrderModel {
     receiverPhone = str(json['receiverPhone']);
     receiverCountryCode = str(json['receiverCountryCode']);
     driverCredited = json['driverCredited'] == true;
+    weightKg = json['weightKg'] is num ? json['weightKg'] as num : num.tryParse('${json['weightKg'] ?? ''}'.trim());
+    companyHandoverId = str(json['companyHandoverId']);
+    handedOverToOwnerId = str(json['handedOverToOwnerId']);
     creditPending = json['creditPending'] == true;
     parcelStatus = str(json['parcelStatus']);
     deliveryProof = map(json['deliveryProof']);

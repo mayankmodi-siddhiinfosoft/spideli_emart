@@ -461,6 +461,19 @@ class ParcelPointsMap extends StatelessWidget {
   }
 }
 
+/// A tracking note as shown. The note the Driver app writes when a parcel is
+/// handed over to another delivery company ("Handed over to <company>",
+/// COMPANY-ROUTES-4 3.4, kept in English for the panel) reads in the app's
+/// language (it showed in English on the French AVD, 11 Dec 2026); any other
+/// note as it was written.
+String parcelEventNote(String note) {
+  final String n = note.trim();
+  if (n == 'Handed over to another company') return n.tr;
+  const String prefix = 'Handed over to ';
+  if (n.startsWith(prefix) && n.length > prefix.length) return 'Handed over to @company'.trParams({'company': n.substring(prefix.length).trim()});
+  return note;
+}
+
 /// Timeline of `trackingEvents` (newest last in the data, shown newest first).
 class ParcelTimeline extends StatelessWidget {
   final List<ParcelTrackingEvent> events;
@@ -489,7 +502,7 @@ class ParcelTimeline extends StatelessWidget {
     final parts = <String>[
       if (event.at != null) DateFormat('dd MMM yyyy, hh:mm a').format(event.at!.toDate()),
       if (event.pickupPointId != null && pickupPoints[event.pickupPointId] != null) pickupPoints[event.pickupPointId]!.name,
-      if (event.note != null) event.note!,
+      if (event.note != null) parcelEventNote(event.note!),
     ];
     return parts.isEmpty ? null : parts.join('\n');
   }

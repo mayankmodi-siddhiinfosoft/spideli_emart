@@ -9,13 +9,17 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 /// QR / barcode scanner for parcel pickup, hand-over and delivery (spec 9.1).
 /// Accepts the QR (`spideli:parcel:<id>`), the Code 128 tracking number, or a raw order id.
 /// When [expectedOrderId] is set (from the manifest), a different parcel is rejected.
+/// With [labelOnly] (a company-route collection, COMPANY-ROUTES-4 D20: the
+/// scan is the proof), the raw order id the app shows is not accepted: only
+/// the QR or the tracking number printed on the parcel's label.
 ///
 /// Archetype D (scanner): full-bleed camera under a scrim with a brand
 /// viewfinder, and a docked panel with the instruction and manual entry.
 class ParcelScanScreen extends StatefulWidget {
   final String? expectedOrderId;
+  final bool labelOnly;
 
-  const ParcelScanScreen({super.key, this.expectedOrderId});
+  const ParcelScanScreen({super.key, this.expectedOrderId, this.labelOnly = false});
 
   @override
   State<ParcelScanScreen> createState() => _ParcelScanScreenState();
@@ -38,14 +42,15 @@ class _ParcelScanScreenState extends State<ParcelScanScreen> {
     _busy = true;
     await _scanner.stop();
     ShowToastDialog.showLoader("Please wait".tr);
-    final order = await ParcelTrackingService.resolveScan(raw);
+    final r = await ParcelTrackingService.resolveScanDetailed(raw);
+    final order = r.byOrderId && widget.labelOnly ? null : r.order;
     ShowToastDialog.closeLoader();
     if (order == null) {
       ShowToastDialog.showToast("No parcel found for this code".tr);
     } else if (widget.expectedOrderId != null && order.id != widget.expectedOrderId) {
       ShowToastDialog.showToast("This is not the selected parcel".tr);
     } else {
-      await Get.to(() => ParcelScanResultScreen(order: order));
+      await Get.to(() => ParcelScanResultScreen(order: order, fromLabel: !r.byOrderId));
     }
     _busy = false;
     if (mounted) await _scanner.start();

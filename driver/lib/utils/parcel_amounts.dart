@@ -126,11 +126,16 @@ class ParcelAmounts {
   /// reports show as "Net Company Revenue".
   double courierNet(double commission) => total - platformShareOfCash - commission;
 
-  /// The wallet a parcel's earnings and debits go to: the company of a
-  /// company driver (`ownerId` of the order's `driver` snapshot, else of the
-  /// signed-in driver completing it - a panel-assigned parcel may have no
-  /// snapshot), else the driver itself.
-  static String walletUserFor({String? snapshotOwnerId, String? myOwnerId, required String myUid}) {
+  /// The wallet a parcel's earnings and debits go to: the company that
+  /// handed the order over to another company ([handedOverFrom]: it sold the
+  /// delivery and paid the carrying company through Spideli, which pays that
+  /// company itself - APP-SPEC-CARPOOL-COMPANY-ROUTES-4 D19), else the
+  /// company of a company driver (`ownerId` of the order's `driver`
+  /// snapshot, else of the signed-in driver completing it - a panel-assigned
+  /// parcel may have no snapshot), else the driver itself.
+  static String walletUserFor({String? snapshotOwnerId, String? myOwnerId, required String myUid, String? handedOverFrom}) {
+    final String from = (handedOverFrom ?? '').trim();
+    if (from.isNotEmpty) return from;
     final String snap = (snapshotOwnerId ?? '').trim();
     if (snap.isNotEmpty) return snap;
     final String mine = (myOwnerId ?? '').trim();

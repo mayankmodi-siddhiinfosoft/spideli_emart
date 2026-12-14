@@ -1268,7 +1268,7 @@ class _DsSlideToConfirmState extends State<DsSlideToConfirm> with SingleTickerPr
                                 ),
                               ),
                               const DsGap(DsSpace.xs),
-                              Icon(rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, color: disabled ? c.textDisabled : t.strong.withValues(alpha: 0.6)),
+                              Icon(Icons.chevron_right_rounded, color: disabled ? c.textDisabled : t.strong.withValues(alpha: 0.6)), // mirrors itself in right-to-left
                             ],
                           ),
                         ),

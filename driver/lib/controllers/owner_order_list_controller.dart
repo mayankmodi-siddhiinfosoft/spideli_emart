@@ -294,7 +294,8 @@ class OwnerOrderListController extends GetxController {
 
   /// The owner may (re)assign this parcel: one of the company's carrier
   /// parcels, placed / handed back, or offered and not answered yet.
-  bool canAssign(ParcelOrderModel order) => _isCompanyCarrierParcel(order) && CarrierParcelRules.canAssignStatus(order.status);
+  /// Not once handed over to another company (COMPANY-ROUTES-4 3.2).
+  bool canAssign(ParcelOrderModel order) => _isCompanyCarrierParcel(order) && CarrierParcelRules.canAssignStatus(order.status) && !order.isHandedOver;
 
   bool _isCompanyCarrierParcel(ParcelOrderModel order) => CarrierParcelRules.belongsToCompany(
         {'carrierId': order.carrierId, 'carrierOwnerId': order.carrierOwnerId},

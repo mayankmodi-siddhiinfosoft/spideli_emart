@@ -981,6 +981,8 @@ const Map<String, String> enUS = {
   "No parcel found for this number.": "No parcel found for this number.",
   "No pickup point is available here yet.": "No pickup point is available here yet.",
   "No tracking events yet": "No tracking events yet",
+  "Handed over to @company": "Handed over to @company",
+  "Handed over to another company": "Handed over to another company",
   "Opening hours": "Opening hours",
   "Other city": "Other city",
   "Other country": "Other country",

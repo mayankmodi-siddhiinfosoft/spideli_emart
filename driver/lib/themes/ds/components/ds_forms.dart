@@ -42,6 +42,7 @@ abstract final class DsInputDecoration {
       contentPadding: contentPadding ?? const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: 14),
       hintStyle: DsTypography.body.copyWith(color: c.textMuted),
       helperStyle: DsTypography.caption.copyWith(color: c.textMuted),
+      helperMaxLines: 3,
       errorStyle: DsTypography.caption.copyWith(color: c.danger),
       errorMaxLines: 3,
       prefixIcon: prefix ?? (prefixIcon != null ? Icon(prefixIcon, size: 20) : null),

@@ -1,4 +1,5 @@
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_proof_sheet.dart';
+import 'package:driver/app/company_routes/handovers_screen.dart';
 import 'package:driver/utils/address_format.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_shipment_info_card.dart';
 import 'package:driver/constant/constant.dart';
@@ -19,7 +20,11 @@ import 'package:get/get.dart';
 class ParcelScanResultScreen extends StatefulWidget {
   final ParcelOrderModel order;
 
-  const ParcelScanResultScreen({super.key, required this.order});
+  /// Found by its label (QR, tracking number), not by a bare order id typed
+  /// from the app: a company-route collection needs the label (D20).
+  final bool fromLabel;
+
+  const ParcelScanResultScreen({super.key, required this.order, this.fromLabel = true});
 
   @override
   State<ParcelScanResultScreen> createState() => _ParcelScanResultScreenState();
@@ -155,7 +160,23 @@ class _ParcelScanResultScreenState extends State<ParcelScanResultScreen> {
                 ),
 
               // --------------------------------------------- next actions
-              if (next.statuses.isEmpty)
+              // Routes between companies (COMPANY-ROUTES-4 3.4): an order handed
+              // over to this driver's company is collected here first.
+              if (next.statuses.isEmpty && !ParcelTrackingService.isInMyFleet(_order))
+                CrCollectCard(
+                  key: ValueKey('cr_collect_${_order.id}'),
+                  order: _order,
+                  fromLabel: widget.fromLabel,
+                  onCollected: (o) {
+                    if (mounted) setState(() => _order = o);
+                  },
+                  fallback: DsInlineAlert(
+                    tone: DsTone.neutral,
+                    icon: Icons.do_not_disturb_on_outlined,
+                    message: (next.reason ?? 'No action available.').tr,
+                  ),
+                )
+              else if (next.statuses.isEmpty)
                 DsInlineAlert(
                   tone: DsTone.neutral,
                   icon: Icons.do_not_disturb_on_outlined,

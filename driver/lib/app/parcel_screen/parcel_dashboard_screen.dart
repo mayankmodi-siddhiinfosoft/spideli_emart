@@ -1,6 +1,7 @@
 import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/parcel_screen/parcel_tracking/parcel_run_screen.dart';
+import 'package:driver/app/company_routes/company_route_menus.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
 import 'package:driver/app/change_language/change_language_screen.dart';
 import 'package:driver/app/change_password_screen/change_password_screen.dart';
@@ -334,6 +335,10 @@ class DrawerView extends StatelessWidget {
                         ],
                       ),
                       const DsGap(DsSpace.lg),
+
+                      // Routes between companies (COMPANY-ROUTES-4 3.4): a
+                      // company's driver collects the parcels handed over to it.
+                      const CrDriverMenu(),
 
                       // ---------------------------------- app preferences
                       DsTileGroup(
