@@ -31,6 +31,13 @@ rules_version = '2';
 // carpoolReviewSum / Count / Last), the carpool profile (gender, carpoolBio,
 // carpoolPreferences: the account's own),
 // section 1.15;
+// 11 Dec 2026: Spideli Real Estate phase 2 - re_mandates (RE4: the owner
+// asks an agency, withdraws, takes the property back), re_leases / re_rents
+// (RE5: reads only), re_tickets (RE5b: the tenant's reports and replies),
+// re_repairs (the owner approves or refuses), re_projects (RE6: the owner
+// accepts an agency's project; public ones listed by the Customer app),
+// re_project_updates / re_project_expenses (private), re_presale_units
+// (public), re_reservations (the client asks and cancels);
 // 9 Dec 2026: Spideli Real Estate - re_property_types, re_settings,
 // re_agencies, re_properties (+ private/ownership), re_requests, and on
 // users: agencyId the admin's, a property owner's sign-up, its sections and
@@ -2199,6 +2206,284 @@ service cloud.firestore {
           || reAgencyUser(resource.data.agencyId))) || isAdmin();
       allow create: if signedIn() && (reRequestCreateOk(requestId) || isAdmin());
       allow update: if signedIn() && (reClientCancelOk() || reOwnerAnswerOk() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // Spideli Real Estate, phase 2 (APP-SPEC-RE4 / RE5 / RE5b / RE6 / RE9, 10
+    // Dec 2026). The Store panel (agencies and owners), the website's server
+    // (a tenant's answer to a lease, rent payments and declarations) and the
+    // admin's jobs write with the service account (no rules). The apps:
+    //  - RE4, the owner (Driver app): asks an agency to manage a property
+    //    (re_mandates), withdraws the request, takes the property back (a
+    //    notice). Never the property's managedBy / agencyId / mandateId.
+    //  - RE5 and RE9: reads only. re_rent_checkouts is the server's alone (no
+    //    match here: the admin's wildcard at the end).
+    //  - RE5b: the tenant (Customer app) reports a problem on their active
+    //    lease, replies and closes it (re_tickets); the owner approves or
+    //    refuses an agency's repair (re_repairs).
+    //  - RE6: the owner accepts or refuses an agency's project for them; a
+    //    client asks to reserve a unit and cancels while it is asked. The
+    //    owner's own projects are managed in the Store panel (the app opens
+    //    it): no project, update, expense or unit is written by an app.
+    // NOT CHECKED HERE (rules cannot query; the apps check, the server
+    // should too): one open mandate per property, one waiting or confirmed
+    // reservation per client and unit.
+    // -------------------------------------------------------------------------
+    function reAgencyDoc(id) { return /databases/$(database)/documents/re_agencies/$(id); }
+    function reLeaseDoc(id) { return /databases/$(database)/documents/re_leases/$(id); }
+    function reProjectDoc(id) { return /databases/$(database)/documents/re_projects/$(id); }
+    function reUnitDoc(id) { return /databases/$(database)/documents/re_presale_units/$(id); }
+
+    // The record's tenant or client (field [who]), its owner, or its
+    // agency's users.
+    function reRecordReader(d, who) {
+      return signedIn() && (txt(d, who) == uid() || txt(d, 'ownerId') == uid() || reAgencyUser(txt(d, 'agencyId')));
+    }
+
+    // [newList] is [oldList] with one more line at the end.
+    function reAppendedOne(newList, oldList) {
+      return newList is list && newList.size() == oldList.size() + 1 && newList[0:oldList.size()] == oldList;
+    }
+
+    // re_mandates (RE4 2.1, 4). Created by the owner on their own property
+    // that they manage (not sold or archived), for an active, approved
+    // agency of its section and region, with the agency's management fee as
+    // it is now; requested, one history line, no answer / notice / end.
+    function reMandateCreateOk(id) {
+      let d = request.resource.data;
+      let p = get(rePropDoc(d.propertyId)).data;
+      let a = get(reAgencyDoc(d.agencyId)).data;
+      return d.keys().hasOnly(['id', 'propertyId', 'propertyTitle', 'ownerId', 'agencyId', 'agencyName', 'sectionId',
+                               'regionId', 'feePercent', 'status', 'requestedAt', 'createdAt', 'updatedAt', 'history'])
+        && d.id == id && id.matches('rem_[0-9]+_[a-z0-9]{10}')
+        && d.ownerId == uid() && d.status == 'requested'
+        && txt(p, 'ownerId') == uid() && txt(p, 'managedBy') == 'owner' && !(txt(p, 'status') in ['sold', 'archived'])
+        && d.propertyTitle == txt(p, 'title') && d.sectionId == txt(p, 'sectionId') && d.regionId == txt(p, 'regionId')
+        && txt(a, 'sectionId') == d.sectionId && txt(a, 'regionId') == d.regionId && d.agencyName == txt(a, 'name')
+        && a.get('isActive', true) != false && flag(a, 'isDocumentVerify')
+        && a.get('verification', {}).get('status', '') == 'approved'
+        && a.get('managementFee', null) is number && d.feePercent == a.managementFee
+        && d.requestedAt == request.time && d.createdAt == request.time && d.updatedAt == request.time
+        && d.history is list && d.history.size() == 1
+        && d.history[0].keys().hasOnly(['at', 'by', 'action', 'note'])
+        && d.history[0].by == 'owner' && d.history[0].action == 'requested' && d.history[0].at is timestamp;
+    }
+
+    // The owner withdraws a request (requested -> cancelled) or takes the
+    // property back (active -> ending: notice by the owner now, endsAt not in
+    // the past, an optional reason), with one history line more. Accepting,
+    // refusing, ending and the fee are the Store panel's, the admin's and the
+    // hourly job's.
+    function reMandateOwnerUpdateOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let ch = changedKeys();
+      let n = o.get('history', []).size();
+      return o.ownerId == uid() && d.updatedAt == request.time
+        && reAppendedOne(d.history, o.get('history', []))
+        && d.history[n].keys().hasOnly(['at', 'by', 'action', 'note'])
+        && d.history[n].by == 'owner' && d.history[n].at is timestamp
+        && ((o.status == 'requested' && d.status == 'cancelled'
+              && ch.hasOnly(['status', 'history', 'updatedAt'])
+              && d.history[n].action == 'cancelled')
+          || (o.status == 'active' && d.status == 'ending'
+              && ch.hasOnly(['status', 'noticeBy', 'noticeAt', 'endsAt', 'endReason', 'history', 'updatedAt'])
+              && d.noticeBy == 'owner' && d.noticeAt == request.time
+              && d.endsAt is timestamp && d.endsAt >= request.time
+              && d.endReason is string && d.endReason.size() <= 1000
+              && d.history[n].action == 'notice'));
+    }
+
+    // Read by the owner and the agency's users (lists on ownerId / agencyId).
+    match /re_mandates/{mandateId} {
+      allow get: if (signedIn() && (resource == null || reRecordReader(resource.data, 'ownerId'))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow create: if signedIn() && (reMandateCreateOk(mandateId) || isAdmin());
+      allow update: if signedIn() && (reMandateOwnerUpdateOk() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // re_leases, re_rents (RE5 4): read by the tenant, the owner and the
+    // agency's users (lists on tenantId / ownerId / agencyId); no app write.
+    match /re_leases/{leaseId} {
+      allow get: if (signedIn() && (resource == null || reRecordReader(resource.data, 'tenantId'))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.tenantId == uid() || resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /re_rents/{rentId} {
+      allow get: if (signedIn() && (resource == null || reRecordReader(resource.data, 'tenantId'))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.tenantId == uid() || resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // re_tickets (RE5b 2.1, 4): the tenant's report on their active lease,
+    // copied from it: open, no message, no repair, 6 photos at most.
+    function reTicketCreateOk(id) {
+      let d = request.resource.data;
+      let l = get(reLeaseDoc(d.leaseId)).data;
+      return d.keys().hasOnly(['id', 'kind', 'title', 'description', 'photos', 'urgency', 'status', 'messages',
+                               'leaseId', 'propertyId', 'propertyTitle', 'tenantId', 'tenantName', 'ownerId',
+                               'agencyId', 'sectionId', 'regionId', 'repairId', 'closedAt', 'closedBy', 'source',
+                               'createdAt', 'updatedAt'])
+        && d.id == id && id.matches('rtk_[0-9]+_[a-z0-9]{10}')
+        && d.tenantId == uid() && txt(l, 'tenantId') == uid() && txt(l, 'status') == 'active'
+        && d.propertyId == txt(l, 'propertyId') && d.ownerId == txt(l, 'ownerId') && d.agencyId == txt(l, 'agencyId')
+        && d.sectionId == txt(l, 'sectionId') && d.regionId == txt(l, 'regionId')
+        && d.kind in ['repair', 'complaint'] && d.urgency in ['normal', 'urgent']
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && d.description is string && d.description.size() <= 2000
+        && d.photos is list && d.photos.size() <= 6
+        && d.status == 'open' && d.messages is list && d.messages.size() == 0 && d.repairId == ''
+        && val(d, 'closedAt') == null && txt(d, 'closedBy') == '' && d.source == 'app'
+        && d.createdAt == request.time && d.updatedAt == request.time;
+    }
+
+    // The tenant replies (one more message by the tenant, 4 photos at most;
+    // a solved report opens again) or closes it; never a closed report. The
+    // agency and the owner answer in the Store panel.
+    function reTicketTenantUpdateOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let ch = changedKeys();
+      let n = o.get('messages', []).size();
+      return o.tenantId == uid() && o.status != 'closed' && d.updatedAt == request.time
+        && ((ch.hasOnly(['messages', 'status', 'updatedAt'])
+              && reAppendedOne(d.messages, o.get('messages', []))
+              && d.messages[n].keys().hasOnly(['at', 'by', 'name', 'text', 'photos'])
+              && d.messages[n].by == 'tenant' && d.messages[n].at is timestamp
+              && d.messages[n].text is string && d.messages[n].text.size() <= 2000
+              && d.messages[n].photos is list && d.messages[n].photos.size() <= 4
+              && d.status == (o.status == 'solved' ? 'open' : o.status))
+          || (ch.hasOnly(['status', 'closedAt', 'closedBy', 'updatedAt'])
+              && d.status == 'closed' && d.closedBy == 'tenant' && d.closedAt == request.time));
+    }
+
+    match /re_tickets/{ticketId} {
+      allow get: if (signedIn() && (resource == null || reRecordReader(resource.data, 'tenantId'))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.tenantId == uid() || resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow create: if signedIn() && (reTicketCreateOk(ticketId) || isAdmin());
+      allow update: if signedIn() && (reTicketTenantUpdateOk() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // re_repairs (RE5b 2.2, 4): read by the owner and the agency's users,
+    // never the tenant. The owner approves (all of the cost left to take
+    // from the rents) or refuses (with a note) a repair waiting for them.
+    function reRepairOwnerUpdateOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let a = d.ownerAnswer;
+      return o.ownerId == uid() && o.status == 'waiting_owner' && d.updatedAt == request.time
+        && a is map && a.keys().hasOnly(['at', 'note']) && a.at == request.time
+        && a.note is string && a.note.size() <= 1000
+        && ((d.status == 'approved' && changedKeys().hasOnly(['status', 'remaining', 'approvedAt', 'ownerAnswer', 'updatedAt'])
+              && d.remaining == o.cost && d.approvedAt == request.time)
+          || (d.status == 'refused' && changedKeys().hasOnly(['status', 'ownerAnswer', 'updatedAt'])
+              && a.note.trim().size() > 0));
+    }
+
+    match /re_repairs/{repairId} {
+      allow get: if (signedIn() && (resource == null || resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow update: if signedIn() && (reRepairOwnerUpdateOk() || isAdmin());
+      allow create, delete: if isAdmin();
+    }
+
+    // re_projects (RE6 2.1, 5). Public when not cancelled, not hidden, and
+    // accepted by the owner when an agency made it for them. The Customer
+    // app lists the public ones with ownerStatus == 'accepted', hidden ==
+    // null and status in ['active', 'completed'] (the Store panel writes
+    // ownerStatus 'accepted' on a project that needs no acceptance, and
+    // hidden: null): the list rule names those fields.
+    function reProjectPublic(d) {
+      return d.get('status', '') != 'cancelled' && d.get('hidden', null) == null
+        && (txt(d, 'agencyId') == '' || txt(d, 'ownerId') == '' || d.get('ownerStatus', '') == 'accepted');
+    }
+    function reProjectManager(d) {
+      return signedIn() && (txt(d, 'ownerId') == uid() || reAgencyUser(txt(d, 'agencyId')));
+    }
+
+    // The owner answers an agency's project for them while it waits (D36).
+    function reProjectOwnerAnswerOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      return o.ownerId == uid() && txt(o, 'agencyId') != '' && o.ownerStatus == 'pending'
+        && changedKeys().hasOnly(['ownerStatus', 'ownerAnsweredAt', 'updatedAt'])
+        && d.ownerStatus in ['accepted', 'refused']
+        && d.ownerAnsweredAt == request.time && d.updatedAt == request.time;
+    }
+
+    match /re_projects/{projectId} {
+      allow get: if (signedIn() && resource == null) || reProjectPublic(resource.data) || reProjectManager(resource.data) || isAdmin();
+      allow list: if (resource.data.ownerStatus == 'accepted' && resource.data.hidden == null && resource.data.status in ['active', 'completed'])
+        || (signedIn() && (resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId)))
+        || isAdmin();
+      allow update: if signedIn() && (reProjectOwnerAnswerOk() || isAdmin());
+      allow create, delete: if isAdmin();
+    }
+
+    // The private timeline and spending (RE6 2.2, 2.3): the project's owner
+    // and its agency's users only, never public (lists on projectId).
+    function reProjectReaderOf(projectId) {
+      let p = get(reProjectDoc(projectId)).data;
+      return signedIn() && (txt(p, 'ownerId') == uid() || reAgencyUser(txt(p, 'agencyId')));
+    }
+    match /re_project_updates/{updateId} {
+      allow read: if reProjectReaderOf(resource.data.projectId) || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /re_project_expenses/{expenseId} {
+      allow read: if reProjectReaderOf(resource.data.projectId) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // The units offered before completion (RE6 2.4): public.
+    match /re_presale_units/{unitId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // re_reservations (RE6 2.5, 5): a signed-in client asks for an available
+    // unit of an active public project that is not their own (its owner, its
+    // agency's users); copied from the unit and the project, requested, no
+    // deposit, no answer.
+    function reReservationCreateOk(id) {
+      let d = request.resource.data;
+      let u = get(reUnitDoc(d.unitId)).data;
+      let p = get(reProjectDoc(d.projectId)).data;
+      return d.keys().hasOnly(['id', 'unitId', 'unitTitle', 'projectId', 'projectTitle', 'agencyId', 'ownerId',
+                               'sectionId', 'regionId', 'price', 'currency', 'clientId', 'clientName', 'message',
+                               'status', 'deposit', 'answer', 'source', 'createdAt', 'updatedAt'])
+        && d.id == id && id.matches('rsv_[0-9]+_[a-z0-9]{10}')
+        && d.clientId == uid() && d.status == 'requested' && d.deposit == null && d.answer == '' && d.source == 'app'
+        && d.createdAt == request.time && d.updatedAt == request.time
+        && txt(u, 'projectId') == d.projectId && txt(u, 'status') == 'available' && d.price == u.price
+        && txt(p, 'status') == 'active' && reProjectPublic(p)
+        && d.agencyId == txt(p, 'agencyId') && d.ownerId == txt(p, 'ownerId')
+        && d.sectionId == txt(p, 'sectionId') && d.regionId == txt(p, 'regionId')
+        && uid() != txt(p, 'ownerId') && !reAgencyUser(txt(p, 'agencyId'))
+        && (txt(p, 'agencyId') == '' || txt(get(reAgencyDoc(p.agencyId)).data, 'authorId') != uid())
+        && d.clientName is string && d.clientName.size() <= 200
+        && d.message is string && d.message.size() <= 1000;
+    }
+
+    // The client cancels while it is asked (RE6 3.4); the manager confirms,
+    // refuses, cancels and records the deposit in the Store panel.
+    function reReservationClientCancelOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      return o.clientId == uid() && o.status == 'requested'
+        && changedKeys().hasOnly(['status', 'cancelledBy', 'answer', 'cancelledAt', 'updatedAt'])
+        && d.status == 'cancelled' && d.cancelledBy == 'client' && d.answer == ''
+        && d.cancelledAt == request.time && d.updatedAt == request.time;
+    }
+
+    match /re_reservations/{reservationId} {
+      allow get: if (signedIn() && (resource == null || reRecordReader(resource.data, 'clientId'))) || isAdmin();
+      allow list: if (signedIn() && (resource.data.clientId == uid() || resource.data.ownerId == uid() || reAgencyUser(resource.data.agencyId))) || isAdmin();
+      allow create: if signedIn() && (reReservationCreateOk(reservationId) || isAdmin());
+      allow update: if signedIn() && (reReservationClientCancelOk() || isAdmin());
       allow delete: if isAdmin();
     }
 

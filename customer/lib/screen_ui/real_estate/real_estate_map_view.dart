@@ -153,7 +153,7 @@ class _MapCard extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (typeName.isNotEmpty) Text(typeName, style: t.caption.copyWith(color: c.textMuted)),
-            Text(p.title.isEmpty ? '-' : p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+            Text(p.title.isEmpty ? '-' : reIso(p.title), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
             if (rePlaceLine(p).isNotEmpty) Text(rePlaceLine(p), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.copyWith(color: c.textSecondary)),
             if (price.isNotEmpty) Text(price, style: DsTypography.label.copyWith(color: c.brandStrong).tabular),
           ]),

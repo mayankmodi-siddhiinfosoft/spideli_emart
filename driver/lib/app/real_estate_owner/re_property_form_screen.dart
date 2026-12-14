@@ -1,12 +1,17 @@
 import 'dart:io';
 
+import 'package:driver/app/real_estate_owner/re_owner_agencies_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_records_widgets.dart';
 import 'package:driver/app/real_estate_owner/re_owner_widgets.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/real_estate_model.dart';
+import 'package:driver/models/real_estate_records.dart';
+import 'package:driver/services/real_estate_owner_records_service.dart';
 import 'package:driver/services/real_estate_owner_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/address_format.dart';
+import 'package:driver/utils/real_estate_records_rules.dart';
 import 'package:driver/utils/real_estate_rules.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/utils/transaction_guard.dart';
@@ -28,7 +33,9 @@ import 'package:image_picker/image_picker.dart';
 /// is the cover), video link; the proof of ownership (a kind from the
 /// region's list and an image or PDF, kept private). "Save as draft" /
 /// "Send for review" with the status rule of spec 2.7. A property managed by
-/// an agency, or rented, sold or archived, is shown read-only.
+/// an agency, or rented, sold or archived, is shown read-only, with the
+/// agency and until when (RE4 3.2); an owner's property can be handed to an
+/// agency from here.
 ///
 /// Archetype **C - form**.
 class RePropertyFormScreen extends StatefulWidget {
@@ -84,6 +91,9 @@ class _RePropertyFormScreenState extends State<RePropertyFormScreen> {
   ReOwnership? _storedProof;
   List<RePropertyType> _types = const [];
   ReSettings _settings = const ReSettings();
+
+  /// The owner's mandates (RE4: who manages a stored property).
+  late final Stream<List<ReMandate>> _mandates = ReOwnerRecordsService.myMandates();
 
   ReProperty? get _stored => widget.property;
   bool get _isNew => _stored == null;
@@ -491,7 +501,7 @@ class _RePropertyFormScreenState extends State<RePropertyFormScreen> {
                 ),
               ),
               const DsGap(DsSpace.md),
-              DsTextField(key: const Key('re_form_title'), controller: _title, label: "Title".tr, requiredMark: true, maxLength: ReRules.titleMax, readOnly: _readOnly, textCapitalization: TextCapitalization.sentences),
+              DsTextField(key: const Key('re_form_title'), controller: _title, label: "Title".tr, requiredMark: true, maxLength: ReRules.titleMax, readOnly: _readOnly, textCapitalization: TextCapitalization.sentences, directionFromText: true),
               DsTextField(
                 key: const Key('re_form_description'),
                 controller: _description,
@@ -500,6 +510,7 @@ class _RePropertyFormScreenState extends State<RePropertyFormScreen> {
                 maxLines: 8,
                 maxLength: ReRules.descriptionMax,
                 readOnly: _readOnly,
+                directionFromText: true,
                 textCapitalization: TextCapitalization.sentences,
               ),
             ]),
@@ -516,10 +527,10 @@ class _RePropertyFormScreenState extends State<RePropertyFormScreen> {
                 DsButton.secondary(key: const Key('re_form_place'), label: "Find the address on the map".tr, icon: Icons.travel_explore_rounded, expand: true, onPressed: _pickPlace),
                 const DsGap(DsSpace.md),
               ],
-              DsTextField(key: const Key('re_form_address'), controller: _address, label: "Address".tr, readOnly: _readOnly),
-              DsTextField(key: const Key('re_form_district'), controller: _district, label: "District".tr, readOnly: _readOnly),
-              DsTextField(key: const Key('re_form_landmark'), controller: _landmark, label: "Landmark".tr, readOnly: _readOnly),
-              DsTextField(key: const Key('re_form_city'), controller: _city, label: "City".tr, requiredMark: true, readOnly: _readOnly),
+              DsTextField(key: const Key('re_form_address'), controller: _address, label: "Address".tr, readOnly: _readOnly, directionFromText: true),
+              DsTextField(key: const Key('re_form_district'), controller: _district, label: "District".tr, readOnly: _readOnly, directionFromText: true),
+              DsTextField(key: const Key('re_form_landmark'), controller: _landmark, label: "Landmark".tr, readOnly: _readOnly, directionFromText: true),
+              DsTextField(key: const Key('re_form_city'), controller: _city, label: "City".tr, requiredMark: true, readOnly: _readOnly, directionFromText: true),
               Row(children: [
                 Icon(_location == null ? Icons.location_off_outlined : Icons.location_on_rounded, size: 18, color: _location == null ? context.dsColors.textMuted : context.dsColors.success),
                 const DsGap(DsSpace.xs),
@@ -572,9 +583,42 @@ class _RePropertyFormScreenState extends State<RePropertyFormScreen> {
     } else if (p.status == ReStatus.pending) {
       out.add(DsInlineAlert(tone: DsTone.info, message: "Waiting for the admin's review. You can still change it.".tr));
     }
+    out.add(_agencyBlock(p));
     out.add(const DsGap(DsSpace.md));
     return out;
   }
+
+  /// Who manages it (RE4 3.2): the agency and until when, with a link to the
+  /// agency management; a property the owner can hand to an agency offers it.
+  Widget _agencyBlock(ReProperty p) => StreamBuilder<List<ReMandate>>(
+        stream: _mandates,
+        builder: (context, snap) {
+          final List<ReMandate> mandates = snap.data ?? const [];
+          final String line = reManagedLine(p, ReMandateRules.of(p, mandates));
+          final bool canHand = snap.hasData && ReMandateRules.canHand(p, _uid, mandates);
+          if (line.isEmpty && !canHand) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: DsSpace.sm),
+            child: DsCard.outlined(
+              padding: const EdgeInsets.all(DsSpace.md),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  const DsIconWell(icon: Icons.apartment_rounded, size: 36),
+                  const DsGap(DsSpace.md),
+                  Expanded(child: Text(line.isEmpty ? "An agency can manage it for you: it answers the clients and collects the rent.".tr : line, key: const Key('re_form_managed'), style: context.dsText.bodySm)),
+                ]),
+                const DsGap(DsSpace.sm),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: canHand
+                      ? DsButton.tonal(key: const Key('re_form_hand'), label: "Hand it to an agency".tr, icon: Icons.handshake_outlined, size: DsButtonSize.sm, onPressed: () => Get.to(() => ReHandToAgencyScreen(propertyId: p.id)))
+                      : DsButton.tonal(key: const Key('re_form_agencies'), label: "Agency management".tr, icon: Icons.apartment_rounded, size: DsButtonSize.sm, onPressed: () => Get.to(() => const ReOwnerAgenciesScreen(standalone: true))),
+                ),
+              ]),
+            ),
+          );
+        },
+      );
 
   Widget _section(String title, IconData icon, List<Widget> children) => DsFormSection(title: title, icon: icon, children: children);
 
@@ -635,7 +679,7 @@ class _RePropertyFormScreenState extends State<RePropertyFormScreen> {
       toggle("Parking".tr, _parking, (v) => _parking = v),
       toggle("Water".tr, _water, (v) => _water = v),
       toggle("Electricity".tr, _electricity, (v) => _electricity = v),
-      DsTextField(key: const Key('re_form_other'), controller: _other, label: "Other features".tr, hint: "Garden, pool, security (separated by commas)".tr, readOnly: _readOnly),
+      DsTextField(key: const Key('re_form_other'), controller: _other, label: "Other features".tr, hint: "Garden, pool, security (separated by commas)".tr, readOnly: _readOnly, directionFromText: true),
     ];
   }
 

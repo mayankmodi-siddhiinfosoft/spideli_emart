@@ -16,6 +16,7 @@ import 'package:customer/utils/real_estate_rules.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/foundation.dart';
+import 'package:customer/utils/replay_latest.dart';
 
 /// A request the rules stop (spec 3), before anything is written.
 class ReRequestException implements Exception {
@@ -136,7 +137,7 @@ abstract final class RealEstateService {
   static Stream<List<ReRequest>> myRequests() {
     final String uid = uidSource();
     if (uid.isEmpty) return Stream.value(const <ReRequest>[]);
-    return _db.collection(ReCollections.requests).where('clientId', isEqualTo: uid).snapshots().map((s) => [for (final d in s.docs) ReRequest.fromJson(d.data(), id: d.id)]..sort(ReRules.latestFirst));
+    return _db.collection(ReCollections.requests).where('clientId', isEqualTo: uid).snapshots().map((s) => [for (final d in s.docs) ReRequest.fromJson(d.data(), id: d.id)]..sort(ReRules.latestFirst)).replayLatest();
   }
 
   /// orderId -> regionId of the paid-estimate wallet lines in [lines] that

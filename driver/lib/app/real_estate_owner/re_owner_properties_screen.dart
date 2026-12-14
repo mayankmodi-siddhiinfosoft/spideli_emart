@@ -1,7 +1,11 @@
+import 'package:driver/app/real_estate_owner/re_owner_records_widgets.dart';
 import 'package:driver/app/real_estate_owner/re_owner_widgets.dart';
 import 'package:driver/app/real_estate_owner/re_property_form_screen.dart';
 import 'package:driver/models/real_estate_model.dart';
+import 'package:driver/models/real_estate_records.dart';
+import 'package:driver/services/real_estate_owner_records_service.dart';
 import 'package:driver/services/real_estate_owner_service.dart';
+import 'package:driver/utils/real_estate_records_rules.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -24,6 +28,7 @@ class ReOwnerPropertiesScreen extends StatefulWidget {
 
 class _ReOwnerPropertiesScreenState extends State<ReOwnerPropertiesScreen> {
   late Stream<List<ReProperty>> _properties = RealEstateOwnerService.myProperties();
+  late Stream<List<ReMandate>> _mandates = ReOwnerRecordsService.myMandates();
   Map<String, String> _typeNames = const {};
   int _filter = 0;
 
@@ -53,13 +58,21 @@ class _ReOwnerPropertiesScreenState extends State<ReOwnerPropertiesScreen> {
     }
   }
 
-  void _reload() => setState(() => _properties = RealEstateOwnerService.myProperties());
+  void _reload() => setState(() {
+        _properties = RealEstateOwnerService.myProperties();
+        _mandates = ReOwnerRecordsService.myMandates();
+      });
 
   @override
   Widget build(BuildContext context) {
-    final Widget body = StreamBuilder<List<ReProperty>>(
+    final Widget body = StreamBuilder<List<ReMandate>>(
+      // The agency managing a property, and until when (RE4 3.2); a list
+      // that cannot be read only leaves that line out.
+      stream: _mandates,
+      builder: (context, mandatesSnap) => StreamBuilder<List<ReProperty>>(
       stream: _properties,
       builder: (context, snap) {
+        final List<ReMandate> mandates = mandatesSnap.data ?? const [];
         if (snap.hasError) return DsErrorState(message: "Could not load your properties. Check your connection and try again.".tr, onRetry: _reload);
         if (!snap.hasData) return const DsSkeletonList(itemCount: 4);
         final List<ReProperty> all = snap.data!;
@@ -102,6 +115,7 @@ class _ReOwnerPropertiesScreenState extends State<ReOwnerPropertiesScreen> {
                         key: ValueKey(shown[i].id),
                         property: shown[i],
                         typeName: _typeNames[shown[i].typeId] ?? '',
+                        managedLine: reManagedLine(shown[i], ReMandateRules.of(shown[i], mandates)),
                         onTap: () => Get.to(() => RePropertyFormScreen(property: shown[i]), preventDuplicates: false),
                       ),
                     ),
@@ -109,6 +123,7 @@ class _ReOwnerPropertiesScreenState extends State<ReOwnerPropertiesScreen> {
           ],
         );
       },
+      ),
     );
     final Widget add = FloatingActionButton.extended(
       key: const Key('re_owner_properties_add'),

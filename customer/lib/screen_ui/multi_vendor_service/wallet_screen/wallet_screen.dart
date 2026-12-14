@@ -6,6 +6,7 @@ import 'package:customer/models/event_ticket_model.dart';
 import 'package:customer/screen_ui/events/my_event_tickets_screen.dart';
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/payment_list_screen.dart';
+import 'package:customer/screen_ui/real_estate/re_records_widgets.dart';
 import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
 import 'package:customer/screen_ui/carpool/my_carpool_rides_screen.dart';
 import 'package:customer/screen_ui/carpool/my_carpool_trips_screen.dart';
@@ -243,7 +244,8 @@ class WalletScreen extends StatelessWidget {
                 // An event line reads "Event tickets" / "Event tickets refunded" (EventWalletLine).
                 // A paid estimate's line reads "Real Estate estimate" / "... refunded" (ReWalletLine).
                 // A carpool line reads "Carpool seat" / "... refunded" / "Carpool ride earning" (CpWalletLine).
-                Text((CpWalletLine.titleKey(transactionModel) ?? ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.titleKey(transactionModel)).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                // A rent's line reads "Real Estate rent (January 2027)" (ReRentWalletLine).
+                Text(reRentWalletTitle(transactionModel.note) ?? (CpWalletLine.titleKey(transactionModel) ?? ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.titleKey(transactionModel)).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
                 const DsGap(DsSpace.xxs),
                 Text(transactionModel.date == null ? '' : Constant.timestampToDateTime(transactionModel.date!), style: t.caption.tabular),
               ],

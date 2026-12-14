@@ -100,7 +100,7 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
     final String uid = Constant.userModel?.id ?? '';
     final bool own = ReRules.isOwnProperty(p, uid);
     return DsScaffold(
-      title: p.title.isEmpty ? "Property".tr : p.title,
+      title: p.title.isEmpty ? "Property".tr : reIso(p.title),
       maxContentWidth: DsLayout.contentMax,
       bottomBar: own ? null : DsStickyBar(child: _buttons(context, p)),
       body: RefreshIndicator(
@@ -119,7 +119,7 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
             _prices(context, p),
             if (p.description.isNotEmpty) ...[
               DsSectionHeader(title: "Description".tr, icon: Icons.notes_rounded),
-              Text(p.description, style: context.dsText.body),
+              Text(reIso(p.description), style: context.dsText.body),
             ],
             if (!p.features.isEmpty) ...[
               DsSectionHeader(title: "Features".tr, icon: Icons.checklist_rounded),
@@ -189,7 +189,7 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
           if (p.featured) DsBadge(label: "Featured".tr, tone: DsTone.warning, icon: Icons.star_rounded),
         ]),
         const DsGap(DsSpace.sm),
-        Text(p.title.isEmpty ? '-' : p.title, style: t.headline),
+        Text(p.title.isEmpty ? '-' : reIso(p.title), style: t.headline),
         if (place.isNotEmpty) ...[
           const DsGap(DsSpace.xs),
           Row(children: [

@@ -156,6 +156,19 @@ String reDay(DateTime d) => DateFormat('d MMM yyyy').format(d);
 /// A date and time as "9 Dec 2026, 15:30".
 String reDayTime(DateTime d) => DateFormat('d MMM yyyy, HH:mm').format(d);
 
+/// [text] from the data (a title, what someone wrote, a date written in
+/// English) in its own bidirectional isolate when the app reads right to
+/// left, so it keeps its own order inside an Arabic line: a French note's
+/// full stop stays at its end (".Water drips…" on the AVD, 11 Dec 2026) and
+/// "10 Dec 2026" does not become "Dec 2026 10". Each line on its own (a line
+/// break ends an isolate). Unchanged in French and English. As the carpool
+/// screens' cpIsolate (Customer app).
+String reIso(String text) {
+  final String? lang = Get.locale?.languageCode;
+  if (text.isEmpty || lang == null || !Bidi.isRtlLanguage(lang)) return text;
+  return text.split('\n').map((l) => l.isEmpty ? l : '\u2068$l\u2069').join('\n');
+}
+
 /// A preferred slot as shown ("12 Dec 2026, 10:00", or the day alone).
 String reSlotLabel(ReSlot s) {
   final DateTime? at = s.at;
@@ -295,7 +308,7 @@ class PropertyCard extends StatelessWidget {
                   DsBadge(label: rePurposeLabel(p.purpose), tone: DsTone.neutral, small: true),
                 ]),
                 const DsGap(DsSpace.xs),
-                Text(p.title.isEmpty ? '-' : p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                Text(p.title.isEmpty ? '-' : reIso(p.title), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
                 if (place.isNotEmpty) ...[
                   const DsGap(DsSpace.xxs),
                   Row(children: [
@@ -321,7 +334,7 @@ class PropertyCard extends StatelessWidget {
   /// "3 bedrooms · 120 m²".
   static String _facts(ReProperty p) => [
         if (p.features.bedrooms != null) '@count bedrooms'.trParams({'count': '${p.features.bedrooms}'}),
-        if (p.features.area != null) '${reArea(p.features.area!)} m²',
+        if (p.features.area != null) reIso('${reArea(p.features.area!)} m²'),
       ].join(' · ');
 }
 

@@ -22,14 +22,33 @@ service firebase.storage {
     // written by their uploader only (the admin through the Admin SDK here).
     match /real_estate/{folder}/{rest=**} {
       allow read: if true;
-      allow create: if request.auth != null && folder != 'estimates' && (resource == null || request.auth.uid == folder) && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
-      allow update: if request.auth != null && folder != 'estimates' && request.auth.uid == folder && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
-      allow delete: if request.auth != null && folder != 'estimates' && request.auth.uid == folder;
+      allow create: if request.auth != null && !(folder in ['estimates', 'tickets', 'rent_proofs']) && (resource == null || request.auth.uid == folder) && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+      allow update: if request.auth != null && !(folder in ['estimates', 'tickets', 'rent_proofs']) && request.auth.uid == folder && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+      allow delete: if request.auth != null && !(folder in ['estimates', 'tickets', 'rent_proofs']) && request.auth.uid == folder;
     }
     // A client's estimate photos (the website, RE3b): their own folder only.
     match /real_estate/estimates/{uid}/{file} {
       allow read: if true;
       allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size < 8 * 1024 * 1024 && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+    // Real Estate phase 2 (storage.rules.draft, the same three blocks): a
+    // tenant's report photos, a tenant's rent proofs, an owner's project files.
+    match /real_estate/tickets/{uid}/{file} {
+      allow read: if true;
+      allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size < 8 * 1024 * 1024 && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+    match /real_estate/rent_proofs/{uid}/{file} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size < 8 * 1024 * 1024
+        && (request.resource.contentType.matches('image/(jpeg|png|webp)') || request.resource.contentType == 'application/pdf');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+    match /real_estate/{uid}/projects/{rest=**} {
+      allow read: if true;
+      allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size < 8 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
     match /real_estate_private/{uid}/{rest=**} {
@@ -38,14 +57,27 @@ service firebase.storage {
         && request.resource.size < 15 * 1024 * 1024
         && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
     }
+    // Spideli Carpool (storage.rules.draft, the same two blocks): car photos
+    // read by signed-in users and written in the owner's folder; carpool
+    // documents read and written by their owner only (the admin through the
+    // Admin SDK here).
+    match /carpool_vehicles/{uid}/{file} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size < 8 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+    match /carpool_documents/{uid}/{file} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size < 8 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+    }
     // Every other folder; never the guarantors' signatures nor the Real
-    // Estate folders (rules allow when any match allows, so these must not
-    // match them).
+    // Estate and Carpool folders (rules allow when any match allows, so
+    // these must not match them).
     match /{folder}/{uid}/{rest=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid && !(folder in ['loan_guarantors', 'real_estate', 'real_estate_private']);
+      allow read, write: if request.auth != null && request.auth.uid == uid && !(folder in ['loan_guarantors', 'real_estate', 'real_estate_private', 'carpool_vehicles', 'carpool_documents']);
     }
     match /{top}/{rest=**} {
-      allow read, write: if request.auth != null && !(top in ['loan_guarantors', 'real_estate', 'real_estate_private']);
+      allow read, write: if request.auth != null && !(top in ['loan_guarantors', 'real_estate', 'real_estate_private', 'carpool_vehicles', 'carpool_documents']);
     }
     match /{file} {
       allow read, write: if request.auth != null;

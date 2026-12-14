@@ -18,6 +18,25 @@ abstract final class ReCollections {
   static const String properties = 're_properties';
   static const String requests = 're_requests';
 
+  /// RE4: an owner hands a property to an agency.
+  static const String mandates = 're_mandates';
+
+  /// RE5: the tenants' leases and each month's rent.
+  static const String leases = 're_leases';
+  static const String rents = 're_rents';
+
+  /// RE5b: the tenants' reports and the repairs.
+  static const String tickets = 're_tickets';
+  static const String repairs = 're_repairs';
+
+  /// RE6: construction projects, their private timeline and spending, the
+  /// units offered before completion and the clients' reservations.
+  static const String projects = 're_projects';
+  static const String projectUpdates = 're_project_updates';
+  static const String projectExpenses = 're_project_expenses';
+  static const String presaleUnits = 're_presale_units';
+  static const String reservations = 're_reservations';
+
   /// `re_properties/{id}/private/ownership`: the proof of ownership (spec 2.6).
   static const String privateFolder = 'private';
   static const String ownershipDoc = 'ownership';
@@ -151,6 +170,21 @@ List<String> _texts(Object? value) {
 
 Map<String, dynamic> _map(Object? value) => value is Map ? Map<String, dynamic>.from(value) : const <String, dynamic>{};
 
+/// A text as stored, trimmed ('' when missing).
+String reText(Object? value) => _text(value);
+
+/// A whole number as stored; null when there is none.
+int? reIntOrNull(Object? value) => _intOrNull(value);
+
+/// A map as stored (empty when it is not one).
+Map<String, dynamic> reMapOf(Object? value) => _map(value);
+
+/// The non-empty texts of a list, in order, each once.
+List<String> reTextList(Object? value) => _texts(value);
+
+/// A switch that is off unless set on.
+bool reFlag(Object? value) => _on(value);
+
 /// `re_property_types/{id}` (spec 2.2), written by the admin.
 class RePropertyType {
   final String id;
@@ -214,17 +248,47 @@ class ReSettings {
   final List<String> ownershipProofs;
   final int estimateAnswerDays;
 
-  const ReSettings({this.reviewProperties = true, this.maxPhotos = 15, this.ownershipProofs = defaultOwnershipProofs, this.estimateAnswerDays = 7});
+  /// RE4 2.4: the days an agency keeps managing a property after the notice
+  /// (0-365; 0: it comes back at once).
+  final int mandateNoticeDays;
+
+  /// RE5 2.4: the rent reminder (days before the due date) and the late
+  /// notice (days after it).
+  final int rentReminderDays;
+  final int rentLateDays;
+
+  /// RE5b: an open report older than this is overdue (the admin's list).
+  final int ticketOverdueDays;
+
+  const ReSettings({
+    this.reviewProperties = true,
+    this.maxPhotos = 15,
+    this.ownershipProofs = defaultOwnershipProofs,
+    this.estimateAnswerDays = 7,
+    this.mandateNoticeDays = 30,
+    this.rentReminderDays = 3,
+    this.rentLateDays = 5,
+    this.ticketOverdueDays = 7,
+  });
 
   factory ReSettings.fromJson(Map<String, dynamic>? json) {
     if (json == null) return const ReSettings();
     final int max = _intOrNull(json['maxPhotos']) ?? 15;
     final List<String> proofs = _texts(json['ownershipProofs']);
+    int within(Object? value, int fallback, int low, int high) {
+      final int? n = _intOrNull(value);
+      return n == null || n < low || n > high ? fallback : n;
+    }
+
     return ReSettings(
       reviewProperties: json['reviewProperties'] == null ? true : _notOff(json['reviewProperties']),
       maxPhotos: max < 1 ? 15 : max,
       ownershipProofs: proofs.isEmpty ? defaultOwnershipProofs : proofs,
       estimateAnswerDays: _intOrNull(json['estimateAnswerDays']) ?? 7,
+      mandateNoticeDays: within(json['mandateNoticeDays'], 30, 0, 365),
+      rentReminderDays: within(json['rentReminderDays'], 3, 0, 30),
+      rentLateDays: within(json['rentLateDays'], 5, 1, 60),
+      ticketOverdueDays: within(json['ticketOverdueDays'], 7, 1, 365),
     );
   }
 }
@@ -241,17 +305,56 @@ class ReAgency {
   final bool isDocumentVerify;
   final bool isActive;
 
-  const ReAgency({required this.id, this.name = '', this.logo = '', this.description = '', this.city = '', this.isDocumentVerify = false, this.isActive = true});
+  /// Its section and region (RE4 3.1: the agencies offered for a property).
+  final String sectionId;
+  final String regionId;
 
-  factory ReAgency.fromJson(Map<String, dynamic> json, {String? id}) => ReAgency(
-        id: (id ?? '').isNotEmpty ? id! : _text(json['id']),
-        name: _text(json['name']),
-        logo: _text(json['logo']),
-        description: _text(json['description']),
-        city: _text(json['city']),
-        isDocumentVerify: _on(json['isDocumentVerify']),
-        isActive: _notOff(json['isActive']),
-      );
+  /// `verification.status`: "approved" once the admin checked it.
+  final String verificationStatus;
+
+  /// RE4 2.3: its management fee, a % of each rent (0-100); null: it does
+  /// not manage owners' properties.
+  final num? managementFee;
+
+  /// The agency's owner (`users/{uid}`).
+  final String authorId;
+
+  const ReAgency({
+    required this.id,
+    this.name = '',
+    this.logo = '',
+    this.description = '',
+    this.city = '',
+    this.isDocumentVerify = false,
+    this.isActive = true,
+    this.sectionId = '',
+    this.regionId = '',
+    this.verificationStatus = '',
+    this.managementFee,
+    this.authorId = '',
+  });
+
+  factory ReAgency.fromJson(Map<String, dynamic> json, {String? id}) {
+    final num? fee = reNumOrNull(json['managementFee']);
+    return ReAgency(
+      id: (id ?? '').isNotEmpty ? id! : _text(json['id']),
+      name: _text(json['name']),
+      logo: _text(json['logo']),
+      description: _text(json['description']),
+      city: _text(json['city']),
+      isDocumentVerify: _on(json['isDocumentVerify']),
+      isActive: _notOff(json['isActive']),
+      sectionId: _text(json['sectionId']),
+      regionId: _text(json['regionId']),
+      verificationStatus: _text(_map(json['verification'])['status']).toLowerCase(),
+      managementFee: fee == null || fee < 0 || fee > 100 ? null : fee,
+      authorId: _text(json['authorId']),
+    );
+  }
+
+  /// Approved by the admin (RE4 3.1): `verification.status == "approved"`
+  /// and `isDocumentVerify`.
+  bool get approved => verificationStatus == 'approved' && isDocumentVerify;
 }
 
 /// A property's `rent` (spec 2.6): per month.
@@ -415,6 +518,12 @@ class ReProperty {
   final String ownerId;
   final String agencyId;
   final String agentId;
+
+  /// RE4 2.2: the mandate while an agency manages it (the server's).
+  final String mandateId;
+
+  /// RE5 2.1: the lease while it is rented (the server's).
+  final String leaseId;
   final String status;
   final bool featured;
   final String refusedReason;
@@ -446,6 +555,8 @@ class ReProperty {
     this.ownerId = '',
     this.agencyId = '',
     this.agentId = '',
+    this.mandateId = '',
+    this.leaseId = '',
     this.status = ReStatus.draft,
     this.featured = false,
     this.refusedReason = '',
@@ -481,6 +592,8 @@ class ReProperty {
       ownerId: _text(json['ownerId']),
       agencyId: _text(json['agencyId']),
       agentId: _text(json['agentId']),
+      mandateId: _text(json['mandateId']),
+      leaseId: _text(json['leaseId']),
       status: _text(json['status']).toLowerCase(),
       featured: _on(json['featured']),
       refusedReason: _text(json['refusedReason']),

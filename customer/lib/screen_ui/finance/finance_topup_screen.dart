@@ -16,7 +16,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:customer/utils/web_file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 // Spideli Finance F14: "Add money" with MyCoolPay, MyPVIT, Sebpay or PI-SPI
 // runs on the website (APP-SPEC-F14-FINANCE-TOPUP-GATEWAYS). The app
@@ -247,6 +249,10 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
       unawaited(web.setOnJavaScriptConfirmDialog((r) => _confirm(r.message)));
       unawaited(web.setOnJavaScriptTextInputDialog((r) => _prompt(r.message, r.defaultText)));
       unawaited(_load(web));
+      // Android's WebView opens no file chooser by itself: a page's file input
+      // (the website's rent proof, APP-SPEC-RE5 3.3) opens the phone's files.
+      final Object platform = web.platform;
+      if (platform is AndroidWebViewController) unawaited(platform.setOnShowFileSelector(pickWebFiles));
       _web = web;
     } else {
       _loading = false;

@@ -10,6 +10,7 @@ import 'package:driver/utils/real_estate_rules.dart';
 import 'package:driver/utils/transaction_guard.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:driver/utils/replay_latest.dart';
 
 /// Why a save or an answer did not go through (spec 2.7, 2.8), before or
 /// inside the transaction.
@@ -160,7 +161,7 @@ abstract final class RealEstateOwnerService {
   static Stream<ReOwnerProfile?> profile() {
     final String uid = _uid;
     if (uid.isEmpty) return Stream.value(null);
-    return _db.collection(CollectionName.users).doc(uid).snapshots().map((s) => s.data() == null ? null : ReOwnerProfile.fromJson(uid, s.data()!));
+    return _db.collection(CollectionName.users).doc(uid).snapshots().map((s) => s.data() == null ? null : ReOwnerProfile.fromJson(uid, s.data()!)).replayLatest();
   }
 
   /// The owner's properties (spec 5.4), live, the latest changed first.
@@ -170,7 +171,7 @@ abstract final class RealEstateOwnerService {
     return _db.collection(ReCollections.properties).where('ownerId', isEqualTo: uid).snapshots().map((s) {
       final List<ReProperty> list = [for (final d in s.docs) ReProperty.fromJson(d.data(), id: d.id)];
       return list..sort(_latestChanged);
-    });
+    }).replayLatest();
   }
 
   static int _latestChanged(ReProperty a, ReProperty b) {
@@ -189,7 +190,7 @@ abstract final class RealEstateOwnerService {
     return _db.collection(ReCollections.requests).where('ownerId', isEqualTo: uid).snapshots().map((s) => [
           for (final d in s.docs) ReRequest.fromJson(d.data(), id: d.id),
         ].where((r) => ReRules.ownerAnswers(r, uid) && r.kind != ReRequestKind.estimate).toList()
-          ..sort(ReRules.latestFirst));
+          ..sort(ReRules.latestFirst)).replayLatest();
   }
 
   /// The property types switched on, by `order`.

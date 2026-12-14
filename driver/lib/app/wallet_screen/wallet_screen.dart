@@ -1,8 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/app/real_estate_owner/re_owner_records_widgets.dart';
 import 'package:driver/utils/rental_by_day.dart';
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
+import 'package:driver/services/company_route_rules.dart';
 import 'package:driver/controllers/wallet_controller.dart';
 import 'package:driver/models/cab_order_model.dart';
 import 'package:driver/models/order_model.dart';
@@ -82,7 +84,9 @@ class WalletScreen extends StatelessWidget {
                         child: DsFadeSlideIn(
                           index: index,
                           child: _TransactionRow(
-                            title: transactions[index].note.toString(),
+                            // The company-route lines' notes are translated (COMPANY-ROUTES-4 2.4).
+                            // A rent's lines read "Real Estate rent (January 2027)" (RE5 2.3).
+                            title: reRentWalletTitle(transactions[index].note) ?? CrWalletLine.title(transactions[index].note, (k) => k.tr),
                             subtitle: Constant.timestampToDateTime(transactions[index].date!),
                             amount: transactions[index].isTopup == false
                                 ? "-${Constant.amountShow(amount: transactions[index].amount.toString())}"

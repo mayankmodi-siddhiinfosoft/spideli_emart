@@ -6,7 +6,7 @@ import 'package:customer/utils/on_demand_push.dart';
 /// `DeliveryCodePush` handles). [onDemandBooking] is the booking details
 /// screen of the push's `orderId`; [onDemandBookings] the bookings list, for
 /// a booking push without a usable `orderId`.
-enum PushTapTarget { supportChat, storeInbox, driverInbox, providerInbox, workerInbox, onDemandBooking, onDemandBookings, propertyRequests }
+enum PushTapTarget { supportChat, storeInbox, driverInbox, providerInbox, workerInbox, onDemandBooking, onDemandBookings, propertyRequests, rent }
 
 /// The pure parts of handling a received push: reading its payload and
 /// deciding what to show or open. No Firebase, so it is unit tested.
@@ -52,6 +52,8 @@ abstract final class PushTap {
     }
     // Spideli Real Estate (spec 4.5): a request was moved or answered.
     if (type == 're_request_update') return PushTapTarget.propertyRequests;
+    // RE5 3.5: a rent is due soon, or late (data rentId, leaseId).
+    if (type == 're_rent_reminder' || type == 're_rent_late') return PushTapTarget.rent;
     // On-demand booking (`type: provider_order`, or an on-demand event).
     if (OnDemandPush.isOnDemand(data)) {
       return OnDemandPush.orderIdOf(data) != null ? PushTapTarget.onDemandBooking : PushTapTarget.onDemandBookings;

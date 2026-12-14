@@ -37,6 +37,7 @@ import '../../subscriptions/my_plan_screen.dart';
 import '../../subscriptions/my_store_subscriptions_screen.dart';
 import '../../subscriptions/saved_payment_methods_screen.dart';
 import '../../real_estate/my_property_requests_screen.dart';
+import '../../real_estate/my_rentals_screen.dart';
 import '../../carpool/my_carpool_rides_screen.dart';
 import '../../carpool/my_carpool_trips_screen.dart';
 
@@ -233,6 +234,10 @@ class ProfileScreen extends StatelessWidget {
                                 // Spideli Real Estate (spec 4.4): the visit, rent and purchase requests.
                                 _tile(context, null, icon: Icons.home_work_outlined, "My property requests".tr, subtitle: "Your visit, rent and purchase requests".tr, () {
                                   Get.to(() => const MyPropertyRequestsScreen());
+                                }),
+                                // RE5 3.1: the tenant's leases and rents, next to the requests.
+                                _tile(context, null, icon: Icons.key_outlined, "My rentals".tr, subtitle: "Your leases, rents and repairs".tr, () {
+                                  Get.to(() => const MyRentalsScreen());
                                 }),
                                 // Spideli Carpool (OF3 a): the seats booked, and the rides offered.
                                 _tile(context, null, icon: Icons.hail_rounded, "My carpool trips".tr, subtitle: "The seats you booked and their refunds".tr, () {

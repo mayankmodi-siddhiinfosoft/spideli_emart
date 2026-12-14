@@ -25,6 +25,13 @@ abstract final class ReOwnerPage {
   static const int terms = 6;
   static const int privacy = 7;
   static const int changePassword = 8;
+
+  /// Spideli Real Estate, phase 2 (RE4, RE5, RE5b, RE6, RE9).
+  static const int agencies = 9;
+  static const int leases = 10;
+  static const int repairs = 11;
+  static const int projects = 12;
+  static const int statements = 13;
 }
 
 /// Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE section 5): the owner

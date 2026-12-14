@@ -3,8 +3,11 @@ import 'package:customer/models/banner_model.dart';
 import 'package:customer/models/real_estate_model.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
+import 'package:customer/screen_ui/real_estate/my_rentals_screen.dart';
+import 'package:customer/screen_ui/real_estate/re_projects_screen.dart';
 import 'package:customer/screen_ui/real_estate/real_estate_map_view.dart';
 import 'package:customer/screen_ui/real_estate/real_estate_widgets.dart';
+import 'package:customer/service/re_projects_service.dart';
 import 'package:customer/service/real_estate_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/real_estate_rules.dart';
@@ -14,9 +17,10 @@ import 'package:get/get.dart';
 
 // Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE section 4.1): the home
 // of a Real Estate section. The section's banners, "To rent / To buy", the
-// property types as chips, then the published properties (featured first),
-// as a list (or on a map, its own screen), with filters for the city, the price range and the
-// bedrooms.
+// property types as chips, the new projects and their units offered before
+// completion (RE6 3.1), then the published properties (featured first), as
+// a list (or on a map, its own screen), with filters for the city, the price
+// range and the bedrooms.
 
 class RealEstateHomeScreen extends StatefulWidget {
   final SectionModel section;
@@ -32,6 +36,9 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
   bool _failed = false;
   List<ReProperty> _properties = const [];
   List<RePropertyType> _types = const [];
+
+  /// The public projects (RE6 3.1); none when they cannot be read.
+  List<ReProjectCard> _projects = const [];
   ({List<BannerModel> top, List<BannerModel> middle, List<BannerModel> bottom}) _banners = (top: <BannerModel>[], middle: <BannerModel>[], bottom: <BannerModel>[]);
 
   /// The search (spec 4.1).
@@ -60,6 +67,11 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
       debugPrint('real estate: banners not read: ${e.runtimeType}');
       return (top: <BannerModel>[], middle: <BannerModel>[], bottom: <BannerModel>[]);
     });
+    // The projects are an extra too.
+    final Future<List<ReProjectCard>> projects = ReProjectsService.projects(_sectionId).catchError((Object e) {
+      debugPrint('real estate: projects not read: ${e.runtimeType}');
+      return <ReProjectCard>[];
+    });
     List<ReProperty>? properties;
     try {
       properties = await RealEstateService.properties(_sectionId);
@@ -68,8 +80,10 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
     }
     final List<RePropertyType> t = await types;
     final b = await banners;
+    final List<ReProjectCard> p = await projects;
     if (!mounted) return;
     setState(() {
+      _projects = p;
       _loading = false;
       _failed = properties == null;
       _properties = properties ?? _properties;
@@ -173,6 +187,13 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
         ),
         if (Constant.userModel != null)
           DsIconButton(
+            key: const Key('re_my_rentals'),
+            icon: Icons.key_outlined,
+            semanticLabel: "My rentals".tr,
+            onPressed: () => Get.to(() => const MyRentalsScreen()),
+          ),
+        if (Constant.userModel != null)
+          DsIconButton(
             key: const Key('re_my_requests'),
             icon: Icons.assignment_outlined,
             semanticLabel: "My property requests".tr,
@@ -185,6 +206,7 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
         else ...[
           if (_banners.top.isNotEmpty && !_filtered) pad(Padding(padding: const EdgeInsets.only(bottom: DsSpace.md), child: ReBannerRail(banners: _banners.top))),
           ...controls,
+          if (_projects.isNotEmpty && !_filtered) pad(ReProjectsRail(projects: _projects, sectionId: _sectionId)),
           if (_failed && _properties.isEmpty)
             pad(DsErrorState(message: "Could not load the properties. Check your connection and try again.".tr, onRetry: _load))
           else if (matching.isEmpty)

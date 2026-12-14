@@ -85,11 +85,24 @@ DsTone reOwnerRequestStatusTone(String status) => switch (status) {
       _ => DsTone.neutral,
     };
 
-/// "9 Dec 2026".
-String reOwnerDay(DateTime d) => DateFormat('d MMM yyyy').format(d);
+/// "9 Dec 2026" (in its own isolate in Arabic: [reIso]).
+String reOwnerDay(DateTime d) => reIso(DateFormat('d MMM yyyy').format(d));
 
-/// "9 Dec 2026, 15:30".
-String reOwnerDayTime(DateTime d) => DateFormat('d MMM yyyy, HH:mm').format(d);
+/// "9 Dec 2026, 15:30" (in its own isolate in Arabic: [reIso]).
+String reOwnerDayTime(DateTime d) => reIso(DateFormat('d MMM yyyy, HH:mm').format(d));
+
+/// [text] from the data (a title, what someone wrote, a date written in
+/// English) in its own bidirectional isolate when the app reads right to
+/// left, so it keeps its own order inside an Arabic line: a French note's
+/// full stop stays at its end (".Water drips…" on the AVD, 11 Dec 2026) and
+/// "10 Dec 2026" does not become "Dec 2026 10". Each line on its own (a line
+/// break ends an isolate). Unchanged in French and English. As the carpool
+/// screens' cpIsolate (Customer app).
+String reIso(String text) {
+  final String? lang = Get.locale?.languageCode;
+  if (text.isEmpty || lang == null || !Bidi.isRtlLanguage(lang)) return text;
+  return text.split('\n').map((l) => l.isEmpty ? l : '\u2068$l\u2069').join('\n');
+}
 
 /// A preferred slot as shown.
 String reOwnerSlot(ReSlot s) {
@@ -123,7 +136,10 @@ class ReOwnerPropertyCard extends StatelessWidget {
   final String typeName;
   final VoidCallback onTap;
 
-  const ReOwnerPropertyCard({super.key, required this.property, this.typeName = '', required this.onTap});
+  /// Who manages it for the owner and until when (RE4 3.2), or ''.
+  final String managedLine;
+
+  const ReOwnerPropertyCard({super.key, required this.property, this.typeName = '', required this.onTap, this.managedLine = ''});
 
   @override
   Widget build(BuildContext context) {
@@ -150,10 +166,11 @@ class ReOwnerPropertyCard extends StatelessWidget {
                   if (p.featured) DsBadge(label: "Featured".tr, tone: DsTone.warning, icon: Icons.star_rounded, small: true),
                 ]),
                 const DsGap(DsSpace.xxs),
-                Text(p.title.isEmpty ? "Untitled property".tr : p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                Text(p.title.isEmpty ? "Untitled property".tr : reIso(p.title), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
                 if (typeName.isNotEmpty || reOwnerPlace(p).isNotEmpty)
                   Text([typeName, reOwnerPlace(p)].where((x) => x.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.copyWith(color: c.textSecondary)),
                 if (price.isNotEmpty) Text(price, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.copyWith(color: c.brandStrong, fontWeight: FontWeight.w600).tabular),
+                if (managedLine.isNotEmpty) Text(managedLine, key: Key('re_owner_managed_${p.id}'), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.caption.copyWith(color: c.textSecondary)),
               ]),
             ),
           ]),

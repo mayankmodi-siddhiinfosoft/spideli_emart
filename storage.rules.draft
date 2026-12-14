@@ -64,9 +64,41 @@ service firebase.storage {
     // emulator checks every upload as a create).
     match /real_estate/{folder}/{rest=**} {
       allow read: if true;
-      allow create: if signedIn() && folder != 'estimates' && (resource == null || request.auth.uid == folder) && image(10);
-      allow update: if (signedIn() && folder != 'estimates' && request.auth.uid == folder && image(10)) || isAdmin();
-      allow delete: if (signedIn() && folder != 'estimates' && request.auth.uid == folder) || isAdmin();
+      allow create: if signedIn() && !(folder in ['estimates', 'tickets', 'rent_proofs']) && (resource == null || request.auth.uid == folder) && image(10);
+      allow update: if (signedIn() && !(folder in ['estimates', 'tickets', 'rent_proofs']) && request.auth.uid == folder && image(10)) || isAdmin();
+      allow delete: if (signedIn() && !(folder in ['estimates', 'tickets', 'rent_proofs']) && request.auth.uid == folder) || isAdmin();
+    }
+
+    // Spideli Real Estate phase 2 (11 Dec 2026). A tenant's report photos
+    // (RE5b 3.1, 3.2: the Customer app and the website), written by that
+    // tenant only, images of 8 MB at most; read with their links (the tenant,
+    // the owner, the agency).
+    match /real_estate/tickets/{uid}/{file} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+    }
+
+    // A tenant's proof of a rent paid outside Spideli (RE5 3.3, the
+    // website): a photo or a PDF of 8 MB at most, by that tenant only.
+    match /real_estate/rent_proofs/{uid}/{file} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && (request.resource.contentType.matches('image/(jpeg|png|webp)') || request.resource.contentType == 'application/pdf');
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+    }
+
+    // An owner's project files (RE6 4.3, the Store panel): photos, and the
+    // invoices as photos or PDF, 8 MB at most, in their own folder.
+    match /real_estate/{uid}/projects/{rest=**} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.size < 8 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
     }
 
     // The photos a client adds to a paid estimate on the website (RE3b 2):

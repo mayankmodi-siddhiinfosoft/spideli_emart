@@ -49,7 +49,7 @@ class _ReOwnerRequestsScreenState extends State<ReOwnerRequestsScreen> {
   Future<void> _answer(ReRequest r, String propertyTitle) async {
     final bool? sent = await DsBottomSheet.show<bool>(
       title: "Answer the request".tr,
-      subtitle: [reOwnerKindLabel(r.kind), propertyTitle].where((x) => x.isNotEmpty).join(' · '),
+      subtitle: [reOwnerKindLabel(r.kind), reIso(propertyTitle)].where((x) => x.isNotEmpty).join(' · '),
       child: _AnswerSheet(request: r, propertyTitle: propertyTitle),
     );
     if (sent == true) ShowToastDialog.showToast("Your answer was sent to the client.".tr);
@@ -166,7 +166,7 @@ class _RequestCard extends StatelessWidget {
                   const DsGap(DsSpace.xs),
                   Expanded(
                     child: Text(
-                      [who?.shortName.isNotEmpty == true ? who!.shortName : "Client".tr, if (showPhone) who!.phone].join(' · '),
+                      [who?.shortName.isNotEmpty == true ? reIso(who!.shortName) : "Client".tr, if (showPhone) reIso(who!.phone)].join(' · '),
                       style: t.body.copyWith(color: c.textPrimary),
                     ),
                   ),
@@ -184,7 +184,7 @@ class _RequestCard extends StatelessWidget {
           ),
           if (r.preferredSlots.isNotEmpty) line("Preferred dates".tr, r.preferredSlots.map(reOwnerSlot).join(' · ')),
           if (r.offeredPrice != null) line("Offered price".tr, reOwnerMoney(r.offeredPrice!, regionId: r.regionId, currency: r.currency)),
-          if (r.message.isNotEmpty) line("Message".tr, r.message),
+          if (r.message.isNotEmpty) line("Message".tr, reIso(r.message)),
           if (answer != null && (answer.text.isNotEmpty || answer.visitAt != null)) ...[
             const DsGap(DsSpace.sm),
             Container(
@@ -193,7 +193,7 @@ class _RequestCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text("Your answer".tr, style: t.caption.copyWith(color: c.textMuted)),
                 if (answer.visitAt != null) Text('Visit on @date'.trParams({'date': reOwnerDayTime(answer.visitAt!)}), style: t.bodyStrong),
-                if (answer.text.isNotEmpty) Text(answer.text, style: t.body),
+                if (answer.text.isNotEmpty) Text(reIso(answer.text), style: t.body),
               ]),
             ),
           ],
@@ -331,6 +331,7 @@ class _AnswerSheetState extends State<_AnswerSheet> {
           maxLines: 5,
           maxLength: ReRules.messageMax,
           textCapitalization: TextCapitalization.sentences,
+          directionFromText: true,
         ),
         if (_to == ReRequestStatus.refused) Text("The client sees this reason.".tr, style: t.caption),
         if (_error != null) ...[

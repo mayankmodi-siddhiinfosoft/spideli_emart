@@ -12,6 +12,7 @@ import 'package:customer/screen_ui/multi_vendor_service/chat_screens/restaurant_
 import 'package:customer/screen_ui/on_demand_service/provider_inbox_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/worker_inbox_screen.dart';
 import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
+import 'package:customer/screen_ui/real_estate/my_rentals_screen.dart';
 import 'package:customer/service/customer_notification_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/push_message.dart';
@@ -280,6 +281,9 @@ class NotificationService {
           await OnDemandBookingOpener.open(OnDemandPush.orderIdOf(data));
         case PushTapTarget.propertyRequests:
           await Get.to(() => const MyPropertyRequestsScreen());
+        case PushTapTarget.rent:
+          // The rent while it is still to pay, else its lease (RE5 3.5).
+          await openRentFromPush(rentId: PushTap.field(data, 'rentId'), leaseId: PushTap.field(data, 'leaseId'));
       }
     } catch (e) {
       log('push: tap routing failed (${e.runtimeType})');

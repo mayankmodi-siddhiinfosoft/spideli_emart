@@ -1,5 +1,6 @@
 import 'package:customer/models/real_estate_model.dart';
 import 'package:customer/screen_ui/real_estate/property_details_screen.dart';
+import 'package:customer/screen_ui/real_estate/re_projects_screen.dart';
 import 'package:customer/screen_ui/real_estate/real_estate_widgets.dart';
 import 'package:customer/service/real_estate_service.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -21,10 +22,16 @@ import 'package:get/get.dart';
 // paid and where the money is, the agency's deadline, then its range or its
 // reason. Never cancelled here.
 //
+// And the pre-sale reservations (APP-SPEC-RE6-PROJECTS-PRESALES 3.4), in
+// their own tab.
+//
 // Archetype **A - list**.
 
 class MyPropertyRequestsScreen extends StatefulWidget {
-  const MyPropertyRequestsScreen({super.key});
+  /// 0: the requests; 1: the pre-sale reservations.
+  final int initialTab;
+
+  const MyPropertyRequestsScreen({super.key, this.initialTab = 0});
 
   @override
   State<MyPropertyRequestsScreen> createState() => _MyPropertyRequestsScreenState();
@@ -32,6 +39,7 @@ class MyPropertyRequestsScreen extends StatefulWidget {
 
 class _MyPropertyRequestsScreenState extends State<MyPropertyRequestsScreen> {
   late Stream<List<ReRequest>> _requests = RealEstateService.myRequests();
+  late int _tab = widget.initialTab == 1 ? 1 : 0;
 
   /// The properties read, by id (null: not available any more).
   final Map<String, Future<ReProperty?>> _properties = {};
@@ -109,7 +117,23 @@ class _MyPropertyRequestsScreenState extends State<MyPropertyRequestsScreen> {
     return DsScaffold(
       title: "My property requests".tr,
       maxContentWidth: DsLayout.contentMax,
-      body: StreamBuilder<List<ReRequest>>(
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.md, DsSpace.lg, 0),
+          child: DsSegmentedTabs(
+            key: const Key('re_requests_tabs'),
+            index: _tab,
+            onChanged: (i) => setState(() => _tab = i),
+            segments: [DsSegment("Requests".tr), DsSegment("Pre-sale reservations".tr)],
+          ),
+        ),
+        Expanded(child: _tab == 1 ? const MyReservationsList() : _requestsList()),
+      ]),
+    );
+  }
+
+  Widget _requestsList() {
+    return StreamBuilder<List<ReRequest>>(
         stream: _requests,
         builder: (context, snap) {
           if (snap.hasError) {
@@ -144,8 +168,7 @@ class _MyPropertyRequestsScreenState extends State<MyPropertyRequestsScreen> {
             ),
           );
         },
-      ),
-    );
+      );
   }
 }
 
@@ -212,7 +235,7 @@ class _RequestCard extends StatelessWidget {
           ],
           if (r.message.isNotEmpty) ...[
             const DsGap(DsSpace.xs),
-            _line(context, "Your message".tr, r.message),
+            _line(context, "Your message".tr, reIso(r.message)),
           ],
           if (hasAnswer) ...[
             const DsGap(DsSpace.sm),
@@ -231,7 +254,7 @@ class _RequestCard extends StatelessWidget {
                 ],
                 if (answer.text.isNotEmpty) ...[
                   const DsGap(DsSpace.xxs),
-                  Text(answer.text, style: t.body.copyWith(color: c.textPrimary)),
+                  Text(reIso(answer.text), style: t.body.copyWith(color: c.textPrimary)),
                 ],
               ]),
             ),
@@ -306,7 +329,7 @@ class _EstimateCard extends StatelessWidget {
                     final String name = snap.data?.name ?? '';
                     final String title = snap.connectionState != ConnectionState.done
                         ? '...'
-                        : (name.isEmpty ? "re_kind_estimate".tr : 'Estimate by @agency'.trParams({'agency': name}));
+                        : (name.isEmpty ? "re_kind_estimate".tr : 'Estimate by @agency'.trParams({'agency': reIso(name)}));
                     return Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm);
                   },
                 ),
@@ -320,8 +343,8 @@ class _EstimateCard extends StatelessWidget {
               final String language = Get.locale?.languageCode ?? 'en';
               final String typeName = (snap.data ?? const <RePropertyType>[]).where((x) => x.id == of.typeId).map((x) => x.name(language)).firstOrNull ?? '';
               final String facts = [
-                if (typeName.isNotEmpty) typeName,
-                if (of.area != null) '${reArea(of.area!)} m²',
+                if (typeName.isNotEmpty) reIso(typeName),
+                if (of.area != null) reIso('${reArea(of.area!)} m²'),
                 if (of.landArea != null) '@area m² of land'.trParams({'area': reArea(of.landArea!)}),
                 if (of.bedrooms != null) '@count bedrooms'.trParams({'count': '${of.bedrooms}'}),
               ].join(' · ');
@@ -378,7 +401,7 @@ class _EstimateCard extends StatelessWidget {
           ],
           if (r.message.isNotEmpty) ...[
             const DsGap(DsSpace.xs),
-            _line(context, "Your message".tr, r.message),
+            _line(context, "Your message".tr, reIso(r.message)),
           ],
           if (range != null || answerText.isNotEmpty) ...[
             const DsGap(DsSpace.sm),

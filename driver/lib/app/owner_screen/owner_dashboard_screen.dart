@@ -15,9 +15,14 @@ import 'package:driver/app/owner_screen/owner_driver_verification_list_screen.da
 import 'package:driver/app/owner_screen/driver_location_screen.dart';
 import 'package:driver/app/owner_screen/owner_home_screen.dart';
 import 'package:driver/app/company_routes/company_route_menus.dart';
+import 'package:driver/app/real_estate_owner/re_owner_agencies_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_leases_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_projects_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_properties_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_region_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_repairs_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_requests_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_statements_screen.dart';
 import 'package:driver/services/online_status_rules.dart';
 import 'package:driver/app/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:driver/app/verification_screen/verification_screen.dart';
@@ -365,6 +370,23 @@ class DrawerView extends StatelessWidget {
                               Get.to(() => const ReOwnerRegionScreen(standalone: true));
                             },
                           ),
+                          // Phase 2 (RE4-RE9): the management pages.
+                          for (final (IconData icon, String title, Widget Function() page) p in <(IconData, String, Widget Function())>[
+                            (Icons.apartment_rounded, 'Agency management', () => const ReOwnerAgenciesScreen(standalone: true)),
+                            (Icons.key_outlined, 'Leases and rents', () => const ReOwnerLeasesScreen(standalone: true)),
+                            (Icons.handyman_outlined, 'Repairs and reports', () => const ReOwnerRepairsScreen(standalone: true)),
+                            (Icons.construction_rounded, 'My projects', () => const ReOwnerProjectsScreen(standalone: true)),
+                            (Icons.receipt_long_outlined, 'Monthly statements', () => const ReOwnerStatementsScreen(standalone: true)),
+                          ])
+                            DsListTile(
+                              leadingIcon: p.$1,
+                              title: p.$2.tr,
+                              showChevron: true,
+                              onTap: () {
+                                Get.back();
+                                Get.to(p.$3);
+                              },
+                            ),
                         ],
                       );
                     }),

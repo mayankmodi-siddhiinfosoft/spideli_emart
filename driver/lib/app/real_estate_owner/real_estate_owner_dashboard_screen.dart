@@ -1,10 +1,15 @@
 import 'package:driver/app/change_language/change_language_screen.dart';
 import 'package:driver/app/change_password_screen/change_password_screen.dart';
 import 'package:driver/app/edit_profile_screen/edit_profile_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_agencies_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_home_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_leases_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_projects_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_properties_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_region_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_repairs_screen.dart';
 import 'package:driver/app/real_estate_owner/re_owner_requests_screen.dart';
+import 'package:driver/app/real_estate_owner/re_owner_statements_screen.dart';
 import 'package:driver/app/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:driver/app/verification_screen/verification_screen.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
@@ -23,9 +28,11 @@ import 'package:get/get.dart';
 /// Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE section 5): the owner
 /// mode, for an owner account whose only service is Real Estate. A drawer
 /// shell like the company owner's: home, properties, requests received,
-/// documents, region and address, then the app's preferences and legal
-/// pages. Delivery-company owners keep their own dashboard (an owner with
-/// both reaches these pages from it).
+/// documents, region and address; the management pages (RE4 agencies, RE5
+/// leases and rents, RE5b repairs and reports, RE6 projects, RE9 monthly
+/// statements); then the app's preferences and legal pages.
+/// Delivery-company owners keep their own dashboard (an owner with both
+/// reaches these pages from it).
 ///
 /// Archetype K - drawer shell.
 class RealEstateOwnerDashboardScreen extends StatelessWidget {
@@ -36,6 +43,11 @@ class RealEstateOwnerDashboardScreen extends StatelessWidget {
         ReOwnerPage.requests => "Requests received".tr,
         ReOwnerPage.documents => "Document Verification".tr,
         ReOwnerPage.regionAndAddress => "Region and address".tr,
+        ReOwnerPage.agencies => "Agency management".tr,
+        ReOwnerPage.leases => "Leases and rents".tr,
+        ReOwnerPage.repairs => "Repairs and reports".tr,
+        ReOwnerPage.projects => "My projects".tr,
+        ReOwnerPage.statements => "Monthly statements".tr,
         ReOwnerPage.language => "Change Language".tr,
         ReOwnerPage.terms => "Terms and Conditions".tr,
         ReOwnerPage.privacy => "Privacy Policy".tr,
@@ -106,6 +118,11 @@ class RealEstateOwnerDashboardScreen extends StatelessWidget {
                 ReOwnerPage.requests => const ReOwnerRequestsScreen(),
                 ReOwnerPage.documents => const VerificationScreen(),
                 ReOwnerPage.regionAndAddress => const ReOwnerRegionScreen(),
+                ReOwnerPage.agencies => const ReOwnerAgenciesScreen(),
+                ReOwnerPage.leases => const ReOwnerLeasesScreen(),
+                ReOwnerPage.repairs => const ReOwnerRepairsScreen(),
+                ReOwnerPage.projects => const ReOwnerProjectsScreen(),
+                ReOwnerPage.statements => const ReOwnerStatementsScreen(),
                 ReOwnerPage.language => const ChangeLanguageScreen(),
                 ReOwnerPage.terms => const TermsAndConditionScreen(type: "temsandcondition"),
                 ReOwnerPage.privacy => const TermsAndConditionScreen(type: "privacy"),
@@ -186,6 +203,16 @@ class _ReOwnerDrawer extends StatelessWidget {
                       page(ReOwnerPage.requests, Icons.assignment_outlined, 'Requests received'.tr, key: const Key('re_owner_drawer_requests')),
                       page(ReOwnerPage.documents, Icons.verified_user_outlined, 'Document Verification'.tr, tone: DsTone.warning),
                       page(ReOwnerPage.regionAndAddress, Icons.place_outlined, 'Region and address'.tr, key: const Key('re_owner_drawer_region')),
+                    ],
+                  ),
+                  DsTileGroup(
+                    title: 'Management'.tr,
+                    children: [
+                      page(ReOwnerPage.agencies, Icons.apartment_rounded, 'Agency management'.tr, key: const Key('re_owner_drawer_agencies')),
+                      page(ReOwnerPage.leases, Icons.key_outlined, 'Leases and rents'.tr, key: const Key('re_owner_drawer_leases')),
+                      page(ReOwnerPage.repairs, Icons.handyman_outlined, 'Repairs and reports'.tr, key: const Key('re_owner_drawer_repairs')),
+                      page(ReOwnerPage.projects, Icons.construction_rounded, 'My projects'.tr, key: const Key('re_owner_drawer_projects')),
+                      page(ReOwnerPage.statements, Icons.receipt_long_outlined, 'Monthly statements'.tr, key: const Key('re_owner_drawer_statements')),
                     ],
                   ),
                   DsTileGroup(

@@ -177,7 +177,7 @@ class _PropertyRequestScreenState extends State<PropertyRequestScreen> {
               const DsGap(DsSpace.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(p.title.isEmpty ? '-' : p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
+                  Text(p.title.isEmpty ? '-' : reIso(p.title), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSm),
                   if (rePlaceLine(p).isNotEmpty) Text(rePlaceLine(p), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySm.copyWith(color: c.textSecondary)),
                   if (widget.kind == ReRequestKind.rent && reRentLine(p).isNotEmpty) Text(reRentLine(p), style: t.bodySm.copyWith(color: c.brandStrong).tabular),
                   if (_buy && reSaleLine(p).isNotEmpty) Text(reSaleLine(p), style: t.bodySm.copyWith(color: c.brandStrong).tabular),
@@ -251,6 +251,7 @@ class _PropertyRequestScreenState extends State<PropertyRequestScreen> {
             maxLines: 6,
             maxLength: ReRules.messageMax,
             textCapitalization: TextCapitalization.sentences,
+            directionFromText: true,
           ),
           if (_error != null) ...[
             const DsGap(DsSpace.sm),
