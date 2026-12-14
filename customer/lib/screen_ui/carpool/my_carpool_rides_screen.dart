@@ -11,7 +11,7 @@ import 'package:get/get.dart';
 
 // Spideli Carpool for people: the driver's rides, live, the coming ones
 // first, each with its new requests to answer (spec 3.2). A ride opens its
-// page: the bookings to accept or refuse, start, finish, cancel. Offer a
+// page: the bookings to accept or refuse, start, finish, cancel. Publish a
 // ride when the Carpool section is known (opened from it).
 //
 // Archetype **A - list**.
@@ -52,7 +52,7 @@ class _MyCarpoolRidesScreenState extends State<MyCarpoolRidesScreen> {
               foregroundColor: c.onBrand,
               onPressed: () => Get.to(() => OfferRideScreen(section: widget.section!)),
               icon: const Icon(Icons.add_road_rounded),
-              label: Text("Offer a ride".tr),
+              label: Text("Publish a ride".tr),
             ),
       body: StreamBuilder<List<CpRide>>(
         stream: _rides,
@@ -143,7 +143,9 @@ class _RideCard extends StatelessWidget {
                 tone: cpRideStatusTone(r.status, departed: departed),
                 small: true,
               ),
-              DsBadge(label: '@booked of @seats seats booked'.trParams({'booked': '${r.bookedSeats}', 'seats': '${r.seats}'}), tone: DsTone.neutral, icon: Icons.event_seat_outlined, small: true),
+              DsBadge(label: '@booked of @seats seats booked'.trParams({'booked': '${r.bookedSeats}', 'seats': '${r.totalSeats}'}), tone: DsTone.neutral, icon: Icons.event_seat_outlined, small: true),
+              // The item types it carries (phase 5 3.1).
+              if (r.parcelOffers.isNotEmpty) DsBadge(key: Key('cp_ride_parcels_${r.id}'), label: "Takes parcels".tr, tone: DsTone.neutral, icon: Icons.inventory_2_outlined, small: true),
               if (requests > 0)
                 DsBadge(
                   key: Key('cp_requests_${r.id}'),

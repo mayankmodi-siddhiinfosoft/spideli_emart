@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:intl/intl.dart' show Bidi;
 
 import '../motion/ds_motion_widgets.dart';
 import '../tokens/ds_colors.dart';
@@ -137,6 +139,18 @@ class DsTextField extends StatefulWidget {
   /// Bottom spacing after the field (so forms can be a simple Column).
   final double bottomSpacing;
 
+  /// The typed text's direction when it differs from the page's (a phone
+  /// number reads left to right on an Arabic page); the label, hint and
+  /// helper keep the page's. Null: the page's.
+  final TextDirection? textDirection;
+
+  /// Lays the typed text out in the direction of its first letter (Latin
+  /// left to right, Arabic right to left), as Android's own fields do;
+  /// empty or without a letter: the page's. For what people write freely:
+  /// otherwise a French note on an Arabic page shows its full stop first.
+  /// Needs [controller]; [textDirection] wins when set.
+  final bool directionFromText;
+
   const DsTextField({
     super.key,
     this.label,
@@ -168,6 +182,8 @@ class DsTextField extends StatefulWidget {
     this.validator,
     this.autofocus = false,
     this.bottomSpacing = DsSpace.lg,
+    this.textDirection,
+    this.directionFromText = false,
   });
 
   @override
@@ -176,6 +192,54 @@ class DsTextField extends StatefulWidget {
 
 class _DsTextFieldState extends State<DsTextField> {
   late bool _obscured = widget.obscurable || widget.obscureText;
+
+  /// The typed text's direction from its first letter ([DsTextField.directionFromText]).
+  TextDirection? _fromText;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen(widget);
+  }
+
+  @override
+  void didUpdateWidget(DsTextField old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller || old.directionFromText != widget.directionFromText) {
+      old.controller?.removeListener(_textChanged);
+      _listen(widget);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller?.removeListener(_textChanged);
+    super.dispose();
+  }
+
+  void _listen(DsTextField w) {
+    _fromText = w.directionFromText ? _directionOf(w.controller?.text ?? '') : null;
+    if (w.directionFromText) w.controller?.addListener(_textChanged);
+  }
+
+  static TextDirection? _directionOf(String text) => Bidi.startsWithRtl(text) ? TextDirection.rtl : (Bidi.startsWithLtr(text) ? TextDirection.ltr : null);
+
+  // Rebuilds only when the first letter's direction changes; after the frame
+  // when the text is set while widgets are being built.
+  void _textChanged() {
+    final TextDirection? d = _directionOf(widget.controller?.text ?? '');
+    if (d == _fromText) return;
+    // Read again when applied: the text may have changed since.
+    void apply() {
+      if (mounted) setState(() => _fromText = _directionOf(widget.controller?.text ?? ''));
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -209,6 +273,7 @@ class _DsTextFieldState extends State<DsTextField> {
       onTap: widget.onTap,
       validator: widget.validator,
       autofocus: widget.autofocus,
+      textDirection: widget.textDirection ?? _fromText,
       cursorColor: c.brand,
       style: DsTypography.bodyStrong.copyWith(color: widget.enabled ? c.textPrimary : c.textSecondary),
       decoration: DsInputDecoration.of(

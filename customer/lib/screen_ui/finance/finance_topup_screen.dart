@@ -175,7 +175,12 @@ class FinanceTopupScreen extends StatefulWidget {
   /// then closes with it); a top-up's final statuses when null.
   final bool Function(Map<String, dynamic>? data)? isFinal;
 
-  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow, this.page, this.leaveMessage, this.headers, this.isFinal});
+  /// The app bar's own words, for a page that is not one payment method's
+  /// (the carpool booking: the website offers the methods); "Pay with
+  /// [title]" when null.
+  final String? barTitle;
+
+  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow, this.page, this.leaveMessage, this.headers, this.isFinal, this.barTitle});
 
   @override
   State<FinanceTopupScreen> createState() => FinanceTopupScreenState();
@@ -501,7 +506,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
           // Light status bar icons on the black bar (the theme's are dark: they vanished).
           systemOverlayStyle: SystemUiOverlayStyle.light,
           leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _confirmLeave),
-          title: Text('Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
+          title: Text(widget.barTitle ?? 'Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
         ),
         body: Column(children: [
           if (paying)

@@ -2,25 +2,28 @@ rules_version = '2';
 
 // =============================================================================
 // Spideli (spideli-870b0) - Cloud Storage rules for Spideli Real Estate -
-// DRAFT, 9 Dec 2026 (APP-SPEC-RE-REAL-ESTATE-MODULE section 6).
+// DRAFT, 9 Dec 2026 (APP-SPEC-RE-REAL-ESTATE-MODULE section 6) - and for
+// Spideli Carpool's cars and documents, 10 Dec 2026 (APP-SPEC-CARPOOL-PEOPLE
+// sections 2.4 and 2.6).
 //
 // NOT DEPLOYED, and not referenced by any firebase.json. The live Storage
 // rules are open today (any signed-in user reads and writes every file):
-// these are the two Real Estate folders only. To publish:
+// these are the Real Estate and Carpool folders only. To publish:
 //   1. Copy the live rules (Firebase console > Storage > Rules) and add the
-//      two `match` blocks below inside `match /b/{bucket}/o`.
+//      `match` blocks below inside `match /b/{bucket}/o`.
 //   2. Storage rules are OR-ed like Firestore's: a broad match left in the
 //      live rules (match /{allPaths=**} { allow read, write: if
-//      request.auth != null; }) still opens real_estate_private to every
-//      signed-in user. Replace it with one that names the top folder and
-//      leaves these two out, as finance/qa-env/storage.rules does:
+//      request.auth != null; }) still opens real_estate_private and
+//      carpool_documents to every signed-in user. Replace it with one that
+//      names the top folder and leaves these out, as
+//      finance/qa-env/storage.rules does:
 //        match /{top}/{rest=**} {
 //          allow read, write: if request.auth != null
-//            && !(top in ['real_estate', 'real_estate_private']);
+//            && !(top in ['real_estate', 'real_estate_private', 'carpool_vehicles', 'carpool_documents']);
 //        }
 //      (and keep a match /{file} for files at the top, if the apps have any).
 //   3. Test on the emulator first (finance/qa-env/storage.rules has the same
-//      two blocks) - .claude/FIRESTORE-RULES-DRAFT.md section 1.14.
+//      blocks) - .claude/FIRESTORE-RULES-DRAFT.md sections 1.14 and 1.15.
 //
 // What the apps and the website write: the Driver app's property owner
 // uploads the photos to real_estate/{uid}/photos/{propertyId}_{ms}_{i}.jpg,
@@ -31,6 +34,12 @@ rules_version = '2';
 // proof: re_properties/{id}/private/ownership, which only the owner, the
 // agency's users and the admin read). A download URL carries its own token:
 // these rules bind the SDK reads, not a URL already handed out.
+//
+// Carpool (Customer app, CarpoolService): a customer's car photos at
+// carpool_vehicles/{uid}/{vehicleId}_{ms}_{i}.{jpg|png|webp} (the links in
+// carpool_vehicles/{id}.photos), and the carpool documents (driving licence,
+// ID...) at carpool_documents/{uid}/{documentId}_{front|back}_{ms}.{ext}
+// (the links in documents_verify/{uid}, read by the customer and the admin).
 // =============================================================================
 
 service firebase.storage {
@@ -69,6 +78,23 @@ service firebase.storage {
       allow create, update: if signedIn() && request.auth.uid == uid
         && request.resource.size < 8 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+    }
+
+    // Carpool: a customer's car photos, read by signed-in users (the app
+    // shows them to their owner), written and removed in the owner's own
+    // folder (an image under 8 MB).
+    match /carpool_vehicles/{uid}/{file} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid && image(8);
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+    }
+
+    // Carpool documents: read by their owner and the admin only; written by
+    // the owner in their own folder (an image under 8 MB, phase 6 4).
+    match /carpool_documents/{uid}/{file} {
+      allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
+      allow create, update: if signedIn() && request.auth.uid == uid && image(8);
       allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
     }
 

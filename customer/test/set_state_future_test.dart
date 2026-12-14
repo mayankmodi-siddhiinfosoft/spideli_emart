@@ -20,7 +20,8 @@ void main() {
     final RegExp futureField = RegExp(r'\bFuture(?:Or)?<[^;=\n]*?>\??\s+(\w+)\s*[=;]');
     // A declared Future, or a declaration marked async (even `void f() async` returns a Future).
     final RegExp futureFunction = RegExp(r'\bFuture(?:Or)?<[^;=\n]*?>\??\s+(\w+)\s*\(|^\s*(?:static\s+)?(?:[\w<>?,]+\s+)?(\w+)\s*\([^()]*\)\s*async\b', multiLine: true);
-    final RegExp arrowAssign = RegExp(r'setState\(\s*\(\)\s*=>\s*([\w.]+)\s*(?:\?\?)?=(?!=)');
+    // Also an element of a map or list of Futures: `_done[id] = Future.value(true)` (carpool, 10 Dec 2026).
+    final RegExp arrowAssign = RegExp(r'setState\(\s*\(\)\s*=>\s*([\w.]+)(?:\[[^\]]*\])?\s*(?:\?\?)?=(?!=)');
     final RegExp arrowCall = RegExp(r'setState\(\s*\(\)\s*=>\s*(?:[\w.]+\.)?(\w+)\s*\(');
     final RegExp reference = RegExp(r'setState\(\s*(\w+)\s*\)');
     final List<String> found = [];

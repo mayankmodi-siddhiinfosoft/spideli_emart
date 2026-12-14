@@ -25,6 +25,11 @@ rules_version = '2';
 // 10 Dec 2026: Spideli Carpool for people - carpool_rides, carpool_bookings
 // (statuses only), the carpool wallet lines the server's, and on users:
 // carpoolDocumentVerify the admin's - APP-SPEC-CARPOOL-PEOPLE-2 section 4,
+// with the phase 1 fields (APP-SPEC-CARPOOL-PEOPLE.md): the ride's legs,
+// distances, car copy, seats, luggage and women only; carpool_vehicles (the
+// owner's cars), carpool_reviews and the rating they add (users
+// carpoolReviewSum / Count / Last), the carpool profile (gender, carpoolBio,
+// carpoolPreferences: the account's own),
 // section 1.15;
 // 9 Dec 2026: Spideli Real Estate - re_property_types, re_settings,
 // re_agencies, re_properties (+ private/ownership), re_requests, and on
@@ -303,6 +308,7 @@ service cloud.firestore {
         && txt(d, 'carrierId') == ''
         && txt(d, 'agencyId') == ''
         && !flag(d, 'carpoolDocumentVerify')
+        && cpReviewKeysUntouched()
         && vendorIdOk()
         && !hasPlan(d)
         && (val(d, 'businessProfile') == null || pendingProfile(val(d, 'businessProfile')))
@@ -357,13 +363,24 @@ service cloud.firestore {
               'agencyId',
               // Spideli Carpool (spec 4): the admin approves a customer as a driver.
               'carpoolDocumentVerify',
+              // Carpool phase 1 2.7: the rating reviews add (cpReviewBumpOk only).
+              'carpoolReviewSum', 'carpoolReviewCount', 'carpoolReviewLast',
               // Client point 104: the level is the admin job's, never the driver's.
               'driverLevel', 'driverLevelMonth', 'driverLevelAt'];
     }
     // Contact, push and payout details belong to the account (redirecting
     // another driver's bank details or FCM token is the attack here).
+    // Carpool phase 1 2.3: the account's carpool profile too (who may book a
+    // women-only ride follows gender).
     function identityKeys() {
-      return ['email', 'phoneNumber', 'countryCode', 'fcmToken', 'userBankDetails', 'savedPaymentMethods'];
+      return ['email', 'phoneNumber', 'countryCode', 'fcmToken', 'userBankDetails', 'savedPaymentMethods',
+              'gender', 'carpoolBio', 'carpoolPreferences'];
+    }
+    function cpReviewKeys() { return ['carpoolReviewSum', 'carpoolReviewCount', 'carpoolReviewLast']; }
+    // A new account never starts with carpool ratings, and a roleless one
+    // never gives itself some: only cpReviewBumpOk changes them.
+    function cpReviewKeysUntouched() {
+      return resource == null ? !request.resource.data.keys().hasAny(cpReviewKeys()) : !changedKeys().hasAny(cpReviewKeys());
     }
     function planKeys() { return ['subscriptionPlanId', 'subscriptionExpiryDate', 'subscription_plan']; }
 
@@ -394,7 +411,25 @@ service cloud.firestore {
 
     function selfUpdateFieldsOk(ch) {
       return (!ch.hasAny(privilegedKeys().concat(['wallet_amount'])) || selfPrivilegedOk(ch))
-        && reServicesKept(ch);
+        && reServicesKept(ch)
+        && (!ch.hasAny(['gender', 'carpoolBio', 'carpoolPreferences']) || cpProfileOk(ch));
+    }
+
+    // Carpool phase 1 2.3 (CpRules.profileWrite): the bio (500 characters at
+    // most), the four preference codes, the gender. Each checked only when
+    // the write changes it.
+    function cpProfileOk(ch) {
+      let d = newU();
+      return (!('carpoolBio' in ch) || (d.get('carpoolBio', '') is string && d.get('carpoolBio', '').size() <= 500))
+        && (!('carpoolPreferences' in ch) || cpPrefsOk(d.get('carpoolPreferences', {})))
+        && (!('gender' in ch) || d.get('gender', '') in ['', 'male', 'female']);
+    }
+    function cpPrefsOk(p) {
+      return p is map && p.keys().hasOnly(['chattiness', 'music', 'pets', 'smoking'])
+        && p.get('chattiness', 'love') in ['love', 'comfortable', 'quiet']
+        && p.get('music', 'playlist') in ['playlist', 'mood', 'silence']
+        && p.get('pets', 'welcome') in ['welcome', 'conditional', 'no']
+        && p.get('smoking', 'fine') in ['fine', 'breaks_ok', 'no'];
     }
 
     // "Set up your carrier" (13 Oct 2026): an owner without a carrier binds
@@ -419,6 +454,7 @@ service cloud.firestore {
         && (!('ownerId' in ch) || sameTxt('ownerId'))
         && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carpoolDocumentVerify' in ch) || notRaised('carpoolDocumentVerify'))
+        && !ch.hasAny(cpReviewKeys())
         && (!('employeePermissionId' in ch) || sameTxt('employeePermissionId'))
         && (!('carrierId' in ch) || sameTxt('carrierId') || ownCarrierLinkOk())
         && (!('vendorID' in ch) || vendorIdOk())
@@ -464,6 +500,7 @@ service cloud.firestore {
         && (!('vendorID' in ch) || sameTxt('vendorID'))
         && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carpoolDocumentVerify' in ch) || sameFlag('carpoolDocumentVerify'))
+        && !ch.hasAny(cpReviewKeys())
         && (!('employeePermissionId' in ch) || sameTxt('employeePermissionId'))
         && (!('carrierId' in ch) || sameTxt('carrierId'))
         && (!('subscriptionPlanId' in ch) || sameTxt('subscriptionPlanId'))
@@ -485,7 +522,10 @@ service cloud.firestore {
         && (!('countryCode' in ch) || sameTxt('countryCode'))
         && (!('fcmToken' in ch) || sameTxt('fcmToken'))
         && (!('userBankDetails' in ch) || sameVal('userBankDetails'))
-        && (!('savedPaymentMethods' in ch) || sameVal('savedPaymentMethods')));
+        && (!('savedPaymentMethods' in ch) || sameVal('savedPaymentMethods'))
+        && (!('gender' in ch) || sameTxt('gender'))
+        && (!('carpoolBio' in ch) || sameTxt('carpoolBio'))
+        && (!('carpoolPreferences' in ch) || sameVal('carpoolPreferences')));
     }
 
     function walletSameOrPayer(ch) { return !('wallet_amount' in ch) || isBusinessActor(); }
@@ -511,6 +551,7 @@ service cloud.firestore {
         && (!('isAutoVerify' in ch) || notRaised('isAutoVerify'))
         && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carpoolDocumentVerify' in ch) || sameFlag('carpoolDocumentVerify'))
+        && !ch.hasAny(cpReviewKeys())
         && (!('carrierId' in ch) || sameTxt('carrierId'))
         && (!('subscriptionPlanId' in ch) || sameTxt('subscriptionPlanId'))
         && otherMapsSame(ch)
@@ -542,13 +583,29 @@ service cloud.firestore {
     // in between, identitySame() refuses that one rating write; retrying after
     // a fresh read succeeds. Narrowing the apps to field-level review writes
     // removes it.
-    function otherUpdateOk() {
+    function otherUpdateOk(userId) {
       let ch = changedKeys();
       return !ch.hasAny(privilegedKeys().concat(identityKeys()).concat(['wallet_amount']))
         || plainOtherEditOk(ch)
+        || cpReviewBumpOk(ch, userId)
         || (fleetOwnerOf(oldU()) && fleetEditOk(ch))
         || (storeManagerOf(oldU()) && managedSame(ch)
             && (!('isDocumentVerify' in ch) || notRaised('isDocumentVerify')));
+    }
+
+    // Carpool phase 1 2.7: the rating a review adds to the rated account
+    // [userId], in the review's own transaction (CarpoolService.submitReview):
+    // the count up by one, the sum up by the review's stars, and Last naming
+    // that review, which did not exist before this write, exists after it and
+    // is the writer's about this account (carpool_reviews checks the rest).
+    function cpReviewBumpOk(ch, userId) {
+      let rid = txt(newU(), 'carpoolReviewLast');
+      let path = /databases/$(database)/documents/carpool_reviews/$(rid);
+      let r = getAfter(path).data;
+      return ch.hasOnly(cpReviewKeys()) && rid != '' && !exists(path)
+        && r.fromId == uid() && r.toId == userId
+        && newU().get('carpoolReviewCount', 0) == oldU().get('carpoolReviewCount', 0) + 1
+        && newU().get('carpoolReviewSum', 0) == oldU().get('carpoolReviewSum', 0) + r.rating;
     }
 
     // ----- someone else creating an account (staff) -----
@@ -556,7 +613,7 @@ service cloud.firestore {
     function notPrivilegedAtCreate(d) {
       return !flag(d, 'isOwner') && !flag(d, 'isAutoVerify') && !flag(d, 'isDocumentVerify') && !hasPlan(d)
         && txt(d, 'carrierId') == '' && txt(d, 'agencyId') == '' && val(d, 'businessProfile') == null
-        && !flag(d, 'carpoolDocumentVerify')
+        && !flag(d, 'carpoolDocumentVerify') && !d.keys().hasAny(cpReviewKeys())
         && (val(d, 'wallet_amount') == null || d.wallet_amount == 0);
     }
 
@@ -646,7 +703,7 @@ service cloud.firestore {
       allow update: if signedIn() && (
         (userId == uid() && selfUpdateOk() && financeUserKeysOk(changedKeys(), true))
         || isAdmin()
-        || (userId != uid() && otherUpdateOk() && financeUserKeysOk(changedKeys(), false)));
+        || (userId != uid() && otherUpdateOk(userId) && financeUserKeysOk(changedKeys(), false)));
 
       // F30 (APP-SPEC-F30-ACCOUNT-DELETION section 6): no client deletes a
       // profile, its own or its driver's: the website's POST /api/delete-user
@@ -1971,66 +2028,127 @@ service cloud.firestore {
     // against APP-SPEC-CARPOOL-PEOPLE.md (phase 1) before publishing.
     // carpool_checkouts/{id} (the payment before the booking exists): server
     // only, so no match here (the admin's wildcard at the end).
-    // KNOWN GAP: the car's plate is in the ride, which every signed-in user
-    // reads; the apps show it to a passenger only once the driver accepts
-    // (spec 3.4). Hiding it needs a private subdocument the server copies.
+    // KNOWN GAP: the car's plate is in the ride's vehicle copy, which every
+    // signed-in user reads; the apps show it to a passenger only once the
+    // driver accepts (spec 3.4). Hiding it needs a private subdocument the
+    // server copies. NOT CHECKED HERE (the app checks them; the server should
+    // too): the price against the section's suggestion (priceVariationPercent),
+    // the hours between two rides of a driver (hoursBetweenRides: a query),
+    // and Verify Booking (bookingNeedsVerification: the website's server books).
     // -------------------------------------------------------------------------
     function cpRideDoc(id) { return /databases/$(database)/documents/carpool_rides/$(id); }
-
-    // {name, latitude, longitude}: three keys, so no other. Kept short: a
-    // ride has up to 7 points and a request may evaluate 1000 expressions.
+    function cpBookingDoc(id) { return /databases/$(database)/documents/carpool_bookings/$(id); }
+    function cpVehicleDoc(id) { return /databases/$(database)/documents/carpool_vehicles/$(id); }
+    function cpReviewDoc(id) { return /databases/$(database)/documents/carpool_reviews/$(id); }
+    // {name, address, latitude, longitude} (address '' when Google gave
+    // none; older rides have no address). Kept short: a ride has up to 7
+    // points and 6 legs, and a request may evaluate 1000 expressions (each
+    // use of an argument evaluates its path again). A value of the wrong
+    // type makes keys() or a comparison an error, which refuses the write:
+    // name > '' is a non-empty text.
     function cpPointOk(p) {
-      return p is map && p.size() == 3 && p.name is string && p.name.size() > 0
-        && p.latitude is number && p.longitude is number;
+      return p.keys().hasOnly(['name', 'address', 'latitude', 'longitude'])
+        && p.name > '' && p.latitude is number && p.longitude is number;
     }
-    // At most 5 stop-overs (rules cannot loop: unrolled).
+    // At most 5 stop-overs (rules cannot loop: unrolled; the size first, as
+    // an index past the end is an error that would still evaluate the rest).
     function cpStopsOk(s) {
       return s is list && s.size() <= 5
         && (s.size() < 1 || cpPointOk(s[0])) && (s.size() < 2 || cpPointOk(s[1]))
         && (s.size() < 3 || cpPointOk(s[2])) && (s.size() < 4 || cpPointOk(s[3]))
         && (s.size() < 5 || cpPointOk(s[4]));
     }
-    // One price per leg: from -> stop-over 1 -> ... -> to.
-    function cpLegOk(l) { return l is map && l.size() == 1 && l.price is number && l.price > 0; }
-    function cpLegsOk(l, n) {
-      return l is list && l.size() == n && cpLegOk(l[0])
-        && (n < 2 || cpLegOk(l[1])) && (n < 3 || cpLegOk(l[2])) && (n < 4 || cpLegOk(l[3]))
-        && (n < 5 || cpLegOk(l[4])) && (n < 6 || cpLegOk(l[5]));
+    // Leg k (phase 1 2.5): {from, to, distanceKm, price}: point k and point
+    // k + 1, its length in km (null when Google did not measure it) and the
+    // price of one seat on it, which the website charges. Only the price is
+    // checked, to fit the budget: the points and lengths are the ride's own
+    // description (the app reads a length that is no number as unmeasured).
+    function cpLegOk(l) {
+      return l.keys().hasOnly(['from', 'to', 'distanceKm', 'price']) && l.price > 0;
     }
-    function cpCarOk(c) {
-      return c is map && c.size() == 4
-        && c.brand is string && c.brand.size() > 0 && c.model is string && c.model.size() > 0
-        && c.color is string && c.plate is string && c.plate.size() > 0 && c.plate.size() <= 20;
+    // Each leg of the list (its size checked by the caller); as cpStopsOk.
+    function cpLegsOk(l) {
+      return cpLegOk(l[0]) && (l.size() < 2 || cpLegOk(l[1])) && (l.size() < 3 || cpLegOk(l[2]))
+        && (l.size() < 4 || cpLegOk(l[3])) && (l.size() < 5 || cpLegOk(l[4])) && (l.size() < 6 || cpLegOk(l[5]));
+    }
+    // The ride's copy of one of the driver's own cars (carpool_vehicles):
+    // the same plate and seats (the make, model and colour are the driver's
+    // label, not compared); the seats offered leave the driver's.
+    function cpRideVehicleOk(v, car, seats) {
+      return v.keys().hasOnly(['makeName', 'modelName', 'plateNumber', 'color', 'seats'])
+        && car.userId == uid() && v.plateNumber == car.plateNumber && v.seats == car.seats
+        && seats is int && seats >= 1 && seats < v.seats;
     }
 
     function cpRideKeys() {
       return ['id', 'driverId', 'sectionId', 'regionId', 'currency', 'from', 'stopOvers', 'to', 'legs',
-              'pricePerSeat', 'departureAt', 'seats', 'car', 'notes', 'status', 'createdAt', 'updatedAt'];
+              'pricePerSeat', 'distanceKm', 'durationMin', 'departureAt', 'totalSeats', 'womenOnly', 'luggage',
+              'notes', 'vehicleId', 'vehicle', 'status', 'createdAt', 'updatedAt', 'parcelOffers'];
     }
 
-    // A ride as the Customer app publishes it: by an approved customer, in a
-    // Carpool section, departing ahead (within 6 months), 1 to 8 seats, a
-    // price per leg, the car; never bookedSeats nor a completion or
-    // cancellation field (the server's and the admin's).
+    // Phase 5 (APP-SPEC-CARPOOL-PARCELS-QUISHIBA-5 2.3, 4; replaces phase
+    // 3's parcelSpace, no longer written): what the traveller carries for
+    // senders, one line per item type {categoryId, price per unit, quantity
+    // in the type's unit (kg, items or bags)}, 1 to 10 lines, where the
+    // section takes parcels (carpoolSettings.parcel.enabled). Never
+    // parcelBooked, bookedKg nor parcelSpace (not in cpRideKeys). Only each
+    // line's price is checked: a number >= 0, the money the website charges
+    // (a line that is no map or has no price is an error, which refuses the
+    // write). The budget allows no more: a ride with 5 stop-overs, women
+    // only, by a traveller the section must approve, with 10 lines evaluates
+    // about 975 of the 1000 expressions with this check alone (measured 10
+    // Dec 2026); checking the quantity too goes over. NOT CHECKED HERE (the
+    // app checks them; the website's server must too): categoryId a published
+    // carpool_item_types, quantity > 0 (whole for items and bags), the price
+    // within the type's priceLimits[regionId] (a line outside them is only
+    // not offered, spec 2.3), no other key in a line. Unrolled (rules cannot
+    // loop) in two halves, so that 10 lines test the size 5 times, not 9; an
+    // index past the end is an error, hence the size first.
+    function cpParcelOffersOk(o, settings) {
+      return o is list && o.size() <= 10
+        && (o.size() <= 5
+            ? (o[0].price >= 0 && (o.size() < 2 || o[1].price >= 0) && (o.size() < 3 || o[2].price >= 0)
+               && (o.size() < 4 || o[3].price >= 0) && (o.size() < 5 || o[4].price >= 0))
+            : (o[0].price >= 0 && o[1].price >= 0 && o[2].price >= 0 && o[3].price >= 0 && o[4].price >= 0 && o[5].price >= 0
+               && (o.size() < 7 || o[6].price >= 0) && (o.size() < 8 || o[7].price >= 0) && (o.size() < 9 || o[8].price >= 0)
+               && (o.size() < 10 || o[9].price >= 0)))
+        && settings.get('parcel', {}).get('enabled', false) == true;
+    }
+
+    // A ride as the Customer app publishes it (CpRules.newRide): in a Carpool
+    // section, by a customer the admin approved when the section asks for it
+    // (publishNeedsVerification, true when missing), departing ahead (within
+    // 6 months), a price per leg, one of the driver's cars, 0 to 5 bags, women
+    // only by a woman; never bookedSeats nor a completion or cancellation
+    // field (the server's and the admin's). The section and the profile are
+    // read once each (lets keep their value: the budget, see
+    // cpParcelOffersOk).
     function cpRideCreateOk(id) {
       let d = request.resource.data;
+      let sec = get(reSectionDoc(d.sectionId)).data;
+      let me = myProfile();
       return d.keys().hasOnly(cpRideKeys())
         && d.id == id && id.matches('cpr_[0-9]+_[a-z0-9]{10}')
         && d.driverId == uid() && d.status == 'published'
         && d.createdAt == request.time && d.updatedAt == request.time
-        && hasProfile() && flag(myProfile(), 'carpoolDocumentVerify')
-        && d.sectionId is string && d.sectionId != '' && exists(reSectionDoc(d.sectionId))
-        && get(reSectionDoc(d.sectionId)).data.get('serviceTypeFlag', '') == 'carpool-service'
-        && d.regionId is string && d.regionId != ''
-        && d.currency is string && d.currency.size() > 0 && d.currency.size() <= 5
+        && hasProfile()
+        && d.sectionId > ''
+        && sec.get('serviceTypeFlag', '') == 'carpool-service'
+        && (sec.get('carpoolSettings', {}).get('publishNeedsVerification', true) == false
+            || flag(me, 'carpoolDocumentVerify'))
+        && d.regionId > '' && d.currency > '' && d.currency.size() <= 5
         && cpPointOk(d.from) && cpPointOk(d.to) && cpStopsOk(d.stopOvers)
-        && cpLegsOk(d.legs, d.stopOvers.size() + 1)
-        && d.pricePerSeat is number && d.pricePerSeat > 0
-        && d.departureAt is timestamp && d.departureAt > request.time
+        && d.legs is list && d.legs.size() == d.stopOvers.size() + 1 && cpLegsOk(d.legs)
+        && d.pricePerSeat > 0
+        && (d.get('distanceKm', null) == null || d.distanceKm > 0)
+        && (d.get('durationMin', null) == null || (d.durationMin is int && d.durationMin > 0))
+        && d.departureAt > request.time
         && d.departureAt < request.time + duration.value(183, 'd')
-        && d.seats is int && d.seats >= 1 && d.seats <= 8
-        && cpCarOk(d.car)
-        && d.notes is string && d.notes.size() <= 500;
+        && d.vehicleId > '' && cpRideVehicleOk(d.vehicle, get(cpVehicleDoc(d.vehicleId)).data, d.totalSeats)
+        && d.luggage is int && d.luggage >= 0 && d.luggage <= 5
+        && d.womenOnly is bool && (!d.womenOnly || txt(me, 'gender') == 'female')
+        && d.notes is string && d.notes.size() <= 500
+        && (!('parcelOffers' in d) || cpParcelOffersOk(d.parcelOffers, sec.get('carpoolSettings', {})));
     }
 
     // Spec 3.2: start (published -> ongoing, from 2 hours before departure,
@@ -2080,6 +2198,24 @@ service cloud.firestore {
         && r.status == 'published' && request.time < r.departureAt;
     }
 
+    // Phase 3 (APP-SPEC-CARPOOL-PARCELS-3 3.2, 4): the traveller types the
+    // delivery code the receiver gives: deliveryCodeEntered, 6 digits, on an
+    // accepted parcel neither locked nor being checked (the server clears the
+    // code it checked), with updatedAt only. The answer (accepted / refused)
+    // is cpDriverAnswerOk's and the sender's cancel cpPassengerCancelOk's, as
+    // for seats; deliveryCodeAttempts, deliveryCodeLocked, delivered*,
+    // weightKg, quantity, unitPrice, paymentStatus and the amounts are the
+    // server's. Phase 5: a parcel from an accepted offer starts accepted
+    // (no answer step) and takes its code the same way.
+    function cpDeliveryCodeOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      return o.driverId == uid() && o.get('kind', 'seat') == 'parcel' && o.status == 'accepted'
+        && o.get('deliveryCodeLocked', false) != true && o.get('deliveryCodeEntered', '') == ''
+        && changedKeys().hasOnly(['deliveryCodeEntered', 'updatedAt']) && d.updatedAt == request.time
+        && d.deliveryCodeEntered is string && d.deliveryCodeEntered.matches('[0-9]{6}');
+    }
+
     // Read by every signed-in user (the search, a booking's ride); listed
     // when published (the search filters on status) or by its driver (My
     // rides filters on driverId).
@@ -2098,8 +2234,237 @@ service cloud.firestore {
       allow get: if (signedIn() && (resource == null || resource.data.passengerId == uid() || resource.data.driverId == uid())) || isAdmin();
       allow list: if (signedIn() && (resource.data.passengerId == uid() || resource.data.driverId == uid())) || isAdmin();
       allow create: if isAdmin();
-      allow update: if signedIn() && (cpDriverAnswerOk() || cpPassengerCancelOk() || isAdmin());
+      allow update: if signedIn() && (cpDriverAnswerOk() || cpPassengerCancelOk() || cpDeliveryCodeOk() || isAdmin());
       allow delete: if isAdmin();
+    }
+
+    // carpool_parcel_codes/{bookingId} (phase 3 2.4, 4): a parcel's delivery
+    // code, made by the server at payment and its only copy. A get by the
+    // parcel's sender (senderId) alone: never the traveller, who must get it
+    // from the receiver. A missing code reads as missing (the sender's page
+    // follows it until the payment is confirmed). Written by the server.
+    match /carpool_parcel_codes/{bookingId} {
+      allow get: if (signedIn() && (resource == null || resource.data.senderId == uid())) || isAdmin();
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 5 (APP-SPEC-CARPOOL-PARCELS-QUISHIBA-5 2.1, 2.5-2.7, 4): parcels
+    // the Quishiba way. carpool_item_types are the admin's (read by everyone,
+    // signed out too: the website's lists). A sender posts a shipping request
+    // (carpool_parcel_requests) in their region; travellers make offers
+    // (carpool_parcel_offers) tied to one of their published rides; the
+    // sender accepts one by paying it on the website, whose server writes the
+    // parcel (carpool_bookings, status accepted), the code, the request
+    // (accepted, acceptedOfferId, bookingId) and the offers (accepted /
+    // declined, bookingId) in one go. The apps write requests and offers
+    // with the fields below, close their own request and withdraw their own
+    // offer; never accepted, declined, acceptedOfferId nor bookingId.
+    // NOT CHECKED HERE (the app checks it; the server should too): that the
+    // request's region is the sender's own (users.regionIds, else the
+    // section region of their country: spec 3.4.2), and the request's
+    // quantity against the item type (kg to 0.1 up to maxWeightKg; items and
+    // bags whole, up to 50).
+    // -------------------------------------------------------------------------
+    function cpItemTypeDoc(id) { return /databases/$(database)/documents/carpool_item_types/$(id); }
+    function cpParcelRequestDoc(id) { return /databases/$(database)/documents/carpool_parcel_requests/$(id); }
+
+    match /carpool_item_types/{typeId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    function cpRequestKeys() {
+      return ['id', 'senderId', 'sectionId', 'regionId', 'currency', 'from', 'to', 'dateFrom', 'dateTo', 'categoryId',
+              'categoryTitle', 'categoryIcon', 'unit', 'bagKg', 'quantity', 'contents', 'receiver', 'budget', 'status',
+              'source', 'createdAt', 'updatedAt'];
+    }
+
+    // A request as the Customer app posts it (spec 2.5, 3.4.2): open, the
+    // sender's own, in a Carpool section taking parcels and one of its
+    // regions, a date window not over yet, a published item type with its
+    // unit, a quantity, the contents (1-500), the receiver (a name, the
+    // region's dial code and 5-14 digits: "+237 650112233"), a budget or
+    // none. Each field is read below, so a missing one refuses the write.
+    function cpRequestCreateOk(id) {
+      let d = request.resource.data;
+      let sec = get(reSectionDoc(d.sectionId)).data;
+      let t = get(cpItemTypeDoc(d.categoryId)).data;
+      return d.keys().hasOnly(cpRequestKeys())
+        && d.id == id && id.matches('cpr_[0-9]+_[a-z0-9]{10}')
+        && d.senderId == uid() && hasProfile()
+        && d.status == 'open' && d.source == 'app'
+        && d.createdAt == request.time && d.updatedAt == request.time
+        && sec.get('serviceTypeFlag', '') == 'carpool-service'
+        && sec.get('carpoolSettings', {}).get('parcel', {}).get('enabled', false) == true
+        && d.regionId in sec.get('regionIds', [])
+        && d.currency > '' && d.currency.size() <= 5
+        && cpPointOk(d.from) && cpPointOk(d.to)
+        && d.dateFrom is timestamp && d.dateTo is timestamp && d.dateTo >= d.dateFrom && d.dateTo > request.time
+        && t.get('publish', false) == true && d.unit in ['kg', 'item', 'bag'] && d.unit == t.get('unit', '')
+        && d.categoryTitle is string && d.categoryTitle.size() <= 60
+        && d.categoryIcon is string && d.categoryIcon.size() <= 40
+        && (d.bagKg == null || d.bagKg > 0)
+        && d.quantity > 0
+        && d.contents is string && d.contents.size() >= 1 && d.contents.size() <= 500
+        && d.receiver.keys().hasOnly(['name', 'phone'])
+        && d.receiver.name is string && d.receiver.name.size() >= 1 && d.receiver.name.size() <= 80
+        && d.receiver.phone is string && d.receiver.phone.matches('[+][0-9]{1,4} [0-9]{5,14}')
+        && (d.budget == null || d.budget > 0);
+    }
+
+    // Spec 3.4.5, 4: the sender closes their own open request: status,
+    // cancelledBy sender, updatedAt (the admin also writes cancelReason and
+    // cancelledAt, with its own rights).
+    function cpRequestCancelOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      return o.senderId == uid() && o.status == 'open'
+        && changedKeys().hasOnly(['status', 'cancelledBy', 'updatedAt'])
+        && d.status == 'cancelled' && d.cancelledBy == 'sender' && d.updatedAt == request.time;
+    }
+
+    // Read by signed-in users (the lists filter on sectionId, regionId and
+    // status; My shipping requests on senderId).
+    match /carpool_parcel_requests/{requestId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && (cpRequestCreateOk(requestId) || isAdmin());
+      allow update: if signedIn() && (cpRequestCancelOk() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    function cpOfferKeys() {
+      return ['id', 'requestId', 'travellerId', 'rideId', 'price', 'currency', 'note', 'status', 'source', 'createdAt', 'updatedAt'];
+    }
+
+    // An offer as the Customer app makes it (spec 2.6, 2.7, 3.4.3): pending,
+    // the traveller's own, on someone else's open request whose window is not
+    // over, tied to one of the traveller's published rides departing later
+    // in the request's section; a traveller the admin approved when the
+    // section asks for it to publish (publishNeedsVerification, true when
+    // missing); the total price in the request's currency, its price per
+    // unit (price / quantity, compared as price against limit x quantity)
+    // within the item type's priceLimits[request's region] (a missing or
+    // null region or bound, or a type deleted since: no limit); a note up
+    // to 300.
+    function cpOfferCreateOk(id) {
+      let d = request.resource.data;
+      let q = get(cpParcelRequestDoc(d.requestId)).data;
+      let r = get(cpRideDoc(d.rideId)).data;
+      let type = get(cpItemTypeDoc(q.categoryId));
+      let limits = type == null ? {} : type.data.get('priceLimits', {});
+      let lim0 = limits == null ? null : limits.get(q.regionId, null);
+      let lim = lim0 == null ? {} : lim0;
+      return d.keys().hasOnly(cpOfferKeys())
+        && d.id == id && id.matches('cpo_[0-9]+_[a-z0-9]{10}')
+        && d.travellerId == uid() && hasProfile()
+        && d.status == 'pending' && d.source == 'app'
+        && d.createdAt == request.time && d.updatedAt == request.time
+        && q.status == 'open' && q.dateTo > request.time && q.senderId != uid()
+        && d.currency == q.currency
+        && r.driverId == uid() && r.status == 'published' && r.departureAt > request.time && r.sectionId == q.sectionId
+        && (get(reSectionDoc(q.sectionId)).data.get('carpoolSettings', {}).get('publishNeedsVerification', true) == false
+            || flag(myProfile(), 'carpoolDocumentVerify'))
+        && d.price > 0
+        && (lim.get('min', null) == null || d.price >= lim.min * q.quantity)
+        && (lim.get('max', null) == null || d.price <= lim.max * q.quantity)
+        && d.note is string && d.note.size() <= 300;
+    }
+
+    // Spec 3.4.3: the traveller withdraws their pending offer (also before
+    // making a new one on the same request, in the same batch).
+    function cpOfferWithdrawOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      return o.travellerId == uid() && o.status == 'pending'
+        && changedKeys().hasOnly(['status', 'updatedAt']) && d.status == 'withdrawn' && d.updatedAt == request.time;
+    }
+
+    // Read by its traveller (lists filter on travellerId) or by the
+    // request's sender (lists filter on requestId: the rules read that
+    // request).
+    match /carpool_parcel_offers/{offerId} {
+      allow read: if (signedIn() && (resource.data.travellerId == uid()
+                                     || get(cpParcelRequestDoc(resource.data.requestId)).data.senderId == uid())) || isAdmin();
+      allow create: if signedIn() && (cpOfferCreateOk(offerId) || isAdmin());
+      allow update: if signedIn() && (cpOfferWithdrawOk() || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // carpool_vehicles/{cpv_...} (phase 1 2.4): a customer's cars, read and
+    // written by their owner (and the admin); passengers see the copy a ride
+    // carries. Photos are Storage URLs under carpool_vehicles/{uid}/.
+    //
+    // Carpool's own catalogue (phase 6 2.1; replaces vehicle_type / car_make
+    // / car_model for carpool): read signed-in, written by the admin only.
+    match /carpool_vehicle_types/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /carpool_vehicle_brands/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /carpool_vehicle_models/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    function cpVehicleKeys() {
+      return ['id', 'userId', 'regionId', 'vehicleTypeId', 'makeId', 'makeName', 'modelId', 'modelName',
+              'plateNumber', 'color', 'year', 'seats', 'photos', 'source', 'createdAt', 'updatedAt'];
+    }
+    function cpPhotoOk(u) { return u is string && u.size() <= 1000 && u.matches('https?://.+'); }
+    // CpRules.vehicleWrite: a type ('' while the admin has none, phase 6
+    // 2.1), make and model, the plate (20 characters at most), the colour,
+    // the year or null, 2 to 9 seats with the driver's, 1 to 3 photos
+    // (phase 6), source 'app' or 'website'.
+    function cpVehicleOk(id) {
+      let d = request.resource.data;
+      let p = d.photos;
+      return d.keys().hasOnly(cpVehicleKeys())
+        && d.id == id && id.matches('cpv_[0-9]+_[a-z0-9]{10}') && d.userId == uid()
+        && d.updatedAt == request.time
+        && d.regionId is string && d.vehicleTypeId is string
+        && d.get('source', 'app') in ['app', 'website']
+        && d.makeId is string && d.modelId is string
+        && d.makeName is string && d.makeName.size() > 0 && d.makeName.size() <= 60
+        && d.modelName is string && d.modelName.size() > 0 && d.modelName.size() <= 60
+        && d.plateNumber is string && d.plateNumber.size() > 0 && d.plateNumber.size() <= 20
+        && d.color is string && d.color.size() > 0 && d.color.size() <= 40
+        && (d.get('year', null) == null || (d.year is int && d.year >= 1950 && d.year <= 2100))
+        && d.seats is int && d.seats >= 2 && d.seats <= 9
+        && p is list && p.size() >= 1 && p.size() <= 3
+        && cpPhotoOk(p[0]) && (p.size() < 2 || cpPhotoOk(p[1])) && (p.size() < 3 || cpPhotoOk(p[2]));
+    }
+
+    match /carpool_vehicles/{vehicleId} {
+      allow get: if (signedIn() && (resource == null || resource.data.userId == uid())) || isAdmin();
+      allow list: if (signedIn() && resource.data.userId == uid()) || isAdmin();
+      allow create: if signedIn() && ((cpVehicleOk(vehicleId) && request.resource.data.createdAt == request.time) || isAdmin());
+      allow update: if signedIn() && ((resource.data.userId == uid() && cpVehicleOk(vehicleId)
+          && request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null)) || isAdmin());
+      allow delete: if signedIn() && (resource.data.userId == uid() || isAdmin());
+    }
+
+    // carpool_reviews/{bookingId}_{fromId} (phase 1 2.7): one review per
+    // booking and person once the ride is completed (the booking completed,
+    // or accepted on a completed ride): the passenger rates the driver, the
+    // driver the passenger. Written in one transaction with the rating it
+    // adds to the rated account (users: cpReviewBumpOk). Read by its two
+    // people; a get of a missing review reads as missing (the app checks
+    // before offering to rate). Never changed or removed by an app: the
+    // admin hides one with `removed`.
+    function cpReviewCreateOk(id) {
+      let d = request.resource.data;
+      let b = get(cpBookingDoc(d.bookingId)).data;
+      return d.keys().hasOnly(['id', 'rideId', 'bookingId', 'fromId', 'toId', 'rating', 'comment', 'regionId', 'createdAt'])
+        && d.id == id && d.fromId == uid() && d.bookingId is string && id == d.bookingId + '_' + uid()
+        && d.createdAt == request.time
+        && d.rating is int && d.rating >= 1 && d.rating <= 5
+        && d.comment is string && d.comment.size() <= 500
+        && d.regionId is string && d.rideId == b.rideId
+        && ((b.passengerId == uid() && d.toId == b.driverId) || (b.driverId == uid() && d.toId == b.passengerId))
+        && (b.status == 'completed' || (b.status == 'accepted' && get(cpRideDoc(b.rideId)).data.status == 'completed'))
+        && txt(getAfter(userDoc(d.toId)).data, 'carpoolReviewLast') == id;
+    }
+
+    match /carpool_reviews/{reviewId} {
+      allow get: if (signedIn() && (resource == null || resource.data.fromId == uid() || resource.data.toId == uid())) || isAdmin();
+      allow list: if (signedIn() && (resource.data.fromId == uid() || resource.data.toId == uid())) || isAdmin();
+      allow create: if signedIn() && (cpReviewCreateOk(reviewId) || isAdmin());
+      allow update, delete: if isAdmin();
     }
 
     // People and money around them.

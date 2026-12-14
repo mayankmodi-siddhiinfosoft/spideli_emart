@@ -60,6 +60,7 @@ dependencies:
 
   # Authentication / User
   country_code_picker: ^3.4.1
+  font_awesome_flutter: ^11.0.0
   pin_code_fields: ^9.4.0 # held: 10.x reads material_ui Theme; this app uses flutter/material so PIN fields lose app theme (author says stay on 9.4)
   google_sign_in: ^7.2.0
   sign_in_with_apple: ^8.2.0

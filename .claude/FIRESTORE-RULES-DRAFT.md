@@ -450,8 +450,10 @@ Decisions and limits:
 
 ### 1.15 Spideli Carpool for people
 
-APP-SPEC-CARPOOL-PEOPLE-2-BOOKING-AND-MONEY section 4; tested by `finance/rules-test/test/carpool.test.js`
-(8 tests). A customer the admin approved publishes rides from the Customer app: `users/{uid}.carpoolDocumentVerify`
+APP-SPEC-CARPOOL-PEOPLE-2-BOOKING-AND-MONEY section 4, with the phase 1 fields of APP-SPEC-CARPOOL-PEOPLE.md
+(10 Dec 2026); tested by `finance/rules-test/test/carpool.test.js` (13 tests). A customer publishes rides from
+the Customer app, approved by the admin when the section asks for it (`carpoolSettings.publishNeedsVerification`,
+true when missing): `users/{uid}.carpoolDocumentVerify`
 is now a privileged key (nobody raises it on their own document or at sign-up; no other account, store or
 fleet owner changes it; dropping it on one's own document is allowed, like `isDocumentVerify`). Passengers book
 and pay on the website: its server writes `carpool_checkouts`, `carpool_bookings`, `carpool_rides.bookedSeats`
@@ -460,9 +462,12 @@ The apps write statuses only.
 
 | Path | Read | Write |
 |---|---|---|
-| `carpool_rides/{id}` | any signed-in user (get); lists: `status == 'published'` (the search) or `driverId == me` (My rides) | create by an approved customer: exactly the app's 17 fields (`CpRules.newRide`): id `cpr_<ms>_<10 chars>`, `driverId` me, `status 'published'`, server times, a section whose `serviceTypeFlag` is `carpool-service`, a departure ahead and within 183 days, 1 to 8 seats, at most 5 stop-overs and one price per leg, the car with its plate; never `bookedSeats`. The driver: published → ongoing from 2 hours before departure; ongoing → completed; published / ongoing → cancelled with `cancelledBy 'driver'`, a reason (1 to 300) and `cancelledAt` the server's time; each with `updatedAt` only. The admin: anything (`completedBy 'admin'`, `completedAt`). |
+| `carpool_rides/{id}` | any signed-in user (get); lists: `status == 'published'` (the search) or `driverId == me` (My rides) | create by a customer with a profile, approved when the section asks for it: exactly the app's 22 fields (`CpRules.newRide`): id `cpr_<ms>_<10 chars>`, `driverId` me, `status 'published'`, server times, a section whose `serviceTypeFlag` is `carpool-service`, a departure ahead and within 183 days, points `{name, address, latitude, longitude}`, at most 5 stop-overs and one leg `{from, to, distanceKm, price > 0}` per part, `distanceKm` (> 0 or null), `durationMin` (whole minutes or null), `vehicleId` one of my cars and `vehicle` its copy (the same plate and seats), `totalSeats` 1 to the car's seats - 1, `luggage` 0 to 5, `womenOnly` only by a customer whose `gender` is `female`, notes up to 500; never `bookedSeats`. The driver: published → ongoing from 2 hours before departure; ongoing → completed; published / ongoing → cancelled with `cancelledBy 'driver'`, a reason (1 to 300) and `cancelledAt` the server's time; each with `updatedAt` only. The admin: anything (`completedBy 'admin'`, `completedAt`). |
 | `carpool_bookings/{id}` | its `passengerId` and its `driverId` (lists filter on one of them), the admin; a missing booking reads as missing | created by the server only; the driver: requested → accepted before `departureAt` while the ride is published or ongoing, requested → refused; the passenger: requested / accepted → cancelled with `cancelledBy 'passenger'`, a reason and `cancelledAt` the server's time, while the ride is published and before its departure; each with `updatedAt` only: never an amount, `paymentStatus`, `seats` or `refundReason` |
 | `carpool_checkouts/{id}` | the admin | the server (no match: the final wildcard) |
+| `carpool_vehicles/{id}` | its `userId` (lists filter on it), the admin; a missing car reads as missing | its owner: the app's 15 fields (`CpRules.vehicleWrite`): id `cpv_<ms>_<10 chars>`, a type, make and model, a plate (1 to 20), a colour (1 to 40), the year (1950 to 2100) or null, 2 to 9 seats, up to 4 photo links; `createdAt` set once, `updatedAt` the server's; removed by its owner |
+| `carpool_reviews/{bookingId}_{fromId}` | its `fromId` and `toId` (lists filter on one of them), the admin; a missing review reads as missing | created once by the booking's passenger (about its driver) or driver (about its passenger) when the booking is completed, or accepted on a completed ride: 1 to 5 stars, a comment up to 500, in the same write as the rating it adds (below); never changed or removed by an app |
+| `users/{id}` carpool keys | as before | `carpoolReviewSum` / `Count` / `Last` are privileged: only a review's writer changes them, in the review's write (the count + 1, the sum + its stars, Last its id, the review new); never on one's own account or at sign-up. `gender` (`male` / `female`), `carpoolBio` (up to 500) and `carpoolPreferences` (the four codes) are the account's own: no other account changes them |
 | `wallet/{id}`, carpool lines | as before | no app creates or changes one: `serviceType 'carpool-service'`, ids `refund_carpool_*`, `earning_carpool_*`, `cpb_*_c`, `cpc_*_r`, or an `order_id` `cpb_*` / `cpc_*`; the admin may |
 
 Decisions and limits:
@@ -473,11 +478,18 @@ Decisions and limits:
   cancellation by starting the ride days ahead (a passenger cancels only while the ride is published).
 - **A finished ride is the driver's word**: the rules cannot check that it took place; the admin completes or
   cancels forgotten rides.
-- **Field names** of the ride (`seats`, `car {brand, model, color, plate}`, `notes`, `legs [{price}]`,
-  `stopOvers`, `pricePerSeat`) are the Customer app's: check them against APP-SPEC-CARPOOL-PEOPLE.md
-  (phase 1) and the website before merging.
-- **Expression budget**: a ride with 5 stop-overs and 6 legs passes. Each point is checked by its size and
-  types: `keys().hasOnly` on every point used up the 1000 expressions a request may evaluate.
+- **Field names** of the ride are phase 1's (APP-SPEC-CARPOOL-PEOPLE.md 2.5: `totalSeats`, `vehicleId`,
+  `vehicle`, `legs [{from, to, distanceKm, price}]`, `luggage`, `womenOnly`); check the website reads the same
+  before merging.
+- **Not checked by the rules** (the app checks them; the website's server should too): the price against the
+  section's suggestion (`priceVariationPercent`), the hours between two rides of a driver
+  (`hoursBetweenRides`: a query), a leg's points against the route and its length, and Verify Booking
+  (`bookingNeedsVerification`: the website's server creates the bookings).
+- **Expression budget**: a ride with 5 stop-overs and 6 legs passes with about 150 of the 1000 expressions a
+  request may evaluate to spare (measured 10 Dec 2026 by padding the rule). Each use of a function's argument
+  evaluates its path again, so the checks are short: a point is `keys().hasOnly`, a name `> ''` and two
+  numbers; a leg its keys and price; the guards test the list's size first (an index past the end is an
+  error that still evaluates the rest of the check).
 
 ---
 
@@ -518,7 +530,9 @@ the website are **not** in this table (check them before merging, section 5).
 | `brands` | R |  | R |  |  | TODO open |
 | `car_make`, `car_model` |  | R |  |  |  | config |
 | `carpool_bookings` | RWt |  |  |  |  | passenger / driver; statuses only (1.15) |
+| `carpool_reviews` | RWt |  |  |  |  | its two people; once, with the rating (1.15) |
 | `carpool_rides` | RWt |  |  |  |  | approved customer; statuses only (1.15) |
+| `carpool_vehicles` | RWD |  |  |  |  | its owner (1.15) |
 | `cashback` | R |  |  |  |  | config |
 | `cashback_redeem` | RW |  | RD |  |  | TODO open |
 | `chat` (+ `thread`) | t | t | t | RWDt | RWDt | TODO open |
@@ -673,7 +687,7 @@ Server only: `push_rate_limits` (sendPush), `parcel_sms_outbox`, `sms_log`
     `smsSent` at parcel creation, or the store panel assigns a platform driver
     / writes `Driver Pending` while signed in as a vendor (not the admin),
     the draft refuses it. Check both before merging (section 5).
-16. **A carpool car's plate** (`carpool_rides/{id}.car.plate`) is readable by
+16. **A carpool car's plate** (`carpool_rides/{id}.vehicle.plateNumber`) is readable by
     every signed-in user; the apps show it to a passenger only once the
     driver accepts (spec 3.4). Hiding it needs the plate out of the ride: a
     private subdocument the server copies onto the accepted bookings.
