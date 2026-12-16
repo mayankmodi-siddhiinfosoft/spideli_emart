@@ -722,6 +722,9 @@ const Map<String, String> arAR = {
   'Order Completed': 'تم إكمال الطلب',
   'Order Rejected': 'تم رفض الطلب',
   'Order Cancelled': 'تم إلغاء الطلب',
+  // On-demand booking statuses (Notification Center chips, 15 Dec 2026).
+  'Order Assigned': 'تم تعيين الطلب',
+  'Order Ongoing': 'الطلب قيد التنفيذ',
   'Driver Rejected': 'تم رفض السائق',
   'You can only cancel before pickup.': 'يمكنك الإلغاء فقط قبل الاستلام',
   'Refund for cancelled parcel order': 'استرداد المبلغ للطلب الملغي',
@@ -3571,6 +3574,10 @@ const Map<String, String> arAR = {
   "Professional tontine salary cap: ⅓ of salary (@amount)": "سقف التونتين المهنية: ⅓ الراتب (@amount)",
   "Requests in the Loan Centre are open to all platform members.": "طلبات مركز القروض مفتوحة لجميع أعضاء المنصة.",
   "A guarantor is optional. If you name one, an invitation will be sent to confirm their guarantee.": "الضامن اختياري. إذا حددت ضامنًا، فسيتم إرسال دعوة إليه لتأكيد ضمانه.",
+  // F41: no guarantor in a Professional or an Association tontine (14 Dec 2026).
+  "No guarantor needed: @sponsor answers for this tontine's loans.": "لا حاجة إلى ضامن: قروض هذه التونتين على مسؤولية @sponsor.",
+  "No guarantor needed: the company behind this tontine answers for its loans.": "لا حاجة إلى ضامن: قروض هذه التونتين على مسؤولية الشركة التي ترعاها.",
+  "No guarantor needed: the association behind this tontine answers for its loans.": "لا حاجة إلى ضامن: قروض هذه التونتين على مسؤولية الجمعية التي ترعاها.",
   "Confirm your e-mail": "أكّد بريدك الإلكتروني",
   "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "أرسلنا رابطًا إلى @email: اضغط عليه لتأكيد بريدك الإلكتروني، ثم سجّل الدخول. تحقّق من مجلد الرسائل غير المرغوب فيها أيضًا.",
   "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "تعذّر إرسال رسالة التأكيد الآن. انتقل إلى تسجيل الدخول واستخدم «إعادة إرسال البريد».",
@@ -4038,7 +4045,8 @@ const Map<String, String> arAR = {
   "1 to @n photos": "من 1 إلى @n صور",
   "Max. 2 people in the back": "شخصان كحد أقصى في المقعد الخلفي",
   "Remove this car": "احذف هذه السيارة",
-  "@km km": "@km كم",
+  // A no-break space keeps the number and its unit on one line.
+  "@km km": "@km\u00A0كم",
   "@m min": "@m د",
   "@h h @m min": "@h س @m د",
   "No luggage": "بدون أمتعة",
@@ -4545,4 +4553,15 @@ const Map<String, String> arAR = {
   "This project no longer takes reservations.": "لم يعد هذا المشروع يقبل الحجوزات.",
   "Choose a unit.": "اختر وحدة.",
   "This unit is no longer available.": "هذه الوحدة لم تعد متاحة.",
+  // The "More" services panel (15 Dec 2026): these showed in English.
+  "All services": "جميع الخدمات",
+  "Search services": "ابحث عن الخدمات",
+  "No services found": "لم يتم العثور على خدمات",
+  "Try another name.": "جرّب اسمًا آخر.",
+  "Others": "أخرى",
+  // F66 (15 Dec 2026): the tasks of an on-demand booking on its receipt.
+  'Tasks (@done of @count done)': 'المهام (@done من @count منجزة)',
+  'To do': 'للتنفيذ',
+  'Tasks still to pay': 'المهام المتبقية للدفع',
+  'No worker yet': 'لا يوجد عامل بعد',
 };

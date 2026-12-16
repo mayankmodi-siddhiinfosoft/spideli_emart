@@ -1,4 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:spideliprovider/model/onprovider_order_model.dart';
+import 'package:spideliprovider/model/provider_service_model.dart';
+import 'package:spideliprovider/model/user.dart';
+import 'package:spideliprovider/services/booking_notifier.dart';
 import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/services/push_message.dart';
 
@@ -319,6 +323,47 @@ void main() {
 
     test('a tap opens the booking', () {
       expect(providerTapTarget({'type': bookingPushType, 'event': BookingEvent.taskComment, 'orderId': 'b1'}), const ProviderTapTarget(ProviderTapKind.bookingDetails, 'b1'));
+    });
+  });
+
+  // Client report, 15 Dec 2026: the provider got "configurer les
+  // notifications" when a worker completed a task. Templates can now say which
+  // booking, service and task: the same {placeholders} in the three apps.
+  group('the placeholders of a booking or task template', () {
+    test('a booking push, then a task push', () {
+      expect(bookingPushValues(bookingId: 'o1', serviceName: 'Deep cleaning', customerName: 'Amina Bello', providerName: 'Paul Ngono'), {
+        'bookingId': 'o1',
+        'orderId': 'o1',
+        'serviceName': 'Deep cleaning',
+        'customerName': 'Amina Bello',
+        'providerName': 'Paul Ngono',
+      });
+      expect(bookingPushValues(bookingId: 'o1', taskTitle: ' Paint the kitchen ')['taskTitle'], 'Paint the kitchen');
+    });
+
+    test("a booking's values: its service, customer and provider; the task's title for a task push", () {
+      final OnProviderOrderModel order = OnProviderOrderModel(
+        id: 'o1',
+        authorID: 'c1',
+        author: User(firstName: 'Amina', lastName: 'Bello'),
+        provider: ProviderServiceModel(id: 's1', title: 'Deep cleaning', author: 'p1', authorName: 'Paul Ngono'),
+      );
+      expect(BookingNotifier.valuesOf(order), {
+        'bookingId': 'o1',
+        'orderId': 'o1',
+        'serviceName': 'Deep cleaning',
+        'customerName': 'Amina Bello',
+        'providerName': 'Paul Ngono',
+      });
+      expect(BookingNotifier.valuesOf(order, taskTitle: 'Paint the kitchen')['taskTitle'], 'Paint the kitchen');
+    });
+
+    test('a value the booking does not have is empty, never "null"', () {
+      final Map<String, String> values = bookingPushValues(bookingId: 'o1', serviceName: null, customerName: ' ', providerName: 'null');
+      expect(values['serviceName'], '');
+      expect(values['customerName'], '');
+      expect(values['providerName'], '');
+      expect(values.containsKey('taskTitle'), isFalse);
     });
   });
 }

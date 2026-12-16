@@ -126,7 +126,9 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
     final c = context.dsColors;
     final List<ReProperty> matching = _matching;
     final Map<String, String> typeNames = _typeNames;
-    final String title = (widget.section.name ?? '').trim().isEmpty ? "Real Estate".tr : widget.section.name!.tr;
+    // F62: the admin's French or English name; the typed title without one.
+    final String shown = widget.section.displayName;
+    final String title = shown.isEmpty ? "Real Estate".tr : shown;
     final int purposeIndex = switch (_search.purpose) { RePurpose.rent => 1, RePurpose.sale => 2, _ => 0 };
 
     Widget pad(Widget child) => SliverToBoxAdapter(child: DsResponsive(maxWidth: DsLayout.wideMax, child: Padding(padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg), child: child)));

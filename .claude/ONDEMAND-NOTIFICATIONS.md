@@ -39,15 +39,100 @@ template (looked up by `type`; `subject` = title, `message` = body), sent
 through each app's template path (`sendFcmMessage(templateType, ...)` →
 `FireStoreUtils.getNotificationContent(type)`). No notification text is
 written in the apps (client rule, 3 Oct 2026): no static, translated or
-fallback title/body. A missing template keeps each app's existing behaviour
-(provider: nothing sent; customer / worker: their `getNotificationContent`
-result as before). Do NOT write to Firestore templates from the apps.
+fallback title/body. **A missing template: nothing is sent**, in all three
+apps (and the worker's push records nothing in the customer's Notification
+Center). Until 15 Dec 2026 the customer and worker apps sent the
+`getNotificationContent` stub instead ("setup notification" / "Notification
+setup is pending", in the SENDER's language): client report 15 Dec 2026, a
+worker completing a task sent "configurer les notifications / La
+configuration des notifications est en attente" to the provider and the
+customer. Do NOT write to Firestore templates from the apps.
 
 Templates used: `booking_placed`, `service_cancelled`, `booking_paid`,
 `extra_charges_paid`, `provider_accepted`, `provider_rejected`,
 `provider_rejected_worker`, `provider_self_assigned`, `worker_assigned`,
 `worker_assigned_customer`, `worker_changed_customer`, `worker_unassigned`,
-`service_intransit`, `stop_time`, `service_charges`, `service_completed`.
+`service_intransit`, `stop_time`, `service_charges`, `service_completed`,
+`task_added`, `task_done`, `task_comment`, `task_payment_due`.
+
+### Placeholders (15 Dec 2026)
+
+Every booking and task push fills these `{placeholders}` in its template's
+subject and message (`PushTemplateText.fill`, names case-insensitive), with
+the same names and values whichever app sends it (customer
+`OnDemandNotifier.valuesFor`, provider `BookingNotifier.valuesOf`, worker
+`JobActions.pushValues`):
+
+| Placeholder | Value |
+|---|---|
+| `{serviceName}` | the booked service's title (`order.provider.title`) |
+| `{customerName}` | the customer's name (`order.author`) |
+| `{providerName}` | the provider's name (`order.provider.authorName`) |
+| `{bookingId}` / `{orderId}` | the booking id |
+| `{taskTitle}` | the task's title (task events only) |
+
+A value the booking does not have is replaced by nothing; a placeholder not in
+this list stays as written. Builds before 15 Dec 2026 send the placeholders
+unfilled.
+
+### Suggested templates and the rollout order
+
+`.claude/seed_ondemand_templates.py` creates the missing ones (create-only:
+an existing template is never changed; dry run unless `--apply`; `--emulator`
+for the local emulator). The admin can reword them at any time.
+
+It judges a template the way the apps do: they read the first template (by
+document id) whose `type` is exactly the push's, and send nothing when it has
+neither subject nor message. The script lists, for the admin to fix in Admin >
+Dynamic Notifications, and does not create again: such a blank template;
+several templates of one type (it names the one the apps use); and a type that
+differs only by case or spaces (`Task_done`, `task_done `), which the apps
+never read.
+
+Builds before 15 Dec 2026 fill no placeholder: they send `{serviceName}` as
+written. And older Customer and Worker builds keep sending the "setup
+notification" stub for every template that does not exist. So, on live:
+
+1. Now: the **plain** texts (the script's default): no placeholders, right on
+   every build, and they end the stub push on phones not updated yet.
+2. Once every phone has the new Customer, Provider and Worker apps:
+   `--upgrade --apply` replaces each plain text that is still the script's own
+   by its placeholder text (or the admin rewords them on the panel). Each
+   write checks that the template has not changed since the script read it,
+   so an edit the admin makes meanwhile is kept.
+
+`--placeholders` creates the placeholder texts directly (new builds only).
+
+| Template | To | Subject | Plain message | Message with placeholders |
+|---|---|---|---|---|
+| `booking_placed` | provider | New booking | You have a new booking. Open Bookings to accept or decline it. | {customerName} booked {serviceName}. Open Bookings to accept or decline it. |
+| `service_cancelled` | provider, worker | Booking cancelled | The customer cancelled a booking. | {customerName} cancelled the {serviceName} booking. |
+| `booking_paid` | provider, worker | Payment received | The customer made a payment on a booking. | {customerName} made a payment on the {serviceName} booking. |
+| `extra_charges_paid` | provider, worker | Extra charges paid | The customer paid the extra charges of a booking. | {customerName} paid the extra charges of the {serviceName} booking. |
+| `provider_accepted` | customer | Booking accepted | Your booking was accepted. | {providerName} accepted your {serviceName} booking. |
+| `provider_rejected` | customer | Booking declined | Your booking was declined. | {providerName} declined your {serviceName} booking. |
+| `provider_rejected_worker` | worker | Job cancelled | The provider cancelled a job assigned to you. | {providerName} cancelled the {serviceName} job for {customerName}. |
+| `provider_self_assigned` | customer | Your provider is on it | Your provider will carry out your booking. | {providerName} will carry out your {serviceName} booking. |
+| `worker_assigned` | worker | New job | You were assigned a new job. | {providerName} assigned you the {serviceName} job for {customerName}. |
+| `worker_assigned_customer` | customer | Worker assigned | A worker was assigned to your booking. | A worker was assigned to your {serviceName} booking. |
+| `worker_changed_customer` | customer | Worker changed | Another worker will carry out your booking. | Another worker will carry out your {serviceName} booking. |
+| `worker_unassigned` | worker | Job removed | You were removed from a job. | {providerName} removed you from the {serviceName} job for {customerName}. |
+| `service_intransit` | customer | Service started | Your booking has started. | Your {serviceName} booking has started. |
+| `stop_time` | customer | Time stopped | The time of your booking was stopped. | The time of your {serviceName} booking was stopped. |
+| `service_charges` | customer | Extra charges added | Extra charges were added to your booking. Please check and pay them. | Extra charges were added to your {serviceName} booking. Please check and pay them. |
+| `service_completed` | customer | Service completed | Your booking is completed. | Your {serviceName} booking is completed. |
+| `task_added` | customer, worker | New task | A task was added to a booking. | Task "{taskTitle}" was added to the {serviceName} booking. |
+| `task_done` | customer, provider | Task done | A task of a booking is done. | Task "{taskTitle}" of the {serviceName} booking is done. |
+| `task_comment` | customer, provider, worker | New comment on a task | There is a new comment on a task of a booking. | New comment on task "{taskTitle}" of the {serviceName} booking. |
+| `task_payment_due` | customer | Task to pay | A task of your booking is done. Please pay for it. | Task "{taskTitle}" of your {serviceName} booking is done. Please pay for it. |
+
+`booking_paid` is also sent when the customer pays some of the tasks of a task
+job (`OnDemandPaymentController._tasksPlan`): never word it "the booking is
+paid".
+
+The stub entries older Worker builds wrote in customers' Notification Centers
+(`users/{uid}/notifications`, `source` `worker`, title "setup notification" or
+"configurer les notifications") stay there: nothing removes them.
 
 ## Events
 
@@ -106,6 +191,7 @@ list and never crashes.
   `customer/lib/service/on_demand_notifier.dart`; worker through
   `spideli_worker/lib/ui/booking_list/job_actions.dart` `JobActions.notifyCustomer`.
 - Task pushes (2 Nov 2026) are not de-duplicated, so two comments in a row are
-  two pushes. Their templates are the panel's to add: until then nothing is sent.
+  two pushes. Their templates are the panel's to add: until then nothing is
+  sent (true in every app since 15 Dec 2026; the worker sent the stub before).
 - Fixed: the customer's cancel flow used to send the `booking_placed`
   template ("New Booking Received") to the provider.

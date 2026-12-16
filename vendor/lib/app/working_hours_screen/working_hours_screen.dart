@@ -212,7 +212,9 @@ class WorkingHoursScreen extends StatelessWidget {
                       if (startTime.isAfter(endTime)) {
                         ShowToastDialog.showToast("Please select Valid Time".tr);
                       } else {
-                        if (endTimeOfDay.format(context).toString() == "12:00 AM") {
+                        // Midnight, by the time itself: its shown text is
+                        // "12:00 AM" only on an English 12-hour phone.
+                        if (endTimeOfDay.hour == 0 && endTimeOfDay.minute == 0) {
                           controller.workingHours[index].timeslot![indexTimeSlot].to = DateFormat(
                             'HH:mm',
                           ).format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, 23, 59));

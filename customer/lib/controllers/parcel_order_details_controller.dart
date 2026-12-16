@@ -200,8 +200,16 @@ class ParcelOrderDetailsController extends GetxController {
     return DateFormat("dd MMM yyyy, hh:mm a").format(dateTime);
   }
 
+  /// The order's category (for its picture): the one whose id the order
+  /// saved at booking (`parcelCategoryID`), so a category the admin renamed
+  /// since is still found. An order saved without the id, or whose category
+  /// is no longer listed, is matched by the title it copied (`parcelType`),
+  /// as before.
   ParcelCategory? getSelectedCategory() {
     try {
+      final String id = (parcelOrder.value.parcelCategoryID ?? '').trim();
+      final ParcelCategory? byId = id.isEmpty ? null : parcelCategory.firstWhereOrNull((cat) => (cat.id ?? '').trim() == id);
+      if (byId != null) return byId;
       return parcelCategory.firstWhere((cat) => cat.title?.toLowerCase().trim() == parcelOrder.value.parcelType?.toLowerCase().trim(), orElse: () => ParcelCategory());
     } catch (e) {
       return null;

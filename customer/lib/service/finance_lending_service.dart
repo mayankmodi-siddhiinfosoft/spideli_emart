@@ -217,7 +217,53 @@ abstract final class FinanceLendingService {
 
   /// Tests: forgets the loans read by [keptLoan].
   @visibleForTesting
-  static void resetKept() => _kept.clear();
+  static void resetKept() {
+    _kept.clear();
+    _sponsorNames.clear();
+    _sponsorTontines.clear();
+  }
+
+  static final Map<String, Future<String>> _sponsorNames = {};
+  static final Map<String, Future<(String, String)?>> _sponsorTontines = {};
+
+  /// F41: the name of the company or association sponsoring a tontine
+  /// ([sponsorId], `tontines/{id}.sponsorId`): its business name
+  /// (`users/{uid}.businessProfile.companyName`), else the account's name;
+  /// '' without a sponsor or when it cannot be read (a failed read is tried
+  /// again next time). Read once per session.
+  static Future<String> sponsorName(String? sponsorId) {
+    final String id = (sponsorId ?? '').trim();
+    if (id.isEmpty) return Future.value('');
+    return _sponsorNames[id] ??= () async {
+      try {
+        final Map<String, dynamic>? m = (await _db.collection('users').doc(id).get().timeout(FinanceLedger.readLimit)).data();
+        if (m == null) return '';
+        final dynamic profile = m['businessProfile'];
+        final String company = profile is Map ? (profile['companyName']?.toString().trim() ?? '') : '';
+        if (company.isNotEmpty) return company;
+        return '${m['firstName'] ?? ''} ${m['lastName'] ?? ''}'.trim();
+      } catch (_) {
+        _sponsorNames.remove(id);
+        return '';
+      }
+    }();
+  }
+
+  /// F41: for a loan in tontine [groupId], who answers for it when the
+  /// tontine asks for no guarantor (a Professional or an Association one):
+  /// its type and its sponsor's name ([sponsorName], '' unnamed). Null for a
+  /// Group tontine, or when the tontine cannot be read.
+  static Future<(String, String)?> sponsorFor(String groupId) => _sponsorTontines[groupId] ??= () async {
+        try {
+          final Map<String, dynamic>? t = (await _db.collection('tontines').doc(groupId).get().timeout(FinanceLedger.readLimit)).data();
+          final String type = t?['type']?.toString().trim() ?? '';
+          if (t == null || !LoanChecks.sponsorAnswers(type)) return null;
+          return (type, await sponsorName(t['sponsorId']?.toString()));
+        } catch (_) {
+          _sponsorTontines.remove(groupId);
+          return null;
+        }
+      }();
 
   /// The balance of the user's Finance wallet in [currency], the one a
   /// guarantor is paid back from (`wallet_{uid}_{CUR}`): 0 without an active one.
@@ -306,9 +352,20 @@ abstract final class FinanceLendingService {
       if (group == null) throw const FinanceException('state_changed');
       members = _strings(group['memberIds']);
     }
-    // Client point 41: an Association or a Professional tontine asks for no
-    // guarantor (the form shows no field for one there).
-    final bool guarantorReq = LoanChecks.guarantorRequired(config, isPublic: isPublic, tontineType: group?['type']?.toString());
+    // Client point 41 (F41): an Association or a Professional tontine asks
+    // for no guarantor, its sponsor answers for its loans: none is written
+    // or invited there, even if one was given (the form shows no field for
+    // one). A Group tontine follows its region's tontine settings
+    // (`group.guarantorRequired`, missing = true; required while unread).
+    final String? tontineType = group?['type']?.toString();
+    final bool sponsorAnswers = group != null && LoanChecks.sponsorAnswers(tontineType);
+    final String? guarantor = sponsorAnswers ? null : guarantorUserId;
+    bool? groupSetting;
+    if (group != null && !sponsorAnswers) {
+      final String tontineRegion = group['regionId']?.toString() ?? '';
+      groupSetting = await FinanceGroupService.groupGuarantorRequired(regionId: tontineRegion.isNotEmpty ? tontineRegion : null);
+    }
+    final bool guarantorReq = LoanChecks.guarantorRequired(config, isPublic: isPublic, tontineType: tontineType, groupSetting: groupSetting);
     // A Professional tontine: at most a third of the salary its administrator
     // confirmed, read here (the form's figure may be stale or another
     // tontine's); the rules check the same.
@@ -332,7 +389,7 @@ abstract final class FinanceLendingService {
       restricted: restriction?.covers(FinanceRestriction.loans) ?? false,
       salaryCap: cap,
       guarantorRequired: guarantorReq,
-      guarantorUserId: guarantorUserId,
+      guarantorUserId: guarantor,
       isPublic: isPublic,
       // F35: a guarantor paid for the user: they pay them back first.
       owesGuarantor: restriction?.isGuarantorPaid ?? false,
@@ -373,7 +430,7 @@ abstract final class FinanceLendingService {
         anonymous: anonymous,
         interestPercent: interestPercent,
         salaryCap: cap,
-        guarantorUserId: guarantorUserId,
+        guarantorUserId: guarantor,
         liablePartyId: liablePartyId,
         scoreBand: scoreBand,
         fees: fees,
@@ -384,8 +441,8 @@ abstract final class FinanceLendingService {
     ));
     // Waited for: this is where a request gets its anonymous copy.
     await TransactionGuard.after(() => _syncOffer(loanId));
-    if (guarantorUserId != null && guarantorUserId.isNotEmpty) {
-      unawaited(_notify('loan_guarantor_request', [guarantorUserId], Loan(
+    if (guarantor != null && guarantor.isNotEmpty) {
+      unawaited(_notify('loan_guarantor_request', [guarantor], Loan(
         id: loanId,
         borrowerId: uid,
         groupId: groupId ?? '',

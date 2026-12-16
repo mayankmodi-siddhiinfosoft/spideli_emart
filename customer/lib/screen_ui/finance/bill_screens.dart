@@ -17,6 +17,7 @@ import 'package:customer/utils/finance_transfer_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 IconData _icon(String? category) => switch (category) {
       'electricity' => Icons.bolt_rounded,
@@ -731,6 +732,8 @@ class _BillPaymentScreenState extends State<BillPaymentScreen> {
             if (billerReference.isNotEmpty) FinRow("Biller reference".tr, ltrRef(billerReference)),
           ],
         ),
+        // The admin's signature (F65) closes the payment's receipt.
+        const ReceiptSignatureBlock(),
         if (status == 'completed' || status == 'reversed') ...[
           const DsGap(FinSpace.section),
           PaymentReceiptButton(

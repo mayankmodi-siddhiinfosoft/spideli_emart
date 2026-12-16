@@ -1612,6 +1612,10 @@ service cloud.firestore {
     match /parcel_weight/{id} { allow read: if true; allow write: if isAdmin(); }
     match /popular_destinations/{id} { allow read: if true; allow write: if isAdmin(); }
     match /service_groups/{id} { allow read: if true; allow write: if isAdmin(); }
+    // F62 (14 Dec 2026): the services' English and French names ("Cab
+    // Service" / "Service de taxi"), next to their flag; the apps read
+    // them like sections and service groups, only the admin writes.
+    match /services/{id} { allow read: if true; allow write: if isAdmin(); }
     match /provider_categories/{id} { allow read: if true; allow write: if isAdmin(); }
     match /pickup_points/{id} { allow read: if true; allow write: if isAdmin(); }
     match /gift_cards/{id} { allow read: if true; allow write: if isAdmin(); }
@@ -3246,6 +3250,17 @@ service cloud.firestore {
     // reads it (TontineCommission.percentOf, InvestmentCalculator.percentOf):
     // a number from 0 to 99, anything else 0.
     function fComPct(v) { return v is number && v > 0 ? (v > 99 ? 99 : v) : 0; }
+    // F11 phase 3: Spideli's commission rate on the fund [f] (key
+    // subscriptionPercent or redemptionPercent): the fund's own
+    // commission.{key} when it is a number (a finance partner's percentage,
+    // Fund.subscriptionCommissionPercent in the app), else the region's
+    // investments settings [cfg] (F8). A `commission` that is not a map
+    // (null after a panel blanked it) counts as absent, as in the app.
+    function fFundComPct(f, cfg, key) {
+      let c = f.get('commission', {});
+      let own = c is map ? c.get(key, null) : null;
+      return fComPct(own is number ? own : cfg.get('commission', {}).get(key, 0));
+    }
     // Spideli's commission on [amount] at [pct] (F8): round(amount x pct /
     // 100), never all of it (at least 1 minor unit left), 0 on nothing.
     function fComOn(amount, pct) {
@@ -5725,12 +5740,12 @@ service cloud.firestore {
       let t = fTx(d.txId);
       let cfg = fRegionSettings(d.regionId, 'investments');
       let fee = fFeeRound(d.amount, fPct(f.get('fees', {}).get('subscriptionPercent', 0)));
+      let pct = fFundComPct(f, cfg, 'subscriptionPercent');
       let holder = exists(fPath('investment_holdings', uid() + '_' + d.fundId)) && fGet('investment_holdings', uid() + '_' + d.fundId).get('units', 0) > 0;
       return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'assetClass', 'currency', 'amount', 'fee', 'commissionPercent', 'commission', 'termsVersion', 'signatureName', 'riskAcknowledged', 'acceptedAt', 'status', 'txId', 'reference', 'payment', 'fundingSource', 'regionId', 'createdAt', 'updatedAt'])
         // F36: no new subscription while investments are off in its region.
         && fFinanceRegion(d.get('regionId', null)) && d.currency in cfg.get('currencies', []) && fOn(cfg)
-        && d.get('commissionPercent', 0) == fComPct(cfg.get('commission', {}).get('subscriptionPercent', 0))
-        && d.get('commission', 0) == fComOn(d.amount - fee, fComPct(cfg.get('commission', {}).get('subscriptionPercent', 0)))
+        && d.get('commissionPercent', 0) == pct && d.get('commission', 0) == fComOn(d.amount - fee, pct)
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.fundId) && f.get('published', false) == true && f.get('status', '') == 'open'
         && d.currency == f.currency && d.termsVersion == f.termsVersion && d.riskAcknowledged == true && fStr(d.signatureName, 2, 120)
         && d.acceptedAt == request.time && d.createdAt == request.time && fStamp(d, 'updatedAt') && d.status == 'paid'
@@ -5761,14 +5776,14 @@ service cloud.firestore {
 
     // F8: a redemption names its region (FinanceRegionRules.stamp), whose
     // commission.redemptionPercent it carries as commissionPercent (absent =
-    // 0) for the admin's execution.
+    // 0) for the admin's execution; the fund's own rate first (F11 phase 3).
     function fRedemptionOk(id) {
       let d = request.resource.data;
       let f = fGet('investment_funds', d.fundId);
       let h = fGet('investment_holdings', uid() + '_' + d.fundId);
       return d.keys().hasOnly(['id', 'userId', 'fundId', 'fundName', 'currency', 'full', 'amount', 'destination', 'commissionPercent', 'status', 'reference', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null))
-        && d.get('commissionPercent', 0) == fComPct(fRegionSettings(d.regionId, 'investments').get('commission', {}).get('redemptionPercent', 0))
+        && d.get('commissionPercent', 0) == fFundComPct(f, fRegionSettings(d.regionId, 'investments'), 'redemptionPercent')
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.fundId) && h.userId == uid() && h.get('units', 0) > 0
         && f.get('status', '') != 'suspended' && f.get('redemption', {}).get('allowed', false) == true && d.currency == f.currency
         && d.status == 'submitted' && d.createdAt == request.time && fStamp(d, 'updatedAt') && d.destination is map && d.destination.size() <= 12

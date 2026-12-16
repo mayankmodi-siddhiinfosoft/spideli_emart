@@ -22,6 +22,7 @@ import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/utils/receipt_signature.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
 /// The day of a model date ("05 Oct 2026"). Firestore timestamps read from
@@ -517,7 +518,7 @@ class _CatalogState extends State<_Catalog> {
             .where((f) =>
                 (_assetClass == null || f.assetClass == _assetClass) &&
                 (_risk == null || RiskScale.band(f.riskLevel) == _risk) &&
-                (q.isEmpty || f.name.toLowerCase().contains(q) || f.manager.toLowerCase().contains(q)))
+                (q.isEmpty || f.name.toLowerCase().contains(q) || f.manager.toLowerCase().contains(q) || f.partnerName.toLowerCase().contains(q)))
             .toList();
         int byName(Fund a, Fund b) => a.name.toLowerCase().compareTo(b.name.toLowerCase());
         switch (_sort) {
@@ -646,7 +647,7 @@ class _FundRow extends StatelessWidget {
                     Text(f.name, style: DsTypography.bodyStrong.copyWith(color: c.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
                     const DsGap(DsSpace.xxs),
                     Text(
-                      [InvestmentLabels.assetClass(f.assetClass).tr, if (f.manager.isNotEmpty) f.manager].join(' · '),
+                      [InvestmentLabels.assetClass(f.assetClass).tr, if (f.managedBy.isNotEmpty) f.managedBy].join(' · '),
                       style: DsTypography.caption.copyWith(color: c.textSecondary),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -820,7 +821,7 @@ class _FundBody extends StatelessWidget {
           icon: _assetIcon(f.assetClass),
           overline: InvestmentLabels.assetClass(f.assetClass).tr,
           title: f.name,
-          subtitle: f.manager.isEmpty ? null : '${"Managed by".tr} ${f.manager}',
+          subtitle: f.managedBy.isEmpty ? null : '${"Managed by".tr} ${f.managedBy}',
           status: f.status == 'open' ? null : f.status,
           statusLabel: f.status == 'open' ? null : _fundStatus(f.status).tr,
           below: Column(
@@ -870,11 +871,12 @@ class _FundBody extends StatelessWidget {
             FinRow("Minimum investment".tr, FinanceMoney.format(f.minInvestment, f.currency)),
             if (f.minAdditional != f.minInvestment) FinRow("Minimum further investment".tr, FinanceMoney.format(f.minAdditional, f.currency)),
             FinRow("Subscription fee".tr, pct(f.subscriptionFeePercent)),
-            // On top of the fund's own fees (F8), at the region's rate.
-            if (config.subscriptionCommissionPercent > 0) FinRow("Spideli commission".tr, _commissionPct(config.subscriptionCommissionPercent), sub: "On each investment".tr),
+            // On top of the fund's own fees (F8), at the fund's own rate (a
+            // finance partner's, F11 phase 3) or else the region's.
+            if (f.subscriptionCommissionPercent(config) > 0) FinRow("Spideli commission".tr, _commissionPct(f.subscriptionCommissionPercent(config)), sub: "On each investment".tr),
             FinRow("Management fee".tr, '${pct(f.managementFeePercent)} ${"a year".tr}'),
             FinRow("Redemption fee".tr, pct(f.redemptionFeePercent)),
-            if (config.redemptionCommissionPercent > 0) FinRow("Spideli commission".tr, _commissionPct(config.redemptionCommissionPercent), sub: "On each redemption".tr),
+            if (f.redemptionCommissionPercent(config) > 0) FinRow("Spideli commission".tr, _commissionPct(f.redemptionCommissionPercent(config)), sub: "On each redemption".tr),
             if (f.performanceFeePercent > 0) FinRow("Performance fee".tr, pct(f.performanceFeePercent)),
             FinRow("Lock-up period".tr, f.lockUpDays == 0 ? "None".tr : FinanceUi.count(f.lockUpDays, "day", "days")),
             FinRow("Redemptions".tr, !f.redemptionAllowed ? "Not possible".tr : (f.partialRedemption ? "Partial or full" : "Full only").tr),
@@ -1141,7 +1143,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     final int min = f.minimumFor(holder: widget.holder);
     final int? amount = FinanceAmount.parse(_amount.text, f.currency);
     final bool tooLow = amount != null && amount < min;
-    final estimate = amount == null || tooLow ? null : InvestmentCalculator.subscription(f, amount, commissionPercent: widget.config.subscriptionCommissionPercent);
+    final estimate = amount == null || tooLow ? null : InvestmentCalculator.subscription(f, amount, commissionPercent: f.subscriptionCommissionPercent(widget.config));
     // What is still missing, so the disabled button is never a dead end.
     final missing = [
       if (estimate == null) "a valid amount".tr,
@@ -1209,7 +1211,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                 FinRow("Subscription fee".tr, '${FinanceMoney.format(estimate.fee, f.currency)} (${InvestmentLabels.percent(f.subscriptionFeePercent)})'),
                 // Spideli's commission (F8), on what is left after the fund's fee.
                 if (estimate.commission > 0)
-                  FinRow("Spideli commission".tr, '${FinanceMoney.format(estimate.commission, f.currency)} (${_commissionPct(widget.config.subscriptionCommissionPercent)})'),
+                  FinRow("Spideli commission".tr, '${FinanceMoney.format(estimate.commission, f.currency)} (${_commissionPct(f.subscriptionCommissionPercent(widget.config))})'),
                 FinRow("Invested in the fund".tr, FinanceMoney.format(estimate.net, f.currency)),
                 if (estimate.units != null) FinRow("Estimated units".tr, InvestmentLabels.units(estimate.units!)),
                 if (f.navPerUnit != null) FinRow("Last unit price".tr, FinanceMoney.format(f.navPerUnit!, f.currency), sub: f.navDate == null ? null : _date(f.navDate)),
@@ -1404,7 +1406,7 @@ Future<void> _redeem(BuildContext context, Holding h, Fund f, InvestmentConfig c
     }
   }
   final int gross = amount ?? h.redeemableValue;
-  final estimate = InvestmentCalculator.redemption(f, gross, commissionPercent: config.redemptionCommissionPercent);
+  final estimate = InvestmentCalculator.redemption(f, gross, commissionPercent: f.redemptionCommissionPercent(config));
   final ok = await finConfirm(
     title: "Redemption estimate".tr,
     message: "The final amount uses the unit price of the processing date.".tr,
@@ -1412,7 +1414,7 @@ Future<void> _redeem(BuildContext context, Holding h, Fund f, InvestmentConfig c
       ((full ? "Whole redeemable position" : "Amount redeemed").tr, FinanceMoney.format(gross, h.currency)),
       if (estimate.units != null) ("Estimated units".tr, InvestmentLabels.units(full ? h.redeemableUnits : estimate.units!)),
       ("Redemption fee".tr, '${FinanceMoney.format(estimate.fee, h.currency)} (${InvestmentLabels.percent(f.redemptionFeePercent)})'),
-      if (estimate.commission > 0) ("Spideli commission".tr, '${FinanceMoney.format(estimate.commission, h.currency)} (${_commissionPct(config.redemptionCommissionPercent)})'),
+      if (estimate.commission > 0) ("Spideli commission".tr, '${FinanceMoney.format(estimate.commission, h.currency)} (${_commissionPct(f.redemptionCommissionPercent(config))})'),
       ("Paid out within".tr, FinanceUi.count(f.settlementDays, "business day", "business days")),
     ],
     total: ("You receive about".tr, FinanceMoney.format(estimate.net, h.currency)),
@@ -1686,6 +1688,8 @@ class InvestmentOrderScreen extends StatelessWidget {
             if ((o['reference'] ?? '').toString().isNotEmpty) FinRow("Reference".tr, ltrRef(o['reference'])),
           ],
         ),
+        // The admin's signature (F65) closes the order's receipt.
+        const ReceiptSignatureBlock(),
         if (redemption && InvestmentOrders.canCancelRedemption(status))
           Padding(
             padding: const EdgeInsets.only(top: FinSpace.section),

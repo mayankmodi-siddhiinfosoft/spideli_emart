@@ -6,6 +6,8 @@ import 'package:driver/models/section_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/vehicle_type.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/saved_car.dart';
+import 'package:driver/utils/service_names.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -46,6 +48,10 @@ class VehicleInformationController extends GetxController {
 
   RxBool isLoading = false.obs;
 
+  /// The signed-in driver's uid (tests give their own).
+  @visibleForTesting
+  static String Function() uidSource = FireStoreUtils.getCurrentUid;
+
   /// True if driver has cab-service or rental-service section
   bool get hasVehicleBasedSection =>
       initialServiceType == 'cab-service' || initialServiceType == 'rental-service';
@@ -54,6 +60,8 @@ class VehicleInformationController extends GetxController {
   void onInit() {
     super.onInit();
     selectedService.value = getReadableServiceType(initialServiceType);
+    // F62: the French name of the service, for the badge.
+    ServiceNames.load(FireStoreUtils.fireStore);
     loadUserData();
   }
 
@@ -61,7 +69,7 @@ class VehicleInformationController extends GetxController {
     try {
       isLoading.value = true;
 
-      UserModel? model = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
+      UserModel? model = await FireStoreUtils.getUserProfile(uidSource());
       if (model == null) return;
 
       userModel.value = model;
@@ -108,21 +116,22 @@ class VehicleInformationController extends GetxController {
         final savedPlate = sectionData?['carPlateNumber']?.toString() ?? '';
         carPlatePerSection[sid] = Rx<TextEditingController>(TextEditingController(text: savedPlate));
 
-        // Car brand
+        // Car brand: by its saved id, which an admin rename keeps (SavedCar),
+        // else by the name, as before.
         final savedBrand = sectionData?['carBrand']?.toString();
         if (savedBrand != null && savedBrand.isNotEmpty && carMakesList.isNotEmpty) {
-          selectedCarMakesPerSection[sid] = Rx<CarMakes>(
-            carMakesList.firstWhere((e) => e.name == savedBrand, orElse: () => CarMakes()),
-          );
-          // Load car models for this section
-          final models = await FireStoreUtils.getCarModel(savedBrand);
+          final CarMakes brand = SavedCar.make(carMakesList, id: sectionData?['carMakeId']?.toString(), name: savedBrand) ?? CarMakes();
+          selectedCarMakesPerSection[sid] = Rx<CarMakes>(brand);
+          // Load car models for this section: the brand's, also by its id
+          // (an unknown brand: by the saved name, as before).
+          final models = await FireStoreUtils.getCarModel(brand.name ?? savedBrand, makeId: brand.id);
           carModelListPerSection[sid] = RxList<CarModel>(models);
 
           // Car model
           final savedModel = sectionData?['carModel']?.toString();
           if (savedModel != null && savedModel.isNotEmpty && models.isNotEmpty) {
             selectedCarModelPerSection[sid] = Rx<CarModel>(
-              models.firstWhere((e) => e.name == savedModel, orElse: () => models.first),
+              SavedCar.model(models, id: sectionData?['carModelId']?.toString(), name: savedModel) ?? models.first,
             );
           } else {
             selectedCarModelPerSection[sid] = Rx<CarModel>(CarModel());
@@ -158,7 +167,7 @@ class VehicleInformationController extends GetxController {
     for (final section in driverSections) {
       final sid = section.id ?? '';
       if (selectedVehiclePerSection[sid]?.value.id == null) {
-        ShowToastDialog.showToast("Please select a vehicle type for ${section.name}");
+        ShowToastDialog.showToast("Please select a vehicle type for @section".trParams({'section': '\u2068${section.displayName}\u2069'}));
         return;
       }
     }
@@ -169,15 +178,15 @@ class VehicleInformationController extends GetxController {
       final carMakes = selectedCarMakesPerSection[sid]?.value;
       final carModel = selectedCarModelPerSection[sid]?.value;
       if (plate.isEmpty) {
-        ShowToastDialog.showToast("Please enter car plate number for ${section.name}");
+        ShowToastDialog.showToast("Please enter the car plate number for @section".trParams({'section': '\u2068${section.displayName}\u2069'}));
         return;
       }
       if (carMakes?.id == null) {
-        ShowToastDialog.showToast("Please select a car brand for ${section.name}");
+        ShowToastDialog.showToast("Please select a car brand for @section".trParams({'section': '\u2068${section.displayName}\u2069'}));
         return;
       }
       if (carModel?.id == null) {
-        ShowToastDialog.showToast("Please select a car model for ${section.name}");
+        ShowToastDialog.showToast("Please select a car model for @section".trParams({'section': '\u2068${section.displayName}\u2069'}));
         return;
       }
     }
@@ -196,8 +205,8 @@ class VehicleInformationController extends GetxController {
           existing[sid] = {
             'vehicleId': vehicle!.id ?? '',
             'vehicleType': vehicle.name ?? '',
-            'carBrand': carMakes?.name ?? '',
-            'carModel': carModel?.name ?? '',
+            // The names, as before, and their ids (SavedCar).
+            ...SavedCar.fields(carMakes, carModel),
             'carPlateNumber': carPlate,
             if (initialServiceType == 'cab-service')
               'rideType': selectedRideTypePerSection[sid]?.value ?? 'ride',
@@ -233,7 +242,7 @@ class VehicleInformationController extends GetxController {
         selectedCarModelPerSection[sectionId]?.value = CarModel();
         return;
       }
-      final models = await FireStoreUtils.getCarModel(carMakes.name!);
+      final models = await FireStoreUtils.getCarModel(carMakes.name!, makeId: carMakes.id);
       carModelListPerSection[sectionId]?.value = models;
       if (models.isNotEmpty) {
         selectedCarModelPerSection[sectionId]?.value = models.first;

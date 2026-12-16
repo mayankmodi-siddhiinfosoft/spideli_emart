@@ -7,8 +7,8 @@ import 'package:vendor/models/order_model.dart';
 /// whichever side ends it:
 ///
 /// * cash on delivery (`payment_method` `cod`): nothing;
-/// * the order's `wallet` debit rows for the customer (note
-///   [debitNote]) when there are some, else the order's bill;
+/// * the order's `wallet` debit rows for the customer ([isWalletDebit])
+///   when there are some, else the order's bill;
 /// * once only: never when the customer already has a refund row above 0
 ///   for the order - the row is [rowId], the id the panels write too.
 ///
@@ -21,7 +21,9 @@ abstract final class CustomerRefund {
   /// The note of the refund row.
   static const String note = 'Order amount refunded';
 
-  /// The note of the customer app's row when an order is paid from the wallet.
+  /// The note of the customer app's row when an order is paid from the
+  /// wallet, in English: the app writes it in its own language
+  /// ([isWalletDebit]).
   static const String debitNote = 'Order Amount debited';
 
   /// Whether an order paid this way is refunded at all: not cash on delivery.
@@ -45,12 +47,22 @@ abstract final class CustomerRefund {
   static bool alreadyRefunded(Iterable<(String, Map<String, dynamic>)> rows, {required String customerId, required String orderId}) =>
       rows.any((r) => isRefundRow(r.$1, r.$2, customerId: customerId, orderId: orderId));
 
-  /// What the customer paid from the wallet for the order: its [debitNote]
-  /// rows for [customerId].
+  /// Whether [row], one of the order's rows, is the customer's payment from
+  /// the wallet, by the fields the customer app writes on it: `payment_method`
+  /// wallet, `transactionUser` customer, `isTopUp` false. Its note is written
+  /// in the app's language ("Montant de la commande débité" in French), so
+  /// the note alone missed it; a row with the English [debitNote] still counts
+  /// whatever else it holds, as it always did.
+  static bool isWalletDebit(Map<String, dynamic> row) =>
+      row['note'] == debitNote ||
+      ('${row['payment_method'] ?? ''}'.trim().toLowerCase() == 'wallet' && row['transactionUser'] == 'customer' && row['isTopUp'] == false);
+
+  /// What the customer paid from the wallet for the order: its
+  /// [isWalletDebit] rows for [customerId].
   static double paidFromWallet(Iterable<(String, Map<String, dynamic>)> rows, {required String customerId}) {
     double paid = 0;
     for (final (_, Map<String, dynamic> row) in rows) {
-      if (row['user_id'] != customerId || row['isTopUp'] == true || row['note'] != debitNote) continue;
+      if (row['user_id'] != customerId || row['isTopUp'] == true || !isWalletDebit(row)) continue;
       paid += _amount(row);
     }
     return paid;

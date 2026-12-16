@@ -21,7 +21,7 @@ class ChangeSectionScreen extends StatelessWidget {
           for (var i = 0; i < sections.length; i++)
             _SectionTile(
               index: i,
-              title: sections[i].name ?? '',
+              title: sections[i].displayName,
               subtitle: controller.serviceFlagLabel(sections[i].serviceTypeFlag),
               serviceTypeFlag: sections[i].serviceTypeFlag,
               selected: controller.isSectionSelected(sections[i]),

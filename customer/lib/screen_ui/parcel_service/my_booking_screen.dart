@@ -35,7 +35,9 @@ class MyBookingScreen extends StatelessWidget {
               showBack: false,
               actions: [if (Constant.userModel != null) const OrderHistoryExportButton(kind: OrderHistoryKind.parcels)],
               bottom: DsTabBar(
-                tabs: tabs,
+                // Shown in the app's language; `tabs` stays the keys that pick each
+                // tab's bookings (they were shown in English, 15 Dec 2026).
+                tabs: [for (final String t in tabs) t.tr],
                 // don't re-subscribe onTap — just update selectedTab (optional)
                 onTap: (index) {
                   controller.selectTab(controller.tabTitles[index]);

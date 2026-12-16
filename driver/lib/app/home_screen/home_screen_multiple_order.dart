@@ -312,7 +312,7 @@ class HomeScreenMultipleOrder extends StatelessWidget {
     return [
       DsTripMetric(
         icon: Icons.route_rounded,
-        value: kilometer == null ? '—' : "${kilometer.toStringAsFixed(2)} ${Constant.distanceType}",
+        value: kilometer == null ? '—' : "${kilometer.toStringAsFixed(2)} ${Constant.distanceType.tr}",
         label: "Trip Distance".tr,
       ),
       if (isFreelanceDriver)

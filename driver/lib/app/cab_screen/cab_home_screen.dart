@@ -369,7 +369,7 @@ class CabHomeScreen extends StatelessWidget {
   Widget showDriverBottomSheet(BuildContext context, CabHomeController controller) {
     final order = controller.currentOrder.value;
     final metrics = <DsTripMetric>[
-      DsTripMetric(icon: Icons.route_rounded, value: "${(double.tryParse('${order.distance ?? ''}') ?? 0).toStringAsFixed(2)} ${Constant.distanceType}", label: "Trip Distance".tr),
+      DsTripMetric(icon: Icons.route_rounded, value: "${(double.tryParse('${order.distance ?? ''}') ?? 0).toStringAsFixed(2)} ${Constant.distanceType.tr}", label: "Trip Distance".tr),
       if (!(order.tipAmount == null || order.tipAmount!.isEmpty || (double.tryParse(order.tipAmount.toString()) ?? 0) <= 0))
         DsTripMetric(
           icon: Icons.volunteer_activism_outlined,

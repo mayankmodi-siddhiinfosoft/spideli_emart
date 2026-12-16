@@ -26,9 +26,9 @@ class SpecialDiscountController extends GetxController {
   /// app does not know.
   static String discountTypeOption(String? stored) => stored == 'dinein' ? dineInDiscountOption : deliveryDiscountOption;
 
-  /// The options for a slot stored as [stored]: dine-in only in a restaurant
-  /// section (client point 44), or when the slot already is one, so the
-  /// dropdown still holds its value.
+  /// The options for a slot stored as [stored]: dine-in only when [dineIn],
+  /// the store's section has dine-in on (`dine_in_active`, client point 44),
+  /// or when the slot already is one, so the dropdown still holds its value.
   static List<String> optionsFor(String? stored, {required bool dineIn}) =>
       dineIn || stored == 'dinein' ? discountTypeOptions : const [deliveryDiscountOption];
 

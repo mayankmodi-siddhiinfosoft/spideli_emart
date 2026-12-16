@@ -20,6 +20,7 @@ import 'package:driver/themes/theme_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/receipt_signature.dart';
 
 /// Archetype J (detail) — receipt. A tinted summary header with the order id
 /// and status, the route below it, then the item manifest and a bill card
@@ -75,6 +76,8 @@ class OrderDetailsScreen extends StatelessWidget {
                       DsSectionHeader(title: "Bill Details".tr, icon: Icons.receipt_long_outlined, padding: EdgeInsets.zero),
                       const DsGap(DsSpace.md),
                       controller.orderModel.value.paymentMethod == 'cod' ? _codBillCard(context, controller) : _payoutBillCard(context, controller),
+                      // The admin's signature (F65) closes the bill.
+                      const ReceiptSignatureBlock(),
                     ],
                   ),
                 ]),

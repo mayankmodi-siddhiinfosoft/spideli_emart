@@ -41,9 +41,9 @@ class RentalOrderDetailsController extends GetxController {
       final double extra = (end - start - included);
       final double validExtra = extra > 0 ? extra : 0;
 
-      return "${validExtra.toStringAsFixed(2)} ${Constant.distanceType}";
+      return "${validExtra.toStringAsFixed(2)} ${Constant.distanceType.tr}";
     } catch (e) {
-      return "0 ${Constant.distanceType}";
+      return "0 ${Constant.distanceType.tr}";
     }
   }
 

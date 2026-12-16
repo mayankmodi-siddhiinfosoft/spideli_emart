@@ -34,6 +34,16 @@ import 'package:spideliworker/utils/transaction_guard.dart';
 /// panel fields survive, through [TransactionGuard] (spec F27) and one at a time
 /// per job ([JobBusy] disables its buttons).
 class JobActions {
+  /// Sends one push ([SendNotification.sendFcmMessage]); tests replace it to
+  /// see what each push is given.
+  @visibleForTesting
+  static Future<bool> Function(String type, String token, Map<String, dynamic>? payload, {PushRecipient recipient, String? customerId, Map<String, String> values}) sendPush =
+      SendNotification.sendFcmMessage;
+
+  /// The signed-in worker's id; tests (no Firebase there) replace it.
+  @visibleForTesting
+  static String? Function() signedInWorkerId = () => auth.FirebaseAuth.instance.currentUser?.uid;
+
   JobActions._();
 
   /// The data of a push about [order] after a worker action
@@ -55,6 +65,19 @@ class JobActions {
     );
   }
 
+  /// The `{placeholders}` of a push about [order] ([onDemandPushValues]):
+  /// the booking, its service, customer and provider, and with [taskTitle]
+  /// the task's title.
+  static Map<String, String> pushValues(OnProviderOrderModel order, {String? taskTitle}) {
+    return onDemandPushValues(
+      bookingId: order.id,
+      serviceName: order.provider.title,
+      customerName: order.author.fullName(),
+      providerName: order.provider.authorName,
+      taskTitle: taskTitle,
+    );
+  }
+
   /// The job-status push to the customer (contract events 8-11), sent once,
   /// AFTER the action's Firestore write and without holding it up: the
   /// action is done whether the push goes out or not. Every worker action
@@ -71,34 +94,37 @@ class JobActions {
 
   static Future<void> _notifyCustomer(OnProviderOrderModel order, String event, {String? status}) async {
     try {
-      final Map<String, String> data = pushData(order, event, status: status, currentWorkerId: auth.FirebaseAuth.instance.currentUser?.uid);
+      final Map<String, String> data = pushData(order, event, status: status, currentWorkerId: signedInWorkerId());
+      final Map<String, String> values = pushValues(order);
       final String token = await SendNotification.tokenForUser(order.authorID, fallback: order.author.fcmToken);
       // customerId: also recorded in the customer's Notification Center.
-      await SendNotification.sendFcmMessage(event, token, data, recipient: PushRecipient.customer, customerId: order.authorID);
+      await sendPush(event, token, data, recipient: PushRecipient.customer, customerId: order.authorID, values: values);
     } catch (e) {
       debugPrint('push "$event" to the customer not sent: $e');
     }
   }
 
-  /// A push about a task of the job, after its write and without holding it
-  /// up: to the customer and, with [toProvider], the provider. The template's
-  /// name is the event's; with no template set up, nothing is sent.
-  static void notifyTask(OnProviderOrderModel order, String event, {bool toProvider = false}) {
-    unawaited(_notifyTask(order, event, toProvider: toProvider));
+  /// A push about the task [taskTitle] of the job, after its write and
+  /// without holding it up: to the customer and, with [toProvider], the
+  /// provider. The template's name is the event's, its `{placeholders}` are
+  /// [pushValues]; with no template set up, nothing is sent.
+  static void notifyTask(OnProviderOrderModel order, String event, {bool toProvider = false, String taskTitle = ''}) {
+    unawaited(_notifyTask(order, event, toProvider: toProvider, taskTitle: taskTitle));
   }
 
-  static Future<void> _notifyTask(OnProviderOrderModel order, String event, {required bool toProvider}) async {
-    final Map<String, String> data = pushData(order, event, currentWorkerId: auth.FirebaseAuth.instance.currentUser?.uid);
+  static Future<void> _notifyTask(OnProviderOrderModel order, String event, {required bool toProvider, required String taskTitle}) async {
+    final Map<String, String> data = pushData(order, event, currentWorkerId: signedInWorkerId());
+    final Map<String, String> values = pushValues(order, taskTitle: taskTitle);
     try {
       final String token = await SendNotification.tokenForUser(order.authorID, fallback: order.author.fcmToken);
-      await SendNotification.sendFcmMessage(event, token, data, recipient: PushRecipient.customer, customerId: order.authorID);
+      await sendPush(event, token, data, recipient: PushRecipient.customer, customerId: order.authorID, values: values);
     } catch (e) {
       debugPrint('push "$event" to the customer not sent: $e');
     }
     if (!toProvider) return;
     try {
       final String token = await SendNotification.tokenForUser(order.provider.author);
-      await SendNotification.sendFcmMessage(event, token, data, recipient: PushRecipient.provider);
+      await sendPush(event, token, data, recipient: PushRecipient.provider, values: values);
     } catch (e) {
       debugPrint('push "$event" to the provider not sent: $e');
     }

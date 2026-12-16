@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
+import 'package:spideliprovider/utils/service_names.dart';
 
 /// Plans (archetype J – subscription pricing). A pricing page: centred
 /// headline, the section selector, then pricing cards where the selected plan
@@ -64,14 +65,20 @@ class SubscriptionPlanScreen extends StatelessWidget {
                               ? InkWell(
                                   borderRadius: DsRadius.brMd,
                                   onTap: () {
-                                    ShowToastDialog.showToast("You are not able to change section. because of your plan is purchased on ${selectedSectionModel!.name} section");
+                                    ShowToastDialog.showToast("cannot_change_section".trArgs(['\u2068${selectedSectionModel!.displayName}\u2069']));
                                   },
                                   child: DsTextField(
+                                    // F62: the section's and its service's French or English
+                                    // names; a new field when they change (language).
+                                    key: ValueKey('section ${controller.selectedSectionModeldata.value.displayName} ${ServiceNames.loaded.value}'),
                                     label: 'Section'.tr,
                                     hint: 'Section'.tr,
-                                    initialValue: "${controller.selectedSectionModeldata.value.name} (${controller.selectedSectionModeldata.value.serviceType})",
+                                    initialValue: "${controller.selectedSectionModeldata.value.displayName} (${ServiceNames.of(controller.selectedSectionModeldata.value.serviceTypeFlag, fallback: controller.selectedSectionModeldata.value.serviceType ?? '')})",
                                     textInputAction: TextInputAction.next,
                                     keyboardType: TextInputType.streetAddress,
+                                    // Two lines: the French names are longer (cut beside the lock).
+                                    minLines: 1,
+                                    maxLines: 2,
                                     enabled: false,
                                     suffix: const Icon(Icons.lock_outline_rounded, size: 18),
                                     bottomSpacing: 0,
@@ -92,7 +99,7 @@ class SubscriptionPlanScreen extends StatelessWidget {
                                   items: controller.sectionsVal.map((SectionModel item) {
                                     return DropdownMenuItem<SectionModel>(
                                       value: item,
-                                      child: Text("${item.name} (${item.serviceType})", overflow: TextOverflow.ellipsis),
+                                      child: Text("${item.displayName} (${ServiceNames.of(item.serviceTypeFlag, fallback: item.serviceType ?? '')})", overflow: TextOverflow.ellipsis),
                                     );
                                   }).toList(),
                                 ),

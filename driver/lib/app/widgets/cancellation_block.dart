@@ -91,7 +91,13 @@ class CancellationSummary {
 
   /// "Restaurant" for a food section, else "Store".
   static String storeWordFor(String? sectionId) {
-    final name = '${Constant.sectionNameFromId(sectionId)} ${Constant.sectionModelFor(sectionId)?.name ?? ''}'.toLowerCase();
+    // Dine-in on: only restaurants have it (as in the customer and store
+    // apps). No flag tells a restaurant from the other delivery sections
+    // (all `delivery-service`), so the English names stay the fallback: the
+    // stored copy (or the id) and the section's own (F62: never the shown,
+    // maybe French, one).
+    if (Constant.sectionModelFor(sectionId)?.dineInActive == true) return "Restaurant".tr;
+    final name = '${Constant.userModel?.sectionNames?[sectionId] ?? sectionId ?? ''} ${Constant.sectionModelFor(sectionId)?.name ?? ''}'.toLowerCase();
     return name.contains('food') || name.contains('restaurant') ? "Restaurant".tr : "Store".tr;
   }
 

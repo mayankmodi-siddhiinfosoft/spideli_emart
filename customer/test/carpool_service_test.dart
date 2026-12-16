@@ -266,6 +266,13 @@ void main() {
         'carpoolSettings': {'publishNeedsVerification': false},
       });
       expect(await refusal(() => publish(draft(prices: const [9000]))), "The price of part @n must be between @min and @max.", reason: 'suggested 4800: 3360 to 6240');
+      // The car's type turned off (phase 6 2.1): no suggested price, so no
+      // range either; the form shows none (on the AVD, 14 Dec 2026, the
+      // service still held the price to the hidden type's range).
+      await db.doc('carpool_vehicle_types/vt_car').update({'active': false});
+      expect(await CarpoolService.vehicleType('vt_car'), isNull);
+      expect(await refusal(() => publish(draft(prices: const [9000], at: now.add(const Duration(days: 9))))), isNull);
+      await db.doc('carpool_vehicle_types/vt_car').update({'active': true});
       final CpRide written = await publish(draft());
       final String id = written.id;
       final r = await stored('carpool_rides/$id');
@@ -378,6 +385,14 @@ void main() {
       final changed = await stored('carpool_vehicles/${car.id}');
       expect([changed['color'], changed['createdAt']], ['Blue', v['createdAt']]);
       expect(await refusal(() => CarpoolService.saveVehicle(const CpVehicle(id: '', makeName: 'Toyota'))), "Choose the vehicle type.");
+      // No vehicle type on live (phase 6 2.1): the car saves without one.
+      final CpVehicle untyped = await CarpoolService.saveVehicle(
+        const CpVehicle(id: '', makeId: 'mk_1', makeName: 'Toyota', modelId: 'md_1', modelName: 'Corolla', plateNumber: 'LT 2 AB', color: 'Red', seats: 5),
+        newPhotos: [File('b.jpg')],
+        typesAvailable: false,
+      );
+      expect((await stored('carpool_vehicles/${untyped.id}'))['vehicleTypeId'], '');
+      await CarpoolService.deleteVehicle(untyped.id);
       // Another customer's car is never changed.
       CarpoolService.uidSource = () => 'bob';
       expect(await refusal(() => CarpoolService.saveVehicle(CpVehicle.fromJson(v, id: car.id))), 'not_allowed');

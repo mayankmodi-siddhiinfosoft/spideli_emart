@@ -21,6 +21,7 @@ import 'package:spideliworker/services/customer_notification.dart';
 import 'package:spideliworker/utils/booking_settlement.dart';
 import 'package:spideliworker/utils/task_job_rules.dart';
 import 'package:spideliworker/utils/transaction_guard.dart';
+import 'package:spideliworker/utils/receipt_signature.dart';
 import 'package:spideliworker/utils/chat_unread.dart';
 import 'package:spideliworker/utils/login_validation.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -48,6 +49,7 @@ class FireStoreUtils {
   void init(FirebaseApp app, {String? databaseId}) {
     firestore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
     TransactionGuard.db = () => firestore;
+    ReceiptSignature.db = () => firestore;
   }
 
   /// A step a transaction needs before it is sent (a read, an upload): without

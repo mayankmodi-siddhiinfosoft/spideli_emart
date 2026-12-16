@@ -1151,4 +1151,8 @@ const Map<String, String> lnAr = {
   "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "اطلع على Spideli، المنصة الشاملة متعددة البائعين للأعمال الإلكترونية.",
   "Google Play:": "جوجل بلاي:",
   "App Store:": "آب ستور:",
+  // F62 (14 Dec 2026): the service kinds a delivery man's sections show.
+  "Cab": "تاكسي",
+  "Parcel": "طرد",
+  "Rental": "تأجير",
 };

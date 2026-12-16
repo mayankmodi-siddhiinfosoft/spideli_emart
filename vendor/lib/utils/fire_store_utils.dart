@@ -78,6 +78,8 @@ import 'package:vendor/utils/push_payload.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/utils/product_service_commission.dart';
 import 'package:video_compress/video_compress.dart';
+import 'package:vendor/utils/service_names.dart';
+import 'package:vendor/utils/receipt_signature.dart';
 
 enum FirebaseEnv { defaultDb, staging }
 
@@ -112,6 +114,8 @@ class FireStoreUtils {
 
   void init(FirebaseApp app, {String? databaseId}) {
     fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
+    // The receipt signature (F65) is read from the same database.
+    ReceiptSignature.db = () => fireStore;
   }
 
   static Future<bool> userExistOrNot(String uid) async {
@@ -1139,6 +1143,9 @@ class FireStoreUtils {
 
   static Future<List<SectionModel>> getSection() async {
     List<SectionModel> walletTransactionList = [];
+    // F62: the services' French names, for the section picker, read
+    // alongside the sections (never throws).
+    final Future<void> names = ServiceNames.load(fireStore);
     await fireStore
         .collection(CollectionName.sections)
         .where('isActive', isEqualTo: true)
@@ -1152,6 +1159,7 @@ class FireStoreUtils {
         .catchError((error) {
           log(error.toString());
         });
+    await names;
     return walletTransactionList;
   }
 

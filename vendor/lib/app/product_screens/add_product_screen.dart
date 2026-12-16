@@ -977,7 +977,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
           decoratorProps: DropDownDecoratorProps(
             decoration: DsInputDecoration.of(context, hint: 'Select Attributes'.tr, contentPadding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm)),
           ),
-          compareFn: (i1, i2) => i1.title == i2.title,
+          // By id: two attributes may have the same title.
+          compareFn: AttributesModel.isSame,
           popupProps: MultiSelectionPopupProps.menu(
             fit: FlexFit.tight,
             showSelectedItems: true,

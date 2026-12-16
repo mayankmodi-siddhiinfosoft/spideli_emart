@@ -95,7 +95,9 @@ class _EventsHomeScreenState extends State<EventsHomeScreen> {
     final List<EventModel> matching = _matching;
     final List<EventModel> featured = _filtered ? const [] : matching.where((e) => e.isFeatured).toList();
     final List<EventModel> upcoming = _filtered ? matching : matching.where((e) => !e.isFeatured).toList();
-    final String title = (widget.section.name ?? '').trim().isEmpty ? "Events".tr : widget.section.name!.tr;
+    // F62: the admin's French or English name; the typed title without one.
+    final String shown = widget.section.displayName;
+    final String title = shown.isEmpty ? "Events".tr : shown;
 
     Widget pad(Widget child) => SliverToBoxAdapter(child: DsResponsive(maxWidth: DsLayout.wideMax, child: Padding(padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg), child: child)));
 

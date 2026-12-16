@@ -35,6 +35,9 @@ class TaskDetailScreen extends StatefulWidget {
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final TextEditingController _comment = TextEditingController();
+
+  /// The task's title as last shown, for the comment push.
+  String _taskTitle = '';
   final ImagePicker _picker = ImagePicker();
   bool _busy = false;
 
@@ -79,8 +82,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (sure != true) return;
     await _run(() async {
       void done() {
-        JobActions.notifyTask(_order, OnDemandEvent.taskDone, toProvider: true);
-        if (TaskJob.isPerTask(_order.stored) && !task.paid) JobActions.notifyTask(_order, OnDemandEvent.taskPaymentDue);
+        JobActions.notifyTask(_order, OnDemandEvent.taskDone, toProvider: true, taskTitle: task.title);
+        if (TaskJob.isPerTask(_order.stored) && !task.paid) JobActions.notifyTask(_order, OnDemandEvent.taskPaymentDue, taskTitle: task.title);
       }
 
       await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid, onLate: done);
@@ -94,7 +97,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     await _run(() async {
       await TaskJobService.addComment(bookingId: _order.id, taskId: widget.taskId, userId: _uid, text: text);
       _comment.clear();
-      JobActions.notifyTask(_order, OnDemandEvent.taskComment, toProvider: true);
+      JobActions.notifyTask(_order, OnDemandEvent.taskComment, toProvider: true, taskTitle: _taskTitle);
     });
   }
 
@@ -168,6 +171,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) return const DsSkeletonDetail();
           final BookingTask? task = snapshot.data;
           if (task == null) return DsEmptyState(icon: Icons.event_busy_outlined, title: "This task is no longer available.".tr);
+          _taskTitle = task.title;
           return Column(
             children: [
               Expanded(

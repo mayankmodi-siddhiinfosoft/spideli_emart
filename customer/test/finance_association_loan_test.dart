@@ -14,7 +14,7 @@ import 'package:customer/service/finance_lending_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
-import 'package:customer/utils/finance_group_rules.dart' show MemberSalary;
+import 'package:customer/utils/finance_group_rules.dart' show MemberSalary, TontineConfig;
 import 'package:customer/utils/finance_lending_rules.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:customer/utils/region_service.dart';
@@ -84,6 +84,29 @@ void main() {
 
     test('a type this app does not know asks for one, as a Group tontine', () {
       expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'cooperative'), isTrue);
+    });
+
+    test("F41: a Group tontine follows its region's group.guarantorRequired; the sponsor's tontines never ask", () {
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'group', groupSetting: false), isFalse);
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: false, groupSetting: false), isFalse, reason: 'no type: a Group one');
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'group', groupSetting: true), isTrue);
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'group'), isTrue, reason: 'unread: required');
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'association', groupSetting: true), isFalse);
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: true, groupSetting: false), isTrue, reason: "the Loan Centre's own setting");
+      expect([for (final t in ['professional', 'association', ' association ', 'group', '', null, 'cooperative']) LoanChecks.sponsorAnswers(t)], [true, true, true, false, false, false, false]);
+      // The setting is read on its own, even from incomplete settings.
+      expect([
+        for (final raw in <Map<String, dynamic>?>[
+          null,
+          {},
+          {'group': null},
+          {'group': {}},
+          {'group': {'guarantorRequired': true}},
+          {'group': {'guarantorRequired': false}},
+          {'group': {'guarantorRequired': 'false'}},
+        ])
+          TontineConfig.groupGuarantorOf(raw),
+      ], [true, true, true, true, true, false, true]);
     });
 
     test('the salary a Professional tontine needs: declared, confirmed, in the request\'s currency', () {
@@ -277,6 +300,86 @@ void main() {
       expect(loan?['status'], 'guarantor_pending');
       expect((loan!['guarantor'] as Map)['userId'], 'g1');
       expect((loan['guarantor'] as Map)['status'], 'invited');
+    });
+
+    // APP-SPEC-F41-TONTINE-LOAN-GUARANTOR.
+    group('F41', () {
+      late List<(String, String)> pushed;
+      setUp(() {
+        pushed = [];
+        FinanceLendingService.resetKept();
+        FinanceLendingService.debugPushed = (type, to, values) => pushed.add((type, to));
+      });
+
+      /// The tontines settings of the region, `group.guarantorRequired` [required] (null: absent).
+      Future<void> tontineSettings(bool? required) => real.doc('finance_settings/${_region}_tontines').set({
+            'regionId': _region,
+            'module': 'tontines',
+            'currencies': ['XAF'],
+            'frequencies': ['monthly'],
+            'group': {'guarantorRequired': ?required},
+          });
+
+      for (final type in ['association', 'professional']) {
+        test('a $type tontine: a guarantor given anyway is neither written nor invited', () async {
+          await tontine('t1', type);
+          if (type == 'professional') await salary('t1', 30000);
+          await real.doc('users/g1').set({'id': 'g1', 'firstName': 'Guy', 'lastName': 'Mbarga'});
+          await apply('loan1', 't1', guarantorUserId: 'g1');
+          final loan = await read('loan_applications/loan1');
+          expect(loan?['status'], 'submitted', reason: 'straight to the members\' vote');
+          expect(loan!.containsKey('guarantor'), isFalse);
+          await pumpEventQueue();
+          expect(pushed.where((p) => p.$1 == 'loan_guarantor_request'), isEmpty);
+        });
+      }
+
+      test("a Group tontine whose region sets group.guarantorRequired false: sent without one", () async {
+        await tontineSettings(false);
+        await tontine('t1', 'group');
+        await apply('loan1', 't1');
+        expect((await read('loan_applications/loan1'))?['status'], 'submitted');
+      });
+
+      test('a Group tontine: true or absent in the settings still asks for one, and invites them', () async {
+        for (final (i, setting) in [(1, true), (2, null)]) {
+          await tontineSettings(setting);
+          await tontine('t$i', 'group');
+          await expectLater(apply('loan$i', 't$i'), _reason('guarantor_required'), reason: 'group.guarantorRequired $setting');
+        }
+        await real.doc('users/g1').set({'id': 'g1', 'firstName': 'Guy', 'lastName': 'Mbarga'});
+        await apply('loan3', 't1', guarantorUserId: 'g1');
+        await pumpEventQueue();
+        expect(pushed, contains(('loan_guarantor_request', 'g1')));
+      });
+
+      test("the setting of the tontine's own region, not the customer's", () async {
+        await real.doc('finance_settings/douala_tontines').set({'regionId': 'douala', 'module': 'tontines', 'group': {'guarantorRequired': false}});
+        await tontineSettings(true);
+        await real.doc('tontines/t1').set({'id': 't1', 'name': 'Douala', 'type': 'group', 'currency': 'XAF', 'status': 'active', 'adminIds': ['a'], 'memberIds': [_me, 'b', 'c'], 'regionId': 'douala'});
+        await apply('loan1', 't1');
+        expect((await read('loan_applications/loan1'))?['status'], 'submitted');
+      });
+
+      test("the sponsor's name: its business name, else the account's name; '' without one", () async {
+        await real.doc('users/co').set({'id': 'co', 'firstName': 'Paul', 'lastName': 'Biya', 'accountType': 'business', 'businessProfile': {'companyName': 'Fedhen SARL', 'kind': 'company'}});
+        await real.doc('users/p').set({'id': 'p', 'firstName': 'Awa', 'lastName': 'Diallo'});
+        expect(await FinanceLendingService.sponsorName('co'), 'Fedhen SARL');
+        expect(await FinanceLendingService.sponsorName('p'), 'Awa Diallo');
+        expect(await FinanceLendingService.sponsorName('gone'), '');
+        expect(await FinanceLendingService.sponsorName(null), '');
+      });
+
+      test('who answers for a loan: the sponsor of a Professional or an Association tontine; nobody named for a Group one', () async {
+        await real.doc('users/sponsor_1').set({'id': 'sponsor_1', 'businessProfile': {'companyName': 'Quartier Uni', 'kind': 'association'}});
+        await tontine('t1', 'association');
+        await tontine('t2', 'group');
+        await real.doc('tontines/t3').set({'id': 't3', 'type': 'professional', 'memberIds': [_me]});
+        expect(await FinanceLendingService.sponsorFor('t1'), ('association', 'Quartier Uni'));
+        expect(await FinanceLendingService.sponsorFor('t2'), isNull);
+        expect(await FinanceLendingService.sponsorFor('t3'), ('professional', ''), reason: 'no sponsor on the tontine');
+        expect(await FinanceLendingService.sponsorFor('missing'), isNull);
+      });
     });
   });
 }

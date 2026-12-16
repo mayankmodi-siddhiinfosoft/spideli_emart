@@ -19,6 +19,7 @@ import '../../utils/parcel_receipt_pdf.dart';
 import 'parcel_order_confirmation.dart';
 import 'parcel_shipping_widgets.dart';
 import 'parcel_tracking_screen.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Parcel order details (archetype F — order detail): a tinted status hero with
 /// the track shortcut, the scannable codes, the shipment and price cards, the
@@ -324,6 +325,8 @@ class ParcelOrderDetails extends StatelessWidget {
                         ],
                       ),
                     ),
+                    // The admin's signature (F65) closes the parcel's receipt.
+                    const ReceiptSignatureBlock(),
                   ]),
                 ),
           bottomBar: controller.parcelOrder.value.quoteReadyToPay

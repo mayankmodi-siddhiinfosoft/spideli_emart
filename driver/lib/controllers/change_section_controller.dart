@@ -54,16 +54,17 @@ class ChangeSectionController extends GetxController {
     update();
   }
 
+  /// The service kind of a section, translated (typed here, F62).
   String serviceFlagLabel(String? flag) {
     switch (flag) {
       case 'cab-service':
-        return 'Cab';
+        return 'Cab'.tr;
       case 'parcel_delivery':
-        return 'Parcel';
+        return 'Parcel'.tr;
       case 'rental-service':
-        return 'Rental';
+        return 'Rental'.tr;
       default:
-        return 'Delivery';
+        return 'Delivery'.tr;
     }
   }
 

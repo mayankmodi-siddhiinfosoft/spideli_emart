@@ -2,6 +2,7 @@ import 'dart:developer';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -13,7 +14,10 @@ import 'package:spideliprovider/model/currency_model.dart';
 import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/model/tax_model.dart';
 import 'package:spideliprovider/model/user.dart';
+import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/region_service.dart';
+import 'package:spideliprovider/utils/booking_tasks_receipt.dart';
+import 'package:spideliprovider/utils/receipt_signature.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:spideliprovider/utils/pdf_latin1.dart';
 
@@ -63,7 +67,10 @@ class BookingReceiptPdf {
 
   static Future<File> save(OnProviderOrderModel order, {User? provider}) async {
     final List<int> logo = await _loadLogo(provider?.profilePictureURL);
-    final List<int> bytes = _build(order, provider, logo);
+    // Read when the receipt is made: an old PDF keeps what it had (F65, F66).
+    final ReceiptSignature signature = await ReceiptSignature.fetch();
+    final BookingTasksReceipt tasks = await loadTasks(order);
+    final List<int> bytes = build(order, provider, logo, signature: signature, tasks: tasks);
     final Directory dir = await getApplicationDocumentsDirectory();
     final String no = (order.id.isEmpty ? 'booking' : order.id).replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
     final File file = File('${dir.path}/receipt_$no.pdf');
@@ -125,6 +132,18 @@ class BookingReceiptPdf {
     }
   }
 
+  /// The booking's tasks for the receipt (F66); none when it has no tasks or
+  /// they cannot be read.
+  static Future<BookingTasksReceipt> loadTasks(OnProviderOrderModel order) async {
+    if (!BookingTasksReceipt.applies(order.stored)) return BookingTasksReceipt.none;
+    try {
+      return await BookingTasksReceipt.load(FireStoreUtils.firestore, order.id, order.stored);
+    } catch (e) {
+      log("Receipt tasks not read: $e");
+      return BookingTasksReceipt.none;
+    }
+  }
+
   static Future<List<int>> _loadLogo(String? url) async {
     if (url == null || url.isEmpty || !url.startsWith('http')) return const [];
     try {
@@ -136,7 +155,10 @@ class BookingReceiptPdf {
     return const [];
   }
 
-  static List<int> _build(OnProviderOrderModel order, User? provider, List<int> logo) {
+  /// The PDF's bytes: the booking, then its tasks when it has some (F66), the
+  /// totals, and the admin's signature at the bottom (F65).
+  @visibleForTesting
+  static List<int> build(OnProviderOrderModel order, User? provider, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none, BookingTasksReceipt tasks = BookingTasksReceipt.none}) {
     final CurrencyModel? currency = RegionService.currencyForBooking(order.regionId);
     String money(double value) => pdfMoney(value, currency);
     final BookingTotals t = BookingTotals.of(order);
@@ -207,6 +229,17 @@ class BookingReceiptPdf {
     w.itemHeader(['Service'.tr, hourly ? 'Hours'.tr : 'Qty'.tr, 'Unit price'.tr, 'Total'.tr]);
     w.itemRow(order.provider.title ?? '', [if (hourly) 'Hourly'.tr], _qty(order.quantity), money(t.unitPrice), money(t.price));
     w.gap(4);
+
+    // ---------------- Tasks (F66) ----------------
+    // Right after the service line, with their own totals: they are paid
+    // apart from the booking, whose total below stays as it is.
+    if (tasks.isShown) {
+      w.gap(8);
+      final ({PdfPage page, double y}) end = tasks.drawPdf(document, w.page, w.y, money: money);
+      w.page = end.page;
+      w.y = end.y;
+      w.gap(4);
+    }
     w.rule();
     w.gap(6);
 
@@ -226,7 +259,8 @@ class BookingReceiptPdf {
       for (final ExtraCharge charge in order.extraChargeItems) {
         w.total('${'Extra charges'.tr}${charge.description.isNotEmpty ? ' (${charge.description})' : ''}', '${money(charge.amount)} · ${(charge.paid ? 'Paid' : 'Pending').tr}');
       }
-      if (t.tasks > 0) w.total('Tasks total'.tr, money(t.tasks));
+      // Shown in the tasks' own section when it is there (F66).
+      if (t.tasks > 0 && !tasks.isShown) w.total('Tasks total'.tr, money(t.tasks));
       w.gap(2);
       w.rule();
       w.gap(4);
@@ -234,6 +268,11 @@ class BookingReceiptPdf {
     }
     w.gap(16);
     w.line('Thank you for your booking!'.tr, w.smallFont, align: PdfTextAlignment.center);
+
+    // ---------------- Signature (F65) ----------------
+    final ({PdfPage page, double y}) signed = signature.drawPdf(document, w.page, w.y);
+    w.page = signed.page;
+    w.y = signed.y;
 
     final List<int> bytes = document.saveSync();
     document.dispose();

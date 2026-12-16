@@ -296,7 +296,8 @@ class _DriverRow extends StatelessWidget {
           kind: AccountKind.documents,
           builder: (context, server) => AccountBadge(mark: DriverVerifiedBadge.listed(driverModel, server), size: 14),
         ),
-        subtitle: '${driverModel.countryCode ?? ''} ${driverModel.phoneNumber ?? ''}',
+        // A left-to-right isolate keeps the "+" in front in Arabic.
+        subtitle: '\u2066${driverModel.countryCode ?? ''} ${driverModel.phoneNumber ?? ''}\u2069',
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

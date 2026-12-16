@@ -28,6 +28,7 @@ import '../chat_screens/chat_screen.dart';
 import '../verified_names.dart';
 import '../rate_us_screen/rate_product_screen.dart';
 import 'live_tracking_screen.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Archetype F (detail) — status hero, a journey timeline, the itemised
 /// order, a bill card and the primary action in a sticky bar.
@@ -369,6 +370,8 @@ class OrderDetailsScreen extends StatelessWidget {
                           child: Text(order.notes.toString(), style: t.body),
                         ),
                       ],
+                      // The admin's signature (F65) closes the receipt.
+                      const ReceiptSignatureBlock(),
                     ]),
                   ),
                 ),

@@ -37,6 +37,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   bool _busy = false;
   String _taskWorkerId = '';
 
+  /// The task's title as last shown, for the comment push.
+  String _taskTitle = '';
+
   OnProviderOrderModel get _order => widget.order;
 
   String get _uid => FireStoreUtils.getCurrentUid();
@@ -83,8 +86,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (!await _confirm(title: "Mark this task as done?".tr, message: "The customer sees it straight away, and it cannot be undone.".tr, action: "Mark as done".tr, icon: Icons.task_alt_rounded)) return;
     await _run(() async {
       void done() {
-        unawaited(BookingNotifier.notifyTask(BookingEvent.taskDone, _order));
-        if (TaskJob.isPerTask(_order.stored) && !task.paid) unawaited(BookingNotifier.notifyTask(BookingEvent.taskPaymentDue, _order));
+        unawaited(BookingNotifier.notifyTask(BookingEvent.taskDone, _order, taskTitle: task.title));
+        if (TaskJob.isPerTask(_order.stored) && !task.paid) unawaited(BookingNotifier.notifyTask(BookingEvent.taskPaymentDue, _order, taskTitle: task.title));
       }
 
       await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid, onLate: done);
@@ -107,7 +110,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     await _run(() async {
       await TaskJobService.addComment(bookingId: _order.id, taskId: widget.taskId, userId: _uid, text: text);
       _comment.clear();
-      unawaited(BookingNotifier.notifyTask(BookingEvent.taskComment, _order, taskWorkerId: _taskWorkerId));
+      unawaited(BookingNotifier.notifyTask(BookingEvent.taskComment, _order, taskWorkerId: _taskWorkerId, taskTitle: _taskTitle));
     });
   }
 
@@ -134,6 +137,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           final BookingTask? task = snapshot.data;
           if (task == null) return DsEmptyState(icon: Icons.event_busy_outlined, title: "This task is no longer available.".tr);
           _taskWorkerId = task.workerId ?? '';
+          _taskTitle = task.title;
           return Column(
             children: [
               Expanded(

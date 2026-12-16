@@ -85,7 +85,7 @@ void main() {
     // Found on the emulator, 7 Dec 2026: the admin's empty charge ('') failed
     // the whole bill, every total showed 0 and the order could not be paid.
     for (final String? charge in const ['', '  ', null]) {
-      Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', deliveryCharge: charge);
+      Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', serviceTypeFlag: 'ecommerce-service', deliveryCharge: charge);
       final CartController controller = cart();
       await controller.calculatePrice();
       expect(controller.billWorkedOut, isTrue, reason: '"$charge"');
@@ -95,12 +95,26 @@ void main() {
   });
 
   test("an e-commerce section's flat delivery charge is charged", () async {
-    Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', deliveryCharge: '1000');
+    Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', serviceTypeFlag: 'ecommerce-service', deliveryCharge: '1000');
     final CartController controller = cart();
     await controller.calculatePrice();
     expect(controller.billWorkedOut, isTrue);
     expect(controller.deliveryCharges.value, 1000);
     expect(controller.totalAmount.value, 3200);
+  });
+
+  test("the service's code decides e-commerce, never its name (the admin can rename it, F62)", () async {
+    // Renamed: still e-commerce, still the section's flat charge.
+    Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Online Shop', serviceTypeFlag: 'ecommerce-service', deliveryCharge: '1000');
+    CartController controller = cart();
+    await controller.calculatePrice();
+    expect(controller.deliveryCharges.value, 1000);
+    // The name alone: a delivery section, charged as a store (none set up: free).
+    Constant.sectionConstantModel = SectionModel(id: 's1', serviceType: 'Ecommerce Service', serviceTypeFlag: 'delivery-service', deliveryCharge: '1000');
+    controller = cart();
+    await controller.calculatePrice();
+    expect(controller.deliveryCharges.value, 0);
+    expect(controller.totalAmount.value, 2200);
   });
 
   test('a bill that fails is not worked out, and says so', () async {

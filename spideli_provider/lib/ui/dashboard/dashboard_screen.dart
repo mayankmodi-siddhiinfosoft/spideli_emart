@@ -31,6 +31,11 @@ class DashBoardScreen extends StatelessWidget {
         init: DashBoardController(),
         builder: (controller) {
           final c = context.dsColors;
+          // Read here, while GetX watches: read in the Builder below (it runs
+          // later), the change was not seen and after sign-in the page stayed
+          // on its skeleton when the user's profile came before the region
+          // (emulator test, 15 Dec 2026).
+          final bool loading = controller.isLoading.value;
           return Scaffold(
             backgroundColor: c.background,
             appBar: DsAppBar(
@@ -76,7 +81,7 @@ class DashBoardScreen extends StatelessWidget {
                 canPop: false,
                 onPopInvokedWithResult: (didPop, _) => controller.onBack(didPop, Scaffold.of(context)),
                 child: DsAsync(
-                  isLoading: controller.isLoading.value == true,
+                  isLoading: loading,
                   skeleton: const DsSkeletonList(carded: true),
                   builder: (_) => controller.getDrawerItemWidget(controller.selectedDrawerIndex.value),
                 ),

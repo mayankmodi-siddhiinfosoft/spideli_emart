@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// A refusal from the finance backend: `reason` is the server's stable key
 /// (`FinanceErrors.messageKey` turns it into a message).
@@ -409,6 +410,8 @@ abstract final class FinanceService {
       rows: rows,
       label: (k) => k.tr,
       typeLabel: (t) => LedgerView.typeLabel(t).tr,
+      // The admin's signature (F65), read when the statement is made.
+      signature: await ReceiptSignature.fetch(),
     );
     final dir = await getTemporaryDirectory();
     String d(DateTime x) => '${x.year}${x.month.toString().padLeft(2, '0')}${x.day.toString().padLeft(2, '0')}';

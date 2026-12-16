@@ -50,6 +50,7 @@ import 'package:vendor/utils/pod_otp.dart';
 import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
 import 'package:vendor/utils/store_chat_session.dart';
+import 'package:vendor/utils/section_words.dart';
 
 /// The chat entries (inbox button, order chat) are shown: the signed-in user
 /// may use the store's chats (an employee needs the role's "Chat"
@@ -672,7 +673,7 @@ class HomeScreen extends StatelessWidget {
                                 );
                               }
                             } else {
-                              if (Constant.selectedSection!.isProductDetails == true && Constant.selectedSection!.name == "Restaurants") {
+                              if (Constant.selectedSection!.isProductDetails == true && SectionWords.restaurant) {
                                 showDialog(
                                   context: context,
                                   builder: (BuildContext context) {
@@ -756,7 +757,7 @@ class HomeScreen extends StatelessWidget {
                                   );
                                 }
                               } else {
-                                if (Constant.selectedSection!.isProductDetails == true && Constant.selectedSection!.name == "Restaurants" && orderModel.takeAway == false) {
+                                if (Constant.selectedSection!.isProductDetails == true && SectionWords.restaurant && orderModel.takeAway == false) {
                                   showDialog(
                                     context: context,
                                     builder: (BuildContext context) {

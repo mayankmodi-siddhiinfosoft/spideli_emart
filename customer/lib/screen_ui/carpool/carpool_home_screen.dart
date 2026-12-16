@@ -189,7 +189,9 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
   Widget build(BuildContext context) {
     final c = context.dsColors;
     final t = context.dsText;
-    final String title = (widget.section.name ?? '').trim().isEmpty ? "Carpool".tr : widget.section.name!.tr;
+    // F62: the admin's French or English name; the typed title without one.
+    final String shown = widget.section.displayName;
+    final String title = shown.isEmpty ? "Carpool".tr : shown;
     final bool parcel = _parcelSearch;
     final bool requests = parcel && _requestsTab;
     final CpItemType? type = _type;

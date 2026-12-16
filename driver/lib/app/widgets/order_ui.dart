@@ -92,6 +92,7 @@ class OrderIdLine extends StatelessWidget {
         Flexible(
           child: Text(
             short,
+            textDirection: TextDirection.ltr,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: t.label.tabular.withColor(valueColor),

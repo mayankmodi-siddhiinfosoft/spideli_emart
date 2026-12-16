@@ -1272,6 +1272,69 @@ void main() {
   test('an unrelated refusal is unchanged (no service is off)', () async {
     await expectLater(FinanceCardService.create(label: 'Travel', currency: 'EUR', termsVersion: 1, funding: const FinanceFunding.wallet(), requestKey: 'c2'), _reason('not_supported'));
   });
+
+  // APP-SPEC-F11-PHASE3-PARTNER-FUNDS §3: Spideli's commission on a finance
+  // partner's fund is the fund's own commission.{subscription,redemption}Percent;
+  // without one, the region's (F8).
+  group("F11 phase 3: a finance partner's fund carries its own commission", () {
+    final Map<String, dynamic> partnerFund = {
+      ..._fundDoc,
+      'id': 'fp',
+      'name': 'Partner growth',
+      'manager': 'Fedhen Capital',
+      'partnerId': 'fedhen',
+      'partnerName': 'Fedhen Capital',
+      'redemption': {'allowed': true, 'partial': true},
+      'commission': {'subscriptionPercent': 5, 'redemptionPercent': 3},
+    };
+    Holding holding(String fundId) => Holding.fromMap({'fundId': fundId, 'fundName': 'Partner growth', 'currency': 'XAF', 'units': 10, 'redeemableUnits': 10, 'redeemableValue': 10000}, _d);
+
+    setUp(() async {
+      // The region takes 2 % in and out.
+      await configure(_home, FinanceModules.investments, {..._investmentsCfg, 'commission': {'subscriptionPercent': 2, 'redemptionPercent': 2}});
+      await wallet(_me, 50000);
+    });
+
+    Future<Map<String, dynamic>> subscribe(Map<String, dynamic> doc, String key) async {
+      await real.doc('investment_funds/${doc['id']}').set(doc);
+      await FinanceInvestmentService.subscribe(
+        fund: Fund.fromMap(doc, _d),
+        amount: 10000,
+        termsVersion: 3,
+        signatureName: 'Awa Ndiaye',
+        funding: const FinanceFunding.wallet(),
+        requestKey: key,
+      );
+      return read('investment_subscriptions/$key');
+    }
+
+    test('a subscription carries the fund\'s 5 %, and its commission posting matches it', () async {
+      final s = await subscribe(partnerFund, 's1');
+      // 10,000 at the fund's 2 % fee: 200; 5 % of the 9,800 left: 490.
+      expect([s['commissionPercent'], s['fee'], s['commission']], [5.0, 200, 490]);
+      final commissionTx = await read('ledger_transactions/${s['commissionTxId']}');
+      expect(commissionTx['type'], 'investment_commission');
+      expect((commissionTx['lines'] as List).first['amount'], 490);
+    });
+
+    test("the partner's percentage blanked (no commission on the fund): the region's 2 %", () async {
+      final Map<String, dynamic> blanked = {...partnerFund}..remove('commission');
+      expect((await subscribe(blanked, 's2'))['commissionPercent'], 2.0);
+      expect((await subscribe({...partnerFund, 'id': 'fe', 'commission': <String, dynamic>{}}, 's3'))['commissionPercent'], 2.0, reason: 'an empty commission map');
+      expect((await subscribe({...partnerFund, 'id': 'fs', 'commission': {'subscriptionPercent': '5'}}, 's4'))['commissionPercent'], 2.0, reason: 'only a number counts, as in the rules');
+    });
+
+    test("a redemption carries the fund's 3 % as it is now, even when the screen's copy has none", () async {
+      await real.doc('investment_funds/fp').set(partnerFund);
+      final Map<String, dynamic> stale = {...partnerFund}..remove('commission');
+      await FinanceInvestmentService.redeem(holding: holding('fp'), fund: Fund.fromMap(stale, _d), full: true, destination: const {'method': 'wallet'}, requestKey: 'r1');
+      expect((await read('investment_redemptions/r1'))['commissionPercent'], 3.0);
+      // Blanked again: the region's.
+      await real.doc('investment_funds/fp').set(stale);
+      await FinanceInvestmentService.redeem(holding: holding('fp'), fund: Fund.fromMap(partnerFund, _d), full: true, destination: const {'method': 'wallet'}, requestKey: 'r2');
+      expect((await read('investment_redemptions/r2'))['commissionPercent'], 2.0);
+    });
+  });
 }
 
 /// A Loan Centre loan of b (guarantor g) in [region], with [status].

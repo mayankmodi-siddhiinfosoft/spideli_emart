@@ -195,7 +195,8 @@ class RestaurantDetailsScreen extends StatelessWidget {
                             // animates without rebuilding the page.
                             child: Obx(() => OrderTypeToggle(value: controller.orderType.value, isDark: isDark, onChanged: controller.setOrderType)),
                           ),
-                          if (SectionWords.restaurant && (vendor.dineInActive == true || (vendor.openDineTime != null && vendor.openDineTime!.isNotEmpty)))
+                          // Table booking: the section's dine-in switch, not its name.
+                          if (SectionWords.offersDineIn(Constant.sectionConstantModel) && (vendor.dineInActive == true || (vendor.openDineTime != null && vendor.openDineTime!.isNotEmpty)))
                             _TableBookingCard(
                               onTap: () {
                                 Get.to(const DineInDetailsScreen(), arguments: {"vendorModel": controller.vendorModel.value});

@@ -395,7 +395,7 @@ class CartController extends GetxController {
   /// product: the flat e-commerce section charge, the platform charge when
   /// stores may not set their own, else the store's own (or the platform's).
   double _storeDeliveryCharge() {
-    if (Constant.sectionConstantModel?.serviceType == 'Ecommerce Service') {
+    if (Constant.sectionConstantModel?.isEcommerce == true) {
       return double.tryParse(Constant.sectionConstantModel?.deliveryCharge ?? '0.0') ?? 0.0;
     }
     // Never less than the minimum delivery charge ([DistanceFare]).
@@ -468,7 +468,7 @@ class CartController extends GetxController {
           // Doc 60: each product's own tiers (a product without tiers costs
           // the store's delivery charge) times its quantity, summed.
           deliveryCharges.value = _productDeliveryCharge();
-        } else if (Constant.sectionConstantModel?.serviceType == 'Ecommerce Service') {
+        } else if (Constant.sectionConstantModel?.isEcommerce == true) {
           // The section's flat charge; none set in the admin reads as '' and
           // costs nothing (a strict parse failed the whole bill: every total
           // showed 0 and the order could not be paid).

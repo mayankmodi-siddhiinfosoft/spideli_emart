@@ -8,6 +8,7 @@ import 'package:customer/utils/customer_plan_service.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// "Subscriptions" (spec 7.7, WEB spec §5 "Naming and layout"): status of
 /// the platform plan the customer holds, renewal date, the plans on sale in
@@ -254,6 +255,8 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
             SubUi.row(context, "Period".tr, CustomerPlanService.periodLabel(plan['expiryDay']?.toString() ?? '')),
             SubUi.row(context, "Valid until".tr, expiry is Timestamp ? Constant.timestampToDate(expiry) : "Never expires".tr),
             SubUi.row(context, "Paid with".tr, (h['payment_type']?.toString() ?? '-').capitalizeFirst ?? '-'),
+            // The admin's signature (F65) on the invoice.
+            const ReceiptSignatureBlock(),
           ],
         ),
       );

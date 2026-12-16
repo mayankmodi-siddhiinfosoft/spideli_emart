@@ -115,6 +115,28 @@ enum ProviderBookingAction {
   complete,
 }
 
+/// The `{placeholders}` an on-demand booking or task template can use
+/// (`.claude/ONDEMAND-NOTIFICATIONS.md`): the same names in the customer,
+/// provider and worker apps, so one template reads the same whoever sends
+/// it. `{taskTitle}` only for task events ([taskTitle] given). A value the
+/// booking does not have is '' (never the raw `{name}`).
+Map<String, String> bookingPushValues({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle}) {
+  String clean(String? value) {
+    final String text = value?.trim() ?? '';
+    final String lower = text.toLowerCase();
+    return lower == 'null' || lower == 'undefined' || lower == 'nil' ? '' : text;
+  }
+
+  return <String, String>{
+    'bookingId': clean(bookingId),
+    'orderId': clean(bookingId),
+    'serviceName': clean(serviceName),
+    'customerName': clean(customerName),
+    'providerName': clean(providerName),
+    if (taskTitle != null) 'taskTitle': clean(taskTitle),
+  };
+}
+
 /// What is known about the booking when the push is sent (after the write).
 class BookingPushFacts {
   final String orderId;

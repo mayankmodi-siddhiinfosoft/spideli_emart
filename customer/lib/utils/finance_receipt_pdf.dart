@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// A one-page Spideli Finance receipt (transfers, bill payments): title,
 /// then label / value lines, as the server recorded them. Same fonts and
@@ -20,6 +21,7 @@ class FinanceReceiptPdf {
     required List<(String, String)> lines,
     String? highlight,
     required String Function(String key) label,
+    ReceiptSignature signature = ReceiptSignature.none,
   }) {
     final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 18, style: PdfFontStyle.bold);
     final PdfFont headingFont = PdfStandardFont(PdfFontFamily.helvetica, 13, style: PdfFontStyle.bold);
@@ -33,7 +35,8 @@ class FinanceReceiptPdf {
     final PdfDocument document = PdfDocument();
     document.pageSettings.margins.all = 40;
     final double width = document.pageSettings.size.width - 80;
-    final PdfGraphics g = document.pages.add().graphics;
+    final PdfPage page = document.pages.add();
+    final PdfGraphics g = page.graphics;
     double y = 0;
 
     double text(String value, PdfFont font, double x, double w, {PdfBrush? brush}) {
@@ -59,8 +62,10 @@ class FinanceReceiptPdf {
     y += 8;
     g.drawLine(rulePen, Offset(0, y), Offset(width, y));
     y += 8;
-    text('${label('Generated on')} ${_dateTime.format(DateTime.now())}. ${label('This receipt reflects the transaction as recorded by Spideli Finance.')}', smallFont, 0, width,
+    y += text('${label('Generated on')} ${_dateTime.format(DateTime.now())}. ${label('This receipt reflects the transaction as recorded by Spideli Finance.')}', smallFont, 0, width,
         brush: muted);
+    // The admin's signature (F65).
+    signature.drawPdf(document, page, y);
 
     final List<int> bytes = document.saveSync();
     document.dispose();

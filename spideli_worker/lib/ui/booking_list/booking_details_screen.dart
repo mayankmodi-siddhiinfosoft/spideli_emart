@@ -25,6 +25,7 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:map_launcher/map_launcher.dart';
 import 'package:provider/provider.dart';
+import 'package:spideliworker/utils/receipt_signature.dart';
 
 /// Job detail (archetype K). The booking is read as a live document and laid
 /// out as: service summary card, customer card with call / chat / directions,
@@ -126,6 +127,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           extraChargesCard(context, onProviderOrder),
                           reviewsSection(context, controller),
                           completionPhotosWidget(context, onProviderOrder),
+                          // The admin's signature (F65) at the bottom; last, so the
+                          // items above keep their order in the entrance animation.
+                          const ReceiptSignatureBlock(),
                         ]));
 
                         return SingleChildScrollView(
@@ -187,7 +191,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: DsStatusChip(
-                        label: onProviderOrder.status.toString().tr,
+                        label: jobStatusLabel(onProviderOrder.status).tr,
                         status: onProviderOrder.status,
                         pulse: onProviderOrder.status == ORDER_STATUS_ONGOING,
                       ),

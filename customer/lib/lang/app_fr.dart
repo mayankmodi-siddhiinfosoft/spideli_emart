@@ -718,6 +718,9 @@ const Map<String, String> frFR = {
   'Order Completed': 'Commande terminée',
   'Order Rejected': 'Commande rejetée',
   'Order Cancelled': 'Commande annulée',
+  // On-demand booking statuses (Notification Center chips, 15 Dec 2026).
+  'Order Assigned': 'Commande attribuée',
+  'Order Ongoing': 'Commande en cours',
   'Driver Rejected': 'Chauffeur rejeté',
   'You can only cancel before pickup.': 'Vous ne pouvez annuler qu\'avant la prise en charge.',
   'Refund for cancelled parcel order': 'Remboursement pour commande de colis annulée',
@@ -3420,8 +3423,8 @@ const Map<String, String> frFR = {
   "Spideli Finance is not available in this region.": "Spideli Finance n'est pas disponible dans cette région.",
   "Tasks": "Tâches",
   "Task": "Tâche",
-  "@done of @count tasks done": "@done tâches terminées sur @count",
-  "@done of @count done": "@done terminées sur @count",
+  "@done of @count tasks done": "Tâches terminées : @done sur @count",
+  "@done of @count done": "Terminées : @done sur @count",
   "To pay": "À payer",
   "This task is no longer available.": "Cette tâche n'est plus disponible.",
   "Files": "Fichiers",
@@ -3946,6 +3949,10 @@ const Map<String, String> frFR = {
   "Professional tontine salary cap: ⅓ of salary (@amount)": "Plafond de la tontine professionnelle : ⅓ du salaire (@amount)",
   "Requests in the Loan Centre are open to all platform members.": "Les demandes du Centre de prêts sont ouvertes à tous les membres de la plateforme.",
   "A guarantor is optional. If you name one, an invitation will be sent to confirm their guarantee.": "Un garant est facultatif. Si vous en désignez un, une invitation lui sera envoyée pour confirmer sa garantie.",
+  // F41: no guarantor in a Professional or an Association tontine (14 Dec 2026).
+  "No guarantor needed: @sponsor answers for this tontine's loans.": "Aucun garant nécessaire : @sponsor répond des prêts de cette tontine.",
+  "No guarantor needed: the company behind this tontine answers for its loans.": "Aucun garant nécessaire : l'entreprise qui porte cette tontine répond de ses prêts.",
+  "No guarantor needed: the association behind this tontine answers for its loans.": "Aucun garant nécessaire : l'association qui porte cette tontine répond de ses prêts.",
   "Confirm your e-mail": "Confirmez votre e-mail",
   "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "Nous avons envoyé un lien à @email : cliquez dessus pour confirmer votre e-mail, puis connectez-vous. Pensez aussi à vérifier vos spams.",
   "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "L'e-mail de confirmation n'a pas pu être envoyé pour le moment. Allez à la connexion et utilisez Renvoyer l'e-mail.",
@@ -4406,7 +4413,8 @@ const Map<String, String> frFR = {
   "1 to @n photos": "1 à @n photos",
   "Max. 2 people in the back": "2 personnes max. à l'arrière",
   "Remove this car": "Supprimer cette voiture",
-  "@km km": "@km km",
+  // A no-break space keeps the number and its unit on one line.
+  "@km km": "@km\u00A0km",
   "@m min": "@m min",
   "@h h @m min": "@h h @m min",
   "No luggage": "Pas de bagages",
@@ -4903,4 +4911,9 @@ const Map<String, String> frFR = {
   "This project no longer takes reservations.": "Ce projet ne prend plus de réservations.",
   "Choose a unit.": "Choisissez un lot.",
   "This unit is no longer available.": "Ce lot n'est plus disponible.",
+  // F66 (15 Dec 2026): the tasks of an on-demand booking on its receipt.
+  'Tasks (@done of @count done)': 'Tâches (terminées : @done sur @count)',
+  'To do': 'À faire',
+  'Tasks still to pay': 'Tâches restant à payer',
+  'No worker yet': 'Aucun intervenant pour le moment',
 };

@@ -21,6 +21,7 @@ import 'package:customer/utils/deleted_account.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:customer/utils/receipt_signature.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Money transfers and bill payments for the customer app, written directly
@@ -331,7 +332,8 @@ abstract final class FinanceTransferService {
 
   /// Writes a receipt PDF and opens the share sheet.
   static Future<void> shareReceipt({required String title, required String reference, required List<(String, String)> lines, String? highlight}) async {
-    final bytes = FinanceReceiptPdf.build(title: title, lines: lines, highlight: highlight, label: (k) => k.tr);
+    // The admin's signature (F65), read when the receipt is made.
+    final bytes = FinanceReceiptPdf.build(title: title, lines: lines, highlight: highlight, label: (k) => k.tr, signature: await ReceiptSignature.fetch());
     final dir = await getTemporaryDirectory();
     final safe = reference.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
     final file = File('${dir.path}/spideli-receipt-${safe.isEmpty ? DateTime.now().millisecondsSinceEpoch : safe}.pdf');

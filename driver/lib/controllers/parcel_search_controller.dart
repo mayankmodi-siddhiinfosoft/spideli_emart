@@ -13,6 +13,7 @@ import 'package:driver/services/driver_document_status_service.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/parcel_amounts.dart';
+import 'package:driver/utils/parcel_category_of_order.dart';
 import 'package:driver/widget/geoflutterfire/src/geoflutterfire.dart';
 import 'package:driver/widget/geoflutterfire/src/models/point.dart';
 import 'package:flutter/material.dart';
@@ -258,10 +259,8 @@ class ParcelSearchController extends GetxController {
 
   ParcelCategory? getSelectedCategory(ParcelOrderModel parcelOrder) {
     try {
-      return parcelCategory.firstWhere(
-            (cat) => cat.title?.toLowerCase().trim() == parcelOrder.parcelType?.toLowerCase().trim(),
-        orElse: () => ParcelCategory(),
-      );
+      // By the id saved at booking, else by the title, as before.
+      return ParcelCategoryOfOrder.find(parcelCategory, parcelOrder);
     } catch (e) {
       return null;
     }

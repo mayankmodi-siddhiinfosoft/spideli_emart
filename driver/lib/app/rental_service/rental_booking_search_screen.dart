@@ -70,7 +70,7 @@ class RentalBookingSearchScreen extends StatelessWidget {
           DsTripMetric(icon: Icons.inventory_2_outlined, value: "${rentalBookingData.rentalPackageModel!.name}".tr, label: "Package Details:".tr),
           DsTripMetric(
             icon: Icons.route_rounded,
-            value: "${rentalBookingData.rentalPackageModel!.includedDistance} ${Constant.distanceType}".tr,
+            value: "${rentalBookingData.rentalPackageModel!.includedDistance} ${Constant.distanceType.tr}".tr,
             label: "Including Distance:".tr,
           ),
           DsTripMetric(icon: Icons.schedule_rounded, value: "${rentalBookingData.rentalPackageModel!.includedHours} Hr".tr, label: "Including Duration:".tr),

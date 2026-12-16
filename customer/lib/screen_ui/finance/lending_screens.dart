@@ -751,6 +751,12 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
 
   /// The type of the chosen tontine (group, association, professional).
   String? _groupType;
+
+  /// F41: a Group tontine's region's `group.guarantorRequired` (null until
+  /// read: required), and a Professional or an Association tontine's
+  /// sponsor's name ('' unnamed, null until read).
+  bool? _groupGuarantorSetting;
+  String? _sponsorName;
   bool _showSchedule = false;
   final List<_Doc> _documents = [];
   late Stream<List<Tontine>> _groups = FinanceGroupService.myTontines();
@@ -850,7 +856,29 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
   /// none.
   bool get _guarantorRequired => _destination == 'loan_centre'
       ? LoanChecks.guarantorRequired(widget.config, isPublic: true)
-      : _groupId != null && LoanChecks.guarantorRequired(widget.config, isPublic: false, tontineType: _groupType);
+      : _groupId != null && LoanChecks.guarantorRequired(widget.config, isPublic: false, tontineType: _groupType, groupSetting: _groupGuarantorSetting);
+
+  /// F41: the chosen tontine asks for no guarantor: its sponsor answers for
+  /// its loans (a Professional or an Association tontine).
+  bool get _sponsorAnswers => _destination == 'group' && _groupId != null && LoanChecks.sponsorAnswers(_groupType);
+
+  /// F41: what tontine [t] needs: its sponsor's name (Professional,
+  /// Association), or its region's guarantor setting (Group). An answer for
+  /// a tontine no longer chosen is dropped.
+  Future<void> _loadGuarantorRule(Tontine t) async {
+    if (LoanChecks.sponsorAnswers(t.type)) {
+      final String name = await FinanceLendingService.sponsorName(t.sponsorId);
+      if (mounted && _groupId == t.id) setState(() => _sponsorName = name);
+      return;
+    }
+    bool? setting;
+    try {
+      setting = await FinanceGroupService.groupGuarantorRequired(regionId: t.regionId.isNotEmpty ? t.regionId : null);
+    } catch (_) {
+      setting = null; // Unread: required, as the request decides it then.
+    }
+    if (mounted && _groupId == t.id) setState(() => _groupGuarantorSetting = setting);
+  }
 
   bool get _professional => _destination == 'group' && _groupId != null && (_groupType ?? '').trim() == 'professional';
 
@@ -1533,8 +1561,13 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
                         _groupType = picked.isNotEmpty ? picked.first.type : null;
                         // Never the cap of the tontine chosen before.
                         _forgetSalary();
+                        // Nor its guarantor setting or sponsor (F41).
+                        _groupGuarantorSetting = null;
+                        _sponsorName = null;
                       });
                       if (_professional) _loadSalary(v);
+                      final Tontine? chosen = groups.where((g) => g.id == v).firstOrNull;
+                      if (chosen != null) _loadGuarantorRule(chosen);
                     },
                   ),
                   if (_alone) DsInlineAlert(tone: DsTone.warning, message: "Your group has no other member to vote on your request.".tr),
@@ -1543,6 +1576,13 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
                     Padding(
                       padding: const EdgeInsets.only(top: DsSpace.sm),
                       child: _Hint("The members of your group will see your credit assessment (score, band and reasons) while they vote.".tr),
+                    ),
+                  // F41: a Professional or an Association tontine has no
+                  // guarantor step: who answers for its loans instead.
+                  if (_sponsorAnswers)
+                    Padding(
+                      padding: const EdgeInsets.only(top: DsSpace.sm),
+                      child: _Hint(_sponsorNote(_groupType, _sponsorName)),
                     ),
                   if (_professional && _salaryFailed)
                     DsInlineAlert(
@@ -1812,6 +1852,9 @@ class _LoanHeader extends StatelessWidget {
       if ((l.reason ?? '').isNotEmpty) FinNotice(_reason(l.reason!), title: "Reason".tr, tone: FinStatus.tone(l.status)),
       // The borrower sees who their guarantor is and their answer (F15).
       if (l.borrowerId == FinanceService.uid) ?_guarantorRows(context, l),
+      // F41: a loan in a Professional or an Association tontine has none:
+      // who answers for it instead, for the borrower and the voters.
+      if (!l.isLoanCentre && !l.hasGuarantor && l.groupId.isNotEmpty) _SponsorNotice(groupId: l.groupId),
     ];
     return FinHeader(
       overline: "Amount".tr,
@@ -1826,6 +1869,41 @@ class _LoanHeader extends StatelessWidget {
       below: below.isEmpty ? null : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: below),
     );
   }
+}
+
+/// F41: why a loan in a Professional or an Association tontine ([tontineType])
+/// has no guarantor: who answers for it, by name once read ([sponsor]; '' or
+/// null: the company or the association, unnamed). The name is isolated so
+/// a Latin name keeps its place in Arabic.
+String _sponsorNote(String? tontineType, String? sponsor) {
+  final String name = (sponsor ?? '').trim();
+  if (name.isNotEmpty) return "No guarantor needed: @sponsor answers for this tontine's loans.".trParams({'sponsor': '\u2068$name\u2069'});
+  return ((tontineType ?? '').trim() == 'professional'
+          ? "No guarantor needed: the company behind this tontine answers for its loans."
+          : "No guarantor needed: the association behind this tontine answers for its loans.")
+      .tr;
+}
+
+/// F41: on a loan in a Professional or an Association tontine, who answers
+/// for it ([_sponsorNote]); nothing for a Group tontine or while unread.
+class _SponsorNotice extends StatelessWidget {
+  final String groupId;
+
+  const _SponsorNotice({required this.groupId});
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<(String, String)?>(
+        // One answer per tontine for the session: a rebuild gets the same.
+        future: FinanceLendingService.sponsorFor(groupId),
+        builder: (context, snap) {
+          final s = snap.data;
+          if (s == null) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: DsSpace.sm),
+            child: FinNotice(_sponsorNote(s.$1, s.$2), tone: DsTone.info),
+          );
+        },
+      );
 }
 
 /// The borrower's guarantor (F15): their name, their answer and when, and

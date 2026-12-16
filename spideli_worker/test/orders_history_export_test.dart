@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:spideliworker/lang/app_ar.dart';
+import 'package:spideliworker/lang/app_en.dart';
+import 'package:spideliworker/lang/app_fr.dart';
 import 'package:spideliworker/constant/constants.dart';
 import 'package:spideliworker/model/currency_model.dart';
 import 'package:spideliworker/model/onprovider_order_model.dart';
@@ -230,6 +232,30 @@ void main() {
     expect(jobStatusLabel(ORDER_STATUS_ONGOING), 'In progress');
     expect(jobStatusLabel(ORDER_STATUS_COMPLETED), 'Completed');
     expect(jobStatusLabel(ORDER_STATUS_PLACED), 'Pending');
+    // Not "In progress" (15 Dec 2026): the job page uses this label too.
+    expect(jobStatusLabel(ORDER_STATUS_CANCELLED), 'Cancelled');
+    expect(jobStatusLabel(ORDER_STATUS_REJECTED), 'Rejected');
+  });
+
+  test('every status label has its English, French and Arabic words', () {
+    // The job page showed "Order Ongoing" in English: this app has no word
+    // for a stored status, only for these labels (15 Dec 2026).
+    const List<String> statuses = [
+      ORDER_STATUS_PLACED,
+      ORDER_STATUS_ACCEPTED,
+      ORDER_STATUS_REJECTED,
+      ORDER_STATUS_CANCELLED,
+      ORDER_STATUS_ASSIGNED,
+      ORDER_STATUS_ONGOING,
+      ORDER_STATUS_COMPLETED,
+    ];
+    for (final String status in statuses) {
+      final String label = jobStatusLabel(status);
+      expect(enUS[label], isNotNull, reason: 'English for "$label" ($status)');
+      expect(frFR[label], isNotNull, reason: 'French for "$label" ($status)');
+      expect(frFR[label], isNot(label), reason: 'French for "$label" ($status)');
+      expect(lnAr[label], isNotNull, reason: 'Arabic for "$label" ($status)');
+    }
   });
 
   group('rows and totals', () {

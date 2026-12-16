@@ -10,16 +10,34 @@ import 'package:customer/models/service_group_model.dart';
 import 'package:customer/models/zone_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/finance_section.dart';
+import 'package:customer/utils/localized_name.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
 
 /// A group of the "More" panel: a heading and its services, in order.
 class ServiceGroupView {
   final String id;
-  final String title;
+
+  /// The admin's group, when the heading is one (F62: its English and
+  /// French names).
+  final ServiceGroupModel? group;
+
+  /// A heading of the app's own ("Others", "Favourites"): a lang key.
+  final String titleKey;
   final List<SectionModel> services;
 
-  ServiceGroupView({required this.id, required this.title, required this.services});
+  ServiceGroupView({required this.id, this.group, this.titleKey = 'Others', required this.services});
+
+  /// The heading, in the app's language. Worked out when read (in build), so
+  /// it follows a change of language without reloading the groups.
+  String get title {
+    final String name = group?.displayName ?? '';
+    return name.isNotEmpty ? name : titleKey.tr;
+  }
+
+  /// The same heading over [only] (the panel's search).
+  ServiceGroupView withServices(List<SectionModel> only) => ServiceGroupView(id: id, group: group, titleKey: titleKey, services: only);
 }
 
 /// What a tap on a banner opens, on top of the banner's service.
@@ -300,10 +318,10 @@ class HomeServices {
         ungroupedPlaced = true;
       }
       if (services.isEmpty) continue;
-      result.add(ServiceGroupView(id: g.id, title: g.name.isEmpty ? 'Others'.tr : g.name, services: services));
+      result.add(ServiceGroupView(id: g.id, group: g, services: services));
     }
     if (!ungroupedPlaced && ungrouped.isNotEmpty) {
-      result.add(ServiceGroupView(id: othersGroupId, title: 'Others'.tr, services: ungrouped));
+      result.add(ServiceGroupView(id: othersGroupId, services: ungrouped));
     }
     return result;
   }
@@ -311,7 +329,8 @@ class HomeServices {
   /// The client's own "Others" group, when they have one: the seeded id
   /// `others`, else a published group NAMED "Others" whatever its id (the
   /// client renames and re-creates groups; nothing here is hardcoded beyond
-  /// recognising their own heading). Null = none, and the ungrouped services
+  /// recognising their own heading; by the English `name`, never the shown
+  /// one). Null = none, and the ungrouped services
   /// get a trailing "Others" group of their own.
   static String? _othersGroupId(List<ServiceGroupModel> groups) {
     for (final g in groups) {
@@ -339,10 +358,11 @@ class HomeServices {
     return indexed.map((e) => e.value).toList();
   }
 
-  /// Case-insensitive name filter used by the panel search bar.
+  /// Case-insensitive name filter used by the panel search bar: the name as
+  /// shown, or the English or French one (F62), whatever the app's language.
   static bool matches(SectionModel section, String query) {
     final String q = query.trim().toLowerCase();
     if (q.isEmpty) return true;
-    return (section.name ?? '').toLowerCase().contains(q) || (section.name ?? '').tr.toLowerCase().contains(q);
+    return [FinanceSection.label(section), ...LocalizedName.all(section.names, section.name)].any((n) => n.toLowerCase().contains(q));
   }
 }

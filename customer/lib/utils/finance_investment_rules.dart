@@ -129,6 +129,17 @@ class Fund {
   /// `open`, `closed` (no new subscriptions) or `suspended` (no orders at all).
   final String status;
 
+  /// The finance partner that manages the fund (F11 phase 3), '' for
+  /// Spideli's own funds.
+  final String partnerName;
+
+  /// Spideli's commission on this fund (F11 phase 3, the partner's own
+  /// percentage: `commission.subscriptionPercent` / `redemptionPercent`).
+  /// Null when the fund has none: the region's rate applies (F8). Only a
+  /// number counts, as in the rules (fFundComPct).
+  final double? ownSubscriptionCommissionPercent;
+  final double? ownRedemptionCommissionPercent;
+
   const Fund({
     required this.id,
     required this.name,
@@ -156,12 +167,16 @@ class Fund {
     required this.performance,
     required this.eligibility,
     required this.status,
+    this.partnerName = '',
+    this.ownSubscriptionCommissionPercent,
+    this.ownRedemptionCommissionPercent,
   });
 
   static Fund fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) {
     final fees = _map(m['fees']);
     final redemption = _map(m['redemption']);
     final perf = _map(m['performance']);
+    final commission = _map(m['commission']);
     final double? nav = _numOrNull(m['navPerUnit']);
     final int min = math.max(1, _int(m['minInvestment']));
     return Fund(
@@ -191,8 +206,21 @@ class Fund {
       performance: {for (final e in perf.entries) if (_numOrNull(e.value) != null) e.key: _numOrNull(e.value)!},
       eligibility: m['eligibility']?.toString() ?? '',
       status: m['status']?.toString() ?? 'closed',
+      partnerName: m['partnerName']?.toString().trim() ?? '',
+      ownSubscriptionCommissionPercent: commission['subscriptionPercent'] is num ? InvestmentCalculator.percentOf(commission['subscriptionPercent']) : null,
+      ownRedemptionCommissionPercent: commission['redemptionPercent'] is num ? InvestmentCalculator.percentOf(commission['redemptionPercent']) : null,
     );
   }
+
+  /// Spideli's commission rate on a subscription to this fund: the fund's
+  /// own (F11 phase 3) when it has one, else the region's [config] (F8).
+  double subscriptionCommissionPercent(InvestmentConfig config) => ownSubscriptionCommissionPercent ?? config.subscriptionCommissionPercent;
+
+  /// The same for a redemption.
+  double redemptionCommissionPercent(InvestmentConfig config) => ownRedemptionCommissionPercent ?? config.redemptionCommissionPercent;
+
+  /// Who manages the fund, for "Managed by": the partner, else [manager].
+  String get managedBy => partnerName.isNotEmpty ? partnerName : manager;
 
   /// New money is accepted only by an open fund with a unit price and current terms.
   bool get acceptsSubscriptions => status == 'open' && navPerUnit != null && termsVersion > 0;
@@ -301,10 +329,11 @@ class OrderEstimate {
 
 abstract final class InvestmentCalculator {
   /// A stored commission percentage (F8): a number (or numeric text) from 0
-  /// to 99; anything else, blank or absent, is 0.
+  /// to 99; anything else, blank or absent, is 0. Above 99 (+infinity too)
+  /// is 99, as the rules' fComPct reads it.
   static double percentOf(dynamic v) {
     final double? d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}'.trim());
-    if (d == null || !d.isFinite || d <= 0) return 0.0;
+    if (d == null || d.isNaN || d <= 0) return 0.0;
     return d > 99 ? 99.0 : d;
   }
 

@@ -26,6 +26,7 @@ import '../../controllers/rental_order_details_controller.dart';
 import '../../models/user_model.dart';
 import '../../service/fire_store_utils.dart';
 import '../multi_vendor_service/chat_screens/chat_screen.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Rental booking details (archetype F — order detail): the negotiation card
 /// first, then the booking id, the trip, the driver, the vehicle, the package
@@ -406,6 +407,8 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    // The admin's signature (F65) closes the rental's receipt.
+                    const ReceiptSignatureBlock(),
                   ]),
                 ),
           bottomBar: controller.isLoading.value || (!showPay && !showCancel)

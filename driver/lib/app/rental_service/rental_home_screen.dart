@@ -306,7 +306,7 @@ class RentalHomeScreen extends StatelessWidget {
                 ),
                 DsInfoRow(
                   label: "Including Distance:".tr,
-                  value: "${rentalBookingData.rentalPackageModel?.includedDistance ?? '-'} ${Constant.distanceType}".tr,
+                  value: "${rentalBookingData.rentalPackageModel?.includedDistance ?? '-'} ${Constant.distanceType.tr}".tr,
                   valueTone: DsTone.brand,
                 ),
                 DsInfoRow(

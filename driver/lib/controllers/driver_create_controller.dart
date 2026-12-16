@@ -13,6 +13,7 @@ import 'package:driver/models/zone_model.dart';
 import 'package:driver/utils/company_profile.dart';
 import 'package:driver/utils/document_verification.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/saved_car.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -75,6 +76,10 @@ class DriverCreateController extends GetxController {
 
   Rx<UserModel> driverModel = UserModel().obs;
 
+  /// The signed-in owner's uid (tests give their own).
+  @visibleForTesting
+  static String Function() uidSource = FireStoreUtils.getCurrentUid;
+
   // ── Helpers ────────────────────────────────────────────────────────────────
 
   bool sectionNeedsVehicle(SectionModel s) => s.serviceTypeFlag == 'cab-service' || s.serviceTypeFlag == 'rental-service';
@@ -83,16 +88,17 @@ class DriverCreateController extends GetxController {
 
   bool isSectionSelected(SectionModel section) => selectedSections.any((s) => s.id == section.id);
 
+  /// The service kind of a section, translated (typed here, F62).
   String serviceFlagLabel(String? flag) {
     switch (flag) {
       case 'cab-service':
-        return 'Cab';
+        return 'Cab'.tr;
       case 'parcel_delivery':
-        return 'Parcel';
+        return 'Parcel'.tr;
       case 'rental-service':
-        return 'Rental';
+        return 'Rental'.tr;
       default:
-        return 'Delivery';
+        return 'Delivery'.tr;
     }
   }
 
@@ -239,21 +245,21 @@ class DriverCreateController extends GetxController {
       final savedPlate = sectionData?['carPlateNumber']?.toString() ?? '';
       carPlatePerSection[sid] = Rx<TextEditingController>(TextEditingController(text: savedPlate));
 
-      // Car brand / model.
+      // Car brand / model: by their saved ids, which an admin rename keeps
+      // (SavedCar), else by the names, as before.
       final savedBrand = sectionData?['carBrand']?.toString();
       if (savedBrand != null && savedBrand.isNotEmpty && carMakesList.isNotEmpty) {
-        final brand = carMakesList.firstWhere(
-          (e) => e.name == savedBrand,
-          orElse: () => CarMakes(),
-        );
+        final CarMakes brand = SavedCar.make(carMakesList, id: sectionData?['carMakeId']?.toString(), name: savedBrand) ?? CarMakes();
         selectedCarMakesPerSection[sid] = Rx<CarMakes>(brand);
-        final models = await FireStoreUtils.getCarModel(savedBrand);
+        // The brand's models, also by its id (an unknown brand: by the saved
+        // name, as before).
+        final models = await FireStoreUtils.getCarModel(brand.name ?? savedBrand, makeId: brand.id);
         carModelListPerSection[sid] = RxList<CarModel>(models);
 
         final savedModel = sectionData?['carModel']?.toString();
         if (savedModel != null && savedModel.isNotEmpty && models.isNotEmpty) {
           selectedCarModelPerSection[sid] = Rx<CarModel>(
-            models.firstWhere((e) => e.name == savedModel, orElse: () => models.first),
+            SavedCar.model(models, id: sectionData?['carModelId']?.toString(), name: savedModel) ?? models.first,
           );
         } else {
           selectedCarModelPerSection[sid] = Rx<CarModel>(CarModel());
@@ -276,7 +282,7 @@ class DriverCreateController extends GetxController {
       carModelListPerSection[sectionId]?.clear();
       selectedCarModelPerSection[sectionId]?.value = CarModel();
       if (carMakes?.name != null && carMakes!.name!.isNotEmpty) {
-        final models = await FireStoreUtils.getCarModel(carMakes.name!);
+        final models = await FireStoreUtils.getCarModel(carMakes.name!, makeId: carMakes.id);
         carModelListPerSection[sectionId]?.value = models;
       }
     } finally {
@@ -415,7 +421,7 @@ class DriverCreateController extends GetxController {
     driverModel.value.appIdentifier = Platform.isAndroid ? 'android' : 'ios';
     driverModel.value.provider = 'email';
     driverModel.value.isOwner = false;
-    driverModel.value.ownerId = FireStoreUtils.getCurrentUid();
+    driverModel.value.ownerId = uidSource();
     // The admin driver list filters on `driverType`; a fleet driver is an
     // individual driver that belongs to a company.
     driverModel.value.driverType = 'individual';
@@ -442,8 +448,8 @@ class DriverCreateController extends GetxController {
         existing[sid] = {
           'vehicleId': vehicle!.id ?? '',
           'vehicleType': vehicle.name ?? '',
-          'carBrand': selectedCarMakesPerSection[sid]?.value.name ?? '',
-          'carModel': selectedCarModelPerSection[sid]?.value.name ?? '',
+          // The names, as before, and their ids (SavedCar).
+          ...SavedCar.fields(selectedCarMakesPerSection[sid]?.value, selectedCarModelPerSection[sid]?.value),
           'carPlateNumber': carPlatePerSection[sid]?.value.text.trim() ?? '',
           if (section.serviceTypeFlag == 'cab-service') 'rideType': selectedRideTypePerSection[sid]?.value ?? 'ride',
         };

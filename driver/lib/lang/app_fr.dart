@@ -654,7 +654,7 @@ const Map<String, String> trFR = {
   "This driver is not part of your company.": "Ce chauffeur n’est pas rattaché à votre compte entreprise.",
   "This document has not been uploaded, or it has expired.": "Ce justificatif est absent ou sa date de validité est dépassée.",
   "No required driver documents found.": "Aucune liste de pièces obligatoires configurée.",
-  "Provide the reason for rejecting \"@document\" for @driver:": "Précisez le motif du rejet du document « @document » transmis par @driver :",
+  "Provide the reason for rejecting \"@document\" for @driver:": "Indiquez pourquoi vous refusez « @document » de @driver :",
   "Rejection Reason (Required)": "Motif de refus (Obligatoire)",
   "e.g. Blurred photo, expired date, details mismatch": "Ex. : Image floue, pièce périmée, nom non correspondant",
   "Please enter rejection reason": "Indiquez la raison du rejet de la pièce",
@@ -897,7 +897,7 @@ const Map<String, String> trFR = {
   "Let’s Get Started": "C’est parti !",
   "Listed price": "Prix de départ",
   "Loading sections...": "Chargement des catégories...",
-  "Mail": "E-mail",
+  "Mail": "Courrier",
   "Maintenance in progress": "Opération de maintenance en cours",
   "Manage your deliveries seamlessly": "Organisez vos trajets et livraisons simplement",
   "Managed by your fleet owner": "Géré par votre responsable de flotte",
@@ -1954,4 +1954,28 @@ const Map<String, String> trFR = {
   "Write why you refuse it.": "Écrivez pourquoi vous la refusez.",
   "The note is too long (1000 characters at most).": "La note est trop longue (1000 caractères au maximum).",
   "Through Spideli: your net went into your Spideli wallet at once. Outside Spideli: when your agency collected the rent, it owes you the net (and Spideli its commission); when you collected it, you keep it and owe Spideli the commission.": "Via Spideli : votre net a été versé immédiatement dans votre portefeuille Spideli. Hors de Spideli : si votre agence a encaissé le loyer, elle vous doit le net (et sa commission à Spideli) ; si vous l’avez encaissé, vous le gardez et devez la commission à Spideli.",
+  // Whole-phrase document photo labels and the owner's refusal reason (14 Dec 2026).
+  "Front and back photos": "Photos recto et verso",
+  "Front photo": "Photo recto",
+  "Back photo": "Photo verso",
+  // The distance unit set by the admin (Constant.distanceType).
+  "km": "km",
+  "miles": "miles",
+  // Document upload titles as whole phrases (14 Dec 2026).
+  "Upload @document for verification": "Envoyer @document pour vérification",
+  "Front side of @document": "Recto : @document",
+  "Back side of @document": "Verso : @document",
+  // F62 (14 Dec 2026): section names in translated sentences; a typed service kind.
+  "Please select a vehicle type for @section": "Veuillez choisir un type de véhicule pour @section",
+  "Please enter the car plate number for @section": "Veuillez saisir le numéro d'immatriculation pour @section",
+  "Please select a car brand for @section": "Veuillez choisir une marque de voiture pour @section",
+  "Please select a car model for @section": "Veuillez choisir un modèle de voiture pour @section",
+  "Delivery (e-commerce)": "Livraison (e-commerce)",
+  // The vehicle page's service badge until the services' own names load
+  // (F62, 15 Dec 2026). No Arabic on purpose: in Arabic these names show
+  // in English, as the services' names from Firestore do.
+  "Cab Service": "Service de taxi",
+  "Parcel Service": "Service de colis",
+  "Rental Service": "Service de location",
+  "Delivery Service": "Service de livraison",
 };

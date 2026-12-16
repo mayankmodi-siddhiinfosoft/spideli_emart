@@ -55,6 +55,7 @@ import 'package:spideliprovider/utils/booking_response.dart';
 import 'package:spideliprovider/utils/booking_settlement.dart';
 import 'package:spideliprovider/utils/plan_purchase.dart';
 import 'package:spideliprovider/utils/transaction_guard.dart';
+import 'package:spideliprovider/utils/receipt_signature.dart';
 import 'package:spideliprovider/utils/login_validation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -68,6 +69,7 @@ import 'package:the_apple_sign_in/the_apple_sign_in.dart' as apple;
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:spideliprovider/utils/service_names.dart';
 
 /// Update of an existing document that writes only [data]'s keys (contract
 /// lesson 2): a full `set(model.toJson())` would delete every field the model
@@ -101,6 +103,7 @@ class FireStoreUtils {
   void init(FirebaseApp app, {String? databaseId}) {
     firestore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
     TransactionGuard.db = () => firestore;
+    ReceiptSignature.db = () => firestore;
   }
 
   /// A step a transaction needs before it is sent (a read, an upload): without
@@ -1504,6 +1507,9 @@ class FireStoreUtils {
 
   static Future<List<SectionModel>> getSections() async {
     List<SectionModel> sections = [];
+    // F62: the services' French names, for the section picker, read
+    // alongside the sections (never throws).
+    final Future<void> names = ServiceNames.load(firestore);
     QuerySnapshot<Map<String, dynamic>> productsQuery = await firestore.collection(SECTION).where("isActive", isEqualTo: true).get();
     await Future.forEach(productsQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
       try {
@@ -1515,6 +1521,7 @@ class FireStoreUtils {
       }
     });
 
+    await names;
     return sections;
   }
 

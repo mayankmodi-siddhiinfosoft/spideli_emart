@@ -203,7 +203,7 @@ class ServiceListController extends GetxController {
           // This device's token, field-level (never '' over a good one).
           unawaited(PushTokenSync.syncForCurrentUser());
           ShowToastDialog.closeLoader();
-          if (sectionModel.serviceType == 'Ecommerce Service') {
+          if (sectionModel.isEcommerce) {
             await Preferences.setString(Preferences.foodDeliveryType, 'Delivery');
           }
           await _navigate(sectionModel, opened: opened);

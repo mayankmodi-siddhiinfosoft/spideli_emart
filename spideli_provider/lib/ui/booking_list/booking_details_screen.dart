@@ -18,6 +18,8 @@ import 'package:spideliprovider/ui/booking_list/booking_actions.dart';
 import 'package:spideliprovider/ui/booking_list/task_job_section.dart';
 import 'package:spideliprovider/ui/chat_screen/chat_screen.dart';
 import 'package:spideliprovider/utils/booking_receipt_pdf.dart';
+import 'package:spideliprovider/utils/booking_tasks_receipt.dart';
+import 'package:spideliprovider/utils/receipt_signature.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/utils/account_marks.dart';
 import 'package:spideliprovider/utils/account_status.dart';
@@ -122,6 +124,9 @@ class BookingDetailsScreen extends StatelessWidget {
                                     _productServiceCommissionCard(context, onProviderOrder),
                                     receiptAndAssignmentSection(context, onProviderOrder, themeChange),
                                     _reviewsSection(context, controller),
+                                    // The admin's signature (F65) at the bottom; last, so the
+                                    // items above keep their order in the entrance animation.
+                                    const ReceiptSignatureBlock(),
                                   ]),
                                 ),
                               ),
@@ -876,6 +881,17 @@ class BookingDetailsScreen extends StatelessWidget {
                   ? '${amountShow(currency: RegionService.currencyForBooking(onProviderOrder.regionId), amount: onProviderOrder.provider.price.toString())} × ${onProviderOrder.quantity.toStringAsFixed(2)}'
                   : '${amountShow(currency: RegionService.currencyForBooking(onProviderOrder.regionId), amount: onProviderOrder.provider.disPrice.toString())} × ${onProviderOrder.quantity.toStringAsFixed(2)}',
               price: amountShow(currency: RegionService.currencyForBooking(onProviderOrder.regionId), amount: controller.price.toString()),
+            ),
+          ),
+          // The booking's tasks (F66), right after the service line, with
+          // their own totals: they are paid apart from the booking.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.md),
+            child: BookingTasksReceiptLive(
+              db: FireStoreUtils.firestore,
+              bookingId: onProviderOrder.id,
+              booking: onProviderOrder.stored,
+              money: (double value) => amountShow(currency: RegionService.currencyForBooking(onProviderOrder.regionId), amount: value.toString()),
             ),
           ),
           if (controller.discount.value != 0) const DsDivider(spacing: 0, indent: DsSpace.md),

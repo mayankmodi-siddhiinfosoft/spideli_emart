@@ -7,6 +7,15 @@ class VendorCategoryModel {
 
   VendorCategoryModel({this.reviewAttributes, this.photo, this.description, this.id, this.title});
 
+  /// Whether [a] and [b] are the same category: by `id`, as two categories
+  /// may have the same title; by title only when one has no id, as the store
+  /// form always compared them.
+  static bool isSame(VendorCategoryModel a, VendorCategoryModel b) {
+    final String idA = a.id ?? '';
+    final String idB = b.id ?? '';
+    return idA.isNotEmpty && idB.isNotEmpty ? idA == idB : a.title == b.title;
+  }
+
   VendorCategoryModel.fromJson(Map<String, dynamic> json) {
     reviewAttributes = json['review_attributes'] ?? [];
     photo = json['photo'] ?? "";

@@ -23,6 +23,7 @@ import 'package:provider/provider.dart';
 import '../../services/firebase_helper.dart';
 import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:spideliprovider/utils/service_names.dart';
 
 /// Add / edit service (archetype F): a long form broken into titled DS
 /// sections – details, location, availability, pricing, visibility and media –
@@ -266,7 +267,7 @@ class _ServiceForm extends StatelessWidget {
                         items: controller.sectionList.map((item) {
                           return DropdownMenuItem(
                             value: item,
-                            child: Text(item.name.toString()),
+                            child: Text(item.displayName),
                           );
                         }).toList(),
                       )
@@ -279,10 +280,17 @@ class _ServiceForm extends StatelessWidget {
                             DsFieldLabel("Select Section".tr),
                             InkWell(
                               onTap: () {
-                                ShowToastDialog.showToast("You are not able to change section. because of your plan is purchased on ${selectedSectionModel!.name} section");
+                                ShowToastDialog.showToast("cannot_change_section".trArgs(['\u2068${selectedSectionModel!.displayName}\u2069']));
                               },
                               child: TextFormField(
-                                initialValue: controller.selectedSection.value.name.toString() + " (${controller.selectedSection.value.serviceType})",
+                                // F62: the section's and its service's French or English
+                                // names; a new field when they change (language).
+                                key: ValueKey('section ${controller.selectedSection.value.displayName} ${ServiceNames.loaded.value}'),
+                                initialValue: "${controller.selectedSection.value.displayName} (${ServiceNames.of(controller.selectedSection.value.serviceTypeFlag, fallback: controller.selectedSection.value.serviceType ?? '')})",
+                                // Two lines: the French names are longer and were cut
+                                // beside the lock ("Services à domicile (Service à la demanc").
+                                minLines: 1,
+                                maxLines: 2,
                                 textAlignVertical: TextAlignVertical.center,
                                 textInputAction: TextInputAction.next,
                                 keyboardType: TextInputType.streetAddress,

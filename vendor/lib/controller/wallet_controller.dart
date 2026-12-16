@@ -21,6 +21,7 @@ import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/region_service.dart';
+import 'package:vendor/utils/receipt_signature.dart';
 
 /// Period for the Earnings / Commissions summaries.
 enum WalletPeriod { today, week, month }
@@ -195,7 +196,11 @@ class WalletController extends GetxController {
     }
 
     // Draw the grid on the page
-    grid.draw(page: page, bounds: const Rect.fromLTWH(0, 0, 0, 0));
+    final PdfLayoutResult? drawn = grid.draw(page: page, bounds: const Rect.fromLTWH(0, 0, 0, 0));
+
+    // The admin's signature (F65) under the table, read when the statement
+    // is made: an old PDF keeps what it had.
+    (await ReceiptSignature.fetch()).drawPdf(document, drawn?.page ?? page, drawn?.bounds.bottom ?? 0);
 
     // Save the document
     final List<int> bytes = document.saveSync();

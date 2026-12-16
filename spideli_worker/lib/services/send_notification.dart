@@ -103,9 +103,16 @@ class SendNotification {
     return pickRecipientToken(fresh: fresh, snapshot: fallback);
   }
 
-  /// A job-status push from the `dynamic_notification` template [type].
+  /// A job-status push from the `dynamic_notification` template [type], its
+  /// `{placeholders}` filled from [values] ([PushTemplateText]).
   /// [customerId]: the recipient customer, for the Notification Center record.
-  static Future<bool> sendFcmMessage(String type, String token, Map<String, dynamic>? payload, {PushRecipient recipient = PushRecipient.customer, String? customerId}) async {
+  ///
+  /// With no template for [type], nothing is sent and nothing is recorded:
+  /// never the "setup notification" stub `getNotificationContent` answers
+  /// (client report, 15 Dec 2026: "configurer les notifications" reached the
+  /// provider and the customer when a worker completed a task). The
+  /// provider app has done the same since 3 Oct.
+  static Future<bool> sendFcmMessage(String type, String token, Map<String, dynamic>? payload, {PushRecipient recipient = PushRecipient.customer, String? customerId, Map<String, String> values = const {}}) async {
     // A known customer without a usable token still gets the Notification
     // Center record (no push); anyone else: nothing to do.
     final bool customerKnown = recipient == PushRecipient.customer && (customerId ?? '').trim().isNotEmpty;
@@ -115,8 +122,12 @@ class SendNotification {
     }
     try {
       final NotificationModel? template = await FireStoreUtils.getNotificationContent(type);
-      final String title = template?.subject ?? '';
-      final String body = template?.message ?? '';
+      if (template == null || !PushTemplateText.isSetUp(type: type, templateId: template.id, templateType: template.type, subject: template.subject, message: template.message)) {
+        debugPrint('push "$type" not sent: no notification template');
+        return false;
+      }
+      final String title = PushTemplateText.fill(template.subject, values);
+      final String body = PushTemplateText.fill(template.message, values);
       final Map<String, String> data = _recordForCustomer(
         recipient: recipient,
         customerId: customerId,

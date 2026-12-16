@@ -19,8 +19,10 @@ import '../../widget/cancellation_info_view.dart';
 import 'on_demand_payment_screen.dart';
 import 'on_demand_review_screen.dart';
 import 'task_job_section.dart';
-import 'package:customer/utils/task_job_rules.dart';
 import 'package:customer/utils/order_receipt_pdf.dart';
+import 'package:customer/utils/booking_tasks_receipt.dart';
+import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Archetype F – booking detail: status hero, service recap, the people on
 /// the job (worker / provider) and the bill, with the payment actions.
@@ -49,7 +51,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
         return DsScaffold(
           appBar: DsAppBar(
             title: "Order Details".tr,
-            subtitle: status.isEmpty ? null : status,
+            subtitle: status.isEmpty ? null : status.tr,
             actions: [
               // PDF receipt: download / share (spec 7.6).
               if (controller.onProviderOrder.value != null)
@@ -89,7 +91,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                               OrderIdHeader(
                                 title: 'Booking ID'.tr,
                                 id: controller.onProviderOrder.value?.id ?? '',
-                                statusLabel: status,
+                                statusLabel: status.tr,
                                 status: status,
                                 pulse: status == Constant.orderOngoing,
                                 copySemanticLabel: "Booking ID Copied".tr,
@@ -501,6 +503,8 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                               ),
                             ),
                           ),
+                        // The admin's signature (F65) closes the bill.
+                        const ReceiptSignatureBlock(),
                         const DsGap(DsSpace.md),
 
                         // Reschedule + cancel.
@@ -736,6 +740,15 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                   ? "${Constant.amountShow(amount: controller.onProviderOrder.value?.provider.price.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))} × ${controller.onProviderOrder.value?.quantity.toStringAsFixed(2)}    ${Constant.amountShow(amount: controller.price.value.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))}"
                   : "${Constant.amountShow(amount: controller.onProviderOrder.value?.provider.disPrice.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))} × ${controller.onProviderOrder.value?.quantity.toStringAsFixed(2)}    ${Constant.amountShow(amount: controller.price.value.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))}",
             ),
+            // The booking's tasks (F66), right after the service line, with
+            // their own totals: they are paid apart from the booking.
+            if (controller.onProviderOrder.value != null)
+              BookingTasksReceiptLive(
+                db: FireStoreUtils.fireStore,
+                bookingId: controller.onProviderOrder.value!.id,
+                booking: controller.onProviderOrder.value!.stored,
+                money: (double value) => Constant.amountShow(amount: value.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId)),
+              ),
             controller.discountAmount.value != 0 ? const DsDivider(spacing: DsSpace.xs) : const SizedBox(),
             controller.discountAmount.value != 0
                 ? OrderMoneyRow(
@@ -762,12 +775,9 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
             // Total Amount
             const DsDivider(spacing: DsSpace.xs),
             rowText(context, "Total Amount".tr, Constant.amountShow(amount: controller.totalAmount.value.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId)), total: true),
-            // A task job: its tasks, paid separately from the service.
+            // A task job: the service and its tasks together. The tasks' own
+            // totals are in their section, after the service line (F66).
             if (controller.onProviderOrder.value?.hasTasks == true) ...[
-              const DsDivider(spacing: DsSpace.xs),
-              rowText(context, "Tasks total".tr, Constant.amountShow(amount: controller.onProviderOrder.value!.tasksTotal.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))),
-              rowText(context, "Tasks paid".tr, Constant.amountShow(amount: controller.onProviderOrder.value!.tasksPaid.toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))),
-              rowText(context, "Tasks left to pay".tr, Constant.amountShow(amount: TaskJob.leftToPay(controller.onProviderOrder.value!.stored).toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId))),
               const DsDivider(spacing: DsSpace.xs),
               rowText(context, "Job total".tr, Constant.amountShow(amount: (controller.totalAmount.value + controller.onProviderOrder.value!.tasksTotal).toString(), currency: RegionService.currencyForRecord(controller.onProviderOrder.value?.regionId)), total: true),
             ],

@@ -50,11 +50,15 @@ class BookingAmounts {
   }
 }
 
-/// The status label of a job, as the Jobs list's chip shows it (before
-/// translation): "Pending", "Assigned", "Completed" or "In progress".
+/// The status label of a job, as the Jobs list's chip and the job page show
+/// it (before translation): "Pending", "Assigned", "Completed", "Cancelled",
+/// "Rejected" or "In progress". The stored status ("Order Ongoing") has no
+/// translation in this app: the job page showed it in English (15 Dec 2026).
 String jobStatusLabel(String status) {
   if (status == ORDER_STATUS_PLACED) return "Pending";
   if (status == ORDER_STATUS_ACCEPTED || status == ORDER_STATUS_ASSIGNED) return "Assigned";
   if (status == ORDER_STATUS_COMPLETED) return "Completed";
+  if (status == ORDER_STATUS_CANCELLED) return "Cancelled";
+  if (status == ORDER_STATUS_REJECTED) return "Rejected";
   return "In progress";
 }

@@ -2,6 +2,7 @@ import 'dart:developer';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -15,6 +16,7 @@ import 'package:vendor/models/order_model.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/pdf_latin1.dart';
+import 'package:vendor/utils/receipt_signature.dart';
 
 /// PDF receipt of one order (spec 7.6 / 8.4), built with syncfusion_flutter_pdf
 /// like the wallet statement.
@@ -32,7 +34,9 @@ class OrderReceiptPdf {
   static Future<File> save(OrderDetailsController controller) async {
     final OrderModel order = controller.orderModel.value;
     final List<int> logo = await _loadLogo(order.vendor?.photo);
-    final List<int> bytes = _build(controller, logo);
+    // Read when the receipt is made: an old PDF keeps what it had (F65).
+    final ReceiptSignature signature = await ReceiptSignature.fetch();
+    final List<int> bytes = build(controller, logo, signature: signature);
     final Directory dir = await getApplicationDocumentsDirectory();
     final String orderNo = (order.id ?? 'order').replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
     final File file = File('${dir.path}/receipt_$orderNo.pdf');
@@ -51,7 +55,9 @@ class OrderReceiptPdf {
     return const [];
   }
 
-  static List<int> _build(OrderDetailsController c, List<int> logo) {
+  /// The PDF's bytes; the admin's signature (F65) at the bottom.
+  @visibleForTesting
+  static List<int> build(OrderDetailsController c, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none}) {
     final OrderModel order = c.orderModel.value;
     final CurrencyModel? currency = c.orderCurrency;
     String money(double value) => OrderReceiptPdf.money(value, currency);
@@ -174,6 +180,11 @@ class OrderReceiptPdf {
     w.total('Total paid by customer'.tr, money(c.totalRejectAmount.value), bold: true);
     w.gap(16);
     w.line('Thank you for your order!'.tr, w.smallFont, align: PdfTextAlignment.center);
+
+    // The admin's signature (F65).
+    final ({PdfPage page, double y}) signed = signature.drawPdf(document, w.page, w.y);
+    w.page = signed.page;
+    w.y = signed.y;
 
     final List<int> bytes = document.saveSync();
     document.dispose();

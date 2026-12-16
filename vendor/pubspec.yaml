@@ -101,6 +101,8 @@ dependencies:
   google_maps_place_picker_mb: ^3.1.2
 
   esc_pos_utils: ^1.1.0
+  # The receipt signature (F65) on the printed ticket: the same version esc_pos_utils uses.
+  image: ^3.3.0
   # Held at 1.1.x: 1.2.x requires image ^4 but esc_pos_utils 1.1.0 (receipt generator) is locked to image ^3.
   print_bluetooth_thermal: ^1.1.7
   syncfusion_flutter_pdf: ^34.2.8

@@ -401,13 +401,18 @@ class Constant {
   }
 
   static String orderId({String orderId = ''}) {
-    return "#$orderId";
+    // A left-to-right isolate keeps the "#" before the id in Arabic.
+    return "\u2066#$orderId\u2069";
     // return "#${(orderId).substring(orderId.length - 10)}";
   }
 
-  /// Returns the section name for a given sectionId using sectionNames map.
+  /// The section's name to show (order cards, offers, the PDF export): its
+  /// French or English name from the section read this run (F62), else the
+  /// English copy in users.sectionNames, else the id.
   static String sectionNameFromId(String? sectionId) {
     if (sectionId == null || sectionId.isEmpty) return '';
+    final String shown = sectionModelFor(sectionId)?.displayName ?? '';
+    if (shown.isNotEmpty) return shown;
     return userModel?.sectionNames?[sectionId] ?? sectionId;
   }
 

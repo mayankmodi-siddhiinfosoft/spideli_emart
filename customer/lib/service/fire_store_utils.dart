@@ -95,9 +95,11 @@ import '../utils/push_token.dart';
 import '../utils/region_service.dart';
 import '../utils/review_totals.dart';
 import '../utils/transaction_guard.dart';
+import '../utils/receipt_signature.dart';
 import '../utils/wallet_checkout.dart';
 import '../widget/geoflutterfire/src/geoflutterfire.dart';
 import '../widget/geoflutterfire/src/models/point.dart';
+import 'package:customer/utils/receipt_signature_mail.dart';
 
 /// Writes only the keys present in [data] and leaves every other field of the
 /// document alone (contract lesson 2): a full `set(model.toJson())` on an
@@ -192,6 +194,7 @@ class FireStoreUtils {
   void init(FirebaseApp app, {String? databaseId}) {
     fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
     TransactionGuard.db = () => fireStore;
+    ReceiptSignature.db = () => fireStore;
     CartAttempt.register();
     BookingAttempt.register();
     TransactionGuard.settled[topUpScope] = topUpSettled;
@@ -2284,7 +2287,9 @@ class FireStoreUtils {
     newString = newString.replaceAll("{paymentmethod}", paymentMethod.toString());
     newString = newString.replaceAll("{transactionid}", tractionId.toString());
     newString = newString.replaceAll("{newwalletbalance}.", Constant.amountShow(amount: Constant.userModel!.walletAmount.toString(), currency: RegionService.customerCurrency));
-    await Constant.sendMail(subject: emailTemplateModel.subject, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [Constant.userModel!.email]);
+    // The admin's signature closes the e-mailed receipt (F65).
+    final ReceiptSignatureMail signed = ReceiptSignatureMail.sign(newString, await ReceiptSignature.fetch());
+    await Constant.sendMail(subject: emailTemplateModel.subject, isAdmin: emailTemplateModel.isSendToAdmin, body: signed.html, attachments: signed.attachments, recipients: [Constant.userModel!.email]);
   }
 
   static Future<ChatVideoContainer?> uploadChatVideoToFireStorage(BuildContext context, File video) async {
@@ -3199,7 +3204,9 @@ class FireStoreUtils {
 
         String subjectNewString = emailTemplateModel.subject.toString();
         subjectNewString = subjectNewString.replaceAll("{orderid}", orderModel.id);
-        await Constant.sendMail(subject: subjectNewString, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [Constant.userModel?.email]);
+        // The admin's signature closes the e-mailed receipt (F65).
+        final ReceiptSignatureMail signed = ReceiptSignatureMail.sign(newString, await ReceiptSignature.fetch());
+        await Constant.sendMail(subject: subjectNewString, isAdmin: emailTemplateModel.isSendToAdmin, body: signed.html, attachments: signed.attachments, recipients: [Constant.userModel?.email]);
       }
     } catch (e) {
       log("SIGNUP :: 22 :::::: $e");

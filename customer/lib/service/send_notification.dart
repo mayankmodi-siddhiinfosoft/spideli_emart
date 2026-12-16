@@ -63,14 +63,21 @@ class SendNotification {
   /// A template push (`dynamic_notification` of [type]) to [token].
   /// [recipient] picks the receiving app's channel and sound. [placeholders]
   /// fill `{name}` markers in the template's subject and message
-  /// ([PushTemplateText]).
-  static Future<bool> sendFcmMessage(String type, String token, Map<String, dynamic>? payload, {PushRecipient? recipient, Map<String, String>? placeholders}) async {
+  /// ([PushTemplateText]). [requireTemplate]: with no template for [type],
+  /// nothing is sent, never the "setup notification" stub
+  /// `getNotificationContent` answers (on-demand bookings and tasks,
+  /// `.claude/ONDEMAND-NOTIFICATIONS.md`; client report, 15 Dec 2026).
+  static Future<bool> sendFcmMessage(String type, String token, Map<String, dynamic>? payload, {PushRecipient? recipient, Map<String, String>? placeholders, bool requireTemplate = false}) async {
     if (!PushPayload.isUsableToken(token)) {
       log('push "$type" not sent: the recipient has no FCM token');
       return false;
     }
     try {
       final NotificationModel? template = await FireStoreUtils.getNotificationContent(type);
+      if (requireTemplate && (template == null || !PushTemplateText.isSetUp(type: type, templateId: template.id, templateType: template.type, subject: template.subject, message: template.message))) {
+        log('push "$type" not sent: no notification template');
+        return false;
+      }
       final Map<String, String> values = placeholders ?? const {};
       return await _send(
         token: token,

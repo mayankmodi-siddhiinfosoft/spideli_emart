@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:spideliprovider/utils/receipt_signature.dart';
 
 /// Payout history (archetype H – finance). A payout-ledger route: requested /
 /// paid-out summary tiles over a list of status-chipped payout cards, each one
@@ -181,6 +182,8 @@ class WithdrawHistoryScreen extends StatelessWidget {
                   child: DsInlineAlert(tone: DsTone.info, title: "Admin Note".tr, message: withdrawHistoryModel.adminNote, icon: Icons.support_agent_rounded),
                 ),
               ),
+              // The admin's signature (F65) closes the withdrawal's receipt.
+              const ReceiptSignatureBlock(),
             ],
           ),
         );

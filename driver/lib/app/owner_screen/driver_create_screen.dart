@@ -35,7 +35,7 @@ class DriverCreateScreen extends StatelessWidget {
           for (var i = 0; i < ownerSections.length; i++)
             _SectionChoiceTile(
               index: i,
-              title: ownerSections[i].name ?? '',
+              title: ownerSections[i].displayName,
               subtitle: controller.serviceFlagLabel(ownerSections[i].serviceTypeFlag),
               serviceTypeFlag: ownerSections[i].serviceTypeFlag,
               selected: controller.isSectionSelected(ownerSections[i]),
@@ -324,25 +324,26 @@ class DriverCreateScreen extends StatelessWidget {
     for (final section in controller.selectedSections) {
       if (!controller.sectionNeedsVehicle(section)) continue;
       final sid = section.id ?? '';
-      final name = section.name ?? '';
+      // F62: the section's name as shown, in a translated sentence.
+      final Map<String, String> name = {'section': '\u2068${section.displayName}\u2069'};
       if (controller.selectedVehiclePerSection[sid]?.value.id == null) {
         ShowToastDialog.showToast(
-            "Please select vehicle type for $name".tr);
+            "Please select a vehicle type for @section".trParams(name));
         return;
       }
       if (controller.selectedCarMakesPerSection[sid]?.value.id == null) {
-        ShowToastDialog.showToast("Please select car brand for $name".tr);
+        ShowToastDialog.showToast("Please select a car brand for @section".trParams(name));
         return;
       }
       if (controller.selectedCarModelPerSection[sid]?.value.id == null) {
-        ShowToastDialog.showToast("Please select car model for $name".tr);
+        ShowToastDialog.showToast("Please select a car model for @section".trParams(name));
         return;
       }
       final plate =
           controller.carPlatePerSection[sid]?.value.text.trim() ?? '';
       if (plate.isEmpty) {
         ShowToastDialog.showToast(
-            "Please enter car plat number for $name".tr);
+            "Please enter the car plate number for @section".trParams(name));
         return;
       }
     }
@@ -526,7 +527,7 @@ class _SectionVehicleCard extends StatelessWidget {
                   ),
                   const DsGap(DsSpace.sm),
                   Expanded(
-                    child: Text(section.name ?? '', style: t.titleSm, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    child: Text(section.displayName, style: t.titleSm, maxLines: 2, overflow: TextOverflow.ellipsis),
                   ),
                   Icon(Icons.directions_car_outlined, size: 20, color: c.textMuted),
                 ],

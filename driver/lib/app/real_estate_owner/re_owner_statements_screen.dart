@@ -17,6 +17,7 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:driver/utils/receipt_signature.dart';
 
 /// The note of the statement (RE9 3), word for word.
 const String reStatementNote =
@@ -83,6 +84,8 @@ class _ReOwnerStatementsScreenState extends State<ReOwnerStatementsScreen> {
         generatedOn: DateFormat('dd MMM yyyy, HH:mm').format(ReOwnerRecordsService.now()),
         money: _pdfMoney,
         dayText: (d) => DateFormat('dd MMM yyyy').format(d),
+        // Read when the PDF is made: an old one keeps what it had (F65).
+        signature: await ReceiptSignature.fetch(),
         labels: ReStatementPdfLabels(
           title: _label("Monthly statement"),
           month: _label("Month"),
@@ -217,6 +220,8 @@ class _ReOwnerStatementsScreenState extends State<ReOwnerStatementsScreen> {
               DsInlineAlert(key: const Key('re_statement_note'), tone: DsTone.info, message: reStatementNote.tr),
               const DsGap(DsSpace.sm),
               Text("Built from your rents and repairs each time you open it.".tr, style: t.caption.copyWith(color: c.textSecondary)),
+              // The admin's signature (F65), as on the PDF.
+              const ReceiptSignatureBlock(),
             ],
           ],
         );

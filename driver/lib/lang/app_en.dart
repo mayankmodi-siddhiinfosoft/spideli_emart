@@ -1943,4 +1943,28 @@ const Map<String, String> enUS = {
   "Write why you refuse it.": "Write why you refuse it.",
   "The note is too long (1000 characters at most).": "The note is too long (1000 characters at most).",
   "Through Spideli: your net went into your Spideli wallet at once. Outside Spideli: when your agency collected the rent, it owes you the net (and Spideli its commission); when you collected it, you keep it and owe Spideli the commission.": "Through Spideli: your net went into your Spideli wallet at once. Outside Spideli: when your agency collected the rent, it owes you the net (and Spideli its commission); when you collected it, you keep it and owe Spideli the commission.",
+  // Whole-phrase document photo labels and the owner's refusal reason (14 Dec 2026).
+  "Front and back photos": "Front and back photos",
+  "Front photo": "Front photo",
+  "Back photo": "Back photo",
+  // The distance unit set by the admin (Constant.distanceType).
+  "km": "km",
+  "miles": "miles",
+  // Document upload titles as whole phrases (14 Dec 2026).
+  "Upload @document for verification": "Upload @document for verification",
+  "Front side of @document": "Front side of @document",
+  "Back side of @document": "Back side of @document",
+  // F62 (14 Dec 2026): section names in translated sentences; a typed service kind.
+  "Please select a vehicle type for @section": "Please select a vehicle type for @section",
+  "Please enter the car plate number for @section": "Please enter the car plate number for @section",
+  "Please select a car brand for @section": "Please select a car brand for @section",
+  "Please select a car model for @section": "Please select a car model for @section",
+  "Delivery (e-commerce)": "Delivery (e-commerce)",
+  // The vehicle page's service badge until the services' own names load
+  // (F62, 15 Dec 2026). No Arabic on purpose: in Arabic these names show
+  // in English, as the services' names from Firestore do.
+  "Cab Service": "Cab Service",
+  "Parcel Service": "Parcel Service",
+  "Rental Service": "Rental Service",
+  "Delivery Service": "Delivery Service",
 };

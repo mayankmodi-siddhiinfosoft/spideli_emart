@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// The Spideli Finance account statement: header, totals per currency, and a
 /// table of the user's ledger transactions for the period (same fonts and
@@ -27,6 +28,7 @@ class FinanceStatementPdf {
     required List<StatementRow> rows,
     required String Function(String key) label,
     required String Function(String type) typeLabel,
+    ReceiptSignature signature = ReceiptSignature.none,
   }) {
     final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 18, style: PdfFontStyle.bold);
     final PdfFont headingFont = PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);
@@ -133,11 +135,13 @@ class FinanceStatementPdf {
         );
       }
     }
-    grid.draw(
+    final PdfLayoutResult? drawn = grid.draw(
       page: page,
       bounds: Rect.fromLTWH(0, y, width, 0),
       format: PdfLayoutFormat(layoutType: PdfLayoutType.paginate, breakType: PdfLayoutBreakType.fitPage),
     );
+    // The admin's signature (F65) under the table, on its last page.
+    signature.drawPdf(document, drawn?.page ?? page, drawn?.bounds.bottom ?? y);
 
     final List<int> bytes = document.saveSync();
     document.dispose();

@@ -278,8 +278,8 @@ const Map<String, String> frFR = {
   // not reviewed by the translator yet.
   "Tasks": "Tâches",
   "Task": "Tâche",
-  "@done of @count tasks done": "@done tâches terminées sur @count",
-  "@done of @count done": "@done terminées sur @count",
+  "@done of @count tasks done": "Tâches terminées : @done sur @count",
+  "@done of @count done": "Terminées : @done sur @count",
   "To pay": "À payer",
   "This task is no longer available.": "Cette tâche n’est plus disponible.",
   "Files": "Fichiers",

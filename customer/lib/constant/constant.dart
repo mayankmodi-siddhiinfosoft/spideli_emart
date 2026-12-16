@@ -35,6 +35,8 @@ import '../utils/region_service.dart';
 import '../themes/show_toast_dialog.dart';
 import '../widget/permission_dialog.dart';
 import 'package:http/http.dart' as http;
+import 'package:customer/utils/receipt_signature.dart';
+import 'package:customer/utils/receipt_signature_mail.dart';
 
 RxList<CartProductModel> cartItem = <CartProductModel>[].obs;
 
@@ -648,7 +650,9 @@ class Constant {
     allowInsecure: true,
   );
 
-  static Future<void> sendMail({String? subject, String? body, bool? isAdmin = false, List<dynamic>? recipients}) async {
+  /// [attachments]: inline pictures the body shows by `cid:` (the receipt
+  /// signature, F65).
+  static Future<void> sendMail({String? subject, String? body, bool? isAdmin = false, List<dynamic>? recipients, List<Attachment> attachments = const []}) async {
     if (mailSettings == null) return;
     if (isAdmin == true) {
       recipients!.add(mailSettings!.userName.toString());
@@ -659,7 +663,8 @@ class Constant {
           ..recipients = recipients!
           ..subject = subject
           ..text = body
-          ..html = body;
+          ..html = body
+          ..attachments = [...attachments];
 
     try {
       final sendReport = await send(message, smtpServer);
@@ -952,7 +957,9 @@ class Constant {
       String subjectNewString = emailTemplateModel.subject.toString();
       subjectNewString = subjectNewString.replaceAll("{orderid}", orderModel.id.toString());
 
-      await sendMail(subject: subjectNewString, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [Constant.userModel!.email]);
+      // The admin's signature closes the e-mailed receipt (F65).
+      final ReceiptSignatureMail signed = ReceiptSignatureMail.sign(newString, await ReceiptSignature.fetch());
+      await sendMail(subject: subjectNewString, isAdmin: emailTemplateModel.isSendToAdmin, body: signed.html, attachments: signed.attachments, recipients: [Constant.userModel!.email]);
     }
   }
 

@@ -169,7 +169,8 @@ class OrderHistoryExportService {
       // of them when none names the section yet.
       final List<UserModel> inSection = fleet.where((d) => d.sectionIds?.contains(sectionId) == true).toList();
       final List<String> driverIds = (inSection.isNotEmpty ? inSection : fleet).map((d) => d.id ?? '').where((id) => id.isNotEmpty).toList();
-      final String name = section.name ?? Constant.sectionNameFromId(sectionId);
+      // F62: the name as shown (French or English) in the PDF.
+      final String name = section.displayName.isNotEmpty ? section.displayName : Constant.sectionNameFromId(sectionId);
       if (isParcelFlag(section.serviceTypeFlag)) {
         // The parcel list is not per section (FireStoreUtils.getParcelOrdersBySection),
         // so it is loaded once.

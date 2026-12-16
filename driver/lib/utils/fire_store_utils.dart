@@ -60,6 +60,7 @@ import 'package:driver/utils/legal_text.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:driver/utils/transaction_guard.dart';
+import 'package:driver/utils/receipt_signature.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -105,6 +106,7 @@ class FireStoreUtils {
   void init(FirebaseApp app, {String? databaseId}) {
     fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
     TransactionGuard.db = () => fireStore;
+    ReceiptSignature.db = () => fireStore;
   }
 
   static String getCurrentUid() {
@@ -388,6 +390,9 @@ class FireStoreUtils {
           final section = SectionModel.fromJson(doc.data());
           if (driverFlags.contains(section.serviceTypeFlag)) {
             sections.add(section);
+            // F62: order cards name a section from this cache (its French
+            // name); the company screens fill it only here.
+            if ((section.id ?? '').isNotEmpty) Constant.sectionModels[section.id!] = section;
           }
         } catch (e) {
           print('**-FireStoreUtils.getAllActiveSections Parse error $e');
@@ -685,16 +690,33 @@ class FireStoreUtils {
     return userList;
   }
 
-  static Future<List<CarModel>> getCarModel(String name) async {
+  /// The active models of a car make. `car_make_name` is a copy of the
+  /// make's name that a rename of the make by the admin leaves as it was, so
+  /// by [name] alone a renamed make had no models and the driver could not
+  /// save. [makeId] (the make's id, `car_make_id` on each model) finds them
+  /// too. The models found by [name] come first, as before; without
+  /// [makeId], only those.
+  static Future<List<CarModel>> getCarModel(String name, {String? makeId}) async {
     List<CarModel> airPortList = [];
+    final Set<String> found = {};
     await fireStore.collection(CollectionName.carModel).where("car_make_name", isEqualTo: name).where('isActive', isEqualTo: true).get().then((value) {
       for (var element in value.docs) {
         CarModel ariPortModel = CarModel.fromJson(element.data());
         airPortList.add(ariPortModel);
+        found.add(element.id);
       }
     }).catchError((error) {
       log(error.toString());
     });
+    if (makeId != null && makeId.isNotEmpty) {
+      await fireStore.collection(CollectionName.carModel).where("car_make_id", isEqualTo: makeId).where('isActive', isEqualTo: true).get().then((value) {
+        for (var element in value.docs) {
+          if (found.add(element.id)) airPortList.add(CarModel.fromJson(element.data()));
+        }
+      }).catchError((error) {
+        log(error.toString());
+      });
+    }
     return airPortList;
   }
 

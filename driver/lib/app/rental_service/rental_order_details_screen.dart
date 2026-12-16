@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../controllers/rental_order_details_controller.dart';
 import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/receipt_signature.dart';
 
 /// Archetype J (detail) – booking header, customer, vehicle, rental details
 /// and the fare breakdown, each as its own card.
@@ -75,6 +76,9 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                         message: "Note : Admin commission will be debited from your wallet balance. \n \nAdmin commission will apply on your booking Amount minus Discount(if applicable).".tr,
                       ),
                     ),
+                  // The admin's signature (F65) at the bottom; last, so the
+                  // items above keep their order in the entrance animation.
+                  const ReceiptSignatureBlock(),
                 ]),
               ),
             ),
@@ -300,7 +304,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
           ),
           OrderMoneyRow(
             label: 'Including ${Constant.distanceType.tr}',
-            value: "${order.rentalPackageModel!.includedDistance.toString()} ${Constant.distanceType}".tr,
+            value: "${order.rentalPackageModel!.includedDistance.toString()} ${Constant.distanceType.tr}".tr,
           ),
           OrderMoneyRow(label: 'Including Hours'.tr, value: "${order.rentalPackageModel!.includedHours.toString()} Hr".tr),
           OrderMoneyRow(label: 'Extra ${Constant.distanceType}', value: controller.getExtraKm()),
@@ -367,7 +371,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
           }),
           OrderTotalRow(label: "Order Total".tr, value: Constant.amountShow(currency: currency, amount: controller.totalAmount.value.toString())),
           OrderMoneyRow(
-            label: "Admin Commission (${order.adminCommission}${order.adminCommissionType == "Percentage" || order.adminCommissionType == "percentage" ? "%" : Constant.currencyModel!.symbol})".tr,
+            label: "${'Admin Commission'.tr} (${order.adminCommission}${order.adminCommissionType == "Percentage" || order.adminCommissionType == "percentage" ? "%" : Constant.currencyModel!.symbol})",
             value: Constant.amountShow(currency: currency, amount: controller.adminCommission.value.toString()),
             valueTone: DsTone.danger,
           ),

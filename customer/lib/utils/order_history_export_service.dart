@@ -365,7 +365,8 @@ class OrderHistoryExportService {
       appName: app.capitalizeFirst ?? app,
       customerName: Constant.userModel?.fullName() ?? '',
       title: _historyTitle(kind),
-      serviceName: OrderHistoryExport.printable(Constant.sectionConstantModel?.name ?? '', ''),
+      // F62: the section's name as shown (French or English), else English.
+      serviceName: OrderHistoryExport.printable(Constant.sectionConstantModel?.displayName ?? '', Constant.sectionConstantModel?.name ?? ''),
       period: period,
       statusLabel: status.printLabel,
       generatedAt: DateTime.now(),

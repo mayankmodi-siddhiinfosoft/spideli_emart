@@ -30,8 +30,9 @@ class ParcelScope {
 ///    starts in one region and ends in another, so it is offered to drivers of
 ///    the **origin region and the destination region**. The destination region
 ///    is resolved tolerantly — by the destination pickup point (§12) first,
-///    then by the destination city / country matched through [RegionService] —
-///    and when it cannot be resolved the parcel falls back to today's rule.
+///    then by the receiver's delivery zone, then by the destination city /
+///    country matched through [RegionService] — and when it cannot be
+///    resolved the parcel falls back to today's rule.
 /// 2. **Carrier.** A carrier parcel is never offered here: its company owner
 ///    assigns it ([CarrierParcelRules]).
 class ParcelDispatchService {
@@ -97,17 +98,29 @@ class ParcelDispatchService {
     final List<RegionModel> regions = RegionService.regions;
     if (regions.isEmpty) return const {};
 
+    // 2. The region of the receiver's delivery zone (`receiverZoneId`, saved
+    //    on every booking) when that zone serves exactly one known region.
+    //    The city below is matched on a region's NAME, which the admin may
+    //    rename: the parcel then fell through to every region of the country.
+    final String receiverZoneId = (data['receiverZoneId'] ?? '').toString().trim();
+    if (receiverZoneId.isNotEmpty) {
+      final String? zoneRegionId = await RegionService.regionIdForZone(receiverZoneId);
+      if (zoneRegionId != null && RegionService.regionById(zoneRegionId) != null) return {zoneRegionId};
+    }
+
+    // Without one (a zone shared by several regions, a receiver outside
+    // every zone): the destination city and country, as before.
     final dynamic destination = data['destination'];
     if (destination is! Map) return const {};
     final String city = (destination['city'] ?? '').toString().trim();
     final String country = (destination['country'] ?? '').toString().trim();
     final String countryCode = (destination['countryCode'] ?? '').toString().trim();
 
-    // 2. A region named after the destination city (city-scoped regions).
+    // 3. A region named after the destination city (city-scoped regions).
     final Set<String> byCity = _idsWhere(regions, (r) => _eq(r.name, city));
     if (byCity.isNotEmpty) return byCity;
 
-    // 3. The destination country. `countryCode` only — a region's `code` is a
+    // 4. The destination country. `countryCode` only — a region's `code` is a
     //    free-text label and must never be matched on (admin spec §1).
     final Set<String> byCountryCode = _idsWhere(regions, (r) => r.isInCountry(countryCode));
     if (byCountryCode.isNotEmpty) return byCountryCode;

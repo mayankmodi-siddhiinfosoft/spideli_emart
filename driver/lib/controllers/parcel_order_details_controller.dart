@@ -6,6 +6,7 @@ import '../models/parcel_category.dart';
 import '../models/parcel_order_model.dart';
 import '../utils/fire_store_utils.dart';
 import '../utils/parcel_amounts.dart';
+import '../utils/parcel_category_of_order.dart';
 import '../utils/region_service.dart';
 import '../utils/traffic_bill.dart';
 
@@ -102,10 +103,8 @@ class ParcelOrderDetailsController extends GetxController {
 
   ParcelCategory? getSelectedCategory() {
     try {
-      return parcelCategory.firstWhere(
-            (cat) => cat.title?.toLowerCase().trim() == parcelOrder.value.parcelType?.toLowerCase().trim(),
-        orElse: () => ParcelCategory(),
-      );
+      // By the id saved at booking, else by the title, as before.
+      return ParcelCategoryOfOrder.find(parcelCategory, parcelOrder.value);
     } catch (e) {
       return null;
     }

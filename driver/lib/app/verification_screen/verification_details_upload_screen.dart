@@ -55,7 +55,7 @@ class VerificationDetailsUploadScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: DsFadeSlideIn.stagger([
                       Text(
-                        "${'Upload'.tr} $title ${'for Verification'.tr}",
+                        "Upload @document for verification".trParams({'document': title}),
                         style: t.headline,
                       ),
                       const DsGap(DsSpace.xs),
@@ -128,7 +128,7 @@ class VerificationDetailsUploadScreen extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(bottom: DsSpace.lg),
                           child: _SidePicker(
-                            title: "${'Front Side of'} $title",
+                            title: "Front side of @document".trParams({'document': title}),
                             image: frontImage,
                             onPick: () => buildBottomSheet(context, controller, "front"),
                             onTapExisting: () {
@@ -142,7 +142,7 @@ class VerificationDetailsUploadScreen extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(bottom: DsSpace.lg),
                           child: _SidePicker(
-                            title: "${'Back side of'.tr} $title",
+                            title: "Back side of @document".trParams({'document': title}),
                             image: backImage,
                             onPick: () => buildBottomSheet(context, controller, "back"),
                             onTapExisting: () {

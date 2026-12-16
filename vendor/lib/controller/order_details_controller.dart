@@ -19,6 +19,8 @@ import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/order_receipt_pdf.dart';
+import 'package:vendor/utils/receipt_signature.dart';
+import 'package:vendor/utils/receipt_signature_print.dart';
 import 'package:vendor/utils/region_service.dart';
 
 class OrderDetailsController extends GetxController {
@@ -1017,6 +1019,8 @@ class OrderDetailsController extends GetxController {
     generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
     bytes += generator.hr(ch: '-', len: 32);
     generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
+    // The admin's signature (F65), at the end of the ticket.
+    bytes += receiptSignatureTicket(generator, await ReceiptSignature.fetch());
     bytes += generator.cut();
     return bytes;
   }

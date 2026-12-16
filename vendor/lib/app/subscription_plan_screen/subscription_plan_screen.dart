@@ -9,7 +9,7 @@ import 'package:vendor/controller/subscription_controller.dart';
 import 'package:vendor/models/subscription_plan_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/network_image_widget.dart';
-import 'package:vendor/utils/section_words.dart';
+import 'package:vendor/utils/service_names.dart';
 
 class SubscriptionPlanScreen extends StatelessWidget {
   const SubscriptionPlanScreen({super.key});
@@ -57,14 +57,16 @@ class SubscriptionPlanScreen extends StatelessWidget {
                                   ? InkWell(
                                       borderRadius: DsRadius.brMd,
                                       onTap: () {
-                                        ShowToastDialog.showToast("cannot_change_section".trArgs([controller.selectedSectionModel.value.name ?? '']));
+                                        ShowToastDialog.showToast("cannot_change_section".trArgs(['\u2068${controller.selectedSectionModel.value.displayName}\u2069']));
                                       },
                                       child: DsTextField(
+                                        // F62: a new field when the shown name changes (language).
+                                        key: ValueKey('section ${controller.selectedSectionModel.value.displayName}'),
                                         readOnly: true,
                                         label: 'Section'.tr,
                                         controller: null,
                                         hint: 'Section Name'.tr,
-                                        initialValue: controller.selectedSectionModel.value.name,
+                                        initialValue: controller.selectedSectionModel.value.displayName,
                                         enabled: false,
                                         prefixIcon: Icons.category_outlined,
                                         suffix: const Icon(Icons.lock_outline_rounded, size: 18),
@@ -97,7 +99,8 @@ class SubscriptionPlanScreen extends StatelessWidget {
                                             style: t.bodyStrong.withColor(c.textPrimary),
                                             hint: Text('Select Section'.tr),
                                             items: controller.sectionsList.map((SectionModel item) {
-                                              return DropdownMenuItem<SectionModel>(value: item, child: Text("${item.name} (${item.serviceType})"));
+                                              // F62: the section's and its service's French or English names.
+                                              return DropdownMenuItem<SectionModel>(value: item, child: Text("${item.displayName} (${ServiceNames.of(item.serviceTypeFlag, fallback: item.serviceType ?? '')})"));
                                             }).toList(),
                                           ),
                                         ],
@@ -239,6 +242,16 @@ class SubscriptionPlanWidget extends StatelessWidget {
 
   const SubscriptionPlanWidget({super.key, required this.onClick, required this.type, required this.subscriptionPlanModel, required this.onContainClick});
 
+  /// The features [plan]'s card lists. Dine-in is a restaurant feature
+  /// (client point 44): listed only when [section], the section whose plans
+  /// are shown, has dine-in on (`dine_in_active`) - never by a section's
+  /// name, which the admin can change, nor by the store's current section,
+  /// which a new store does not have yet.
+  static List<MapEntry<String, dynamic>> listedFeatures(SubscriptionPlanModel plan, SectionModel section) => [
+    for (final MapEntry<String, dynamic> entry in plan.features?.toJson().entries ?? const <MapEntry<String, dynamic>>[])
+      if (entry.key != 'dineIn' || section.dineInActive == true) entry,
+  ];
+
   @override
   Widget build(BuildContext context) {
     return GetX(
@@ -373,12 +386,9 @@ class SubscriptionPlanWidget extends StatelessWidget {
                         Wrap(
                           spacing: DsSpace.sm,
                           runSpacing: DsSpace.sm,
-                          children:
-                              // Dine-in is a restaurant feature (client point 44).
-                              subscriptionPlanModel.features?.toJson().entries.where((entry) => entry.key != 'dineIn' || SectionWords.restaurant).map((entry) {
-                                return FeatureItem(title: entry.key, isActive: entry.value, selectedPlan: selected);
-                              }).toList() ??
-                              [],
+                          children: listedFeatures(subscriptionPlanModel, controller.selectedSectionModel.value).map((entry) {
+                            return FeatureItem(title: entry.key, isActive: entry.value, selectedPlan: selected);
+                          }).toList(),
                         ),
                         const DsGap(DsSpace.lg),
                         if (subscriptionPlanModel.id == Constant.commissionSubscriptionID)

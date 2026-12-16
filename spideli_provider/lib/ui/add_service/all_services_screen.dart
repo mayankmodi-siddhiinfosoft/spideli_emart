@@ -329,7 +329,9 @@ class _CategoryPath extends StatelessWidget {
               return DsShimmer(child: DsSkeleton.line(width: 56));
             } else {
               if (snapshot.hasError) {
-                return Text('Error: ' + '${snapshot.error}', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption.withColor(c.dangerStrong));
+                // Never the raw error (it showed "Error: Invalid argument(s):
+                // A document path must be a non-empty string"): no name.
+                return const SizedBox.shrink();
               } else {
                 return Text(
                   snapshot.data != null ? snapshot.data!.title.toString() : "",
@@ -341,13 +343,18 @@ class _CategoryPath extends StatelessWidget {
             }
           },
         );
+    // A service without a sub-category (one made on the panel) shows its
+    // category alone: an empty id is no document to read.
+    final String subCategoryId = (model.subCategoryId ?? '').trim();
     return Row(
       children: [
         Icon(Icons.category_outlined, size: 14, color: c.textMuted),
         const DsGap(DsSpace.xs),
         Flexible(child: name(FireStoreUtils.getCategoryById(model.categoryId.toString()))),
-        Text(" / ", style: t.bodySm),
-        Flexible(child: name(FireStoreUtils.getCategoryById(model.subCategoryId.toString()))),
+        if (subCategoryId.isNotEmpty) ...[
+          Text(" / ", style: t.bodySm),
+          Flexible(child: name(FireStoreUtils.getCategoryById(subCategoryId))),
+        ],
       ],
     );
   }

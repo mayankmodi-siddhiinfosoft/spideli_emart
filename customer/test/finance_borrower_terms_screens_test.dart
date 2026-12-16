@@ -655,11 +655,15 @@ void main() {
     testWidgets('an Association tontine: no guarantor is asked, and the request is sent without one (client point 41)', (tester) async {
       sized(tester, const Size(420, 2600));
       await tontine('t1', 'Entre associations', 'association');
+      // F41: the association sponsoring it, by its business name.
+      await real.doc('users/sponsor_1').set({'id': 'sponsor_1', 'accountType': 'business', 'businessProfile': {'companyName': 'Quartier Uni', 'kind': 'association'}});
       await tester.pumpWidget(host(LoanApplyScreen(config: _cfg())));
       await settle(tester);
       await chooseGroup(tester, 'Entre associations');
+      await settle(tester);
       expect(has('Guarantor Spideli Email'), findsNothing);
       expect(text('GUARANTOR'), findsNothing);
+      expect(text("No guarantor needed: \u2068Quartier Uni\u2069 answers for this tontine's loans."), findsOneWidget);
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
       await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
       await chooseCount(tester, '2');
@@ -670,6 +674,31 @@ void main() {
       await settle(tester);
       final sent = (await requests()).single;
       expect((sent['status'], sent['groupId'], sent['termsChosenByBorrower'], sent['installmentCount']), ('submitted', 't1', true, 2));
+      expect(sent.containsKey('guarantor'), isFalse);
+      await toastGone(tester);
+    });
+
+    testWidgets("F41: a Group tontine whose region sets group.guarantorRequired false: no guarantor step, sent without one", (tester) async {
+      sized(tester, const Size(420, 2600));
+      await real.doc('finance_settings/${_region}_tontines').set({'regionId': _region, 'module': 'tontines', 'group': {'guarantorRequired': false}});
+      await tontine('t2', 'Les amis', 'group');
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg())));
+      await settle(tester);
+      await chooseGroup(tester, 'Les amis');
+      await settle(tester);
+      expect(text('GUARANTOR'), findsNothing);
+      expect(has('Guarantor Spideli Email'), findsNothing);
+      expect(has('No guarantor needed'), findsNothing, reason: 'nobody answers for it in its place');
+      await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
+      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
+      await chooseCount(tester, '2');
+      await pickDate(tester, inDays(60));
+      expect(has('To continue'), findsNothing);
+      await tapSend(tester);
+      await tester.tap(find.descendant(of: find.byType(DsSheet), matching: text('Send my request')));
+      await settle(tester);
+      final sent = (await requests()).single;
+      expect((sent['status'], sent['groupId']), ('submitted', 't2'));
       expect(sent.containsKey('guarantor'), isFalse);
       await toastGone(tester);
     });
@@ -728,6 +757,8 @@ void main() {
       await pick('Staff Alpha');
       expect(has('Professional tontine salary cap'), findsOneWidget);
       expect(has('GUARANTOR'), findsNothing);
+      // F41: no sponsor on this tontine: the company, unnamed.
+      expect(text('No guarantor needed: the company behind this tontine answers for its loans.'), findsOneWidget);
       expect(shown(tester, has('To continue')), contains('Amount exceeds salary cap'));
 
       await pick('Staff Beta');
@@ -824,6 +855,34 @@ void main() {
       expect(text('You voted to approve.'), findsOneWidget);
       await toastGone(tester);
     });
+
+    // APP-SPEC-F41-TONTINE-LOAN-GUARANTOR §3.5: on the loan, who answers for
+    // it when its tontine asks for no guarantor.
+    for (final (type, sponsor, line) in [
+      ('association', 'Quartier Uni', "No guarantor needed: \u2068Quartier Uni\u2069 answers for this tontine's loans."),
+      ('association', null, 'No guarantor needed: the association behind this tontine answers for its loans.'),
+      ('group', null, null),
+    ]) {
+      testWidgets('F41: a loan in a $type tontine${sponsor == null ? '' : ' sponsored by $sponsor'}: ${line ?? 'no sponsor line'}', (tester) async {
+        sized(tester, const Size(420, 2200));
+        signIn('x');
+        await tontine('t1', 'Entre associations', type);
+        if (sponsor != null) await real.doc('users/sponsor_1').set({'id': 'sponsor_1', 'businessProfile': {'companyName': sponsor, 'kind': 'association'}});
+        await real.doc('loan_applications/l1').set(ownLoan(
+          finalDay: inDays(90),
+          status: 'voting',
+          public: false,
+          extra: {'votingEndsAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 40)))},
+        ));
+        await tester.pumpWidget(host(const LoanScreen(loanId: 'l1')));
+        await settle(tester);
+        if (line == null) {
+          expect(has('No guarantor needed'), findsNothing);
+        } else {
+          expect(text(line), findsOneWidget);
+        }
+      });
+    }
 
     testWidgets('a lender: the terms on the loan before they lend', (tester) async {
       sized(tester, const Size(420, 2200));

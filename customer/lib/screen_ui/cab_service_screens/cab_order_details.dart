@@ -28,6 +28,7 @@ import '../../themes/show_toast_dialog.dart';
 import '../multi_vendor_service/chat_screens/chat_screen.dart';
 import 'cab_review_screen.dart';
 import 'complain_screen.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Ride detail (archetype F — detail): a status hero tinted by the ride
 /// status, the A → B route, a route map, the ride extras, the driver card
@@ -79,6 +80,8 @@ class CabOrderDetails extends StatelessWidget {
                       _TripMetrics(controller: controller),
                       const DsGap(DsSpace.lg),
                       _BillCard(controller: controller, onTaxTap: () => showBillBifurcationDialog(context, controller)),
+                      // The admin's signature (F65) closes the ride's receipt.
+                      const ReceiptSignatureBlock(),
                     ]),
                   ),
                 ),

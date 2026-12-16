@@ -97,7 +97,12 @@ void main() {
     final String form = File('lib/app/product_screens/add_product_screen.dart').readAsStringSync();
     expect(form, contains('isProductDetails == true && SectionWords.restaurant'));
     final String plans = File('lib/app/subscription_plan_screen/subscription_plan_screen.dart').readAsStringSync();
-    expect(plans, contains("entry.key != 'dineIn' || SectionWords.restaurant"));
+    expect(plans, contains('listedFeatures(subscriptionPlanModel, controller.selectedSectionModel.value)'));
+    // Accepting an order asks for the preparation time in restaurants: the
+    // same question, never the name "Restaurants" (F62: the admin can rename it).
+    final String home = File('lib/app/Home_screen/home_screen.dart').readAsStringSync();
+    expect(home, isNot(contains('name == "Restaurants"')));
+    expect(RegExp(r'isProductDetails == true && SectionWords\.restaurant').allMatches(home).length, 2);
   });
 
   // Found on the emulator, 8 Dec 2026: an Electronics store's Add product sheet

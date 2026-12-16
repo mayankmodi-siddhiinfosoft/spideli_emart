@@ -21,6 +21,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:spideliprovider/utils/receipt_signature.dart';
 
 /// Wallet (archetype H – finance): deep-gradient balance hero with an animated
 /// counter, credit/debit summary tiles built from the rows already loaded, and
@@ -247,6 +248,8 @@ class WalletScreen extends StatelessWidget {
                       DsListTile(title: "Date in UTC Format".tr, subtitle: DateFormat('KK:mm:ss a, dd MMM yyyy').format(topupTranHistory.date.toDate()).toUpperCase()),
                     ],
                   ),
+                  // The admin's signature (F65) closes the transaction's receipt.
+                  const ReceiptSignatureBlock(),
                   // A client's subscription (client point 114) is not a
                   // booking: its `order_id` has no booking to open.
                   if (!topupTranHistory.isSubscriptionPayment) ...[

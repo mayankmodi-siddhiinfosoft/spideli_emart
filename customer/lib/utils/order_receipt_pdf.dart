@@ -22,6 +22,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/booking_tasks_receipt.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Printable / shareable PDF receipt of an order (spec 7.6): logo, order
 /// number + Code 128 barcode, date, parties, items with the prices actually
@@ -133,7 +136,9 @@ class OrderReceiptPdf {
     ShowToastDialog.showLoader("Please wait...".tr);
     try {
       final List<int> logo = await _loadLogo(data.logoUrl);
-      final List<int> bytes = _build(data, logo);
+      // Read when the document is made: an old PDF keeps what it had (F65).
+      final ReceiptSignature signature = await ReceiptSignature.fetch();
+      final List<int> bytes = build(data, logo, signature: signature);
       final Directory dir = await getApplicationDocumentsDirectory();
       final String orderNo = data.orderId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
       // Never "receipt_..." for an order that was cancelled or rejected.
@@ -234,6 +239,7 @@ class OrderReceiptPdf {
     final double unit = qty > 0 ? c.price.value / qty : c.price.value;
     final double extra = order.extraChargesTotal;
     final double platformFee = double.tryParse(order.platformFee ?? '') ?? 0;
+    final BookingTasksReceipt tasks = await loadTasks(order);
     final List<ReceiptTotal> totals = [
       ReceiptTotal('Item totals'.tr, c.price.value),
       if (c.discountAmount.value > 0) ReceiptTotal('Discount'.tr, -c.discountAmount.value),
@@ -267,12 +273,26 @@ class OrderReceiptPdf {
         if (extra > 0)
           for (final ExtraCharge charge in order.extraChargeItems)
             ReceiptTotal(charge.description.isNotEmpty ? '${'Extra charges'.tr} (${charge.description})' : 'Extra charges'.tr, charge.amount),
-        if (order.tasksTotal > 0) ReceiptTotal('Tasks total'.tr, order.tasksTotal),
+        // Shown in the tasks' own section when it is there (F66).
+        if (order.tasksTotal > 0 && !tasks.isShown) ReceiptTotal('Tasks total'.tr, order.tasksTotal),
       ],
       totalPaid: c.totalAmount.value + extra,
       currency: currency,
       status: order.status,
+      tasks: tasks,
     );
+  }
+
+  /// An on-demand booking's tasks for its receipt (F66); none when it has no
+  /// tasks or they cannot be read.
+  static Future<BookingTasksReceipt> loadTasks(OnProviderOrderModel order) async {
+    if (!BookingTasksReceipt.applies(order.stored)) return BookingTasksReceipt.none;
+    try {
+      return await BookingTasksReceipt.load(FireStoreUtils.fireStore, order.id, order.stored);
+    } catch (e) {
+      log("Receipt tasks not read: $e");
+      return BookingTasksReceipt.none;
+    }
   }
 
   static String paymentLabel(String? method) {
@@ -308,7 +328,9 @@ class OrderReceiptPdf {
 
   // ---------------- PDF ----------------
 
-  static List<int> _build(ReceiptData d, List<int> logo) {
+  /// The PDF's bytes; the admin's signature (F65) at the bottom.
+  @visibleForTesting
+  static List<int> build(ReceiptData d, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none}) {
     String money(double value) => pdfMoney(value, d.currency);
 
     final PdfDocument document = PdfDocument();
@@ -377,6 +399,16 @@ class OrderReceiptPdf {
       }
       w.gap(4);
     }
+
+    // An on-demand booking's tasks (F66), right after the service line, with
+    // their own totals: they are paid apart from the booking.
+    if (d.tasks.isShown) {
+      w.gap(8);
+      final ({PdfPage page, double y}) end = d.tasks.drawPdf(document, w.page, w.y, money: money);
+      w.page = end.page;
+      w.y = end.y;
+      w.gap(4);
+    }
     w.rule();
     w.gap(6);
 
@@ -390,6 +422,11 @@ class OrderReceiptPdf {
     w.total('Total paid'.tr, money(d.totalPaid), bold: true);
     w.gap(16);
     w.line('Thank you for your order!'.tr, w.smallFont, align: PdfTextAlignment.center);
+
+    // The admin's signature (F65).
+    final ({PdfPage page, double y}) signed = signature.drawPdf(document, w.page, w.y);
+    w.page = signed.page;
+    w.y = signed.y;
 
     final List<int> bytes = document.saveSync();
     document.dispose();
@@ -436,6 +473,9 @@ class ReceiptData {
   /// rental period ...). Empty for shopping orders.
   final List<ReceiptBlock> blocks;
 
+  /// An on-demand booking's tasks (F66): a section after the service line.
+  final BookingTasksReceipt tasks;
+
   /// A cancelled or rejected order is never headed "Receipt".
   bool get isOrderSummary => OrderReceiptPdf.isVoidedStatus(status);
 
@@ -462,6 +502,7 @@ class ReceiptData {
     required this.currency,
     this.status = '',
     this.blocks = const [],
+    this.tasks = BookingTasksReceipt.none,
   });
 }
 

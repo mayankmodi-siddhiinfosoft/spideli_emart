@@ -4,6 +4,7 @@ import 'package:driver/models/real_estate_records.dart';
 import 'package:driver/utils/pdf_latin1.dart';
 import 'package:driver/utils/real_estate_records_rules.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:driver/utils/receipt_signature.dart';
 
 /// The texts of the statement's PDF, already translated by the caller (a
 /// translation the PDF font cannot draw falls back to English: `pdfLabel`).
@@ -90,6 +91,7 @@ abstract final class ReStatementPdf {
     required String generatedOn,
     required String Function(num amount, String currency, String regionId) money,
     required String Function(DateTime day) dayText,
+    ReceiptSignature signature = ReceiptSignature.none,
   }) {
     final PdfDocument document = PdfDocument();
     document.pageSettings.size = PdfPageSize.a4;
@@ -191,6 +193,12 @@ abstract final class ReStatementPdf {
     w.rule();
     w.gap(6);
     w.line(labels.note, w.smallFont);
+
+    // The admin's signature (F65), before the page numbers so they count a
+    // page it may add.
+    final ({PdfPage page, double y}) signed = signature.drawPdf(document, w.page, w.y);
+    w.page = signed.page;
+    w.y = signed.y;
 
     final int count = document.pages.count;
     for (int i = 0; i < count; i++) {

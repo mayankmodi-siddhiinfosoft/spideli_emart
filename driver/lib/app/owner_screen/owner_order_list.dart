@@ -70,7 +70,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                           items: controller.ownerSections.map((section) {
                             return DropdownMenuItem<SectionModel>(
                               value: section,
-                              child: Text(section.name ?? section.id ?? '', overflow: TextOverflow.ellipsis),
+                              child: Text(section.displayName.isNotEmpty ? section.displayName : (section.id ?? ''), overflow: TextOverflow.ellipsis),
                             );
                           }).toList(),
                           onChanged: (value) {
@@ -330,7 +330,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                             if ((order.isSchedule == true ? order.createdAt : order.senderPickupDateTime ?? order.createdAt) != null)
                               _orderDate(
                                 context,
-                                "${'Order Date:'.tr}${controller.formatDate((order.isSchedule == true ? order.createdAt : order.senderPickupDateTime ?? order.createdAt)!)}",
+                                "${'Order Date:'.tr} ${controller.formatDate((order.isSchedule == true ? order.createdAt : order.senderPickupDateTime ?? order.createdAt)!)}",
                               ),
                             _contactBlock(
                               context,
@@ -400,7 +400,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                   children: [
                     Icon(Icons.call_outlined, size: 14, color: c.textMuted),
                     const DsGap(DsSpace.xs),
-                    Flexible(child: Text(phone, style: t.bodySm.tabular, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    Flexible(child: Text(phone, textDirection: TextDirection.ltr, style: t.bodySm.tabular, maxLines: 1, overflow: TextOverflow.ellipsis)),
                   ],
                 ),
             ],

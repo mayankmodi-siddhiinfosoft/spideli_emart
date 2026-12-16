@@ -29,6 +29,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Flutter's own words (date and time pickers, dialogs) in the app's language.
+  flutter_localizations:
+    sdk: flutter
   # Held on 4.x: 5.0 moves to material_ui, whose showModalBottomSheet needs material_ui MaterialLocalizations that this flutter/material app does not provide (picker would fail to open).
   bottom_picker: ^4.2.0
   cached_network_image: ^4.0.0

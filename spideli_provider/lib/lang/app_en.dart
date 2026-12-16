@@ -935,4 +935,13 @@ const Map<String, String> enUS = {
   "Go to sign in": "Go to sign in",
   // Spec F51: a legal page the admin left empty.
   "Not available right now.": "Not available right now.",
+  // F62 (15 Dec 2026): the locked section, in a whole sentence (the same
+  // key as the store app's); %s is the section's name in the app's language.
+  "cannot_change_section": "You are not able to change section because your plan is purchased on %s section",
+  // F66 (15 Dec 2026): the tasks of an on-demand booking on its receipt.
+  'Tasks (@done of @count done)': 'Tasks (@done of @count done)',
+  'To do': 'To do',
+  'Tasks still to pay': 'Tasks still to pay',
+  'Tasks paid': 'Tasks paid',
+  'Not paid': 'Not paid',
 };

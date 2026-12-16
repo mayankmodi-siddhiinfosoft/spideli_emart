@@ -9,6 +9,7 @@ import 'package:customer/utils/event_ticket_time.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Spideli F5 (event tickets), APP-SPEC-F5 section 3.4: Profile > My
 /// tickets. The customer's tickets grouped by event, the newest event first;
@@ -196,6 +197,8 @@ class EventTicketCard extends StatelessWidget {
           ],
           const DsGap(DsSpace.lg),
           if (view.showQr) _qr(context) else _status(context, view, zone),
+          // The admin's signature (F65) on the ticket.
+          const ReceiptSignatureBlock(),
         ],
       ),
     );

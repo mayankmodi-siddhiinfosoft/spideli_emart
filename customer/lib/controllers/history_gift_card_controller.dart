@@ -6,6 +6,7 @@ import 'package:customer/models/gift_cards_order_model.dart';
 import 'package:share_plus/share_plus.dart';
 import '../service/fire_store_utils.dart';
 import 'package:get/get.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 class HistoryGiftCardController extends GetxController {
   RxList<GiftCardsOrderModel> giftCardsOrderList = <GiftCardsOrderModel>[].obs;
@@ -38,8 +39,10 @@ class HistoryGiftCardController extends GetxController {
   }
 
   Future<void> share(String giftCode, String giftPin, String msg, String amount, Timestamp date, {CurrencyModel? currency}) async {
+    // The admin's signature (F65) under the voucher.
+    final String signature = (await ReceiptSignature.fetch()).textLines;
     await Share.share(
-      "${'Gift Code :'.tr} $giftCode\n${'Gift Pin :'.tr} $giftPin\n${'Price :'.tr} ${Constant.amountShow(amount: amount, currency: currency ?? RegionService.customerCurrency)}\n${'Expire Date :'.tr} ${date.toDate()}\n\n${'Message'.tr} : $msg",
+      "${'Gift Code :'.tr} $giftCode\n${'Gift Pin :'.tr} $giftPin\n${'Price :'.tr} ${Constant.amountShow(amount: amount, currency: currency ?? RegionService.customerCurrency)}\n${'Expire Date :'.tr} ${date.toDate()}\n\n${'Message'.tr} : $msg${signature.isEmpty ? '' : '\n\n$signature'}",
     );
   }
 }

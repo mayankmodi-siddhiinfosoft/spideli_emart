@@ -245,12 +245,12 @@ class OfferRequestCard extends StatelessWidget {
     final double? km = storedKm ?? computedKm;
     final List<DsTripMetric> metrics = [
       if (s.kind != DispatchKind.rental)
-        DsTripMetric(icon: Icons.route_rounded, value: km == null ? '—' : "${km.toStringAsFixed(2)} ${Constant.distanceType}", label: "Trip Distance".tr),
+        DsTripMetric(icon: Icons.route_rounded, value: km == null ? '—' : "${km.toStringAsFixed(2)} ${Constant.distanceType.tr}", label: "Trip Distance".tr),
       if ((double.tryParse(s.tip ?? '') ?? 0) > 0) DsTripMetric(icon: Icons.volunteer_activism_outlined, value: _amount(s.tip!, s.regionId), label: "Tips".tr),
       if (s.rideType != null) DsTripMetric(icon: Icons.local_taxi_rounded, value: s.rideType!, label: "Ride Type".tr),
       if (s.weight != null) DsTripMetric(icon: Icons.scale_outlined, value: s.weight!, label: "Weight".tr),
       if (s.packageName != null) DsTripMetric(icon: Icons.inventory_2_outlined, value: s.packageName!, label: "Package Details:".tr),
-      if (s.includedDistance != null) DsTripMetric(icon: Icons.route_rounded, value: "${s.includedDistance} ${Constant.distanceType}", label: "Including Distance:".tr),
+      if (s.includedDistance != null) DsTripMetric(icon: Icons.route_rounded, value: "${s.includedDistance} ${Constant.distanceType.tr}", label: "Including Distance:".tr),
       if (s.includedHours != null) DsTripMetric(icon: Icons.schedule_rounded, value: "${s.includedHours} Hr", label: "Including Duration:".tr),
     ];
 

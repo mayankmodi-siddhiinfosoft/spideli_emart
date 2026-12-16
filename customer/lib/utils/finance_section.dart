@@ -1,4 +1,5 @@
 import 'package:customer/models/section_model.dart';
+import 'package:get/get.dart';
 
 /// Spideli Finance as a service of the service list (the circle and "More"),
 /// next to Restaurants, Parcel Service and the others.
@@ -19,6 +20,14 @@ abstract final class FinanceSection {
   static const String color = '#0B2A4A';
 
   static bool isFinance(SectionModel? section) => (section?.serviceTypeFlag ?? '').trim().toLowerCase() == flag;
+
+  static bool isBuiltIn(SectionModel? section) => section?.id == builtInId;
+
+  /// The name shown for [section] on the circle, in "More" and its search
+  /// (F62). The built-in section's name is typed in this file, so the app's
+  /// own language files translate it; every admin section shows its
+  /// [SectionModel.displayName] (French or English, never translated here).
+  static String label(SectionModel section) => isBuiltIn(section) ? (section.name ?? '').tr : section.displayName;
 
   /// The built-in section: shown with the finance icon (no image).
   static SectionModel builtIn() => SectionModel(

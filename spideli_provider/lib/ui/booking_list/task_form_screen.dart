@@ -111,7 +111,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       ];
       final Timestamp now = Timestamp.now();
       if (widget.task == null) {
-        void added() => unawaited(BookingNotifier.notifyTask(BookingEvent.taskAdded, order, taskWorkerId: _workerId));
+        void added() => unawaited(BookingNotifier.notifyTask(BookingEvent.taskAdded, order, taskWorkerId: _workerId, taskTitle: title));
         await TaskJobService.addTask(
           order.id,
           BookingTask(

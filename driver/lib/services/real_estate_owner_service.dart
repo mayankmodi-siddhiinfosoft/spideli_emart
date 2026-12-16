@@ -6,6 +6,7 @@ import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/send_notification.dart';
 import 'package:driver/models/real_estate_model.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/localized_name.dart';
 import 'package:driver/utils/real_estate_rules.dart';
 import 'package:driver/utils/transaction_guard.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -27,12 +28,20 @@ class ReOwnerException implements Exception {
 /// A Real Estate section as the owner's region choice reads it.
 class ReSectionInfo {
   final String id;
+
+  /// The English name; the copy stored in users.sectionNames.
   final String name;
+
+  /// F62: `{en, fr}` from the admin; null on sections saved before F62.
+  final Map<String, String>? names;
 
   /// The regions it serves (none: every region).
   final List<String> regionIds;
 
-  const ReSectionInfo({required this.id, required this.name, required this.regionIds});
+  const ReSectionInfo({required this.id, required this.name, this.names, required this.regionIds});
+
+  /// The name to show, in the app's language (F62).
+  String get displayName => LocalizedName.of(names, name);
 }
 
 /// The owner as their own screens read `users/{uid}` (spec 2.5).
@@ -228,6 +237,7 @@ abstract final class RealEstateOwnerService {
           ReSectionInfo(
             id: d.id,
             name: (d.data()['name'] ?? '').toString(),
+            names: LocalizedName.parse(d.data()['names']),
             regionIds: d.data()['regionIds'] is List ? [for (final Object? r in d.data()['regionIds'] as List) if ((r ?? '').toString().isNotEmpty) r.toString()] : const [],
           ),
     ];

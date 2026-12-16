@@ -18,6 +18,7 @@ import 'package:vendor/utils/store_order_write.dart';
 import 'package:vendor/widget/cancellation_block.dart';
 import 'package:vendor/widget/order_attachment_view.dart';
 import 'package:vendor/widget/pod_block.dart';
+import 'package:vendor/utils/receipt_signature.dart';
 import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
 
@@ -353,7 +354,9 @@ class OrderDetailsScreen extends StatelessWidget {
           title: "Order Summary".tr,
           body: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(l.gutter, DsSpace.md, l.gutter, DsSpace.xxl),
-            child: content,
+            // The admin's signature (F65) closes the receipt, under both
+            // columns on a tablet.
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [content, const ReceiptSignatureBlock()]),
           ),
           bottomBar: DsStickyBar(
             maxWidth: DsLayout.wideMax,

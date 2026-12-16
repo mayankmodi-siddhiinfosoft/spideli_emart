@@ -17,4 +17,12 @@ abstract final class PushTemplateText {
     final Map<String, String> byName = {for (final MapEntry<String, String> e in values.entries) e.key.toLowerCase(): e.value};
     return source.replaceAllMapped(_placeholder, (Match m) => byName[m.group(1)!.toLowerCase()] ?? m.group(0)!);
   }
+
+  /// Whether a template read for [type] is a real one: `getNotificationContent`
+  /// answers a stub ("setup notification", no id, no type) when the admin has
+  /// not created it, and a template with no text would send an empty push.
+  static bool isSetUp({required String type, String? templateId, String? templateType, String? subject, String? message}) {
+    final bool exists = (templateId ?? '').trim().isNotEmpty || (templateType ?? '').trim() == type.trim();
+    return exists && ((subject ?? '').trim().isNotEmpty || (message ?? '').trim().isNotEmpty);
+  }
 }

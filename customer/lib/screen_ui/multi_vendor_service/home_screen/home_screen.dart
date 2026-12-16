@@ -52,6 +52,7 @@ import 'discount_restaurant_list_screen.dart';
 import 'widgets/store_widgets.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype A — food storefront (variant one). Address header, story rail,
 /// category rail, banners, discount rail, "New Arrivals" feature band, ads
@@ -297,7 +298,7 @@ class HomeScreen extends StatelessWidget {
                 HomeSearchToolBar.overlay(
                   context,
                   HomeSearchToolBar(
-                    hint: Constant.sectionConstantModel?.name?.toLowerCase().contains('restaurants') == true
+                    hint: SectionWords.restaurant
                         ? 'Search the restaurant, food and more...'.tr
                         : 'Search the store, item and more...'.tr,
                     onSearch: () {

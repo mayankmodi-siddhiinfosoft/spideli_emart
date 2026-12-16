@@ -217,6 +217,11 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
               customTransition: DsPageTransition(),
               transitionDuration: DsMotion.page,
               navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
+              // Flutter's own words in the app's language (LocalizationService).
+              localizationsDelegates: LocalizationService.flutterDelegates,
+              // Without the app's languages here, Flutter resolves every language
+              // to English for the delegates above.
+              supportedLocales: LocalizationService.locales,
               locale: AppLanguage.startLocale,
               // GetX's own observer changes the app's language when the phone's
               // changes: the phone's never decides (spec F26).

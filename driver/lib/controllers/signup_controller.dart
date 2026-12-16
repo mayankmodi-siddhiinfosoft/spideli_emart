@@ -22,6 +22,7 @@ import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/real_estate_rules.dart';
 import 'package:driver/utils/region_service.dart';
+import 'package:driver/utils/saved_car.dart';
 import 'package:driver/widget/terms_acceptance.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -228,18 +229,19 @@ class SignupController extends GetxController {
   }
 
   /// Returns a human-readable label for a section's serviceTypeFlag.
+  /// The service kind of a section, translated (typed here, F62).
   String serviceFlagLabel(String? flag) {
     switch (flag) {
       case 'cab-service':
-        return 'Cab';
+        return 'Cab'.tr;
       case 'parcel_delivery':
-        return 'Parcel';
+        return 'Parcel'.tr;
       case 'rental-service':
-        return 'Rental';
+        return 'Rental'.tr;
       case 'ecommerce-service':
-        return 'Delivery (e-commerce)';
+        return 'Delivery (e-commerce)'.tr;
       default:
-        return 'Delivery';
+        return 'Delivery'.tr;
     }
   }
 
@@ -368,7 +370,7 @@ class SignupController extends GetxController {
     carModelListPerSection[sectionId]?.clear();
     selectedCarModelPerSection[sectionId]?.value = CarModel();
     if (carMakes?.name != null) {
-      await FireStoreUtils.getCarModel(carMakes!.name.toString()).then((v) {
+      await FireStoreUtils.getCarModel(carMakes!.name.toString(), makeId: carMakes.id).then((v) {
         carModelListPerSection[sectionId]?.value = v;
       });
     }
@@ -568,8 +570,8 @@ class SignupController extends GetxController {
         vDetails[section.id!] = {
           'vehicleId': vehicle?.id ?? '',
           'vehicleType': vehicle?.name ?? '',
-          'carBrand': carMakes?.name ?? '',
-          'carModel': carModel?.name ?? '',
+          // The names, as before, and their ids (SavedCar).
+          ...SavedCar.fields(carMakes, carModel),
           'carPlateNumber': carPlate,
           if (section.serviceTypeFlag == 'cab-service') 'rideType': section.rideType ?? 'ride',
         };

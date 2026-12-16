@@ -2,16 +2,26 @@ import 'package:customer/utils/product_service_commission.dart';
 import 'package:customer/models/admin_commission_model.dart';
 import 'package:customer/models/platform_fee_model.dart';
 import 'package:customer/utils/product_delivery_charge.dart';
+import 'package:customer/utils/localized_name.dart';
 
 class SectionModel {
   String? referralAmount;
   String? serviceType;
   String? color;
+
+  /// The English name. Comparisons (restaurant wording, the sort, the
+  /// "Others" group) and stored copies use it; screens show [displayName].
   String? name;
+
+  /// F62: `{en, fr}` from the admin; null on sections saved before F62.
+  Map<String, String>? names;
   String? sectionImage;
   String? markerIcon;
   String? id;
   bool? isActive;
+
+  /// `dine_in_active`, the admin's dine-in switch; null on a section saved
+  /// without it (SectionWords.offersDineIn).
   bool? dineInActive;
   bool? isProductDetails;
   String? serviceTypeFlag;
@@ -62,6 +72,7 @@ class SectionModel {
     this.serviceType,
     this.color,
     this.name,
+    this.names,
     this.sectionImage,
     this.markerIcon,
     this.id,
@@ -89,6 +100,7 @@ class SectionModel {
     serviceType = _text(json['serviceType']) ?? '';
     color = _text(json['color']);
     name = _text(json['name']);
+    names = LocalizedName.parse(json['names']);
     sectionImage = _text(json['sectionImage']);
     markerIcon = _text(json['markerIcon']);
     id = _text(json['id']);
@@ -96,7 +108,7 @@ class SectionModel {
     productServiceCommission = json[ProductServiceCommission.configField];
     isActive = json['isActive'] is bool ? json['isActive'] as bool : json['isActive']?.toString() == 'true';
     theme = _text(json['theme']) ?? "theme_2";
-    dineInActive = json['dine_in_active'] == true;
+    dineInActive = json['dine_in_active'] == null ? null : json['dine_in_active'] == true;
     isProductDetails = json['is_product_details'] == true;
     serviceTypeFlag = _text(json['serviceTypeFlag']) ?? '';
     deliveryCharge = _text(json['delivery_charge']) ?? '';
@@ -118,6 +130,16 @@ class SectionModel {
     orderAttachment = _text(json['orderAttachment']);
   }
 
+  /// The name to show, in the app's language (F62): French when the app is
+  /// in French and the admin gave one, else English. Worked out when read,
+  /// so it follows a change of language.
+  String get displayName => LocalizedName.of(names, name);
+
+  /// An e-commerce section. Decided by the service's code, as the screens
+  /// that open for it are; never by [serviceType], the service's English
+  /// name, which the admin can rename (F62).
+  bool get isEcommerce => serviceTypeFlag == 'ecommerce-service';
+
   static String? _text(dynamic value) => value == null ? null : (value is String ? value : (value is Map || value is List ? null : value.toString()));
 
   static T? _tryParse<T>(T Function() parse) {
@@ -134,6 +156,7 @@ class SectionModel {
     data['serviceType'] = serviceType;
     data['color'] = color;
     data['name'] = name;
+    if (names != null) data['names'] = names;
     data['sectionImage'] = sectionImage;
     data['markerIcon'] = markerIcon;
     data['rideType'] = rideType;

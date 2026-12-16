@@ -22,7 +22,7 @@ import 'package:customer/utils/section_words.dart';
 class SearchScreen extends StatelessWidget {
   const SearchScreen({super.key});
 
-  bool get _isRestaurantSection => Constant.sectionConstantModel?.name?.toLowerCase().contains('restaurants') == true;
+  bool get _isRestaurantSection => SectionWords.restaurant;
 
   @override
   Widget build(BuildContext context) {

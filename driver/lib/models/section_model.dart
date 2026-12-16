@@ -1,11 +1,17 @@
 import 'package:driver/models/admin_commission.dart';
+import 'package:driver/utils/localized_name.dart';
 import 'package:driver/models/platform_fee_model.dart';
 
 class SectionModel {
   String? referralAmount;
   String? serviceType;
   String? color;
+  /// The English name. Comparisons and stored copies (users.sectionNames)
+  /// use it; screens show [displayName] (F62).
   String? name;
+
+  /// F62: `{en, fr}` from the admin; null on sections saved before F62.
+  Map<String, String>? names;
   String? sectionImage;
   String? markerIcon;
   String? id;
@@ -26,6 +32,7 @@ class SectionModel {
     this.serviceType,
     this.color,
     this.name,
+    this.names,
     this.sectionImage,
     this.markerIcon,
     this.id,
@@ -47,6 +54,7 @@ class SectionModel {
     serviceType = json['serviceType'] ?? '';
     color = json['color'];
     name = json['name'];
+    names = LocalizedName.parse(json['names']);
     sectionImage = json['sectionImage'];
     markerIcon = json['markerIcon'];
     id = json['id'];
@@ -72,12 +80,18 @@ class SectionModel {
     packagingChargeEnable = json['packagingChargeEnable'] ?? false;
   }
 
+  /// The name to show, in the app's language (F62): French when the app is
+  /// in French and the admin gave one, else English. Worked out when read,
+  /// so it follows a change of language.
+  String get displayName => LocalizedName.of(names, name);
+
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> data = <String, dynamic>{};
     data['referralAmount'] = referralAmount;
     data['serviceType'] = serviceType;
     data['color'] = color;
     data['name'] = name;
+    if (names != null) data['names'] = names;
     data['sectionImage'] = sectionImage;
     data['markerIcon'] = markerIcon;
     data['rideType'] = rideType;

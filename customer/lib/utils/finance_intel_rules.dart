@@ -510,6 +510,13 @@ String? _direction(double? change) {
 
 String _https(dynamic v) => '${v ?? ''}'.startsWith('https://') ? v.toString() : '';
 
+/// A market document's source; a finance partner's document (F11 phase 3)
+/// without one has its partner as source.
+String _sourceOf(Map<String, dynamic> m) {
+  final String source = m['source']?.toString().trim() ?? '';
+  return source.isNotEmpty ? source : (m['partnerName']?.toString().trim() ?? '');
+}
+
 /// `market_securities/{id}`, published by the admin from a licensed feed:
 /// a stock, an ETF, a bond, or a market index (prices in major units of
 /// [currency]; an index is in points). Shown only with a source, an update
@@ -541,6 +548,9 @@ class MarketSecurity {
   /// The feed delays the prices (e.g. 15 minutes): said next to them.
   final bool delayed;
 
+  /// The finance partner that published it (F11 phase 3), '' for Spideli's.
+  final String partnerName;
+
   const MarketSecurity({
     required this.id,
     required this.type,
@@ -563,6 +573,7 @@ class MarketSecurity {
     required this.source,
     required this.updatedAt,
     required this.delayed,
+    this.partnerName = '',
   });
 
   /// Null when it is not published or incomplete.
@@ -587,9 +598,12 @@ class MarketSecurity {
       couponPercent: _num(m['couponPercent']),
       yieldPercent: _num(m['yieldPercent']),
       maturityDate: toDate(m['maturityDate']),
-      source: m['source']?.toString().trim() ?? '',
+      // A partner's security (F11 phase 3) may come without a source: the
+      // partner is then its source.
+      source: _sourceOf(m),
       updatedAt: toDate(m['updatedAt']),
       delayed: m['delayed'] == true,
+      partnerName: m['partnerName']?.toString().trim() ?? '',
     );
     if (m['published'] != true || !types.contains(type) || s.id.isEmpty || (s.name.isEmpty && s.symbol.isEmpty)) return null;
     if (s.source.isEmpty || s.updatedAt == null) return null;
@@ -677,7 +691,11 @@ class IpoListing {
     required this.prospectusUrl,
     required this.source,
     required this.updatedAt,
+    this.partnerName = '',
   });
+
+  /// The finance partner that published it (F11 phase 3), '' for Spideli's.
+  final String partnerName;
 
   /// Null when it is not published or incomplete (company, a known status,
   /// a source and an update time).
@@ -698,8 +716,9 @@ class IpoListing {
       listingDate: toDate(m['listingDate']),
       status: m['status']?.toString() ?? '',
       prospectusUrl: _https(m['prospectusUrl']),
-      source: m['source']?.toString().trim() ?? '',
+      source: _sourceOf(m),
       updatedAt: toDate(m['updatedAt']),
+      partnerName: m['partnerName']?.toString().trim() ?? '',
     );
     if (m['published'] != true || i.id.isEmpty || i.company.isEmpty || !statuses.contains(i.status) || i.source.isEmpty || i.updatedAt == null) return null;
     return i;
@@ -739,7 +758,10 @@ class StockCollection {
   final int? riskLevel;
   final int order;
 
-  const StockCollection({required this.id, required this.title, required this.summary, required this.theme, required this.securityIds, required this.riskLevel, required this.order});
+  /// The finance partner that published it (F11 phase 3), '' for Spideli's.
+  final String partnerName;
+
+  const StockCollection({required this.id, required this.title, required this.summary, required this.theme, required this.securityIds, required this.riskLevel, required this.order, this.partnerName = ''});
 
   static StockCollection? fromMap(Map<String, dynamic> m) {
     final ids = _strings(m['securityIds']);
@@ -751,6 +773,7 @@ class StockCollection {
       securityIds: ids.toSet().toList(),
       riskLevel: m['riskLevel'] is num ? _int(m['riskLevel']).clamp(1, 7) : null,
       order: m['order'] is num ? _int(m['order']) : 1 << 30,
+      partnerName: m['partnerName']?.toString().trim() ?? '',
     );
     if (m['published'] != true || c.id.isEmpty || c.title.isEmpty || ids.isEmpty) return null;
     return c;

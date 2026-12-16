@@ -13,6 +13,9 @@ class SectionWords {
 
   /// A restaurant section: dine-in on (only Restaurants has it), or named
   /// "Restaurant(s)". Food Grocery, Cosmetic, Gas, Fashion... are not.
+  /// No flag tells a restaurant from the other delivery sections (all
+  /// `delivery-service`), so the English `name` (never the shown one, F62)
+  /// stays the fallback. Every screen asks here, never a name of its own.
   static bool isRestaurant(SectionModel? section) => section?.dineInActive == true || (section?.name ?? '').toLowerCase().contains('restaurant');
 
   /// Whether the store's section is a restaurant section.

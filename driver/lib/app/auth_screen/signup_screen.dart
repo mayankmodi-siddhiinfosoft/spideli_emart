@@ -154,7 +154,7 @@ class SignupScreen extends StatelessWidget {
                           Padding(
                             padding: EdgeInsets.only(bottom: i == reSections.length - 1 ? 0 : DsSpace.sm),
                             child: _SectionCheckRow(
-                              title: reSections[i].name.isEmpty ? reSections[i].id : reSections[i].name,
+                              title: reSections[i].displayName.isEmpty ? reSections[i].id : reSections[i].displayName,
                               subtitle: 'Real Estate'.tr,
                               checked: reSection?.id == reSections[i].id,
                               onTap: () => controller.chooseRealEstateSection(reSections[i]),
@@ -184,7 +184,7 @@ class SignupScreen extends StatelessWidget {
                         Padding(
                           padding: EdgeInsets.only(bottom: i == sections.length - 1 ? 0 : DsSpace.sm),
                           child: _SectionCheckRow(
-                            title: sections[i].name ?? '',
+                            title: sections[i].displayName,
                             subtitle: controller.serviceFlagLabel(sections[i].serviceTypeFlag),
                             checked: controller.isSectionSelected(sections[i]),
                             onTap: () async {
@@ -209,7 +209,7 @@ class SignupScreen extends StatelessWidget {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: DsSpace.lg),
                     child: DsFormSection(
-                      title: section.name ?? '',
+                      title: section.displayName,
                       icon: Icons.directions_car_outlined,
                       children: [
                         if (vehicles.isNotEmpty)

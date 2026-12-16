@@ -147,7 +147,12 @@ class _CarpoolVehicleScreenState extends State<CarpoolVehicleScreen> {
 
   Future<void> _addPhoto() async {
     final File? f = await cpPickPhoto("Photo of the car".tr);
-    if (f != null && mounted) setState(() => _newPhotos.add(f));
+    if (f == null || !mounted) return;
+    setState(() {
+      _newPhotos.add(f);
+      // A photo answers "Add at least one photo of the car.": that warning goes.
+      if (_problem == "Add at least one photo of the car.".tr) _problem = null;
+    });
   }
 
   CpVehicle get _draft => CpVehicle(
@@ -181,7 +186,7 @@ class _CarpoolVehicleScreenState extends State<CarpoolVehicleScreen> {
       _problem = null;
     });
     try {
-      final CpVehicle car = await CarpoolService.saveVehicle(v, newPhotos: _newPhotos);
+      final CpVehicle car = await CarpoolService.saveVehicle(v, newPhotos: _newPhotos, typesAvailable: (_types ?? const []).isNotEmpty);
       ShowToastDialog.showToast("Your car is saved.".tr);
       Get.back(result: car);
     } catch (e) {
@@ -236,7 +241,7 @@ class _CarpoolVehicleScreenState extends State<CarpoolVehicleScreen> {
       maxContentWidth: DsLayout.contentMax,
       bottomBar: DsStickyBar(
         avoidKeyboard: true,
-        child: DsButton.primary(key: const Key('cp_car_save'), label: "Save the car".tr, icon: Icons.check_rounded, expand: true, loading: _saving, onPressed: _saving || types.isEmpty ? null : _save),
+        child: DsButton.primary(key: const Key('cp_car_save'), label: "Save the car".tr, icon: Icons.check_rounded, expand: true, loading: _saving, onPressed: _saving ? null : _save),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(DsSpace.lg, DsSpace.md, DsSpace.lg, DsSpace.xxxl),

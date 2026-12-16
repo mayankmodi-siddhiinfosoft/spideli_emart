@@ -144,6 +144,13 @@ abstract final class FinanceGroupService {
   /// the customer's Finance region (`finance_settings/{regionId}_tontines`).
   static Future<TontineConfig?> tontineConfig({String? regionId}) async => TontineConfig.parse(await FinanceRegion.settings(FinanceModules.tontines, regionId: regionId));
 
+  /// F41: whether a loan in a Group tontine of [regionId] (else the
+  /// customer's region) asks for a guarantor: its tontine settings'
+  /// `group.guarantorRequired`, missing = true ([TontineConfig.groupGuarantorOf]).
+  /// A failed read throws.
+  static Future<bool> groupGuarantorRequired({String? regionId}) async =>
+      TontineConfig.groupGuarantorOf(await FinanceRegion.settings(FinanceModules.tontines, regionId: regionId));
+
   /// The region of a stored goal or tontine (its own), else the customer's:
   /// its postings carry it.
   static String? _regionOf(String regionId) => regionId.isNotEmpty ? regionId : FinanceRegion.currentId;

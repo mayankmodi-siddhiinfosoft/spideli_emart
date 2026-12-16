@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/special_discount_controller.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/schedule_picker.dart';
-import 'package:vendor/utils/section_words.dart';
 
 class SpecialDiscountScreen extends StatelessWidget {
   const SpecialDiscountScreen({super.key});
@@ -281,7 +281,9 @@ class _SpecialDiscountBodyState extends State<_SpecialDiscountBody> {
                             if (startTime.isAfter(endTime)) {
                               ShowToastDialog.showToast("Please select Valid Time".tr);
                             } else {
-                              if (endTimeOfDay.format(context).toString() == "12:00 AM") {
+                              // Midnight, by the time itself: its shown text is
+                              // "12:00 AM" only on an English 12-hour phone.
+                              if (endTimeOfDay.hour == 0 && endTimeOfDay.minute == 0) {
                                 controller.specialDiscount[index].timeslot![indexTimeSlot].to = DateFormat('HH:mm')
                                     .format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, 23, 59));
                               } else {
@@ -373,7 +375,9 @@ class _SpecialDiscountBodyState extends State<_SpecialDiscountBody> {
                     if (mounted) setState(() {});
                   },
                   style: t.bodyStrong,
-                  items: SpecialDiscountController.optionsFor(controller.specialDiscount[index].timeslot![indexTimeSlot].discountType, dineIn: SectionWords.restaurant).map((item) {
+                  // A dine-in discount where the section has dine-in (the
+                  // admin's switch), never by the section's name.
+                  items: SpecialDiscountController.optionsFor(controller.specialDiscount[index].timeslot![indexTimeSlot].discountType, dineIn: Constant.selectedSection?.dineInActive == true).map((item) {
                     return DropdownMenuItem<String>(value: item, child: Text(item.tr));
                   }).toList(),
                 ),

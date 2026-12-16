@@ -134,7 +134,9 @@ class _ParcelScanResultScreenState extends State<ParcelScanResultScreen> {
                           const DsGap(DsSpace.sm),
                           Expanded(
                             child: Text(
-                              "${'Receiver'.tr}: ${[_order.receiverNameDisplay, _order.receiverPhoneDisplay].where((part) => part.isNotEmpty).join(' ')}",
+                              // The phone in a left-to-right isolate: in Arabic its "+" would
+                              // otherwise move to the end ("650000799 237+").
+                              "${'Receiver'.tr}: ${[_order.receiverNameDisplay, if (_order.receiverPhoneDisplay.isNotEmpty) '\u2066${_order.receiverPhoneDisplay}\u2069'].where((part) => part.isNotEmpty).join(' ')}",
                               style: t.bodyStrong,
                             ),
                           ),

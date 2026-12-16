@@ -126,7 +126,9 @@ class SubscriptionController extends GetxController {
     subscriptionPlanList.clear();
     await FireStoreUtils.getSubscriptionCommissionPlanById(selectedSectionModel.value.id ?? '').then((value) {
       for (var element in value) {
-        if (selectedSectionModel.value.adminCommision?.isEnabled == true && element.name == 'Commission Base Plan') {
+        // The commission plan by its flag, never its name: the admin can
+        // rename it (as the section names, F62).
+        if (selectedSectionModel.value.adminCommision?.isEnabled == true && element.isCommissionPlan == true) {
           subscriptionPlanList.add(element);
         }
       }
@@ -138,7 +140,9 @@ class SubscriptionController extends GetxController {
         }
       });
     }
-    if (userModel.value.subscriptionPlanId == null) {
+    // No plan at all (no commission on the section and no subscription
+    // model): `.first` threw, and the screen stayed on its skeleton.
+    if (userModel.value.subscriptionPlanId == null && subscriptionPlanList.isNotEmpty) {
       selectedSubscriptionPlan.value = subscriptionPlanList.first;
     }
   }

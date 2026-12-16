@@ -48,6 +48,9 @@ abstract final class OrderAttachmentRules {
   static const String openKey = 'attachment_open';
 
   static const Set<String> _flags = {'delivery-service', 'ecommerce-service'};
+
+  /// The services' English names (`serviceType`), which the admin can
+  /// rename: read only for a section saved without a code.
   static const Set<String> _types = {'multivendor delivery service', 'ecommerce service'};
 
   /// The mode of the section whose document is [section]. A multivendor or
@@ -63,9 +66,15 @@ abstract final class OrderAttachmentRules {
     };
   }
 
-  /// A multivendor or e-commerce section (the pharmacy is one of them).
-  static bool takesOne({Object? serviceTypeFlag, Object? serviceType}) =>
-      (serviceTypeFlag is String && _flags.contains(serviceTypeFlag.trim())) || (serviceType is String && _types.contains(serviceType.trim().toLowerCase()));
+  /// A multivendor or e-commerce section (the pharmacy is one of them), known
+  /// by its service code (`serviceTypeFlag`, any case): a section of another
+  /// code never takes one, whatever its service is called. Only a section
+  /// saved without a code is known by its service's name, as before.
+  static bool takesOne({Object? serviceTypeFlag, Object? serviceType}) {
+    final String flag = serviceTypeFlag is String ? serviceTypeFlag.trim().toLowerCase() : '';
+    if (flag.isNotEmpty) return _flags.contains(flag);
+    return serviceType is String && _types.contains(serviceType.trim().toLowerCase());
+  }
 
   /// The file's type from its first bytes, whatever its name says: a JPEG,
   /// PNG or WEBP photo, or a PDF; null for anything else. A file whose bytes

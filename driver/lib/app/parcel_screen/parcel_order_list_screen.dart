@@ -78,7 +78,7 @@ class ParcelOrderListScreen extends StatelessWidget {
                                         child: _ParcelHistoryCard(
                                           order: order,
                                           dateLabel:
-                                              "${'Order Date:'.tr}${order.orderDateStamp == null ? '-' : controller.formatDate(order.orderDateStamp!)}",
+                                              "${'Order Date:'.tr} ${order.orderDateStamp == null ? '-' : controller.formatDate(order.orderDateStamp!)}",
                                           sectionName: Constant.sectionNameFromId(order.sectionId),
                                           onTap: () {
                                             Get.to(() => const ParcelOrderDetails(), arguments: order);
@@ -258,7 +258,7 @@ class _StopLine extends StatelessWidget {
                   const DsGap(DsSpace.xxs),
                   if (name.isNotEmpty) Text(name, style: t.bodyStrong),
                   if (address.isNotEmpty) Text(address, style: t.bodySecondary),
-                  if (phone.isNotEmpty) Text(phone, style: t.bodySm.tabular),
+                  if (phone.isNotEmpty) Text(phone, textDirection: TextDirection.ltr, style: t.bodySm.tabular),
                 ],
               ),
             ),

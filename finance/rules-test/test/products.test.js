@@ -345,6 +345,32 @@ describe('F8: Spideli commissions on investments and insurance', () => {
     refused(await as(ALICE).commit(rawBatchOf(stamp([red()], OTHER_REGION))), 'a region that is not the user\'s');
   });
 
+  it('F11 phase 3: a finance partner\'s fund carries its own commission rates (5 % in, 3 % out) instead of the region\'s 2 %', async () => {
+    await seed({
+      'investment_funds/fp': { published: true, status: 'open', name: 'Partner growth', currency: 'XAF', minInvestment: 10000, minAdditional: 5000, termsVersion: 3, fees: { subscriptionPercent: 1, redemptionPercent: 1 }, redemption: { allowed: true, partial: true }, partnerId: 'fedhen', partnerName: 'Fedhen Capital', manager: 'Fedhen Capital', commission: { subscriptionPercent: 5, redemptionPercent: 3 } },
+      [`investment_holdings/${ALICE}_fp`]: { userId: ALICE, fundId: 'fp', units: 10, redeemableValue: 20000 },
+      // The partner's percentage blanked in the admin: the fund keeps no rate.
+      'investment_funds/fq': { published: true, status: 'open', name: 'Partner bonds', currency: 'XAF', minInvestment: 10000, minAdditional: 5000, termsVersion: 3, fees: { subscriptionPercent: 1 }, redemption: { allowed: true, partial: true }, partnerId: 'fedhen', partnerName: 'Fedhen Capital', commission: {} },
+    });
+    const opts = { fundId: 'fp', feePct: 1 };
+    refused(await as(BOB).commit(batchOf(subscription(BOB, 10000, { ...opts, pct: 2 }))), 'the region\'s rate on a fund with its own');
+    allowed(await as(BOB).commit(batchOf(subscription(BOB, 10000, { ...opts, pct: 5 }))));
+    const sub = (await as(BOB).commit(batchOf(subscription(BOB, 10000, { ...opts, pct: 5, commission: 494 }))));
+    refused(sub, 'a commission that is not 5 % of what the fee leaves');
+    // No own rate: the region's 2 % again.
+    refused(await as(BOB).commit(batchOf(subscription(BOB, 10000, { fundId: 'fq', feePct: 1, pct: 5 }))), 'the partner\'s old rate once blanked');
+    allowed(await as(BOB).commit(batchOf(subscription(BOB, 10000, { fundId: 'fq', feePct: 1, pct: 2 }))));
+    const red = (pct) => create(`investment_redemptions/${newKey()}`, { userId: ALICE, fundId: 'fp', fundName: 'Partner growth', currency: 'XAF', full: false, amount: 5000, destination: { method: 'wallet' }, commissionPercent: dbl(pct), status: 'submitted', reference: 'R', createdAt: SERVER_TIME, updatedAt: SERVER_TIME });
+    refused(await as(ALICE).commit(batchOf([red(2)])), 'the region\'s redemption rate on a fund with its own');
+    allowed(await as(ALICE).commit(batchOf([red(3)])));
+    // A commission that is not a map (null after a panel blanked it): the
+    // region's rate, as the app reads it.
+    await seed({ 'investment_funds/fn': { published: true, status: 'open', name: 'Partner cash', currency: 'XAF', minInvestment: 10000, minAdditional: 5000, termsVersion: 3, fees: { subscriptionPercent: 1 }, partnerName: 'Fedhen Capital', commission: null } });
+    allowed(await as(BOB).commit(batchOf(subscription(BOB, 10000, { fundId: 'fn', feePct: 1, pct: 2 }))));
+    await seed({ 'investment_funds/fn': { published: true, status: 'open', name: 'Partner cash', currency: 'XAF', minInvestment: 10000, minAdditional: 5000, termsVersion: 3, fees: { subscriptionPercent: 1 }, partnerName: 'Fedhen Capital', commission: 'none' } });
+    allowed(await as(BOB).commit(batchOf(subscription(BOB, 10000, { fundId: 'fn', feePct: 1, pct: 2 }))));
+  });
+
   it('the insurer\'s share of a later premium at 20 % brokerage on 10,000: 8,000 to insurance_payable_XAF (created by its first credit), once', async () => {
     allowed(await as(ALICE).commit(batchOf(payPremium(ALICE, 'pol_2'))));
     refused(await as(ALICE).commit(batchOf(await insurerShare(ALICE, 'pol_3'))), 'a premium not paid yet');

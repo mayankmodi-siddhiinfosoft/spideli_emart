@@ -322,7 +322,9 @@ class SubscriptionController extends GetxController {
       (value) {
         value.forEach(
           (element) {
-            if (selectedSectionModeldata.value.adminCommision?.enable == true && element.name == 'Commission Base Plan') {
+            // The commission plan by its flag, never its name: the admin can
+            // rename it (as the section names, F62).
+            if (selectedSectionModeldata.value.adminCommision?.enable == true && element.isCommissionPlan == true) {
               subscriptionPlanList.add(element);
             }
           },

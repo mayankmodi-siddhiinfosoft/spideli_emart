@@ -34,6 +34,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   bool _sending = false;
   String? _taskWorkerId;
 
+  /// The task's title as last shown, for the comment push.
+  String _taskTitle = '';
+
   @override
   void dispose() {
     _comment.dispose();
@@ -47,7 +50,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     try {
       await TaskJobService.addComment(bookingId: widget.bookingId, taskId: widget.taskId, text: text);
       _comment.clear();
-      if (order != null) unawaited(OnDemandNotifier.taskComment(order, taskWorkerId: _taskWorkerId));
+      if (order != null) unawaited(OnDemandNotifier.taskComment(order, taskWorkerId: _taskWorkerId, taskTitle: _taskTitle));
     } catch (e) {
       ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
     } finally {
@@ -74,6 +77,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               final BookingTask? task = snapshot.data;
               if (task == null) return DsEmptyState(icon: Icons.event_busy_outlined, title: "This task is no longer available.".tr);
               _taskWorkerId = task.workerId;
+              _taskTitle = task.title;
               return Column(
                 children: [
                   Expanded(

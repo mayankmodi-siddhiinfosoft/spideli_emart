@@ -24,6 +24,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Amounts of a parcel order, computed exactly as checkout charged them
 /// (`ParcelOrderConfirmationController.calculatePrice`) and exactly as the
@@ -235,7 +236,9 @@ class ParcelReceiptPdf {
       final PickupPointModel? to = await ParcelShippingService.pickupPoint(order.destinationPickupPointId);
       final List<int> qr = await _qrPng(order.qrValue);
       final List<int> logo = await _logo();
-      final List<int> bytes = _build(order, RegionService.currencyForRecord(order.regionId), qr, logo, from, to);
+      // Read when the receipt is made: an old PDF keeps what it had (F65).
+      final ReceiptSignature signature = await ReceiptSignature.fetch();
+      final List<int> bytes = build(order, RegionService.currencyForRecord(order.regionId), qr, logo, from, to, signature: signature);
       final Directory dir = await getApplicationDocumentsDirectory();
       final String name = (order.trackingNumber ?? order.id ?? 'parcel').replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
       // Never "..._receipt_..." for a cancelled parcel.
@@ -282,7 +285,9 @@ class ParcelReceiptPdf {
 
   static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
-  static List<int> _build(ParcelOrderModel o, CurrencyModel? currency, List<int> qr, List<int> logo, PickupPointModel? from, PickupPointModel? to) {
+  /// The PDF's bytes; the admin's signature (F65) at the bottom.
+  @visibleForTesting
+  static List<int> build(ParcelOrderModel o, CurrencyModel? currency, List<int> qr, List<int> logo, PickupPointModel? from, PickupPointModel? to, {ReceiptSignature signature = ReceiptSignature.none}) {
     final PdfDocument doc = PdfDocument();
     PdfPage page = doc.pages.add();
     double y = 0;
@@ -445,6 +450,8 @@ class ParcelReceiptPdf {
     money(o.quoteRequested == true && o.manualPrice == null ? 'Quote pending'.tr : 'Total'.tr, a.total, strong: true);
     y += 14;
     line('Thank you for shipping with Spideli!'.tr, small);
+    // The admin's signature (F65).
+    signature.drawPdf(doc, page, y);
 
     final List<int> bytes = doc.saveSync();
     doc.dispose();

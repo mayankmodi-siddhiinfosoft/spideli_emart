@@ -1403,7 +1403,10 @@ class _SecurityScreenState extends State<SecurityScreen> {
         title: "Source".tr,
         footnote: (s.delayed ? "Prices are delayed by the exchange or the data provider." : "Prices update here as the source publishes them.").tr,
         children: [
-          FinRow("Published by".tr, s.source),
+          // A finance partner's security (F11 phase 3): the partner
+          // published it; its data source, when another, stays shown.
+          FinRow("Published by".tr, s.partnerName.isNotEmpty ? s.partnerName : s.source),
+          if (s.partnerName.isNotEmpty && s.source != s.partnerName) FinRow("Source".tr, s.source),
           FinRow("Updated".tr, _dateTime(s.updatedAt)),
         ],
       ),
@@ -1553,7 +1556,10 @@ class _IpoScreenState extends State<IpoScreen> {
                   FinSection(
                     title: "Source".tr,
                     children: [
-                      FinRow("Published by".tr, i.source),
+                      // A finance partner's IPO (F11 phase 3): the partner
+                      // published it; its data source, when another, stays shown.
+                      FinRow("Published by".tr, i.partnerName.isNotEmpty ? i.partnerName : i.source),
+                      if (i.partnerName.isNotEmpty && i.source != i.partnerName) FinRow("Source".tr, i.source),
                       FinRow("Updated".tr, _dateTime(i.updatedAt)),
                     ],
                   ),
@@ -1642,8 +1648,12 @@ class _CollectionScreenState extends State<CollectionScreen> {
           subtitle: c.summary.isEmpty ? null : c.summary,
           icon: Icons.collections_bookmark_outlined,
         ),
-        if (c.riskLevel != null)
-          FinSection(children: [FinRow("Risk level".tr, '${RiskScale.label(c.riskLevel!).tr} · ${ltr('${c.riskLevel}/7')}')]),
+        if (c.riskLevel != null || c.partnerName.isNotEmpty)
+          FinSection(children: [
+            if (c.riskLevel != null) FinRow("Risk level".tr, '${RiskScale.label(c.riskLevel!).tr} · ${ltr('${c.riskLevel}/7')}'),
+            // A finance partner's collection (F11 phase 3).
+            if (c.partnerName.isNotEmpty) FinRow("Published by".tr, c.partnerName),
+          ]),
         StreamBuilder<List<MarketSecurity>>(
           stream: _all,
           builder: (context, snap) {

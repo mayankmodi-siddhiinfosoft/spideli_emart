@@ -5,6 +5,7 @@ import 'package:customer/models/gift_cards_order_model.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// Archetype G — purchased gift vouchers. Each row is a voucher: a gradient
 /// value plate on the left, the code and masked pin as tabular digits, and a
@@ -161,6 +162,8 @@ class _VoucherCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                // The admin's signature (F65) on the voucher.
+                const ReceiptSignatureBlock(),
               ],
             ),
           ),

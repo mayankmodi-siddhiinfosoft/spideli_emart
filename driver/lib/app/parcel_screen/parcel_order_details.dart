@@ -13,6 +13,7 @@ import '../../constant/constant.dart';
 import '../../controllers/parcel_order_details_controller.dart';
 import '../../themes/theme_controller.dart';
 import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/receipt_signature.dart';
 
 /// Parcel order details (archetype D/J detail): a gradient order header, the
 /// shipment contract, the sender → receiver rail, the numbers and the fare
@@ -132,7 +133,7 @@ class ParcelOrderDetails extends StatelessWidget {
                                     const DsGap(DsSpace.sm),
                                     Expanded(
                                       child: Text(
-                                        "${'Order Date:'.tr}${controller.parcelOrder.value.orderDateStamp == null ? '-' : controller.formatDate(controller.parcelOrder.value.orderDateStamp!)}"
+                                        "${'Order Date:'.tr} ${controller.parcelOrder.value.orderDateStamp == null ? '-' : controller.formatDate(controller.parcelOrder.value.orderDateStamp!)}"
                                             .tr,
                                         style: t.bodySm.withColor(c.infoStrong),
                                       ),
@@ -199,7 +200,7 @@ class ParcelOrderDetails extends StatelessWidget {
                             items: [
                               DsTripMetric(
                                 icon: Icons.route_outlined,
-                                value: "${controller.parcelOrder.value.distance ?? '--'} ${Constant.distanceType}",
+                                value: "${controller.parcelOrder.value.distance ?? '--'} ${Constant.distanceType.tr}",
                                 label: "Distance".tr,
                               ),
                               DsTripMetric(
@@ -321,8 +322,7 @@ class ParcelOrderDetails extends StatelessWidget {
                               ),
                               OrderMoneyRow(
                                 label:
-                                    "Admin Commission (${controller.parcelOrder.value.adminCommission}${controller.parcelOrder.value.adminCommissionType == "Percentage" || controller.parcelOrder.value.adminCommissionType == "percentage" ? "%" : Constant.currencyModel!.symbol})"
-                                        .tr,
+                                    "${'Admin Commission'.tr} (${controller.parcelOrder.value.adminCommission}${controller.parcelOrder.value.adminCommissionType == "Percentage" || controller.parcelOrder.value.adminCommissionType == "percentage" ? "%" : Constant.currencyModel!.symbol})",
                                 value: Constant.amountShow(
                                     currency: RegionService.currencyForRecord(controller.parcelOrder.value.regionId), amount: controller.adminCommission.value.toString()),
                                 valueTone: DsTone.danger,
@@ -349,6 +349,9 @@ class ParcelOrderDetails extends StatelessWidget {
                         // Routes between companies (COMPANY-ROUTES-4 3.2): the
                         // company's owner hands the order over to another one.
                         CrOrderHandoverBlock(key: ValueKey('cr_order_${controller.parcelOrder.value.id}'), order: controller.parcelOrder.value),
+                        // The admin's signature (F65) at the bottom; after the
+                        // items above, so they keep their entrance animation.
+                        const ReceiptSignatureBlock(),
                         const DsGap(DsSpace.xxl),
                       ]),
                     ),
@@ -430,7 +433,7 @@ class _PartyBlock extends StatelessWidget {
                         children: [
                           Icon(Icons.phone_outlined, size: 14, color: c.iconDefault),
                           const DsGap(DsSpace.xs),
-                          Flexible(child: Text(phone, style: t.bodySm.tabular)),
+                          Flexible(child: Text(phone, textDirection: TextDirection.ltr, style: t.bodySm.tabular)),
                         ],
                       ),
                     ),

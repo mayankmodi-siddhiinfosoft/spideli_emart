@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:spideliprovider/utils/address_format.dart';
+import 'package:spideliprovider/utils/service_names.dart';
 
 class AddOrUpdateServiceController extends GetxController {
   Rx<TextEditingController> serviceName = TextEditingController().obs;
@@ -164,6 +165,9 @@ class AddOrUpdateServiceController extends GetxController {
   Rx<SectionModel> selectedSection = SectionModel().obs;
 
   getData() async {
+    // F62: the services' French names, for the locked section field, read
+    // alongside the section (never throws).
+    final Future<void> names = ServiceNames.load(FireStoreUtils.firestore);
     if (MyAppState.currentUser?.sectionId != null && MyAppState.currentUser?.sectionId != '') {
       await FireStoreUtils.firestore.collection(sections).doc(MyAppState.currentUser?.sectionId).get().then((value) {
         SectionModel sectionModel = SectionModel.fromJson(value.data()!);
@@ -184,6 +188,7 @@ class AddOrUpdateServiceController extends GetxController {
         });
       });
     }
+    await names;
     update();
   }
 

@@ -1,5 +1,7 @@
 import 'package:customer/lang/app_ar.dart';
+import 'package:customer/constant/constant.dart';
 import 'package:customer/lang/app_en.dart';
+import 'package:customer/lang/app_fr.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The delivery code / proof of delivery, store location and cancellation
@@ -145,4 +147,25 @@ void main() {
       }
     });
   }
+
+  test('every on-demand booking status has its French and Arabic words', () {
+    // The booking list, the booking page and the Notification Center show
+    // `status.tr`: "Order Assigned" and "Order Ongoing" stayed in English
+    // (emulator test, 15 Dec 2026).
+    const List<String> statuses = [
+      Constant.orderPlaced,
+      Constant.orderAccepted,
+      Constant.orderRejected,
+      Constant.orderCancelled,
+      Constant.orderAssigned,
+      Constant.orderOngoing,
+      Constant.orderCompleted,
+    ];
+    for (final String status in statuses) {
+      expect(enUS[status], isNotNull, reason: 'English for "$status"');
+      expect(frFR[status], isNotNull, reason: 'French for "$status"');
+      expect(frFR[status], isNot(status), reason: 'French for "$status"');
+      expect(arAR[status], isNotNull, reason: 'Arabic for "$status"');
+    }
+  });
 }

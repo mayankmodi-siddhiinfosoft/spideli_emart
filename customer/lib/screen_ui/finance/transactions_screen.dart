@@ -29,6 +29,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 /// The user's active wallets (`financial_accounts`, kind wallet), one per currency.
 List<Map<String, dynamic>> activeWallets(List<Map<String, dynamic>> accounts) =>
@@ -696,6 +697,9 @@ class _TransactionListState extends State<TransactionList> {
                     ),
             ),
             if ((t['reversalOf'] ?? '').toString().isNotEmpty) FinRow("Reverses".tr, ltrRef(t['reversalOf'])),
+            // The admin's signature (F65): the entry's receipt (loan
+            // repayments, tontine, insurance have no other).
+            const ReceiptSignatureBlock(),
             const DsGap(DsSpace.md),
           ],
         ),

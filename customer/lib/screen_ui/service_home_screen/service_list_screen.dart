@@ -10,6 +10,7 @@ import 'package:customer/screen_ui/service_home_screen/home_menu_bar.dart';
 import 'package:customer/screen_ui/service_home_screen/more_services_sheet.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/home_services.dart';
+import 'package:customer/utils/finance_section.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../controllers/service_list_controller.dart';
@@ -328,12 +329,15 @@ class ServiceBubble extends StatelessWidget {
     final t = context.dsText;
     final Color tint = DsColors.fromHex(section.color) ?? c.brand;
     final accent = c.accentFrom(tint);
+    // F62: the admin's French or English name, worked out here so it
+    // follows a change of language.
+    final String label = FinanceSection.label(section);
     return DsAccentScope(
       color: tint,
       retheme: false,
       child: Semantics(
         button: true,
-        label: (section.name ?? '').tr,
+        label: label,
         child: InkWell(
           onTap: onTap,
           borderRadius: DsRadius.brMd,
@@ -362,7 +366,7 @@ class ServiceBubble extends StatelessWidget {
               const DsGap(DsSpace.xs),
               Flexible(
                 child: Text(
-                  (section.name ?? '').tr,
+                  label,
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

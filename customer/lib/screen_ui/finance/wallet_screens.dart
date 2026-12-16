@@ -19,6 +19,7 @@ import 'package:customer/utils/finance_wallet_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 // Spideli Finance > Wallet: add money (a payment gateway -> the wallet),
 // withdraw (the wallet -> Mobile Money, Wave or a bank account, paid out by
@@ -606,6 +607,8 @@ class _WalletOperationScreenState extends State<WalletOperationScreen> {
         FinNotice("Spideli Finance is paying out this withdrawal. If it cannot, your wallet is refunded. This page updates by itself.".tr),
       if (status == 'reversed') FinNotice("This withdrawal could not be paid out: the money is back in your wallet.".tr, tone: DsTone.warning),
       FinSection(title: "Details".tr, divided: true, children: [for (final (l, v) in details) FinRow(l, v)]),
+      // The admin's signature (F65) closes the operation's receipt.
+      const ReceiptSignatureBlock(),
       if (status == 'completed' && reference.isNotEmpty) ...[
         const DsGap(FinSpace.section),
         PaymentReceiptButton(title: "${WalletOps.typeLabel(type).tr} · ${"Receipt".tr}", reference: reference, lines: details),

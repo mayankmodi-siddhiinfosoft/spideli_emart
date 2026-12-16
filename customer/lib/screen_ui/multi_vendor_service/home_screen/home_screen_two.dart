@@ -45,6 +45,7 @@ import 'home_screen.dart';
 import 'widgets/store_widgets.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
+import 'package:customer/utils/section_words.dart';
 
 /// Archetype A — food storefront (variant two, `SectionModel.theme ==
 /// "theme_2"`). Same archetype as [HomeScreen] but a different hero rhythm:
@@ -198,7 +199,7 @@ class HomeScreenTwo extends StatelessWidget {
                 HomeSearchToolBar.overlay(
                   context,
                   HomeSearchToolBar(
-                    hint: Constant.sectionConstantModel?.name?.toLowerCase().contains('restaurants') == true
+                    hint: SectionWords.restaurant
                         ? 'Search the dish, food and more...'.tr
                         : 'Search the store, item and more...'.tr,
                     onSearch: () {

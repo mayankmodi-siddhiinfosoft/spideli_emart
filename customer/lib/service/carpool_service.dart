@@ -510,13 +510,14 @@ abstract final class CarpoolService {
 
   /// Saves the signed-in customer's car [v] (a new one when its id is
   /// empty), with [newPhotos] uploaded after its kept photos. Returns the car
-  /// as written.
-  static Future<CpVehicle> saveVehicle(CpVehicle v, {List<File> newPhotos = const []}) async {
+  /// as written. [typesAvailable] is false while the admin has no vehicle
+  /// type on live (phase 6 2.1): the car is then saved without one.
+  static Future<CpVehicle> saveVehicle(CpVehicle v, {List<File> newPhotos = const [], bool typesAvailable = true}) async {
     final String uid = uidSource();
     if (uid.isEmpty) throw StateError('sign_in_required');
     final bool created = v.id.isEmpty;
     final String id = created ? CpRules.newVehicleId(now()) : v.id;
-    final CpProblem? problem = CpRules.vehicleProblem(v, now: now(), photoCount: v.photos.length + newPhotos.length);
+    final CpProblem? problem = CpRules.vehicleProblem(v, now: now(), photoCount: v.photos.length + newPhotos.length, typesAvailable: typesAvailable);
     if (problem != null) throw CpRideException(problem);
     await TransactionGuard.requireOnline();
     final int ms = now().millisecondsSinceEpoch;
@@ -586,12 +587,14 @@ abstract final class CarpoolService {
 
   /// The vehicle type [id] (`carpool_vehicle_types`); null when missing —
   /// a car saved before the catalogue (phase 1) keeps its old id and simply
-  /// has no suggested price.
+  /// has no suggested price — or inactive: the publish form, which lists only
+  /// active types, then shows no suggested price, and the price is not held
+  /// to a range the driver cannot see.
   static Future<CpVehicleType?> vehicleType(String id) async {
     if (id.isEmpty) return null;
     final snap = await _db.collection('carpool_vehicle_types').doc(id).get().timeout(TransactionGuard.firestoreLimit);
     final Map<String, dynamic>? data = snap.data();
-    return data == null ? null : CpVehicleType.fromJson(data, id: snap.id);
+    return data == null || data['active'] == false ? null : CpVehicleType.fromJson(data, id: snap.id);
   }
 
   /// The brands of Carpool's own catalogue (`carpool_vehicle_brands`,

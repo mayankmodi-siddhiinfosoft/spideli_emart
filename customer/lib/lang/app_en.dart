@@ -719,6 +719,9 @@ const Map<String, String> enUS = {
   'Order Completed': 'Order Completed',
   'Order Rejected': 'Order Rejected',
   'Order Cancelled': 'Order Cancelled',
+  // On-demand booking statuses (Notification Center chips, 15 Dec 2026).
+  'Order Assigned': 'Order Assigned',
+  'Order Ongoing': 'Order Ongoing',
   'Driver Rejected': 'Driver Rejected',
   'You can only cancel before pickup.': 'You can only cancel before pickup.',
   'Refund for cancelled parcel order': 'Refund for cancelled parcel order',
@@ -3949,6 +3952,10 @@ const Map<String, String> enUS = {
   "Professional tontine salary cap: ⅓ of salary (@amount)": "Professional tontine salary cap: ⅓ of salary (@amount)",
   "Requests in the Loan Centre are open to all platform members.": "Requests in the Loan Centre are open to all platform members.",
   "A guarantor is optional. If you name one, an invitation will be sent to confirm their guarantee.": "A guarantor is optional. If you name one, an invitation will be sent to confirm their guarantee.",
+  // F41: no guarantor in a Professional or an Association tontine (14 Dec 2026).
+  "No guarantor needed: @sponsor answers for this tontine's loans.": "No guarantor needed: @sponsor answers for this tontine's loans.",
+  "No guarantor needed: the company behind this tontine answers for its loans.": "No guarantor needed: the company behind this tontine answers for its loans.",
+  "No guarantor needed: the association behind this tontine answers for its loans.": "No guarantor needed: the association behind this tontine answers for its loans.",
   "Confirm your e-mail": "Confirm your e-mail",
   "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.": "We sent a link to @email: click it to confirm your e-mail, then sign in. Check your spam folder too.",
   "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.": "The confirmation e-mail could not be sent now. Go to sign in and use Resend the e-mail.",
@@ -4408,7 +4415,8 @@ const Map<String, String> enUS = {
   "1 to @n photos": "1 to @n photos",
   "Max. 2 people in the back": "Max. 2 people in the back",
   "Remove this car": "Remove this car",
-  "@km km": "@km km",
+  // A no-break space keeps the number and its unit on one line.
+  "@km km": "@km\u00A0km",
   "@m min": "@m min",
   "@h h @m min": "@h h @m min",
   "No luggage": "No luggage",
@@ -4905,4 +4913,9 @@ const Map<String, String> enUS = {
   "This project no longer takes reservations.": "This project no longer takes reservations.",
   "Choose a unit.": "Choose a unit.",
   "This unit is no longer available.": "This unit is no longer available.",
+  // F66 (15 Dec 2026): the tasks of an on-demand booking on its receipt.
+  'Tasks (@done of @count done)': 'Tasks (@done of @count done)',
+  'To do': 'To do',
+  'Tasks still to pay': 'Tasks still to pay',
+  'No worker yet': 'No worker yet',
 };

@@ -1518,4 +1518,8 @@ const Map<String, String> enUS = {
   "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.",
   "Google Play:": "Google Play:",
   "App Store:": "App Store:",
+  // F62 (14 Dec 2026): the service kinds a delivery man's sections show.
+  "Cab": "Cab",
+  "Parcel": "Parcel",
+  "Rental": "Rental",
 };

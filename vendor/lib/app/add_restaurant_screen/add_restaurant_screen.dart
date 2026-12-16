@@ -145,14 +145,16 @@ class AddRestaurantScreen extends StatelessWidget {
                               InkWell(
                                 borderRadius: DsRadius.brMd,
                                 onTap: () {
-                                  ShowToastDialog.showToast("${'You are not able to change section. because of your plan is purchased on'.tr} ${controller.selectedSectionModel.value.name} ${'section'.tr}");
+                                  ShowToastDialog.showToast("cannot_change_section".trArgs(['\u2068${controller.selectedSectionModel.value.displayName}\u2069']));
                                 },
                                 child: FormInput(
+                                  // F62: a new field when the shown name changes (language).
+                                  key: ValueKey('section ${controller.selectedSectionModel.value.displayName}'),
                                   readOnly: true,
                                   label: 'Section'.tr,
                                   controller: null,
                                   hint: 'Section Name'.tr,
-                                  initialValue: controller.selectedSectionModel.value.name,
+                                  initialValue: controller.selectedSectionModel.value.displayName,
                                   enabled: false,
                                   prefixIcon: Icons.lock_outline_rounded,
                                 ),
@@ -356,7 +358,8 @@ class AddRestaurantScreen extends StatelessWidget {
                                     contentPadding: const EdgeInsets.symmetric(horizontal: DsSpace.sm, vertical: DsSpace.sm),
                                   ),
                                 ),
-                                compareFn: (i1, i2) => i1.title == i2.title,
+                                // By id: two categories may have the same title.
+                                compareFn: VendorCategoryModel.isSame,
                                 popupProps: MultiSelectionPopupProps.modalBottomSheet(
                                   showSearchBox: true,
                                   searchFieldProps: TextFieldProps(decoration: DsInputDecoration.of(context, hint: 'Search'.tr, prefixIcon: Icons.search_rounded)),
@@ -847,7 +850,7 @@ class _StoreProgressCard extends StatelessWidget {
                             runSpacing: DsSpace.xs,
                             children: [
                               if ((controller.selectedSectionModel.value.name ?? '').isNotEmpty)
-                                DsBadge(label: controller.selectedSectionModel.value.name.toString(), tone: DsTone.brand, icon: Icons.layers_outlined, small: true),
+                                DsBadge(label: controller.selectedSectionModel.value.displayName, tone: DsTone.brand, icon: Icons.layers_outlined, small: true),
                               if (controller.selectedZone.value.id != null) DsBadge(label: controller.selectedZone.value.name.toString(), tone: DsTone.info, icon: Icons.map_outlined, small: true),
                             ],
                           ),

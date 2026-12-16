@@ -273,13 +273,13 @@ void main() {
     });
 
     test('the words of this app', () async {
-      expect(AppLanguage.texts, {'en', 'fr'});
-      // No Arabic words here: skipped, as a default and as a choice.
+      expect(AppLanguage.texts, {'en', 'fr', 'ar'});
+      // Arabic has its words now: taken as a default and as a choice.
       await start(document(defaultLanguage: 'ar'));
-      expect(AppLanguage.startLocale, LocalizationService.locale);
+      expect(slug(), 'ar');
       await choose('ar');
       await start(document(defaultLanguage: 'fr'));
-      expect(slug(), 'fr');
+      expect(slug(), 'ar');
     });
 
     test('the settings come from settings/languages', () async {

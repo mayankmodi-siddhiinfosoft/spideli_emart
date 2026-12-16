@@ -37,29 +37,45 @@ class BookingNotifier {
     );
   }
 
+  /// The `{placeholders}` of a push about [order] ([bookingPushValues]): the
+  /// booking, its service, customer and provider, and with [taskTitle] the
+  /// task's title.
+  static Map<String, String> valuesOf(OnProviderOrderModel order, {String? taskTitle}) {
+    return bookingPushValues(
+      bookingId: order.id,
+      serviceName: order.provider.title,
+      customerName: order.author.fullName(),
+      providerName: order.provider.authorName,
+      taskTitle: taskTitle,
+    );
+  }
+
   /// Sends the pushes of [action] on [order] (already written). For
   /// [ProviderBookingAction.assignWorker], [previousWorkerId] is the worker
   /// before the change and [workerToken] the new worker's token from the list.
   static Future<void> notify(ProviderBookingAction action, OnProviderOrderModel order, {String previousWorkerId = '', String workerToken = ''}) async {
     try {
       final List<BookingPush> pushes = planProviderBookingPushes(action, factsOf(order, previousWorkerId: previousWorkerId, workerToken: workerToken));
-      await Future.wait(pushes.map(_sendOne));
+      final Map<String, String> values = valuesOf(order);
+      await Future.wait(pushes.map((push) => _sendOne(push, values)));
     } catch (e) {
       log("Booking pushes for '${action.name}' not sent: $e");
     }
   }
 
-  /// The pushes about a task of [order] (already written), [planTaskPushes].
-  /// Not de-duplicated: two comments in a row are two pushes.
-  static Future<void> notifyTask(String event, OnProviderOrderModel order, {String taskWorkerId = ''}) async {
+  /// The pushes about the task [taskTitle] of [order] (already written),
+  /// [planTaskPushes]. Not de-duplicated: two comments in a row are two
+  /// pushes.
+  static Future<void> notifyTask(String event, OnProviderOrderModel order, {String taskWorkerId = '', String taskTitle = ''}) async {
+    final Map<String, String> values = valuesOf(order, taskTitle: taskTitle);
     try {
-      await Future.wait(planTaskPushes(event, factsOf(order), taskWorkerId: taskWorkerId).map((push) => SendNotification.sendFcmMessage(push.template, push.fallbackToken, push.data, recipientId: push.recipientId, recipient: push.recipient)));
+      await Future.wait(planTaskPushes(event, factsOf(order), taskWorkerId: taskWorkerId).map((push) => SendNotification.sendFcmMessage(push.template, push.fallbackToken, push.data, values: values, recipientId: push.recipientId, recipient: push.recipient)));
     } catch (e) {
       log("Task push '$event' not sent: $e");
     }
   }
 
-  static Future<void> _sendOne(BookingPush push) async {
+  static Future<void> _sendOne(BookingPush push, Map<String, String> values) async {
     if (!_deduper.claim(push.dedupeKey)) {
       log("Booking push ${push.event} skipped: already sent for this action.");
       return;
@@ -72,6 +88,7 @@ class BookingNotifier {
         push.data,
         recipientId: push.recipientId,
         recipient: push.recipient,
+        values: values,
       );
       if (!sent) {
         // Not accepted by FCM: a retry of the action may send it again.

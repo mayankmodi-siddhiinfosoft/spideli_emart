@@ -149,7 +149,7 @@ class _AddDriverScreenState extends State<AddDriverScreen> {
                           runSpacing: DsSpace.sm,
                           children: controller.vendorSections.map((section) {
                             return DsBadge(
-                              label: "${section.name ?? section.id ?? ''} (${controller.serviceFlagLabel(section.serviceTypeFlag)})",
+                              label: "${section.displayName.isNotEmpty ? section.displayName : (section.id ?? '')} (${controller.serviceFlagLabel(section.serviceTypeFlag)})",
                               tone: DsTone.brand,
                               icon: Icons.check_circle_rounded,
                             );

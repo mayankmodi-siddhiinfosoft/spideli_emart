@@ -160,6 +160,14 @@ class TontineConfig {
     this.restartEnabled = false,
   });
 
+  /// F41: whether a loan in a Group tontine asks for a guarantor: the
+  /// settings' `group.guarantorRequired` (missing = true). Read on its own:
+  /// it holds even when the rest of the settings are incomplete.
+  static bool groupGuarantorOf(Map<String, dynamic>? raw) {
+    final dynamic grp = raw?['group'];
+    return grp is! Map || grp['guarantorRequired'] != false;
+  }
+
   static TontineConfig? parse(Map<String, dynamic>? raw) {
     if (raw == null) return null;
     final currencies = _strings(raw['currencies']).where((c) => RegExp(r'^[A-Z]{3}$').hasMatch(c)).toList();
@@ -171,10 +179,9 @@ class TontineConfig {
     final mc = raw['minContribution'];
     final types = _strings(raw['types']).isEmpty ? const ['group', 'professional', 'association'] : _strings(raw['types']);
     final pro = raw['professional'] is Map ? Map<String, dynamic>.from(raw['professional'] as Map) : const <String, dynamic>{};
-    final grp = raw['group'] is Map ? Map<String, dynamic>.from(raw['group'] as Map) : const <String, dynamic>{};
     final com = raw['commission'] is Map ? Map<String, dynamic>.from(raw['commission'] as Map) : const <String, dynamic>{};
     final double cap = pro['salaryCapFraction'] is num ? (pro['salaryCapFraction'] as num).toDouble() : 0.3333;
-    final bool grpGuarantor = grp['guarantorRequired'] != false;
+    final bool grpGuarantor = groupGuarantorOf(raw);
     final double comContrib = com['contributionPercent'] is num ? (com['contributionPercent'] as num).toDouble() : 0.0;
     final double comPayout = com['payoutPercent'] is num ? (com['payoutPercent'] as num).toDouble() : 0.0;
     return TontineConfig(

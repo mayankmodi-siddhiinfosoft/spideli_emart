@@ -76,6 +76,7 @@ const Map<String, String> lnAr = {
   "Pending review": "قيد المراجعة",
   "Approved": "تمت الموافقة",
   "Rejected": "مرفوض",
+  "Cancelled": "ملغى",
   "Expired": "منتهي الصلاحية",
   "Expires on": "ينتهي في",
   "Expiry date": "تاريخ الانتهاء",

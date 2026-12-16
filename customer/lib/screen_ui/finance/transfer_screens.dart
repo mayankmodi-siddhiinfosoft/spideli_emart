@@ -25,6 +25,7 @@ import 'package:customer/utils/finance_transfer_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:customer/utils/receipt_signature.dart';
 
 // ------------------------------------------------------------------- shared
 // Shared by the transfer and bill screens.
@@ -1042,6 +1043,8 @@ class _TransferScreenState extends State<TransferScreen> {
             if (reference.isNotEmpty) FinRow("Reference".tr, ltrRef(reference)),
           ],
         ),
+        // The admin's signature (F65) closes the transfer's receipt.
+        const ReceiptSignatureBlock(),
         if (TransferPlans.canRequestCancel(t, FinanceService.uid)) ...[
           const DsGap(DsSpace.lg),
           DsButton.ghost(

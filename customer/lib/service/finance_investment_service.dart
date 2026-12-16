@@ -117,9 +117,11 @@ abstract final class FinanceInvestmentService {
     final cfg = await config(regionId: regionId);
     if (cfg == null || !cfg.currencies.contains(now.currency)) throw const FinanceException('fund_closed');
     final String path = 'investment_subscriptions/$requestKey';
-    // Spideli's commission (F8): the fund's fee first, then the region's rate
-    // on what is left; paid as its own posting right after the subscription's.
-    final estimate = InvestmentCalculator.subscription(now, amount, commissionPercent: cfg.subscriptionCommissionPercent);
+    // Spideli's commission (F8): the fund's fee first, then the rate on what
+    // is left: the fund's own (a finance partner's, F11 phase 3), else the
+    // region's; paid as its own posting right after the subscription's.
+    final double commissionPercent = now.subscriptionCommissionPercent(cfg);
+    final estimate = InvestmentCalculator.subscription(now, amount, commissionPercent: commissionPercent);
     final reply = await FinanceDirect.payPlatform(
       funding: funding,
       type: 'investment_subscription',
@@ -143,7 +145,7 @@ abstract final class FinanceInvestmentService {
         signatureName: signatureName,
         posting: posting,
         paidWith: funding.recordMap,
-        commissionPercent: cfg.subscriptionCommissionPercent,
+        commissionPercent: commissionPercent,
         commission: estimate.commission,
       ),
     );
@@ -192,10 +194,13 @@ abstract final class FinanceInvestmentService {
     final done = await FinanceDirect.existing(path);
     if (done != null) return {'status': 'submitted', 'reference': done['reference'] ?? ''};
     final String reference = FinanceLedger.newReference();
-    // Spideli's commission at execution (F8): the region's rate, fixed now.
+    // Spideli's commission at execution (F8), fixed now: the fund's own rate
+    // as it is now (F11 phase 3, a finance partner's), else the region's.
     final String regionId = await FinanceRegion.require();
     final cfg = await config(regionId: regionId);
     if (cfg == null) throw const FinanceException('service_unavailable');
+    final liveData = await FinanceDirect.get('investment_funds/${holding.fundId}');
+    final Fund live = liveData == null ? fund : Fund.fromMap({...liveData, 'id': holding.fundId}, _toDate);
     await FinanceDirect.commit(FinanceRegion.stamp(InvestmentWrites.redeem(
       id: requestKey,
       uid: _uid,
@@ -206,7 +211,7 @@ abstract final class FinanceInvestmentService {
       amount: amount,
       destination: destination,
       reference: reference,
-      commissionPercent: cfg.redemptionCommissionPercent,
+      commissionPercent: live.redemptionCommissionPercent(cfg),
     ), regionId));
     return {'status': 'submitted', 'reference': reference};
   }

@@ -123,7 +123,8 @@ class _DriverCard extends StatelessWidget {
                     CompanyDriverName(driver: driver, style: t.titleSm),
                     const DsGap(DsSpace.xxs),
                     Text(
-                      '${driver.countryCode ?? ''} ${driver.phoneNumber ?? ''}',
+                      // A left-to-right isolate keeps the "+" in front in Arabic.
+                      '\u2066${driver.countryCode ?? ''} ${driver.phoneNumber ?? ''}\u2069',
                       style: t.bodySm,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

@@ -41,7 +41,10 @@ CancelReasonOption? parseCancelReasonEntry(Object? raw) {
     final String? code = _text(raw['code']) ?? _text(raw['id']) ?? _text(raw['value']);
     if (label == null && code == null) return null;
     final String resolvedCode = code ?? label!;
-    final bool isOther = resolvedCode.toLowerCase() == CancelReasonOption.otherCode || (label ?? '').toLowerCase() == CancelReasonOption.otherCode;
+    // The entry's own code decides; its label (the admin's wording) only
+    // when it has no code, as in the other apps. A label "Other" over the
+    // code "x" made it the free-text entry, saved as "other" instead of "x".
+    final bool isOther = resolvedCode.toLowerCase() == CancelReasonOption.otherCode;
     return CancelReasonOption(code: isOther ? CancelReasonOption.otherCode : resolvedCode, label: label ?? resolvedCode);
   }
   final String? text = _text(raw);

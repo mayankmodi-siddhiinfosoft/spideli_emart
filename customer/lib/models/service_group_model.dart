@@ -1,4 +1,4 @@
-import 'package:get/get.dart';
+import 'package:customer/utils/localized_name.dart';
 
 /// A heading of the "More" services panel (spec 6.11 / 18.11), from the
 /// admin-managed `service_groups` collection. The id is what
@@ -6,52 +6,47 @@ import 'package:get/get.dart';
 /// changed by the client at any time, so it is never hardcoded in the app.
 class ServiceGroupModel {
   String id;
+
+  /// The English name (F62), HTML-decoded. Comparisons use it, never the
+  /// shown name.
   String name;
+
+  /// F62: `{en, fr}` from the admin; null on groups saved before F62.
+  Map<String, String>? names;
   num order;
   bool publish;
 
-  ServiceGroupModel({required this.id, required this.name, required this.order, required this.publish});
+  ServiceGroupModel({required this.id, required this.name, this.names, required this.order, required this.publish});
 
   factory ServiceGroupModel.fromJson(Map<String, dynamic> json, {required String docId}) {
     final dynamic rawOrder = json['order'];
+    final dynamic rawName = json['name'];
     return ServiceGroupModel(
       id: (json['id']?.toString().isNotEmpty == true) ? json['id'].toString() : docId,
-      name: _localizedName(json['name']),
+      name: _englishName(rawName),
+      // An older shape kept the languages in `name` itself ({en: .., fr: ..}).
+      names: LocalizedName.parse(json['names']) ?? LocalizedName.parse(rawName),
       order: rawOrder is num ? rawOrder : (num.tryParse(rawOrder?.toString() ?? '') ?? 0),
       // Only an explicit false hides a group.
       publish: json['publish'] != false,
     );
   }
 
-  /// `name` is a plain string today; a per-language map (`{en: .., fr: ..}`)
-  /// is accepted too (spec 6.11 "label per language").
-  static String _localizedName(dynamic value) {
+  /// The heading to show, in the app's language (F62). Worked out when read,
+  /// so it follows a change of language.
+  String get displayName => LocalizedName.of(names, name);
+
+  /// `name` is a plain string; a per-language map (`{en: .., fr: ..}`) is
+  /// accepted too, and then its English entry is the name.
+  static String _englishName(dynamic value) {
     if (value is Map) {
-      final String lang = Get.locale?.languageCode ?? 'en';
-      final dynamic picked = value[lang] ?? value['en'] ?? (value.values.isNotEmpty ? value.values.first : null);
+      final dynamic picked = value['en'] ?? (value.values.isNotEmpty ? value.values.first : null);
       return decodeHtmlEntities(picked?.toString() ?? '');
     }
     return decodeHtmlEntities(value?.toString() ?? '');
   }
 
   /// The panel saves names HTML-escaped ("Online Shopping &amp; Restaurant");
-  /// shown as typed. Handles the named entities a name can contain and
-  /// numeric ones (&#39; / &#x27;).
-  static String decodeHtmlEntities(String text) {
-    if (!text.contains('&')) return text;
-    const Map<String, String> named = {'&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&nbsp;': ' '};
-    return text.replaceAllMapped(RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);'), (m) {
-      final String entity = m.group(0)!;
-      final String body = m.group(1)!;
-      if (body.startsWith('#x') || body.startsWith('#X')) {
-        final int? code = int.tryParse(body.substring(2), radix: 16);
-        return code == null ? entity : String.fromCharCode(code);
-      }
-      if (body.startsWith('#')) {
-        final int? code = int.tryParse(body.substring(1));
-        return code == null ? entity : String.fromCharCode(code);
-      }
-      return named[entity.toLowerCase()] ?? entity;
-    });
-  }
+  /// shown as typed ([LocalizedName.decode]).
+  static String decodeHtmlEntities(String text) => LocalizedName.decode(text);
 }

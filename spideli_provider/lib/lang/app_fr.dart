@@ -691,8 +691,8 @@ const Map<String, String> frFR = {
   // not reviewed by the translator yet.
   "Tasks": "Tâches",
   "Task": "Tâche",
-  "@done of @count tasks done": "@done tâches terminées sur @count",
-  "@done of @count done": "@done terminées sur @count",
+  "@done of @count tasks done": "Tâches terminées : @done sur @count",
+  "@done of @count done": "Terminées : @done sur @count",
   "To pay": "À payer",
   "This task is no longer available.": "Cette tâche n’est plus disponible.",
   "Files": "Fichiers",
@@ -935,4 +935,13 @@ const Map<String, String> frFR = {
   "Go to sign in": "Aller à la connexion",
   // Spec F51: a legal page the admin left empty.
   "Not available right now.": "Indisponible pour le moment.",
+  // F62 (15 Dec 2026): the locked section, in a whole sentence (the same
+  // key as the store app's); %s is the section's name in the app's language.
+  "cannot_change_section": "Vous ne pouvez pas changer de rubrique car votre forfait a été acheté pour la rubrique %s",
+  // F66 (15 Dec 2026): the tasks of an on-demand booking on its receipt.
+  'Tasks (@done of @count done)': 'Tâches (terminées : @done sur @count)',
+  'To do': 'À faire',
+  'Tasks still to pay': 'Tâches restant à payer',
+  'Tasks paid': 'Tâches payées',
+  'Not paid': 'Non payé',
 };

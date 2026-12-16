@@ -488,7 +488,7 @@ class _ReceiverLine extends StatelessWidget {
             children: [
               Text("Receiver".tr, style: t.overline),
               if (name.isNotEmpty) Text(name, style: t.titleSm.w600, maxLines: 1, overflow: TextOverflow.ellipsis),
-              if (phone.isNotEmpty) Text(phone, style: t.bodySm.tabular, maxLines: 1, overflow: TextOverflow.ellipsis),
+              if (phone.isNotEmpty) Text(phone, textDirection: TextDirection.ltr, style: t.bodySm.tabular, maxLines: 1, overflow: TextOverflow.ellipsis),
             ],
           ),
         ),

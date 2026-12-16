@@ -2,6 +2,7 @@ import 'package:driver/models/car_makes.dart';
 import 'package:driver/models/car_model.dart';
 import 'package:driver/models/section_model.dart';
 import 'package:driver/models/vehicle_type.dart';
+import 'package:driver/utils/service_names.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
 import 'package:flutter/material.dart';
@@ -52,10 +53,15 @@ class VehicleInformationScreen extends StatelessWidget {
                       // ── Service badge ──────────────────────────────────
                       Row(
                         children: [
-                          DsSectionBadge(
-                            section: DsSection.fromServiceType(serviceType),
-                            label: controller.selectedService.value,
-                          ),
+                          // F62: the service's French or English name from
+                          // `services`; the typed one (translated) until it loads.
+                          Obx(() {
+                            ServiceNames.loaded.value;
+                            return DsSectionBadge(
+                              section: DsSection.fromServiceType(serviceType),
+                              label: ServiceNames.of(serviceType, fallback: controller.selectedService.value.tr),
+                            );
+                          }),
                           const Spacer(),
                           if (isOwnerDriver)
                             DsBadge(
@@ -191,7 +197,7 @@ class _SectionCard extends StatelessWidget {
                   const DsGap(DsSpace.md),
                   Expanded(
                     child: Text(
-                      section.name ?? '',
+                      section.displayName,
                       style: t.titleSm,
                     ),
                   ),
@@ -363,7 +369,7 @@ class _DropdownField<T> extends StatelessWidget {
 
   String _labelFor(T item) {
     if (item is String) return item;
-    if (item is SectionModel) return item.name ?? '';
+    if (item is SectionModel) return item.displayName;
     if (item is VehicleType) return item.name ?? '';
     if (item is CarMakes) return item.name ?? '';
     if (item is CarModel) return item.name ?? '';

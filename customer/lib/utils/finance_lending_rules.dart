@@ -1759,18 +1759,26 @@ abstract final class LoanCoverage {
 /// Why a step cannot be written, as a `FinanceException` reason (null when
 /// it can). Mirrors the security rules so the user hears why.
 abstract final class LoanChecks {
-  /// Whether a new request must name a guarantor (client point 41). In the
-  /// Loan Centre ([isPublic]): the region's setting. In a tontine: the
-  /// region's setting, except in a Professional or an Association tontine,
-  /// which asks for none (any other type, or none on an older tontine, asks
-  /// as a Group one does): its company or
-  /// its association answers for an unpaid debt. The form and the request
-  /// both ask here, so the form never hides a field the request then misses.
-  static bool guarantorRequired(LendingConfig config, {required bool isPublic, String? tontineType}) {
+  /// Whether a new request must name a guarantor (client point 41, F41). In
+  /// the Loan Centre ([isPublic]): the region's setting. In a Professional or
+  /// an Association tontine: never ([sponsorAnswers]). In a Group tontine
+  /// (any other type, or none on an older tontine): [groupSetting], the
+  /// tontine's region's `finance_settings/{region}_tontines`
+  /// `group.guarantorRequired` (missing = true) once read, else required.
+  /// The form and the request both ask here, so the form never hides a
+  /// field the request then misses.
+  static bool guarantorRequired(LendingConfig config, {required bool isPublic, String? tontineType, bool? groupSetting}) {
     if (isPublic) return config.loanCentreGuarantorRequired;
-    final String type = (tontineType ?? '').trim();
+    if (sponsorAnswers(tontineType)) return false;
     // A type this app does not know asks for one, as a Group tontine does.
-    return config.groupGuarantorRequired && type != 'professional' && type != 'association';
+    return groupSetting ?? config.groupGuarantorRequired;
+  }
+
+  /// F41: a Professional or an Association tontine asks for no guarantor:
+  /// its sponsor (the company, the association) answers for its loans.
+  static bool sponsorAnswers(String? tontineType) {
+    final String type = (tontineType ?? '').trim();
+    return type == 'professional' || type == 'association';
   }
 
   /// Client point 41: why a request in a Professional tontine is refused

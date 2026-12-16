@@ -44,6 +44,22 @@ void main() {
     expect(SectionWords.isRestaurant(null), isFalse);
   });
 
+  test('the home and search hints ask the same question, never a name of their own (F62)', () {
+    for (final path in const [
+      'lib/screen_ui/multi_vendor_service/home_screen/home_screen.dart',
+      'lib/screen_ui/multi_vendor_service/home_screen/home_screen_two.dart',
+      'lib/screen_ui/multi_vendor_service/search_screen/search_screen.dart',
+    ]) {
+      final String source = File(path).readAsStringSync();
+      expect(source, isNot(contains(".contains('restaurants')")), reason: path);
+      expect(source, contains('SectionWords.restaurant'), reason: path);
+    }
+    // Dine-in decides first; the English name is the fallback, the French one never.
+    expect(SectionWords.isRestaurant(SectionModel(name: 'Chez Mama', dineInActive: true)), isTrue);
+    expect(SectionWords.isRestaurant(SectionModel(name: 'Restaurants', names: const {'en': 'Restaurants', 'fr': 'Restos'})), isTrue);
+    expect(SectionWords.isRestaurant(SectionModel(name: 'Food Grocery', names: const {'en': 'Food Grocery', 'fr': 'Restaurant du coin'})), isFalse);
+  });
+
   test('the words follow the section the customer is in', () {
     Constant.sectionConstantModel = _grocery;
     expect(SectionWords.restaurant, isFalse);
@@ -94,8 +110,9 @@ void main() {
       expect(bare.allMatches(source).map((m) => m.group(0)).toList(), isEmpty, reason: path);
       expect(source, contains('SectionWords.'), reason: path);
     }
-    // The table booking card, and veg / non-veg marks, only in a restaurant section.
-    expect(File(shared.first).readAsStringSync(), contains('if (SectionWords.restaurant && (vendor.dineInActive == true'));
+    // The table booking card only where the section offers dine-in
+    // (table_booking_dine_in_switch_test), veg / non-veg marks only in a restaurant section.
+    expect(File(shared.first).readAsStringSync(), contains('if (SectionWords.offersDineIn(Constant.sectionConstantModel) && (vendor.dineInActive == true'));
     for (final path in [
       'lib/screen_ui/multi_vendor_service/restaurant_details_screen/restaurant_details_screen.dart',
       'lib/screen_ui/multi_vendor_service/search_screen/search_screen.dart',

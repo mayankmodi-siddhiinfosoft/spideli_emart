@@ -187,7 +187,14 @@ class _DocumentCard extends StatelessWidget {
                       Text(title, style: t.titleSm),
                       const DsGap(DsSpace.xxs),
                       Text(
-                        "${documentModel.frontSide == true ? "Front".tr : ""} ${documentModel.backSide == true ? "And Back".tr : ""} ${'Photo'.tr}",
+                        (documentModel.frontSide == true && documentModel.backSide == true
+                                ? 'Front and back photos'
+                                : documentModel.frontSide == true
+                                    ? 'Front photo'
+                                    : documentModel.backSide == true
+                                        ? 'Back photo'
+                                        : 'Photo')
+                            .tr,
                         style: t.bodySm,
                       ),
                     ],

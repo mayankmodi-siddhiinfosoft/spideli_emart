@@ -275,8 +275,14 @@ class AddProductController extends GetxController {
         }
       }
 
-      for (var element in productModel.value.addOnsTitle!) {
-        addonsList.add(ProductSpecificationModel(lable: element, value: productModel.value.addOnsPrice![productModel.value.addOnsTitle!.indexOf(element)]));
+      // Each add-on's price is the one at its own position: by title
+      // (indexOf), a second add-on with the same title got the first one's
+      // price, and it was saved back so. A position without a price (a
+      // shorter price list) is still found by title, as before.
+      final List<dynamic> addOnsTitle = productModel.value.addOnsTitle!;
+      for (int i = 0; i < addOnsTitle.length; i++) {
+        final List<dynamic> prices = productModel.value.addOnsPrice!;
+        addonsList.add(ProductSpecificationModel(lable: addOnsTitle[i], value: prices[i < prices.length ? i : addOnsTitle.indexOf(addOnsTitle[i])]));
       }
 
       if (Constant.selectedSection != null && Constant.selectedSection?.serviceTypeFlag == "ecommerce-service") {

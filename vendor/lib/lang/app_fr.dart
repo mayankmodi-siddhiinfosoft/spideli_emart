@@ -1496,4 +1496,8 @@ const Map<String, String> trFR = {
   "Check out Spideli, the ultimate all-in-one multi-vendor eBusiness platform.": "Découvrez Spideli, la plateforme e-business multi-vendeurs tout-en-un ultime.",
   "Google Play:": "Google Play :",
   "App Store:": "App Store :",
+  // F62 (14 Dec 2026): the service kinds a delivery man's sections show.
+  "Cab": "Taxi",
+  "Parcel": "Colis",
+  "Rental": "Location",
 };

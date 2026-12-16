@@ -14,6 +14,7 @@ import 'package:flutter_map/flutter_map.dart' as fm;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmap;
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/receipt_signature.dart';
 
 /// Archetype J (detail) – static map header, route, trip metrics and the fare
 /// breakdown as info rows.
@@ -66,6 +67,9 @@ class CabOrderDetails extends StatelessWidget {
                       icon: Icons.info_outline_rounded,
                       message: "Note : Admin commission will be debited from your wallet balance. \n \nAdmin commission will apply on your booking Amount minus Discount(if applicable).".tr,
                     ),
+                  // The admin's signature (F65) at the bottom; last, so the
+                  // items above keep their order in the entrance animation.
+                  const ReceiptSignatureBlock(),
                 ]),
               ),
             ),
@@ -295,7 +299,7 @@ class CabOrderDetails extends StatelessWidget {
           // Total
           OrderTotalRow(label: "Order Total".tr, value: Constant.amountShow(currency: currency, amount: controller.totalAmount.value.toString())),
           OrderMoneyRow(
-            label: "Admin Commission (${order.adminCommission}${order.adminCommissionType == "Percentage" || order.adminCommissionType == "percentage" ? "%" : Constant.currencyModel!.symbol})".tr,
+            label: "${'Admin Commission'.tr} (${order.adminCommission}${order.adminCommissionType == "Percentage" || order.adminCommissionType == "percentage" ? "%" : Constant.currencyModel!.symbol})",
             value: Constant.amountShow(currency: currency, amount: controller.adminCommission.value.toString()),
             valueTone: DsTone.danger,
           ),

@@ -56,12 +56,12 @@ class _MoreServicesSheetState extends State<MoreServicesSheet> {
     final t = context.dsText;
     final l = context.dsLayout;
     final List<ServiceGroupView> groups = [
-      ServiceGroupView(id: '_favourites', title: 'Favourites'.tr, services: widget.controller.favouriteList.toList()),
+      ServiceGroupView(id: '_favourites', titleKey: 'Favourites', services: widget.controller.favouriteList.toList()),
       ...widget.controller.groupList,
     ];
     final List<ServiceGroupView> visible = [
       for (final g in groups)
-        if (g.services.any((s) => HomeServices.matches(s, _query))) ServiceGroupView(id: g.id, title: g.title, services: g.services.where((s) => HomeServices.matches(s, _query)).toList()),
+        if (g.services.any((s) => HomeServices.matches(s, _query))) g.withServices(g.services.where((s) => HomeServices.matches(s, _query)).toList()),
     ];
 
     return Column(

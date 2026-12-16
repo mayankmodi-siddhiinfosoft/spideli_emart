@@ -104,7 +104,7 @@ class AddOrUpdateCouponScreen extends StatelessWidget {
                           items: controller.sectionList.map((item) {
                             return DropdownMenuItem(
                               value: item,
-                              child: Text(item.name.toString()),
+                              child: Text(item.displayName),
                             );
                           }).toList(),
                         ),
