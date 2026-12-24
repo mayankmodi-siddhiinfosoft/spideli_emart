@@ -935,7 +935,8 @@ class BannerView extends StatelessWidget {
               BannerModel bannerModel = controller.bannerModel[index];
               return _BannerTile(
                 bannerModel: bannerModel,
-                onTap: () async {
+                // F76: a banner with no link opens nothing.
+                onTap: !bannerModel.opensSomething ? null : () async {
                   if (bannerModel.redirect_type == "store") {
                     ShowToastDialog.showLoader("Please wait...".tr);
                     VendorModel? vendorModel = await FireStoreUtils.getVendorById(bannerModel.redirect_id.toString());
@@ -1019,7 +1020,8 @@ class BannerBottomView extends StatelessWidget {
               BannerModel bannerModel = list[index];
               return _BannerTile(
                 bannerModel: bannerModel,
-                onTap: () async {
+                // F76: a banner with no link opens nothing.
+                onTap: !bannerModel.opensSomething ? null : () async {
                   if (bannerModel.redirect_type == "store") {
                     ShowToastDialog.showLoader("Please wait...".tr);
                     VendorModel? vendorModel = await FireStoreUtils.getVendorById(bannerModel.redirect_id.toString());
@@ -1071,7 +1073,7 @@ class BannerBottomView extends StatelessWidget {
 
 class _BannerTile extends StatelessWidget {
   final BannerModel bannerModel;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   const _BannerTile({required this.bannerModel, required this.onTap});
 
   @override

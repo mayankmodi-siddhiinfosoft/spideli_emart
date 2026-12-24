@@ -25,9 +25,11 @@ Do not add a new token or package.
 2. **No hard-coded colors.** Use `context.dsColors` (`c.surface`,
    `c.textPrimary`, `c.brand`...). Only exceptions: `Colors.white` on gradient
    or brand surfaces, and `Colors.transparent`. **The brand color is
-   `AppColors.colorPrimary`** (default green `#00B761`, overwritten at startup
-   from Firestore `settings/globalSettings.provider_app_color`); `c.brand`
-   reads it at call time. `AppThemeData.primary300` is a fixed orange and
+   `AppColors.colorPrimary`**: the Providers logo's blue `#0066FF`
+   (`AppColors.logoBrand`). The admin's Firestore
+   `settings/globalSettings.provider_app_color` is no longer applied (Dec
+   2026). `c.brand` reads it at call time; brand words on a surface use
+   `c.brandStrong`, anything on a brand fill `c.onBrand`. `AppThemeData.primary300` is a fixed orange and
    `AppThemeData.secondary300` a fixed purple – they are *not* the brand, so do
    not use them for brand accents in redesigned UI.
 3. **Light + dark.** Dark mode is driven by `DarkThemeProvider` (package
@@ -287,9 +289,9 @@ and time pickers, dialogs, bottom sheets, snackbars, tooltips, menus and
 progress indicators. The global input theme only sets hint, label and error
 styles. Borders and fills come from `DsInputDecoration` or `DsTextField`,
 because legacy fields use `InputBorder.none` inside custom boxes.
-`DsBrandTheme` re-themes when the Firestore brand color loads (`main.dart`
-calls `DsBrandTheme.refresh()` right after setting `AppColors.colorPrimary`,
-and `DsBrandTheme.observer` re-checks on every navigation).
+`DsBrandTheme` re-themes when `AppColors.colorPrimary` changes
+(`DsBrandTheme.refresh()`, and `DsBrandTheme.observer` re-checks on every
+navigation). It is the logo's blue, which no longer changes at run time.
 Page transitions: `GetMaterialApp(customTransition: DsPageTransition(), transitionDuration: DsMotion.page)`.
 Android gets a shared-axis slide and fade. iOS keeps the native slide with swipe-back.
 EasyLoading (`ShowToastDialog` loader/toasts) is styled by

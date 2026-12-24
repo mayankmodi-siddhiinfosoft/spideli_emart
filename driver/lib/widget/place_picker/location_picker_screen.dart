@@ -141,7 +141,7 @@ class LocationPickerScreen extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Obx(() => Text(
-                              controller.address.value,
+                              controller.shownAddress,
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
                             )),

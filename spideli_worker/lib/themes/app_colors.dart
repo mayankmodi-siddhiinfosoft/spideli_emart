@@ -2,7 +2,16 @@ import 'package:flutter/material.dart';
 
 class AppColors {
   static const Color colorAccent = Color(0xFF8fd468);
-  static  Color colorPrimary = const Color(0xFF00B761);
+
+  /// The brand: the yellow of the Workers logo (Dec 2026 logos). The client
+  /// wants the app to match its logo, so the admin's colour setting
+  /// (`globalSettings.worker_app_color`) is no longer applied. The yellow is
+  /// light: text on it is dark (`c.onBrand`), and yellow words on a surface
+  /// use `c.brandStrong`.
+  static const Color logoBrand = Color(0xFFFFBC00);
+
+  /// The brand every screen reads (`context.dsColors.brand`).
+  static Color colorPrimary = logoBrand;
   static const Color colorDark = Color(0xFF191A1C);
   static const Color colorWhite = Color(0xFFFFFFFF);
   static const Color facebookButtonColor = Color(0xFF415893);

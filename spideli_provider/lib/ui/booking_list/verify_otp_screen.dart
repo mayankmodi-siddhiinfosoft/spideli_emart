@@ -89,7 +89,7 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
             if (otp == widget.otp) {
               Navigator.pop(context, true);
             } else {
-              ShowToastDialog.showToast("OTP Invalid");
+              ShowToastDialog.showToast("OTP Invalid".tr);
             }
           },
         ),

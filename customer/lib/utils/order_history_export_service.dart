@@ -20,6 +20,7 @@ import 'package:customer/utils/customer_plan_service.dart';
 import 'package:customer/utils/order_history_export.dart';
 import 'package:customer/utils/order_history_pdf.dart';
 import 'package:customer/utils/parcel_receipt_pdf.dart' show ParcelAmounts;
+import 'package:customer/utils/print_language.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:get/get.dart';
@@ -108,29 +109,33 @@ class OrderHistoryExportService {
 
   static Future<List<OrderExportRow>> _loadRows(OrderHistoryKind kind, ExportPeriod period) async {
     await RegionService.ensureLoaded();
-    final List<OrderExportRow> rows;
+    // The rows' texts (what was ordered) are printed in the PDF: made once
+    // the orders are read, in a language its fonts can print (PrintLanguage).
+    final List<OrderExportRow> Function() make;
     switch (kind) {
       case OrderHistoryKind.shopping:
         // FireStoreUtils.getAllOrder: vendor_orders, authorID + section_id.
         final orders = await _load(_historyQuery(CollectionName.vendorOrders, 'section_id', period), OrderModel.fromJson);
-        rows = _shoppingRows(orders);
+        make = () => _shoppingRows(orders);
       case OrderHistoryKind.rides:
         // FireStoreUtils.getCabDriverOrders: rides, authorID + sectionId.
         final orders = await _load(_historyQuery(CollectionName.rides, 'sectionId', period), CabOrderModel.fromJson);
-        rows = _rideRows(orders);
+        make = () => _rideRows(orders);
       case OrderHistoryKind.parcels:
         // FireStoreUtils.listenParcelOrders: parcel_orders, authorID + sectionId.
         final orders = await _load(_historyQuery(CollectionName.parcelOrders, 'sectionId', period), ParcelOrderModel.fromJson);
-        rows = _parcelRows(orders);
+        make = () => _parcelRows(orders);
       case OrderHistoryKind.rentals:
         // FireStoreUtils.getRentalOrders: rental_orders, authorID + sectionId.
         final orders = await _load(_historyQuery(CollectionName.rentalOrders, 'sectionId', period), RentalOrderModel.fromJson);
-        rows = _rentalRows(orders, await _rentalDrivers(orders));
+        final Map<String, UserModel> drivers = await _rentalDrivers(orders);
+        make = () => _rentalRows(orders, drivers);
       case OrderHistoryKind.onDemand:
         // FireStoreUtils.getProviderOrdersStream: provider_orders, authorID + sectionId.
         final orders = await _load(_historyQuery(CollectionName.providerOrders, 'sectionId', period), OnProviderOrderModel.fromJson);
-        rows = _onDemandRows(orders);
+        make = () => _onDemandRows(orders);
     }
+    final List<OrderExportRow> rows = PrintLanguage.run(make);
     // The query is bounded already; this only guards a createdAt stored in
     // an unexpected shape.
     return OrderHistoryExport.sortRows(rows.where((r) => period.contains(r.createdAt)).toList());
@@ -360,8 +365,26 @@ class OrderHistoryExportService {
   }
 
   static Future<File> _writePdf(OrderHistoryKind kind, ExportPeriod period, ExportStatusFilter status, List<OrderExportRow> rows) async {
+    final ({List<int> bytes, String fileName}) made = pdf(kind, period, status, rows, generatedAt: DateTime.now());
+    final Directory dir = await getTemporaryDirectory();
+    final File file = File('${dir.path}/${made.fileName}');
+    await file.writeAsBytes(made.bytes, flush: true);
+    return file;
+  }
+
+  /// The PDF of [rows] and its file name ([OrderHistoryExport.fileName]),
+  /// made in a language the PDF fonts can print ([PrintLanguage]: English
+  /// while the app is in Arabic): the header's texts are written inside,
+  /// with the document.
+  static ({List<int> bytes, String fileName}) pdf(OrderHistoryKind kind, ExportPeriod period, ExportStatusFilter status, List<OrderExportRow> rows, {required DateTime generatedAt}) =>
+      PrintLanguage.run(() => (
+            bytes: OrderHistoryPdf.build(_header(kind, period, status, generatedAt), rows, OrderHistoryExport.summarize(rows)),
+            fileName: OrderHistoryExport.fileName(period, status),
+          ));
+
+  static OrderHistoryPdfHeader _header(OrderHistoryKind kind, ExportPeriod period, ExportStatusFilter status, DateTime generatedAt) {
     final String app = OrderHistoryExport.label('spideli');
-    final OrderHistoryPdfHeader header = OrderHistoryPdfHeader(
+    return OrderHistoryPdfHeader(
       appName: app.capitalizeFirst ?? app,
       customerName: Constant.userModel?.fullName() ?? '',
       title: _historyTitle(kind),
@@ -369,13 +392,8 @@ class OrderHistoryExportService {
       serviceName: OrderHistoryExport.printable(Constant.sectionConstantModel?.displayName ?? '', Constant.sectionConstantModel?.name ?? ''),
       period: period,
       statusLabel: status.printLabel,
-      generatedAt: DateTime.now(),
+      generatedAt: generatedAt,
     );
-    final List<int> bytes = OrderHistoryPdf.build(header, rows, OrderHistoryExport.summarize(rows));
-    final Directory dir = await getTemporaryDirectory();
-    final File file = File('${dir.path}/${OrderHistoryExport.fileName(period, status)}');
-    await file.writeAsBytes(bytes, flush: true);
-    return file;
   }
 
   /// The share sheet, from which the customer saves or sends the PDF.

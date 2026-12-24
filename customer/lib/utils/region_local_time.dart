@@ -12,6 +12,14 @@ abstract final class RegionLocalTime {
   /// The day (1 = Monday ... 7 = Sunday) and the minute of the day at [when]
   /// in the country [countryCode].
   static ({int weekday, int minuteOfDay}) of(String? countryCode, DateTime when) {
+    final DateTime local = wallClock(countryCode, when);
+    return (weekday: local.weekday, minuteOfDay: local.hour * 60 + local.minute);
+  }
+
+  /// [when] as a clock in the country [countryCode] shows it (its first time
+  /// zone), as a plain local DateTime to format; the phone's own time for a
+  /// country without a known zone.
+  static DateTime wallClock(String? countryCode, DateTime when) {
     final String? zone = firstTimeZoneOfCountry[(countryCode ?? '').trim().toUpperCase()];
     if (zone != null) {
       try {
@@ -19,13 +27,12 @@ abstract final class RegionLocalTime {
           tz_data.initializeTimeZones();
           _loaded = true;
         }
-        final tz.TZDateTime local = tz.TZDateTime.from(when, tz.getLocation(zone));
-        return (weekday: local.weekday, minuteOfDay: local.hour * 60 + local.minute);
+        final tz.TZDateTime l = tz.TZDateTime.from(when, tz.getLocation(zone));
+        return DateTime(l.year, l.month, l.day, l.hour, l.minute, l.second);
       } catch (_) {
         // An unknown zone name reads as the phone's time, below.
       }
     }
-    final DateTime local = when.toLocal();
-    return (weekday: local.weekday, minuteOfDay: local.hour * 60 + local.minute);
+    return when.toLocal();
   }
 }

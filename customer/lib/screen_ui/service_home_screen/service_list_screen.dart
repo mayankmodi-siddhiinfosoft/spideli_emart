@@ -146,7 +146,8 @@ class _HomeHeader extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(DsSpace.xs),
                   decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: DsRadius.brMd),
-                  child: ClipRRect(borderRadius: DsRadius.brSm, child: Image.asset('assets/images/ic_logo.png', height: 36, width: 36, fit: BoxFit.contain)),
+                  // The client's simplified logo: the "S" alone.
+                  child: ClipRRect(borderRadius: DsRadius.brSm, child: Image.asset('assets/images/ic_logo_s.png', height: 36, width: 36, fit: BoxFit.contain)),
                 ),
                 const DsGap(DsSpace.md),
                 Expanded(
@@ -353,13 +354,15 @@ class ServiceBubble extends StatelessWidget {
                   border: Border.all(color: tint.withValues(alpha: 0.55), width: 1.5),
                   boxShadow: DsShadows.sm(context),
                 ),
-                padding: EdgeInsets.all(iconSize * 0.18),
+                // Client (22 Dec): a thin inner padding, so the service's
+                // picture (or its icon, at 0.7) fills the circle.
+                padding: EdgeInsets.all(iconSize * 0.06),
                 child: ClipOval(
                   child: NetworkImageWidget(
                     imageUrl: section.sectionImage ?? '',
                     fit: BoxFit.contain,
                     showShimmer: false,
-                    errorWidget: Icon(DsSection.fromServiceFlag(section.serviceTypeFlag).icon, color: accent.strong, size: iconSize * 0.4),
+                    errorWidget: Icon(DsSection.fromServiceFlag(section.serviceTypeFlag).icon, color: accent.strong, size: iconSize * 0.7),
                   ),
                 ),
               ),

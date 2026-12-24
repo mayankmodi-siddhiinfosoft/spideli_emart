@@ -1,5 +1,5 @@
 import 'package:driver/themes/app_them_data.dart';
-import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
@@ -9,8 +9,6 @@ class PermissionDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeController = Get.find<ThemeController>();
-    final isDark = themeController.isDark.value;
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
       insetPadding: const EdgeInsets.all(30),
@@ -22,10 +20,10 @@ class PermissionDialog extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.add_location_alt_rounded, color: Theme.of(context).primaryColor, size: 100),
             const SizedBox(height: 20),
-            const Text(
-              'You denied location permission forever. Please allow location permission from your app settings and receive more accurate delivery.',
+            Text(
+              'You denied location permission forever. Please allow location permission from your app settings and receive more accurate delivery.'.tr,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 18),
+              style: const TextStyle(fontSize: 18),
             ),
             const SizedBox(height: 20),
             Row(children: [
@@ -35,7 +33,7 @@ class PermissionDialog extends StatelessWidget {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30), side: BorderSide(width: 2, color: Theme.of(context).primaryColor)),
                     minimumSize: const Size(1, 50),
                   ),
-                  child: const Text('close'),
+                  child: Text('close'.tr),
                   onPressed: () => Navigator.pop(context),
                 ),
               ),
@@ -55,11 +53,11 @@ class PermissionDialog extends StatelessWidget {
                       ),
                     ),
                     child: Text(
-                      'settings',
+                      'settings'.tr,
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.black : Colors.white,
+                        color: context.dsColors.onBrand,
                       ),
                     ),
                     onPressed: () async {

@@ -300,9 +300,17 @@ class OnDemandEvent {
 
   // Task jobs (client point 88).
   static const String taskAdded = 'task_added';
+
+  /// A task moved to in progress (client point 71, 23 Dec 2026): to the
+  /// customer and the provider, never the one who started it.
+  static const String taskStarted = 'task_started';
   static const String taskDone = 'task_done';
   static const String taskComment = 'task_comment';
   static const String taskPaymentDue = 'task_payment_due';
+
+  /// The pushes about one task of a job: a tap opens the job at its Tasks
+  /// section.
+  static const Set<String> tasks = <String>{taskAdded, taskStarted, taskDone, taskComment, taskPaymentDue};
 
   /// Every code above: a push whose `type` is one of them (older senders put
   /// the template type there) is an on-demand booking push too.
@@ -321,18 +329,28 @@ class OnDemandEvent {
     workerAccepted,
     workerRejected,
     taskAdded,
+    taskStarted,
     taskDone,
     taskComment,
     taskPaymentDue,
   };
 }
 
+/// The booking number the apps show after "#" (Booking ID, `shortBookingId`):
+/// the last 8 characters of the booking id.
+String bookingNumber(String bookingId) {
+  final String id = bookingId.trim();
+  return id.length <= 8 ? id : id.substring(id.length - 8);
+}
+
 /// The `{placeholders}` an on-demand booking or task template can use
 /// (`.claude/ONDEMAND-NOTIFICATIONS.md`): the same names in the customer,
 /// provider and worker apps, so one template reads the same whoever sends
-/// it. `{taskTitle}` only for task events ([taskTitle] given). A value the
-/// booking does not have is '' (never the raw `{name}`).
-Map<String, String> onDemandPushValues({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle}) {
+/// it. `{bookingId}` is the number the customer sees ([bookingNumber]),
+/// `{orderId}` the whole id. `{taskTitle}` only for task events ([taskTitle]
+/// given), `{taskPrice}` (already in the booking's money) when given. A
+/// value the booking does not have is '' (never the raw `{name}`).
+Map<String, String> onDemandPushValues({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle, String? taskPrice}) {
   String clean(String? value) {
     final String text = value?.trim() ?? '';
     final String lower = text.toLowerCase();
@@ -340,12 +358,13 @@ Map<String, String> onDemandPushValues({required String bookingId, String? servi
   }
 
   return <String, String>{
-    'bookingId': clean(bookingId),
+    'bookingId': bookingNumber(clean(bookingId)),
     'orderId': clean(bookingId),
     'serviceName': clean(serviceName),
     'customerName': clean(customerName),
     'providerName': clean(providerName),
     if (taskTitle != null) 'taskTitle': clean(taskTitle),
+    if (taskPrice != null) 'taskPrice': clean(taskPrice),
   };
 }
 
@@ -458,6 +477,10 @@ PushRoute pushRouteFor(Map<String, dynamic> data) {
   return orderId.isEmpty ? PushRoute.none : PushRoute.booking;
 }
 
+/// Whether a received push is about a task of a job ([OnDemandEvent.tasks]):
+/// its tap opens the job at its Tasks section.
+bool isTaskPush(Map<String, dynamic> data) => OnDemandEvent.tasks.contains(_value(data, 'event')) || OnDemandEvent.tasks.contains(_value(data, 'type'));
+
 /// What a tapped booking push opens once the booking was looked up.
 enum JobTapTarget { details, jobList }
 
@@ -465,17 +488,19 @@ enum JobTapTarget { details, jobList }
 /// [PushRoute.booking]), after reading `provider_orders/{orderId}`:
 /// - [orderExists] false (no such booking): the job list;
 /// - the booking is now assigned to another worker ([orderWorkerId] set and not
-///   [currentWorkerId]): the job list (it was reassigned);
+///   [currentWorkerId]): the job list (it was reassigned), unless the worker
+///   does one of its tasks ([doesATask], a task push): its details, as from
+///   the job list;
 /// - otherwise, and when the booking could not be read ([orderExists] null:
 ///   offline, timeout), its details: that screen shows its own error state.
-JobTapTarget jobTapTarget({required String orderId, bool? orderExists, String? orderWorkerId, String? currentWorkerId}) {
+JobTapTarget jobTapTarget({required String orderId, bool? orderExists, String? orderWorkerId, String? currentWorkerId, bool doesATask = false}) {
   final String id = orderId.trim();
   final String lower = id.toLowerCase();
   if (id.isEmpty || lower == 'null' || lower == 'undefined' || lower == 'nil' || id.contains('/')) return JobTapTarget.jobList;
   if (orderExists == false) return JobTapTarget.jobList;
   final String assigned = orderWorkerId?.trim() ?? '';
   final String me = currentWorkerId?.trim() ?? '';
-  if (orderExists == true && assigned.isNotEmpty && me.isNotEmpty && assigned != me) return JobTapTarget.jobList;
+  if (orderExists == true && assigned.isNotEmpty && me.isNotEmpty && assigned != me && !doesATask) return JobTapTarget.jobList;
   return JobTapTarget.details;
 }
 

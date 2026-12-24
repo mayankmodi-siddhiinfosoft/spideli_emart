@@ -23,6 +23,7 @@ import 'package:driver/models/user_model.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/order_history_export.dart';
 import 'package:driver/utils/order_history_pdf.dart';
+import 'package:driver/utils/print_language.dart';
 import 'package:driver/utils/region_service.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
@@ -412,13 +413,23 @@ class OrderHistoryExportService {
         statusLabel: (status) => status.isEmpty ? '-' : _label(status),
       );
 
+  /// The driver an owner exports one driver's orders of (a
+  /// [DriverExportScope] that is not the user), loaded before the document
+  /// is written: it is written without waiting ([pdf]).
+  static Future<UserModel?> _exportedDriver(OrderExportScope scope) async {
+    if (scope case DriverExportScope(:final driverId) when driverId != Constant.userModel?.id) {
+      return FireStoreUtils.getUserProfile(driverId);
+    }
+    return null;
+  }
+
   /// App, then whose orders: the driver, or the company (and the driver when
-  /// the owner exports one driver's orders).
-  static Future<List<String>> _headerLines(OrderExportScope scope) async {
+  /// the owner exports one driver's orders: [exported]).
+  static List<String> _headerLines(OrderExportScope scope, UserModel? exported) {
     final UserModel? me = Constant.userModel;
     final String company = (me?.companyName ?? '').trim();
     final String myName = (me?.fullName() ?? '').trim();
-    final List<String> lines = ['spideli - ${_label("Driver")}'];
+    final List<String> lines = ['Spideli - ${_label("Driver")}'];
     switch (scope) {
       case DriverExportScope(:final driverId):
         if (driverId == me?.id) {
@@ -426,8 +437,7 @@ class OrderHistoryExportService {
         } else {
           // An owner exporting one of their drivers.
           lines.add(company.isNotEmpty ? company : myName);
-          final UserModel? driver = await FireStoreUtils.getUserProfile(driverId);
-          lines.add('${_label("Driver")}: ${driver?.fullName() ?? driverId}');
+          lines.add('${_label("Driver")}: ${exported?.fullName() ?? driverId}');
         }
       case OwnerExportScope(:final driver):
         lines.add(company.isNotEmpty ? company : myName);
@@ -440,21 +450,37 @@ class OrderHistoryExportService {
   /// draw it, else English).
   static String statusFilterLabel(OrderExportStatusFilter status) => _label(status.key);
 
+  /// The PDF of [rows] and its file name, made in a language the PDF fonts
+  /// can print ([PrintLanguage]): every text and date of the document is
+  /// written inside, without waiting. [exported]: see [_exportedDriver].
+  static ({List<int> bytes, String fileName}) pdf(
+    OrderExportScope scope,
+    ExportDateRange range,
+    OrderExportStatusFilter status,
+    List<OrderExportRow> rows, {
+    UserModel? exported,
+    required DateTime generatedAt,
+  }) =>
+      PrintLanguage.run(() {
+        final bool showEarnings = scope is DriverExportScope && scope.showEarnings && rows.any((r) => r.type == OrderExportType.delivery);
+        final String statusLabel = statusFilterLabel(status);
+        final List<int> bytes = OrderHistoryPdf.build(
+          labels: labels(),
+          headerLines: _headerLines(scope, exported),
+          range: range,
+          statusFilter: statusLabel,
+          generatedAt: generatedAt,
+          rows: rows,
+          showEarnings: showEarnings,
+        );
+        return (bytes: bytes, fileName: orderExportFileName(range, statusLabel: status.isAll ? null : statusLabel));
+      });
+
   static Future<File> _save(OrderExportScope scope, ExportDateRange range, OrderExportStatusFilter status, List<OrderExportRow> rows) async {
-    final bool showEarnings = scope is DriverExportScope && scope.showEarnings && rows.any((r) => r.type == OrderExportType.delivery);
-    final String statusLabel = statusFilterLabel(status);
-    final List<int> bytes = OrderHistoryPdf.build(
-      labels: labels(),
-      headerLines: await _headerLines(scope),
-      range: range,
-      statusFilter: statusLabel,
-      generatedAt: DateTime.now(),
-      rows: rows,
-      showEarnings: showEarnings,
-    );
+    final ({List<int> bytes, String fileName}) made = pdf(scope, range, status, rows, exported: await _exportedDriver(scope), generatedAt: DateTime.now());
     final Directory dir = await getTemporaryDirectory();
-    final File file = File('${dir.path}/${orderExportFileName(range, statusLabel: status.isAll ? null : statusLabel)}');
-    await file.writeAsBytes(bytes, flush: true);
+    final File file = File('${dir.path}/${made.fileName}');
+    await file.writeAsBytes(made.bytes, flush: true);
     return file;
   }
 }

@@ -457,7 +457,7 @@ class SignupController extends GetxController {
     } catch (e) {
       ShowToastDialog.closeLoader();
       log("SignupController.signUp failed: $e");
-      ShowToastDialog.showToast("Sign up failed: ${e.toString()}");
+      ShowToastDialog.showToast("Sign up failed: @error".trParams({'error': e.toString()}));
     }
   }
 
@@ -476,7 +476,7 @@ class SignupController extends GetxController {
       case 'too-many-requests':
         return "Too many attempts. Please try again in a few minutes.".tr;
       default:
-        return e.message ?? "Sign up failed (${e.code}).";
+        return e.message ?? "Sign up failed (@code).".trParams({'code': e.code});
     }
   }
 

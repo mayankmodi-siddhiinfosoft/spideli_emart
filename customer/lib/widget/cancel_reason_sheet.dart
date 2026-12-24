@@ -166,7 +166,8 @@ class _CancelReasonBodyState extends State<_CancelReasonBody> {
                               dense: true,
                               contentPadding: EdgeInsets.zero,
                               value: reason,
-                              activeColor: AppThemeData.primary300,
+                              // The logo's black turns near-white on the dark sheet.
+                              activeColor: AppThemeData.brandFor(isDark),
                               title: Text(reason.label.tr, style: AppThemeData.mediumTextStyle(fontSize: 14, color: isDark ? AppThemeData.grey50 : AppThemeData.grey900)),
                             ),
                           )

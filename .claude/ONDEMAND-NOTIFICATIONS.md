@@ -53,7 +53,7 @@ Templates used: `booking_placed`, `service_cancelled`, `booking_paid`,
 `provider_rejected_worker`, `provider_self_assigned`, `worker_assigned`,
 `worker_assigned_customer`, `worker_changed_customer`, `worker_unassigned`,
 `service_intransit`, `stop_time`, `service_charges`, `service_completed`,
-`task_added`, `task_done`, `task_comment`, `task_payment_due`.
+`task_added`, `task_started`, `task_done`, `task_comment`, `task_payment_due`.
 
 ### Placeholders (15 Dec 2026)
 
@@ -68,12 +68,14 @@ the same names and values whichever app sends it (customer
 | `{serviceName}` | the booked service's title (`order.provider.title`) |
 | `{customerName}` | the customer's name (`order.author`) |
 | `{providerName}` | the provider's name (`order.provider.authorName`) |
-| `{bookingId}` / `{orderId}` | the booking id |
+| `{bookingId}` | the booking number the three apps show after "#" (Booking ID, My bookings): the last 8 characters of the booking id (23 Dec 2026; builds of 15-22 Dec: the whole id) |
+| `{orderId}` | the whole booking id (`provider_orders` document id) |
 | `{taskTitle}` | the task's title (task events only) |
+| `{taskPrice}` | the task's price in the booking's money, written as the sending app shows money, e.g. `12000 FCFA` (task_added, task_started, task_done, task_payment_due; builds from 23 Dec 2026) |
 
 A value the booking does not have is replaced by nothing; a placeholder not in
-this list stays as written. Builds before 15 Dec 2026 send the placeholders
-unfilled.
+this list (or not given for that event, e.g. `{taskPrice}` in task_comment)
+stays as written. Builds before 15 Dec 2026 send the placeholders unfilled.
 
 ### Suggested templates and the rollout order
 
@@ -121,10 +123,15 @@ notification" stub for every template that does not exist. So, on live:
 | `stop_time` | customer | Time stopped | The time of your booking was stopped. | The time of your {serviceName} booking was stopped. |
 | `service_charges` | customer | Extra charges added | Extra charges were added to your booking. Please check and pay them. | Extra charges were added to your {serviceName} booking. Please check and pay them. |
 | `service_completed` | customer | Service completed | Your booking is completed. | Your {serviceName} booking is completed. |
-| `task_added` | customer, worker | New task | A task was added to a booking. | Task "{taskTitle}" was added to the {serviceName} booking. |
-| `task_done` | customer, provider | Task done | A task of a booking is done. | Task "{taskTitle}" of the {serviceName} booking is done. |
-| `task_comment` | customer, provider, worker | New comment on a task | There is a new comment on a task of a booking. | New comment on task "{taskTitle}" of the {serviceName} booking. |
-| `task_payment_due` | customer | Task to pay | A task of your booking is done. Please pay for it. | Task "{taskTitle}" of your {serviceName} booking is done. Please pay for it. |
+| `task_added` | customer, worker | New task | A task was added to a booking. | New task: {taskTitle} – booking #{bookingId} |
+| `task_started` | customer, provider | Task started | A task of a booking has started. | Task started: {taskTitle} – booking #{bookingId} |
+| `task_done` | customer, provider | Task completed | A task of a booking is done. | Task completed: {taskTitle} – booking #{bookingId} ({taskPrice}) |
+| `task_comment` | customer, provider, worker | New comment on a task | There is a new comment on a task of a booking. | New comment on the task {taskTitle} – booking #{bookingId} |
+| `task_payment_due` | customer | Task to pay | A task of your booking is done. Please pay for it. | Task to pay: {taskTitle} – booking #{bookingId} ({taskPrice}) |
+
+French and English texts for the five task templates, and how to have both
+with one template per type: `.qa/specs/APP-SPEC-F71-ANSWERS.md` (client point
+71, 23 Dec 2026). The apps pick a template by `type` only, never by language.
 
 `booking_paid` is also sent when the customer pays some of the tasks of a task
 job (`OnDemandPaymentController._tasksPlan`): never word it "the booking is
@@ -156,8 +163,9 @@ The stub entries older Worker builds wrote in customers' Notification Centers
 | 14c | Customer | pays extra charges | `extra_charges_paid` | Provider (and Worker if assigned) | `extra_charges_paid` |
 | 14 | any | any other status change found in the code | an event code named after it | the other parties | its template (none: not sent; never app text) |
 | 15 | Provider | adds a task to a job (client point 88) | `task_added` | Customer, and the task's worker (the booking's when it names none) | `task_added` |
+| 15b | Provider or Worker | starts a task (in progress; client point 71) | `task_started` | Customer, and the Provider when the Worker starts it | `task_started` |
 | 16 | Provider or Worker | marks a task done | `task_done` | Customer, and the Provider when the Worker marks it | `task_done` |
-| 17 | Customer, Provider or Worker | comments on a task | `task_comment` | the other parties of the task: Customer, Provider, the task's worker | `task_comment` |
+| 17 | Customer, Provider or Worker | comments on a task | `task_comment` | the other parties of the task: Customer, Provider, the task's worker (a worker writing on another worker's task tells that worker too) | `task_comment` |
 | 18 | Provider or Worker | marks done a task not yet paid, on a job paid task by task | `task_payment_due` | Customer | `task_payment_due` |
 
 Rules: one push per recipient per action (a screen and a list that both offer
@@ -177,6 +185,11 @@ Works from foreground (local notification tap), background
 app's start-up navigation); a missing/invalid `orderId` opens the bookings
 list and never crashes.
 
+A task push (`event` task_added, task_started, task_done, task_comment or
+task_payment_due) opens the same screen scrolled to its Tasks section (client
+point 71). In the Worker app it opens the job also for a worker who does one
+of its tasks without being the job's worker (not the job list).
+
 ## Notes (3 Oct 2026, implementation)
 
 - Provider declining a booking also tells an assigned worker, with the
@@ -195,3 +208,8 @@ list and never crashes.
   sent (true in every app since 15 Dec 2026; the worker sent the stub before).
 - Fixed: the customer's cancel flow used to send the `booking_placed`
   template ("New Booking Received") to the provider.
+- 23 Dec 2026 (client point 71, `.qa/specs/APP-SPEC-F71-TASK-NOTIFICATIONS.md`):
+  `task_started` added (Provider `TaskDetailScreen._start`, Worker
+  `TaskDetailScreen._start`, after the write, like `task_done`);
+  `{bookingId}` is now the short number the apps show and `{taskPrice}` was
+  added; task pushes open the Tasks section.

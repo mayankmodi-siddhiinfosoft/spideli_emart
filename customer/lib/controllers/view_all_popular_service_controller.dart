@@ -1,5 +1,6 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/on_demand_home_controller.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:get/get.dart';
 import 'package:flutter/material.dart';
 import '../models/favorite_ondemand_service_model.dart';
@@ -75,7 +76,8 @@ class ViewAllPopularServiceController extends GetxController {
 
   void getFilterData(String value) {
     if (value.isNotEmpty) {
-      providerList.value = allProviderList.where((e) => e.title!.toLowerCase().contains(value.toLowerCase()) || e.title!.startsWith(value)).toList();
+      // F87: case and accents ignored.
+      providerList.value = allProviderList.where((e) => SearchText.contains(e.title, value)).toList();
     } else {
       providerList.assignAll(allProviderList);
     }

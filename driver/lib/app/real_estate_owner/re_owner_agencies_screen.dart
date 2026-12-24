@@ -514,7 +514,7 @@ class _Choice extends StatelessWidget {
       onTap: onTap,
       semanticLabel: title,
       child: Row(children: [
-        Icon(selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: selected ? c.brand : c.textMuted),
+        Icon(selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: selected ? c.brandStrong : c.textMuted),
         const DsGap(DsSpace.md),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

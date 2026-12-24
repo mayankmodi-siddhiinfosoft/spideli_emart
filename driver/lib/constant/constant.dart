@@ -7,6 +7,7 @@ import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/currency_model.dart';
 import 'package:driver/models/mail_setting.dart';
 import 'package:driver/models/section_model.dart';
+import 'package:driver/utils/localized_name.dart';
 import 'package:driver/models/tax_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/themes/app_them_data.dart';
@@ -18,6 +19,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:get/get.dart' show Trans;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:location/location.dart';
@@ -397,7 +399,7 @@ class Constant {
   }
 
   static DateTime stringToDate(String openDineTime) {
-    return DateFormat('HH:mm').parse(DateFormat('HH:mm').format(DateFormat("hh:mm a").parse((Intl.getCurrentLocale() == "en_US") ? openDineTime : openDineTime.toLowerCase())));
+    return DateFormat('HH:mm').parse(DateFormat('HH:mm').format(DateFormat("hh:mm a", 'en_US').parse(openDineTime)));
   }
 
   static String orderId({String orderId = ''}) {
@@ -408,12 +410,14 @@ class Constant {
 
   /// The section's name to show (order cards, offers, the PDF export): its
   /// French or English name from the section read this run (F62), else the
-  /// English copy in users.sectionNames, else the id.
+  /// English copy in users.sectionNames (decoded as F62 §2 asks: "&amp;"
+  /// shows "&"), else the id.
   static String sectionNameFromId(String? sectionId) {
     if (sectionId == null || sectionId.isEmpty) return '';
     final String shown = sectionModelFor(sectionId)?.displayName ?? '';
     if (shown.isNotEmpty) return shown;
-    return userModel?.sectionNames?[sectionId] ?? sectionId;
+    final String stored = (userModel?.sectionNames?[sectionId] ?? '').trim();
+    return stored.isEmpty ? sectionId : LocalizedName.decode(stored);
   }
 
   static Future<void> checkPermission({required BuildContext context, required Function() onTap}) async {
@@ -422,7 +426,7 @@ class Constant {
       permission = await Geolocator.requestPermission();
     }
     if (permission == LocationPermission.denied) {
-      ShowToastDialog.showToast("You have to allow location permission to use your location");
+      ShowToastDialog.showToast("You have to allow location permission to use your location".tr);
     } else if (permission == LocationPermission.deniedForever) {
       showDialog(
         context: context,

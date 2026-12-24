@@ -33,7 +33,7 @@ class RentalOrderListScreen extends StatelessWidget {
                 onTap: (index) {
                   controller.selectTab(controller.tabTitles[index]);
                 },
-                tabs: controller.tabTitles.toList(),
+                tabs: controller.tabTitles.map(OrderUi.tabLabel).toList(),
               ),
 
               // Body: loader or TabBarView
@@ -113,7 +113,7 @@ class _RentalOrderTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis, //safe cutoff
                     maxLines: 2,
                   ),
-                  trailing: order.status == null ? null : DsStatusChip(label: order.status ?? '', status: order.status),
+                  trailing: order.status == null ? null : DsStatusChip(label: (order.status ?? '').tr, status: order.status),
                   subtitle: order.bookingDateTime == null ? null : Text(Constant.timestampToDateTime(order.bookingDateTime!), style: t.caption),
                 ),
               ),

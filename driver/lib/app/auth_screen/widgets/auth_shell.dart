@@ -161,7 +161,7 @@ class _BrandPanel extends StatelessWidget {
               ),
               const DsGap(DsSpace.xxl),
               Text(
-                "spideli Driver",
+                "Spideli Driver",
                 style: DsTypography.displayLg.copyWith(color: Colors.white),
               ),
               const DsGap(DsSpace.sm),

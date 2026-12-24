@@ -72,7 +72,7 @@ String fileNamePart(String label, {String fallback = 'all'}) {
 /// `orders_<status>_<from>_<to>.pdf`: [statusLabel] (the translated status
 /// choice) through [fileNamePart], dates as yyyy-MM-dd.
 String bookingsExportFileName(ExportRange range, String statusLabel) {
-  final DateFormat f = DateFormat('yyyy-MM-dd');
+  final DateFormat f = DateFormat('yyyy-MM-dd', 'en_US');
   return 'orders_${fileNamePart(statusLabel)}_${f.format(range.from)}_${f.format(range.to)}.pdf';
 }
 

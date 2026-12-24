@@ -198,7 +198,8 @@ void main() {
       expect(TontineWrites.changeProblem(cfg, t, {...t.storedSettings, 'membersLimit': 5}), 'invalid_state');
       expect(TontineWrites.changeProblem(null, t, t.storedSettings), 'invalid_state');
       final pot = Tontine.fromMap(tontineDoc({'potAmount': 3000, 'durationCycles': 3}), _d);
-      expect(TontineWrites.changeProblem(cfg, pot, {...pot.storedSettings, 'membersLimit': 2}), 'pot_members_below_duration');
+      // Client point 69: fewer members than cycles only in whole rounds (3 cycles, 2 members: no).
+      expect(TontineWrites.changeProblem(cfg, pot, {...pot.storedSettings, 'membersLimit': 2}), 'pot_cycles_not_multiple');
       final open = TontineConfig.parse({...settings, 'pot': {'enabled': true}})!;
       expect(TontineWrites.changeProblem(open, pot, {...pot.storedSettings, 'membersLimit': 19}), 'invalid_state', reason: 'above the maximum');
       expect(TontineWrites.changeProblem(TontineConfig.parse({...settings, 'maxMembers': 30})!, pot, {...pot.storedSettings, 'membersLimit': 19}), 'pot_too_many_per_cycle');

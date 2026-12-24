@@ -182,7 +182,34 @@ class FinanceTopupScreen extends StatefulWidget {
   /// [title]" when null.
   final String? barTitle;
 
-  const FinanceTopupScreen({super.key, required this.topupId, required this.title, this.showWebView = true, this.status, this.readNow, this.page, this.leaveMessage, this.headers, this.isFinal, this.barTitle});
+  /// Spideli Commodities (design D1): the words of a page that is not a
+  /// payment (posting, "I'm interested", editing, withdrawing), each already
+  /// translated: the leave question's title ("Leave the payment?" when
+  /// null), the error panel's line ("Could not open the payment page."),
+  /// and what a "not found" or a server error answer adds (the payment
+  /// page's words when null).
+  final String? leaveTitle;
+  final String? failedText;
+  final String? notFoundText;
+  final String? serverErrorText;
+
+  const FinanceTopupScreen({
+    super.key,
+    required this.topupId,
+    required this.title,
+    this.showWebView = true,
+    this.status,
+    this.readNow,
+    this.page,
+    this.leaveMessage,
+    this.headers,
+    this.isFinal,
+    this.barTitle,
+    this.leaveTitle,
+    this.failedText,
+    this.notFoundText,
+    this.serverErrorText,
+  });
 
   @override
   State<FinanceTopupScreen> createState() => FinanceTopupScreenState();
@@ -200,6 +227,16 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
   /// false: not uploaded yet, the request unknown).
   bool _pageFailed = false;
   bool _offline = false;
+
+  /// Client point 64: the HTTP error the website's page answered (404,
+  /// 5xx), else 0 (no answer at all, or the time limit).
+  int _failedStatus = 0;
+
+  /// Client point 64: this screen's load of the page (the first one, or
+  /// Retry's) took too long: it ran past [loadLimit], or failed with a
+  /// timeout error (FinanceTopups.timedOutLoad). A slow website may still be
+  /// at work on it, unlike a load that got no answer at all.
+  bool _timedOut = false;
 
   /// The page the browser last started loading: iOS reports an HTTP error
   /// without its address.
@@ -219,6 +256,26 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
 
   /// The customer chose to leave: the request is read once more.
   bool _leaving = false;
+
+  /// Client point 64 (review): the request is at the gateway (`paying`): a
+  /// payment was started, on this visit or an earlier one (a request left
+  /// unfinished is opened again for 15 minutes, WebsiteCheckouts.goesOn).
+  bool get _atGateway => TopupStatus.of(_last?['status']) == TopupStatus.paying;
+
+  /// Client point 64: the website's page answered "not found" before it
+  /// was ever shown (not deployed yet, or the request unknown): nothing
+  /// could be paid on it. Never for a request at the gateway.
+  bool get _notFound => _pageFailed && !_shown && _failedStatus == 404 && !_atGateway;
+
+  /// Client point 64: it answered a server error before it was ever shown.
+  bool get _serverError => _pageFailed && !_shown && _failedStatus >= 500;
+
+  /// Client point 64: nothing can have been paid on this screen, so leaving
+  /// asks nothing: the page was never shown, and it answered "not found" or
+  /// gave no answer at all (offline). A server error or the time limit (the
+  /// website may be at work), a page shown once, a Retry still loading and
+  /// a request at the gateway keep "Leave the payment?".
+  bool get _neverOpened => _pageFailed && !_shown && !_retrying && !_atGateway && (_notFound || (_offline && !_timedOut));
 
   /// The theme's brightness, for the status bar once this screen closes.
   Brightness _brightness = Brightness.light;
@@ -283,6 +340,8 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
       _pageFailed = true;
       _offline = true;
       _retrying = false;
+      _failedStatus = 0;
+      _timedOut = true;
     });
   }
 
@@ -347,6 +406,8 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
       _pageFailed = true;
       _offline = true;
       _retrying = false;
+      _failedStatus = 0;
+      _timedOut = _timedOut || FinanceTopups.timedOutLoad(code);
     });
   }
 
@@ -363,11 +424,13 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
       _pageFailed = true;
       _offline = false;
       _retrying = false;
+      _failedStatus = status;
     });
   }
 
   void _retry() {
     _loadFailed = false;
+    _timedOut = false;
     setState(() => _retrying = true);
     final WebViewController? web = _web;
     if (web != null) unawaited(_load(web));
@@ -461,8 +524,11 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
 
   Future<void> _confirmLeave() async {
     if (_done || _leaving) return;
-    final leave = await finConfirm(
-      title: "Leave the payment?".tr,
+    // Client point 64: a page that never opened (not found, or no answer at
+    // all) took nothing: the customer leaves without the question, and is
+    // told the request's own last word as below.
+    final leave = _neverOpened || await finConfirm(
+      title: widget.leaveTitle ?? "Leave the payment?".tr,
       message: widget.leaveMessage ?? "If you already paid, the money reaches your wallet once the payment is confirmed, even if you leave.".tr,
       confirmLabel: "Leave".tr,
       cancelLabel: "Stay".tr,
@@ -511,7 +577,7 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
           foregroundColor: Colors.white,
           // Light status bar icons on the black bar (the theme's are dark: they vanished).
           systemOverlayStyle: SystemUiOverlayStyle.light,
-          leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _confirmLeave),
+          leading: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white, semanticLabel: 'Back'.tr), onPressed: _confirmLeave),
           title: Text(widget.barTitle ?? 'Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
         ),
         body: Column(children: [
@@ -535,12 +601,22 @@ class FinanceTopupScreenState extends State<FinanceTopupScreen> {
                   child: ColoredBox(
                     color: c.background,
                     child: Center(
-                      child: Padding(
+                      // Client point 64 (review): it scrolls, so Retry stays within
+                      // reach under the added line with large text or in landscape.
+                      child: SingleChildScrollView(
                         padding: const EdgeInsets.all(DsSpace.xl),
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
                           Icon(_offline ? Icons.wifi_off_rounded : Icons.error_outline_rounded, size: 40, color: c.textSecondary),
                           const DsGap(DsSpace.md),
-                          Text("Could not open the payment page.".tr, textAlign: TextAlign.center, style: DsTypography.body.copyWith(color: c.textPrimary)),
+                          Text(widget.failedText ?? "Could not open the payment page.".tr, textAlign: TextAlign.center, style: DsTypography.body.copyWith(color: c.textPrimary)),
+                          // Client point 64: what the website's page answered.
+                          if (_notFound) ...[
+                            const DsGap(DsSpace.sm),
+                            Text(widget.notFoundText ?? "This payment page is not available right now. You were not charged.".tr, textAlign: TextAlign.center, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
+                          ] else if (_serverError) ...[
+                            const DsGap(DsSpace.sm),
+                            Text(widget.serverErrorText ?? "The payment service did not answer. Please try again in a moment.".tr, textAlign: TextAlign.center, style: DsTypography.bodySm.copyWith(color: c.textSecondary)),
+                          ],
                           const DsGap(DsSpace.lg),
                           if (_retrying)
                             const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 3))

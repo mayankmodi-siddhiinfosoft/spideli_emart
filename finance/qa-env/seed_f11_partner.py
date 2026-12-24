@@ -31,9 +31,10 @@ if '--blank' in sys.argv:
     print('qa_partner_fund: commission removed')
     sys.exit(0)
 
-# The region's rate (F8): 2 % in and out; Markets shows stocks, IPOs and collections.
+# The region's rate (F8): 2 % in and out; Markets shows stocks, IPOs,
+# collections and news (point 75: the News tab was never on screen locally).
 patch(f'finance_settings/{REGION}_investments', {'commission': {'subscriptionPercent': 2, 'redemptionPercent': 2}})
-patch(f'finance_settings/{REGION}_intelligence', {'markets': {'enabled': True, 'stocks': True, 'ipos': True, 'collections': True}})
+patch(f'finance_settings/{REGION}_intelligence', {'markets': {'enabled': True, 'stocks': True, 'ipos': True, 'collections': True, 'news': True}})
 
 put('investment_funds/qa_partner_fund', {
     **PARTNER,

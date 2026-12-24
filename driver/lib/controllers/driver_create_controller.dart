@@ -346,7 +346,7 @@ class DriverCreateController extends GetxController {
     } catch (e) {
       ShowToastDialog.closeLoader();
       log("DriverCreateController.signUp failed: $e");
-      ShowToastDialog.showToast("The driver could not be created: ${e.toString()}");
+      ShowToastDialog.showToast("The driver could not be created: @error".trParams({'error': e.toString()}));
     }
   }
 
@@ -367,7 +367,7 @@ class DriverCreateController extends GetxController {
       case 'too-many-requests':
         return "Too many attempts. Please try again in a few minutes.".tr;
       default:
-        return e.message ?? "The account could not be created (${e.code}).";
+        return e.message ?? "The account could not be created (@code).".trParams({'code': e.code});
     }
   }
 
@@ -388,7 +388,7 @@ class DriverCreateController extends GetxController {
     } catch (e) {
       ShowToastDialog.closeLoader();
       log("DriverCreateController.updateDriver failed: $e");
-      ShowToastDialog.showToast("The driver could not be saved: ${e.toString()}");
+      ShowToastDialog.showToast("The driver could not be saved: @error".trParams({'error': e.toString()}));
     }
   }
 

@@ -23,6 +23,7 @@ import '../parcel_screen/parcel_order_details.dart';
 import '../rental_service/rental_order_details_screen.dart';
 import '../rental_service/widget/rental_by_day_info.dart';
 import 'package:driver/widget/account_mark_of.dart';
+import 'package:driver/utils/search_text.dart';
 
 /// Archetype J – fleet order history: a filter card on top, then the matching
 /// service's tabbed list with route/status cards.
@@ -193,7 +194,7 @@ class OwnerOrderListScreen extends StatelessWidget {
             onTap: (index) {
               controller.cabSelectedTab(controller.cabTabTitles[index]);
             },
-            tabs: controller.cabTabTitles.toList(),
+            tabs: controller.cabTabTitles.map(OrderUi.tabLabel).toList(),
           ),
           Expanded(
             child: TabBarView(
@@ -223,7 +224,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                                 child: DsSectionBadge(section: DsSection.cab, label: 'Cab'.tr),
                               ),
                               trailing: DsStatusChip(
-                                label: order.status.toString(),
+                                label: order.status.toString().tr,
                                 status: order.status?.toString(),
                               ),
                               subtitle: OrderIdLine(
@@ -254,7 +255,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                               children: [
                                 const Spacer(),
                                 Text('View details'.tr, style: t.link),
-                                Icon(Icons.chevron_right_rounded, size: 18, color: context.dsColors.brand),
+                                Icon(Icons.chevron_right_rounded, size: 18, color: context.dsColors.brandStrong),
                               ],
                             ),
                           ],
@@ -424,7 +425,7 @@ class OwnerOrderListScreen extends StatelessWidget {
               controller
                   .rentalSelectedTab(controller.rentalTabTitles[index]);
             },
-            tabs: controller.rentalTabTitles.toList(),
+            tabs: controller.rentalTabTitles.map(OrderUi.tabLabel).toList(),
           ),
           Expanded(
             child: TabBarView(
@@ -457,7 +458,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                                 alignment: AlignmentDirectional.centerStart,
                                 child: DsSectionBadge(section: DsSection.rental, label: 'Rental'.tr),
                               ),
-                              trailing: order.status == null ? null : DsStatusChip(label: order.status ?? '', status: order.status),
+                              trailing: order.status == null ? null : DsStatusChip(label: (order.status ?? '').tr, status: order.status),
                               subtitle: OrderIdLine(
                                 label: "Booking Id :".tr,
                                 id: order.id.toString(),
@@ -600,7 +601,7 @@ class OwnerOrderListScreen extends StatelessWidget {
               controller
                   .vendorSelectedTab(controller.vendorTabTitles[index]);
             },
-            tabs: controller.vendorTabTitles.toList(),
+            tabs: controller.vendorTabTitles.map(OrderUi.tabLabel).toList(),
           ),
           Expanded(
             child: TabBarView(
@@ -633,7 +634,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                                 alignment: AlignmentDirectional.centerStart,
                                 child: DsSectionBadge(section: DsSection.delivery, label: 'Delivery'.tr),
                               ),
-                              trailing: order.status == null ? null : DsStatusChip(label: order.status!, status: order.status),
+                              trailing: order.status == null ? null : DsStatusChip(label: order.status!.tr, status: order.status),
                               subtitle: OrderIdLine(
                                 label: "Order ID".tr,
                                 id: order.id.toString(),
@@ -645,7 +646,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                             const DsGap(DsSpace.sm),
                             // ── Order date ───────────────────
                             if (order.createdAt != null)
-                              _orderDate(context, "Order Date: ${controller.formatDate(order.createdAt!)}"),
+                              _orderDate(context, "${'Order Date:'.tr} ${controller.formatDate(order.createdAt!)}"),
                             // ── Vendor name ──────────────────
                             RecordName(
                               id: order.vendorID,
@@ -677,7 +678,7 @@ class OwnerOrderListScreen extends StatelessWidget {
                             if (order.products != null &&
                                 order.products!.isNotEmpty)
                               DsBadge(
-                                label: "${order.products!.length} item${order.products!.length > 1 ? 's' : ''}",
+                                label: (order.products!.length > 1 ? "@count items" : "@count item").trParams({'count': '${order.products!.length}'}),
                                 icon: Icons.shopping_bag_outlined,
                                 small: true,
                               ),
@@ -765,14 +766,8 @@ class OwnerOrderListScreen extends StatelessWidget {
     Get.bottomSheet(
       StatefulBuilder(
         builder: (context, setState) {
-          final query = searchController.text.trim().toLowerCase();
-          final displayDrivers = query.isEmpty
-              ? availableDrivers
-              : availableDrivers.where((d) {
-                  final name = (d.fullName()).toLowerCase();
-                  final phone = (d.phoneNumber ?? '').toLowerCase();
-                  return name.contains(query) || phone.contains(query);
-                }).toList();
+          // F87: case and accents ignored.
+          final displayDrivers = availableDrivers.where((d) => SearchText.any([d.fullName(), d.phoneNumber], searchController.text)).toList();
 
           return Container(
             padding: const EdgeInsets.all(DsSpace.lg),

@@ -15,7 +15,9 @@ import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/order_history_export.dart';
 import 'package:vendor/utils/order_history_pdf.dart';
+import 'package:vendor/utils/print_language.dart';
 import 'package:vendor/utils/region_service.dart';
+import 'package:vendor/utils/count_words.dart';
 
 /// "Export PDF" of the store's order history over a period: pick the period
 /// and the status (all statuses, or one home tab's), load the orders of the
@@ -90,19 +92,11 @@ class OrderHistoryExportFlow {
       }
       String storeName = shownStore.title ?? '';
       if (shownStore.id != storeId) storeName = (await FireStoreUtils.getVendorById(storeId))?.title ?? '';
-      final List<int> bytes = OrderHistoryPdf.build(
-        range: range,
-        status: status,
-        rows: rows,
-        summary: OrderExportSummary.of(rows),
-        appName: 'spideli Store'.tr,
-        storeName: storeName,
-        generatedAt: DateTime.now(),
-      );
+      final ({List<int> bytes, String fileName}) made = pdf(range, status, rows, storeName: storeName, generatedAt: DateTime.now());
       final Directory dir = await getTemporaryDirectory();
-      fileName = OrderHistoryPdf.fileName(range, status);
+      fileName = made.fileName;
       file = File('${dir.path}/$fileName');
-      await file.writeAsBytes(bytes, flush: true);
+      await file.writeAsBytes(made.bytes, flush: true);
     } catch (e, s) {
       log("Order history PDF failed: $e", stackTrace: s);
       ShowToastDialog.closeLoader();
@@ -127,6 +121,23 @@ class OrderHistoryExportFlow {
   }
 
   static String _shownDay(DateTime day) => DateFormat('dd MMM yyyy').format(day);
+
+  /// The PDF of [rows] and its file name, made in a language the PDF fonts
+  /// can print ([PrintLanguage]: English while the app is in Arabic): every
+  /// text of the document is written inside, with it.
+  static ({List<int> bytes, String fileName}) pdf(OrderExportRange range, OrderExportStatus status, List<OrderExportRow> rows, {required String storeName, required DateTime generatedAt}) =>
+      PrintLanguage.run(() => (
+            bytes: OrderHistoryPdf.build(
+              range: range,
+              status: status,
+              rows: rows,
+              summary: OrderExportSummary.of(rows),
+              appName: 'spideli Store'.tr,
+              storeName: storeName,
+              generatedAt: generatedAt,
+            ),
+            fileName: OrderHistoryPdf.fileName(range, status),
+          ));
 }
 
 /// Period and status picker: a range calendar (today at the latest), the
@@ -239,7 +250,7 @@ class _ExportPeriodSheetState extends State<_ExportPeriodSheet> {
                 const DsGap(DsSpace.sm),
                 Expanded(
                   child: Text(
-                    "@from - @to (@count days)".trParams({
+                    (CountWords.singular(range.dayCount) ? "@from - @to (@count day)" : "@from - @to (@count days)").trParams({
                       'from': OrderHistoryExportFlow._shownDay(range.from),
                       'to': OrderHistoryExportFlow._shownDay(range.to),
                       'count': '${range.dayCount}',

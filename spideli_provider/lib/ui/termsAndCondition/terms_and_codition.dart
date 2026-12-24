@@ -62,7 +62,7 @@ class TermsAndCondition extends StatelessWidget {
                               '''
                   $html
                    ''',
-                              onErrorBuilder: (context, element, error) => Text('$element ${"error: "}$error'),
+                              onErrorBuilder: (context, element, error) => Text('$element ${"error: ".tr}$error'),
                               onLoadingBuilder: (context, element, loadingProgress) => const CircularProgressIndicator(),
                             ),
                           ),

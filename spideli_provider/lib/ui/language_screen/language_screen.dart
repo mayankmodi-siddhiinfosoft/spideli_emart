@@ -1,9 +1,8 @@
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/language_controller.dart';
-import 'package:spideliprovider/services/localization_service.dart';
-import 'package:spideliprovider/services/preferences.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/utils/language_choice.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -76,8 +75,8 @@ class LanguageScreen extends StatelessWidget {
                     expand: true,
                     size: DsButtonSize.lg,
                     onPressed: () {
-                      LocalizationService().changeLocale(controller.selectedLanguage.value);
-                      Preferences.setString(Preferences.languageKey, controller.selectedLanguage.value);
+                      // The same as the sign-in screens' language button.
+                      LanguageChoice.apply(controller.selectedLanguage.value);
                       ShowToastDialog.showToast("Language Changed Successfully".tr);
                     },
                   ),

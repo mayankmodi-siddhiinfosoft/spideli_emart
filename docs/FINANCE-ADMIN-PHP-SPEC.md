@@ -207,6 +207,7 @@ Every payment taken by a gateway in the app creates `payment_receipts/{method}_{
 - **Cards:** `virtual_cards where status == "requested"` → create at the issuer → `active` with `last4, expiryMonth, expiryYear, cardholderName` (the verified KYC name), `network`, `balance`; or `failed` + `reason` + reversal of `feeTxId`. `termination_requested` → close at the issuer, return the balance (posting `platform → wallet`) → `terminated`. A card with `renewalRequestedAt` → create the new card, set `replacedBy` on the old one (and clear `renewalRequestedAt`). `card_limit_settings where status == "pending"` → apply → `applied`. Freeze for security: `status: "frozen"`, `frozenBy: "admin"` (the customer cannot unfreeze it). **Never store the full card number or CVV.**
 - **Billers:** `utility_billers` (name, category, country, currency, account label / hint / pattern, `amountType` due / open / packages, packages, min / max, fees, `published`, `order`).
 - **Transfers / bills / withdrawals** queues: section 5.2.
+- **Transfers to a Spideli user by QR code** (client point 63, 16 Dec 2026): an internal transfer, and its saved recipient, may carry `recipient: { userId }` instead of `{ email }` / `{ phone }` (the code a user shows holds only `SPDPAY:` + their uid). Show such a recipient by `recipientName` / `recipientId`; there is no e-mail or phone (`detail` is `""` on `transfer_beneficiaries`). Nothing for the admin to do: internal transfers complete at once. Current shapes: docs/SPIDELI_FINANCE_ADMIN_WEB_SPEC.md, `money_transfers`.
 
 ---
 

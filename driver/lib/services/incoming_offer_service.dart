@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/app_update.dart';
 import 'package:driver/app/incoming_offer/incoming_offer_dialog.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -811,7 +812,8 @@ class IncomingOfferService {
   // ── Dialog ────────────────────────────────────────────────────────────────
 
   static void _maybeShowDialog() {
-    if (!_appReady || _dialogId != null || _uid == null) return;
+    // Client point 81: no offer over the "Update required" screen.
+    if (!_appReady || _dialogId != null || _uid == null || AppUpdate.blocking) return;
     final DateTime now = DateTime.now();
     final List<IncomingOffer> waiting = offers.values
         .where((o) => o.timed && o.fromServer && !handled.contains(o.orderId) && !answering.contains(o.orderId) && o.deadline.isAfter(now))
@@ -890,7 +892,7 @@ class IncomingOfferService {
         } catch (_) {
           // No currency loaded yet: the bare number.
         }
-        return "${'You must have at least'.tr} $minimum ${'in your wallet to receive orders'.tr}";
+        return "You must have at least @amount in your wallet to receive orders".trParams({'amount': minimum});
       case OfferGate.ownerWallet:
         return "Your owner doesn't have the minimum wallet amount to receive orders. Please contact your owner.".tr;
       case OfferGate.open:

@@ -147,7 +147,7 @@ class _CrRouteFormScreenState extends State<CrRouteFormScreen> {
         padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
         child: Row(
           children: [
-            Icon(Icons.place_outlined, color: c.brand),
+            Icon(Icons.place_outlined, color: c.brandStrong),
             const DsGap(DsSpace.md),
             Expanded(
               child: Column(

@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/currency_model.dart';
 import 'package:driver/utils/order_history_export.dart';
+import 'package:driver/utils/print_language.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:driver/utils/pdf_latin1.dart';
@@ -55,10 +56,6 @@ class OrderHistoryPdfLabels {
 class OrderHistoryPdf {
   OrderHistoryPdf._();
 
-  static final DateFormat _day = DateFormat('dd MMM yyyy');
-  static final DateFormat _dayTime = DateFormat('dd MMM yyyy, hh:mm a');
-  static final DateFormat _time = DateFormat('hh:mm a');
-
   /// Builds the document and returns its bytes.
   ///
   /// [headerLines] are printed under the title (app, driver or company,
@@ -66,6 +63,9 @@ class OrderHistoryPdf {
   /// columns the delivery history card shows. [statusFilter] is the chosen
   /// status filter, translated ("All statuses", a tab or one status), printed
   /// under the period.
+  ///
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic, for the dates and the [labels]' functions.
   static List<int> build({
     required OrderHistoryPdfLabels labels,
     required List<String> headerLines,
@@ -74,7 +74,31 @@ class OrderHistoryPdf {
     required DateTime generatedAt,
     required List<OrderExportRow> rows,
     required bool showEarnings,
+  }) =>
+      PrintLanguage.run(() => _build(
+            labels: labels,
+            headerLines: headerLines,
+            range: range,
+            statusFilter: statusFilter,
+            generatedAt: generatedAt,
+            rows: rows,
+            showEarnings: showEarnings,
+          ));
+
+  static List<int> _build({
+    required OrderHistoryPdfLabels labels,
+    required List<String> headerLines,
+    required ExportDateRange range,
+    String? statusFilter,
+    required DateTime generatedAt,
+    required List<OrderExportRow> rows,
+    required bool showEarnings,
   }) {
+    // Made here, in the document's language (a DateFormat keeps the one it
+    // was made in).
+    final DateFormat day = DateFormat('dd MMM yyyy');
+    final DateFormat dayTime = DateFormat('dd MMM yyyy, hh:mm a');
+    final DateFormat time = DateFormat('hh:mm a');
     final OrderExportSummary summary = OrderExportSummary.of(rows);
     final PdfDocument document = PdfDocument();
     document.pageSettings.size = PdfPageSize.a4;
@@ -86,9 +110,9 @@ class OrderHistoryPdf {
       w.line(line, w.headingFont);
     }
     w.gap(2);
-    w.pair(labels.period, '${_day.format(range.from)} - ${_day.format(range.to)}');
+    w.pair(labels.period, '${day.format(range.from)} - ${day.format(range.to)}');
     if ((statusFilter ?? '').trim().isNotEmpty) w.pair(labels.status, statusFilter!.trim());
-    w.pair(labels.generatedOn, _dayTime.format(generatedAt));
+    w.pair(labels.generatedOn, dayTime.format(generatedAt));
     w.gap(8);
     w.rule();
     w.gap(8);
@@ -122,7 +146,7 @@ class OrderHistoryPdf {
     w.table(columns, [
       for (final OrderExportRow row in rows)
         [
-          '${_day.format(row.createdAt.toLocal())}\n${_time.format(row.createdAt.toLocal())}',
+          '${day.format(row.createdAt.toLocal())}\n${time.format(row.createdAt.toLocal())}',
           shortOrderId(row.orderId),
           [labels.types[row.type] ?? row.type.name, if (row.section.trim().isNotEmpty) row.section.trim()].join('\n'),
           labels.statusLabel(row.status),

@@ -55,6 +55,7 @@ void main() {
 
     test('old data: a section saved without a flag is still left out when named "Banner"', () async {
       await section('old', 'Banner');
+      await section('blank', 'Banner', flag: ' ');
       await section('od', 'Home services', flag: 'ondemand-service');
       expect(await sections(), ['od']);
     });

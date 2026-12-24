@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/service/finance_ledger.dart';
+import 'package:customer/utils/finance_intel_rules.dart' show formatNumber;
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
@@ -153,6 +154,28 @@ class WalletConversion {
   const WalletConversion({required this.from, required this.to, required this.amount, required this.fee, required this.receive, required this.rate});
 }
 
+/// A published rate between two currencies, as the Convert screen lists it
+/// (client point 67): 1 [from] = [rate] [to], from the pair or its inverse
+/// ([WalletRules.latestRate]).
+class WalletRate {
+  final String from;
+  final String to;
+
+  /// 1 [from] = [rate] [to].
+  final double rate;
+  final DateTime observedAt;
+  final String source;
+
+  /// The snapshot document (`exchange_rate_snapshots/{id}`).
+  final String id;
+
+  /// Fresh enough to convert at: no older than the region's
+  /// `convert.maxRateAgeHours` (the age test of [WalletRules.rateOf]).
+  final bool usable;
+
+  const WalletRate({required this.from, required this.to, required this.rate, required this.observedAt, required this.source, required this.id, required this.usable});
+}
+
 /// Statuses of `wallet_operations`.
 abstract final class WalletOps {
   static const String deposit = 'deposit';
@@ -180,7 +203,8 @@ abstract final class WalletRules {
   /// [to]) with [feePercent] taken in [from]. What arrives is rounded down
   /// to the [to] currency's minor unit. Null when nothing would arrive.
   static WalletConversion? conversion({required int amount, required String from, required String to, required double rate, required double feePercent}) {
-    if (amount <= 0 || rate <= 0 || from == to) return null;
+    // A NaN or infinite rate (bad data) converts nothing (client point 67 review).
+    if (amount <= 0 || !rate.isFinite || rate <= 0 || from == to) return null;
     final int fee = (amount * feePercent / 100).round();
     final int net = amount - fee;
     if (net <= 0) return null;
@@ -202,7 +226,8 @@ abstract final class WalletRules {
     for (final s in snapshots) {
       final double r = _num(s['rate']);
       final DateTime? at = toDate(s['observedAt']);
-      if (r <= 0 || at == null || now.difference(at) > maxAge) continue;
+      // `!r.isFinite`: a NaN rate passes `r <= 0` (client point 67 review).
+      if (!r.isFinite || r <= 0 || at == null || now.difference(at) > maxAge) continue;
       double? rate;
       if (s['from'] == from && s['to'] == to) rate = r;
       if (s['from'] == to && s['to'] == from) rate = 1 / r;
@@ -212,6 +237,96 @@ abstract final class WalletRules {
       if (best == null || at.isAfter(best.observedAt)) best = (rate: rate, observedAt: at, source: s['source']?.toString() ?? '', id: s['id']?.toString() ?? '');
     }
     return best;
+  }
+
+  /// The newest rate published for [from] -> [to] in [snapshots], fresh or
+  /// not, for the rates listed on the Convert screen (client point 67): the
+  /// snapshots [rateOf] accepts (a rate > 0, an `observedAt`, the pair, or
+  /// its inverse as 1 / rate; never a cross rate through a third currency),
+  /// with [WalletRate.usable] from [rateOf]'s own age test. So the list and
+  /// the conversion agree: [rateOf] is null exactly when this is null or not
+  /// usable, and otherwise the same snapshot. Null when none is published.
+  /// On a tie of `observedAt` the pair wins over its inverse, as in
+  /// `FinanceWalletService.rate` (it lists the pair first for [rateOf]),
+  /// whatever order [snapshots] come in: the screen's listeners answer in
+  /// any order.
+  static WalletRate? latestRate(List<Map<String, dynamic>> snapshots, String from, String to, DateTime now, Duration maxAge, DateTime? Function(dynamic) toDate) {
+    WalletRate? best;
+    bool bestIsPair = false;
+    for (final s in snapshots) {
+      final double r = _num(s['rate']);
+      final DateTime? at = toDate(s['observedAt']);
+      if (!r.isFinite || r <= 0 || at == null) continue;
+      final bool pair = s['from'] == from && s['to'] == to;
+      double? rate;
+      if (pair) rate = r;
+      if (s['from'] == to && s['to'] == from) rate = 1 / r;
+      if (rate == null) continue;
+      if (best == null || at.isAfter(best.observedAt) || (pair && !bestIsPair && at.isAtSameMomentAs(best.observedAt))) {
+        bestIsPair = pair;
+        best = WalletRate(
+          from: from,
+          to: to,
+          rate: rate,
+          observedAt: at,
+          source: s['source']?.toString() ?? '',
+          id: s['id']?.toString() ?? '',
+          usable: now.difference(at) <= maxAge,
+        );
+      }
+    }
+    return best;
+  }
+
+  /// [rate] (1 [from] = [rate] [to]) as rates are quoted, the stronger
+  /// currency first (client point 67): 1 EUR = 655.957 XAF whichever way
+  /// the money goes, never 1 XAF = 0.001524 EUR. The value has up to 6
+  /// decimals, its thousands separated by spaces.
+  static ({String base, String value, String quote}) quoted(String from, String to, double rate) {
+    final bool flip = rate < 1;
+    return (base: flip ? to : from, value: formatNumber(flip ? 1 / rate : rate, decimals: 6), quote: flip ? from : to);
+  }
+
+  /// "1 EUR = 655.957 XAF" ([quoted]), without direction marks: the screens
+  /// keep it left to right with `ltr`.
+  static String rateLabel(String from, String to, double rate) {
+    final q = quoted(from, to, rate);
+    return '1 ${q.base} = ${q.value} ${q.quote}';
+  }
+
+  /// A rate's value on the Convert screen's rate line (F67 §3.1, 23 Dec
+  /// 2026): at most 4 decimals ("655.957", "1.0825"), and a rate under 1 with
+  /// 4 significant digits ("0.001524"), its thousands separated by spaces.
+  static String rateValue(double rate) {
+    if (!rate.isFinite || rate <= 0) return '-';
+    int decimals = 4;
+    if (rate < 1) decimals = math.min(4 + (-math.log(rate) / math.ln10).floor(), 12);
+    return formatNumber(rate, decimals: decimals);
+  }
+
+  /// The rate line of the Convert screen and its confirmation (F67 §3.1):
+  /// 1 [from] = [rate] [to] in the conversion's own direction, so a swap
+  /// shows the inverse rate ("1 XAF = 0.001524 EUR"); a rate under 1 is also
+  /// quoted the other way, the stronger currency first, as the rates are
+  /// published ("1 XAF = 0.001524 EUR (1 EUR = 655.957 XAF)"). Without
+  /// direction marks: the screens keep it left to right with `ltr`. The rate
+  /// itself is the posted one or its inverse ([rateOf]); nothing else is
+  /// worked out here.
+  static String rateLine(String from, String to, double rate) {
+    final String line = '1 $from = ${rateValue(rate)} $to';
+    if (!rate.isFinite || rate <= 0 || rate >= 1) return line;
+    return '$line (1 $to = ${rateValue(1 / rate)} $from)';
+  }
+
+  /// Every pair of [currencies] once, in the admin's order ("Today's rates"
+  /// on the Convert screen, F67 §3.4): XAF, EUR, USD gives XAF/EUR, XAF/USD
+  /// and EUR/USD.
+  static List<(String, String)> pairsOf(List<String> currencies) {
+    final List<String> list = [...{...currencies}];
+    return [
+      for (int i = 0; i < list.length; i++)
+        for (int j = i + 1; j < list.length; j++) (list[i], list[j]),
+    ];
   }
 
   /// The id of the deposit of a gateway payment: its receipt id

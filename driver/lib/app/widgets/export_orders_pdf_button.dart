@@ -1,4 +1,5 @@
 import 'package:driver/constant/constant.dart';
+import 'package:driver/app/widgets/order_ui.dart';
 import 'package:driver/services/order_history_export_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/fire_store_utils.dart';
@@ -156,7 +157,7 @@ class _StatusDropdown extends StatelessWidget {
       decoration: DsInputDecoration.of(context, prefixIcon: Icons.filter_list_rounded),
       // The closed field shows the choice without the list's indentation.
       selectedItemBuilder: (_) => [
-        for (final OrderExportStatusFilter choice in choices) Text(choice.key.tr, style: plain, overflow: TextOverflow.ellipsis),
+        for (final OrderExportStatusFilter choice in choices) Text(OrderUi.tabLabel(choice.key), style: plain, overflow: TextOverflow.ellipsis),
       ],
       items: [
         for (final OrderExportStatusFilter choice in choices)
@@ -164,7 +165,7 @@ class _StatusDropdown extends StatelessWidget {
             value: choice,
             child: Padding(
               padding: EdgeInsets.only(left: choice.isGroup || choice.isAll ? 0 : DsSpace.lg),
-              child: Text(choice.key.tr, style: choice.isGroup || choice.isAll ? heading : plain, overflow: TextOverflow.ellipsis),
+              child: Text(OrderUi.tabLabel(choice.key), style: choice.isGroup || choice.isAll ? heading : plain, overflow: TextOverflow.ellipsis),
             ),
           ),
       ],

@@ -1,3 +1,6 @@
+import 'package:customer/models/currency_model.dart';
+import 'package:customer/models/section_model.dart';
+import 'package:customer/utils/referral_rules.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/controllers/refer_friend_controller.dart';
@@ -13,16 +16,35 @@ import '../../../themes/show_toast_dialog.dart';
 /// Archetype **G — referral**: a full-bleed promo canvas with the reward as
 /// the hero metric, the code on a glass card with copy, and share below.
 class ReferFriendScreen extends StatelessWidget {
-  const ReferFriendScreen({super.key});
+  /// The service the page was opened from, whose reward it shows. Null from
+  /// Spideli Finance, which opens no service, and from the home menu bar's
+  /// Profile before a service is opened: the page then shows the rewards of
+  /// every service (ReferralReward, client point 72).
+  final SectionModel? section;
+
+  const ReferFriendScreen({super.key, this.section});
+
+  /// [amount] in the customer's currency (RegionService.customerCurrency,
+  /// else the global one); the number alone while no currency is known,
+  /// instead of throwing.
+  static String amountText(num amount) {
+    final CurrencyModel? currency = RegionService.customerCurrency;
+    if (currency == null) return amount == amount.roundToDouble() ? amount.toStringAsFixed(0) : amount.toStringAsFixed(2);
+    return Constant.amountShow(amount: amount.toString(), currency: currency);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return GetX(
-      init: ReferFriendController(),
+    return GetX<ReferFriendController>(
+      init: ReferFriendController(section: section),
+      // Its own controller each time, with the service it was opened from.
+      global: false,
       builder: (controller) {
         final loading = controller.isLoading.value;
-        final referralCode = controller.referralModel.value.referralCode.toString();
-        final reward = Constant.amountShow(amount: Constant.sectionConstantModel!.referralAmount, currency: RegionService.customerCurrency);
+        final String referralCode = controller.code;
+        final bool hasCode = referralCode.isNotEmpty;
+        final ReferralReward reward = controller.reward.value;
+        final String amount = amountText(reward.amount);
         return Scaffold(
           body: DsAsync(
             isLoading: loading,
@@ -61,7 +83,7 @@ class ReferFriendScreen extends StatelessWidget {
                               ),
                               const DsGap(DsSpace.xs),
                               Text(
-                                "$reward ${'Each🎉'.tr}",
+                                reward.upTo ? "${'Up to'.tr} $amount ${'Each🎉'.tr}" : "$amount ${'Each🎉'.tr}",
                                 textAlign: TextAlign.center,
                                 style: DsTypography.metricLg.copyWith(color: Colors.white),
                               ),
@@ -73,7 +95,9 @@ class ReferFriendScreen extends StatelessWidget {
                               ),
                               const DsGap(DsSpace.sm),
                               Text(
-                                "Invite your friends to sign up with Spideli using your code, and you’ll earn @amount after their first successful order! 💸🍔".trParams({'amount': reward}),
+                                reward.upTo
+                                    ? "Invite your friends to sign up with Spideli using your code, and you’ll earn up to @amount after their first successful order! 💸🍔".trParams({'amount': amount})
+                                    : "Invite your friends to sign up with Spideli using your code, and you’ll earn @amount after their first successful order! 💸🍔".trParams({'amount': amount}),
                                 textAlign: TextAlign.center,
                                 style: DsTypography.body.copyWith(color: Colors.white.withValues(alpha: 0.88), fontSize: 15),
                               ),
@@ -92,17 +116,21 @@ class ReferFriendScreen extends StatelessWidget {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(referralCode, style: DsTypography.title.copyWith(color: Colors.white, letterSpacing: 2).tabular),
+                                      // "-" when the code could not be read or made: nothing to copy or share.
+                                      Text(hasCode ? referralCode : '-', style: DsTypography.title.copyWith(color: Colors.white, letterSpacing: 2).tabular),
                                       const DsGap(DsSpace.md),
                                       DsIconButton(
                                         icon: Icons.copy_rounded,
-                                        semanticLabel: "Copied".tr,
+                                        // What the button does; "Copied" is the toast after it.
+                                        semanticLabel: "Copy".tr,
                                         color: Colors.white,
                                         size: 36,
-                                        onPressed: () {
-                                          Clipboard.setData(ClipboardData(text: controller.referralModel.value.referralCode.toString()));
-                                          ShowToastDialog.showToast("Copied".tr);
-                                        },
+                                        onPressed: hasCode
+                                            ? () {
+                                                Clipboard.setData(ClipboardData(text: referralCode));
+                                                ShowToastDialog.showToast("Copied".tr);
+                                              }
+                                            : null,
                                       ),
                                     ],
                                   ),
@@ -114,14 +142,15 @@ class ReferFriendScreen extends StatelessWidget {
                                   label: "Share Code".tr,
                                   icon: Icons.ios_share_rounded,
                                   size: DsButtonSize.lg,
-                                  onPressed: () async {
-                                    await Share.share(
-                                      "Hey there, thanks for choosing Spideli. Hope you love our product. If you do, share it with your friends using code @code and get @amount when the order is completed.".trParams({
-                                        'code': controller.referralModel.value.referralCode.toString(),
-                                        'amount': Constant.amountShow(amount: Constant.sectionConstantModel!.referralAmount.toString(), currency: RegionService.customerCurrency),
-                                      }),
-                                    );
-                                  },
+                                  onPressed: hasCode
+                                      ? () async {
+                                          await Share.share(
+                                            reward.upTo
+                                                ? "Hey there, thanks for choosing Spideli. Hope you love our product. If you do, share it with your friends using code @code and get up to @amount when the order is completed.".trParams({'code': referralCode, 'amount': amount})
+                                                : "Hey there, thanks for choosing Spideli. Hope you love our product. If you do, share it with your friends using code @code and get @amount when the order is completed.".trParams({'code': referralCode, 'amount': amount}),
+                                          );
+                                        }
+                                      : null,
                                 ),
                               ),
                             ]),

@@ -20,8 +20,10 @@ Do not add a new token or package.
 2. **No hard-coded colors.** Use `context.dsColors` (`c.surface`,
    `c.textPrimary`, `c.brand`...). Only exceptions: `Colors.white` on gradient
    or brand surfaces, and `Colors.transparent`. Never use `AppThemeData.primary600/50`
-   (their names are inverted). The brand color comes from `c.brand`, which is
-   read at runtime from Firestore.
+   (their names are inverted). The brand color comes from `c.brand`: the
+   Vendors logo's red `#E51E23` (`AppThemeData.logoBrand`). The admin's
+   Firestore `app_store_color` is no longer applied (Dec 2026). Brand words on
+   a surface use `c.brandStrong`, anything on a brand fill `c.onBrand`.
 3. **Light + dark.** Everything from `context.dsColors` / `context.dsText`
    follows the theme. Existing screens get `isDark` from
    `themeController.isDark.value`. You can keep that `Obx` (it is what triggers
@@ -233,7 +235,7 @@ sliders, date and time pickers, dialogs, bottom sheets, snackbars, tooltips,
 menus and progress indicators. The global input theme only sets hint, label and
 error styles. Borders and fills come from `DsInputDecoration` or `DsTextField`,
 because legacy fields use `InputBorder.none` inside custom boxes.
-`DsBrandTheme` re-themes when the Firestore brand color loads.
+`DsBrandTheme` re-themes when `AppThemeData.primary300` changes; it is the logo's red, which no longer changes at run time.
 Page transitions: `GetMaterialApp(customTransition: DsPageTransition(), transitionDuration: DsMotion.page)`.
 Android gets a shared-axis slide and fade. iOS keeps the native slide with swipe-back.
 Legacy widgets (`RoundedButtonFill`, `RoundedButtonBorder`, `TextFieldWidget`,

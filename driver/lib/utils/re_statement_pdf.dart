@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:driver/models/real_estate_records.dart';
 import 'package:driver/utils/pdf_latin1.dart';
+import 'package:driver/utils/print_language.dart';
 import 'package:driver/utils/real_estate_records_rules.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:driver/utils/receipt_signature.dart';
@@ -83,6 +84,10 @@ abstract final class ReStatementPdf {
 
   /// Builds the document and returns its bytes. [money] writes an amount in
   /// a currency as the app does (with a symbol the font can draw).
+  ///
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic, for [money], [dayText] and the [labels]'
+  /// functions. The caller makes the other texts in the same way.
   static List<int> build({
     required ReStatement statement,
     required ReStatementPdfLabels labels,
@@ -92,6 +97,27 @@ abstract final class ReStatementPdf {
     required String Function(num amount, String currency, String regionId) money,
     required String Function(DateTime day) dayText,
     ReceiptSignature signature = ReceiptSignature.none,
+  }) =>
+      PrintLanguage.run(() => _build(
+            statement: statement,
+            labels: labels,
+            monthLabel: monthLabel,
+            ownerName: ownerName,
+            generatedOn: generatedOn,
+            money: money,
+            dayText: dayText,
+            signature: signature,
+          ));
+
+  static List<int> _build({
+    required ReStatement statement,
+    required ReStatementPdfLabels labels,
+    required String monthLabel,
+    required String ownerName,
+    required String generatedOn,
+    required String Function(num amount, String currency, String regionId) money,
+    required String Function(DateTime day) dayText,
+    required ReceiptSignature signature,
   }) {
     final PdfDocument document = PdfDocument();
     document.pageSettings.size = PdfPageSize.a4;

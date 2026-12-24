@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart' show FieldValue;
 import 'package:customer/utils/finance_intel_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -163,6 +165,24 @@ void main() {
     expect(n.category, 'news');
     expect(FinanceNews.fromMap({'id': 'n2', 'published': true, 'title': 'x', 'source': 'y', 'url': 'https://a.example', 'category': 'analysis', 'publishedAt': DateTime(2026)}, d)!.url, 'https://a.example');
     expect(FinanceNews.fromMap({'id': 'n3', 'published': true, 'title': 'x', 'publishedAt': DateTime(2026)}, d), isNull);
+  });
+
+  test('news, point 75: the newest 60, newest first (the same time by id, as Firestore); an item that cannot be read never fails the others', () {
+    Map<String, dynamic> row(String id, Object? at) => {'id': id, 'published': true, 'title': 'T $id', 'source': 'BEAC', 'publishedAt': at};
+    // A converter that fails on one stored value: that item alone is left out.
+    DateTime? breaks(dynamic v) => v == 'breaks' ? throw StateError('unreadable') : d(v);
+    final rows = [
+      for (int h = 0; h < 65; h++) row('h$h', DateTime(2026, 12, 1).add(Duration(hours: h))),
+      row('tie_a', DateTime(2026, 12, 9)),
+      row('tie_b', DateTime(2026, 12, 9)),
+      row('broken', 'breaks'),
+      row('undated', null),
+    ]..shuffle(math.Random(75));
+    final ids = [for (final n in FinanceNews.latest(rows, breaks)) n.id];
+    expect(ids, ['tie_b', 'tie_a', for (int h = 64; h >= 7; h--) 'h$h']);
+    expect(FinanceNews.shown, 60);
+    expect([for (final n in FinanceNews.latest(rows, breaks, max: 3)) n.id], ['tie_b', 'tie_a', 'h64']);
+    expect(FinanceNews.latest(const [], d), isEmpty);
   });
 
   group('watchlist', () {

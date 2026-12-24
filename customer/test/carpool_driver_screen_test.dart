@@ -14,6 +14,7 @@ import 'package:customer/utils/transaction_guard.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:flutter_google_places_hoc081098/google_maps_webservice_places.dart' show AddressComponent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
@@ -701,5 +702,19 @@ void main() {
     expect(cpPointFromPlace(name: ' ', formattedAddress: 'Bonapriso, Douala', latitude: 4.0, longitude: 9.7)!.name, 'Bonapriso');
     expect(cpPointFromPlace(name: '', latitude: 4.0, longitude: 9.7)!.name, '4.0000, 9.7000');
     expect(cpPointFromPlace(name: 'X', latitude: null, longitude: 9.7), isNull);
+  });
+
+  test('a place found with Google\'s search keeps its country, for the ride\'s region (client point 68); never written', () {
+    const List<AddressComponent> mvan = [
+      AddressComponent(types: ['locality', 'political'], longName: 'Yaoundé', shortName: 'Yaoundé'),
+      AddressComponent(types: ['country', 'political'], longName: 'Cameroon', shortName: 'CM'),
+    ];
+    expect(cpCountryOf(mvan), 'CM');
+    expect(cpCountryOf(const [AddressComponent(types: ['locality'], longName: 'Yaoundé', shortName: 'Yaoundé')]), '');
+    final CpPoint p = cpPointFromPlace(name: 'Gare routière de Mvan', formattedAddress: 'Mvan, Yaoundé, Cameroun', latitude: 3.83, longitude: 11.52, countryCode: cpCountryOf(mvan))!;
+    expect(p.countryCode, 'CM');
+    expect(p.toJson(), {'name': 'Gare routière de Mvan', 'address': 'Mvan, Yaoundé, Cameroun', 'latitude': 3.83, 'longitude': 11.52});
+    expect(cpPointFromPlace(name: 'X', latitude: 4.0, longitude: 9.7, countryCode: ' cm ')!.countryCode, 'CM');
+    expect(CpPoint.fromJson(p.toJson()).countryCode, '', reason: 'a stored place has none');
   });
 }

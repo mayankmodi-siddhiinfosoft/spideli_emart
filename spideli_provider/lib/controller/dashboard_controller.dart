@@ -131,7 +131,7 @@ class DashBoardController extends GetxController {
       Get.offAll(() => AuthScreen());
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Error while logging out: $e".tr);
+      ShowToastDialog.showToast('Error while logging out: @error'.trParams({'error': '$e'}));
     }
   }
 

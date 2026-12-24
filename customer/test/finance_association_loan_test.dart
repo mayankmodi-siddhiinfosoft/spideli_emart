@@ -92,7 +92,7 @@ void main() {
       expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'group', groupSetting: true), isTrue);
       expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'group'), isTrue, reason: 'unread: required');
       expect(LoanChecks.guarantorRequired(cfg, isPublic: false, tontineType: 'association', groupSetting: true), isFalse);
-      expect(LoanChecks.guarantorRequired(cfg, isPublic: true, groupSetting: false), isTrue, reason: "the Loan Centre's own setting");
+      expect(LoanChecks.guarantorRequired(cfg, isPublic: true, groupSetting: false), isTrue, reason: 'the Loan Centre: always');
       expect([for (final t in ['professional', 'association', ' association ', 'group', '', null, 'cooperative']) LoanChecks.sponsorAnswers(t)], [true, true, true, false, false, false, false]);
       // The setting is read on its own, even from incomplete settings.
       expect([
@@ -128,14 +128,14 @@ void main() {
       expect(salary(amount: 90002).loanCap, 30000);
     });
 
-    test('the Loan Centre follows its own setting, whatever the type', () {
+    test('the Loan Centre always asks for a guarantor (F41 §1, re-sent 23 Dec 2026), whatever the type or its old setting', () {
       expect(LoanChecks.guarantorRequired(cfg, isPublic: true), isTrue);
       expect(LoanChecks.guarantorRequired(cfg, isPublic: true, tontineType: 'association'), isTrue);
       final open = LendingConfig.parse({
         ..._lendingCfg,
         'loanCentre': {'guarantorRequired': false},
       })!;
-      expect(LoanChecks.guarantorRequired(open, isPublic: true), isFalse);
+      expect(LoanChecks.guarantorRequired(open, isPublic: true), isTrue, reason: 'the admin approves a Loan Centre loan only once its guarantor has accepted');
       // The Loan Centre's setting never changes what a tontine asks.
       expect(LoanChecks.guarantorRequired(open, isPublic: false, tontineType: 'group'), isTrue);
       expect(LoanChecks.guarantorRequired(open, isPublic: false, tontineType: 'association'), isFalse);
@@ -290,6 +290,29 @@ void main() {
       await tontine('t1', null);
       await expectLater(apply('loan1', 't1'), _reason('guarantor_required'));
       expect(await read('loan_applications/loan1'), isNull);
+    });
+
+    test('the Loan Centre still asks for one, even where its old setting says no (F41 §3.4): refused, and nothing is written', () async {
+      final LendingConfig open = LendingConfig.parse({
+        ..._lendingCfg,
+        'loanCentre': {'guarantorRequired': false},
+      })!;
+      expect(open.loanCentreGuarantorRequired, isFalse, reason: 'the region says no');
+      await expectLater(
+          FinanceLendingService.apply(
+            loanId: 'lc1',
+            config: open,
+            amount: 3500,
+            currency: 'XAF',
+            purpose: 'business',
+            durationMonths: 6,
+            repaymentFrequency: 'monthly',
+            description: '',
+            visibility: 'public',
+          ),
+          _reason('guarantor_required'));
+      expect(await read('loan_applications/lc1'), isNull);
+      expect(await read('loan_offers/lc1'), isNull);
     });
 
     test('a Group tontine with a guarantor: the request waits for their answer', () async {

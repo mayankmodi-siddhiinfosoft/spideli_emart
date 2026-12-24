@@ -6,7 +6,9 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/collection_name.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/carpool_model.dart';
+import 'package:customer/models/region_model.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
+import 'package:customer/models/zone_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/carpool_rules.dart';
 import 'package:customer/utils/region_service.dart';
@@ -15,6 +17,7 @@ import 'package:customer/utils/utils.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_polyline_points/flutter_polyline_points.dart';
+import 'package:geocoding/geocoding.dart' show Geocoding, Placemark;
 import 'package:http/http.dart' as http;
 
 // Spideli Carpool for people (APP-SPEC-CARPOOL-PEOPLE.md, phase 1, and
@@ -89,6 +92,12 @@ abstract final class CarpoolService {
   @visibleForTesting
   static Future<({double latitude, double longitude})?> Function() positionSource = _position;
 
+  /// The country of a position (ISO code), null when the geocoder does not
+  /// say: the phone's geocoder, as RegionService finds the customer's
+  /// country ([withCountry]).
+  @visibleForTesting
+  static Future<String?> Function(double latitude, double longitude) countrySource = _geocodedCountry;
+
   /// The signed-in customer's id ('' for a guest).
   static String get uid => uidSource();
 
@@ -149,6 +158,7 @@ abstract final class CarpoolService {
     _profiles.clear();
     _routes.clear();
     _types = null;
+    _countries.clear();
   }
 
   /// The published rides of the Carpool section [sectionId] (phase 1 3.3):
@@ -682,14 +692,68 @@ abstract final class CarpoolService {
   // The driver (phase 1 3.5, phase 2 3.2)
   // ---------------------------------------------------------------------------
 
-  /// The region and currency of a ride starting at [from]: the delivery
-  /// zone's region there, else the customer's; null when Spideli has none.
-  static ({String regionId, String currency})? regionOf(CpPoint from) {
-    final String? region = RegionService.regionAt(from.latitude, from.longitude) ?? RegionService.customerRegionId;
-    if (region == null || region.isEmpty) return null;
-    final String currency = (RegionService.currencyForRegion(region)?.code ?? '').trim().toUpperCase();
-    if (currency.isEmpty) return null;
-    return (regionId: region, currency: currency);
+  /// The region and currency of a carpool place [from] (a ride's start),
+  /// null when Spideli does not serve it for Carpool: [CpRules.servedRegion]
+  /// (APP-SPEC-F68-CARPOOL-DEPARTURE-SERVED 3) on the zones and regions read
+  /// ([RegionService.allZones], [RegionService.allRegions]), the Carpool
+  /// section's [sectionRegionIds] (empty: every region) and [sectionActive],
+  /// and the customer's current region ([RegionService.customerRegionId]).
+  /// The publish form and [publishRide] both call it: pass [from] as
+  /// [withCountry] gives it, so the start's own country guards it.
+  static ({String regionId, String currency})? regionOf(CpPoint from, {List<String> sectionRegionIds = const [], bool sectionActive = true}) => CpRules.servedRegion(
+    from,
+    zones: [
+      for (final ZoneModel z in RegionService.allZones)
+        CpZoneInfo(
+          id: z.id ?? '',
+          // As the app reads zones and regions everywhere: only an explicit
+          // `publish: false` hides one.
+          publish: z.publish != false,
+          area: [for (final GeoPoint p in z.area ?? const <GeoPoint>[]) (p.latitude, p.longitude)],
+          regionId: z.regionId ?? '',
+          regionIds: z.regionIds ?? const [],
+        ),
+    ],
+    regions: [
+      for (final RegionModel r in RegionService.allRegions)
+        if (r.id != null)
+          CpRegionInfo(id: r.id!, publish: r.publish, currency: RegionService.currencyForRegion(r.id)?.code ?? '', countryCode: r.countryCode ?? '', zoneIds: r.zoneIds),
+    ],
+    sectionRegionIds: sectionRegionIds,
+    sectionActive: sectionActive,
+    customerRegion: RegionService.customerRegionId,
+  );
+
+  /// Countries found by position ("latitude,longitude" -> ISO code).
+  static final Map<String, Future<String>> _countries = {};
+
+  /// [p] with the country it lies in ([CpPoint.countryCode]): the one it
+  /// came with (Google's place details, the map's address), else its
+  /// position geocoded ([countrySource]), once per position; [p] as it is
+  /// when the country cannot be found (tried again next time). The form and
+  /// [publishRide] both find the start's country here, so the service
+  /// checks the ride's region with the same country as the form.
+  static Future<CpPoint> withCountry(CpPoint p) async {
+    if (CpRules.isoCountry(p.countryCode).isNotEmpty || !p.located) return p;
+    final String key = '${p.latitude},${p.longitude}';
+    final Future<String> finding = _countries.putIfAbsent(key, () => _countryAt(p.latitude!, p.longitude!));
+    final String iso = await finding;
+    if (iso.isEmpty && identical(_countries[key], finding)) _countries.remove(key);
+    return iso.isEmpty ? p : p.withCountry(iso);
+  }
+
+  static Future<String> _countryAt(double latitude, double longitude) async {
+    try {
+      return CpRules.isoCountry(await countrySource(latitude, longitude).timeout(TransactionGuard.readLimit));
+    } catch (e) {
+      debugPrint('carpool: the place\'s country not found (${e.runtimeType})');
+      return '';
+    }
+  }
+
+  static Future<String?> _geocodedCountry(double latitude, double longitude) async {
+    final List<Placemark> places = await Geocoding().placemarkFromCoordinates(latitude, longitude);
+    return places.isEmpty ? null : places.first.isoCountryCode;
   }
 
   /// The signed-in customer's rides as the server has them (their departures
@@ -700,21 +764,33 @@ abstract final class CarpoolService {
   }
 
   /// Publishes the signed-in customer's ride [draft] in the Carpool section
-  /// [sectionId], priced in [currency] of [regionId] (phase 1 2.5): only when
-  /// the section's settings allow it (Verify Publish, hours between rides,
-  /// the price range around the suggested price), read again from the
-  /// server. Returns the ride as written, so its page shows at once (the
-  /// first read of a ride written by a transaction waits for the server).
-  /// Throws [CpRideException] when the ride cannot be published.
-  static Future<CpRide> publishRide({required CpRideDraft draft, required String sectionId, required String regionId, required String currency}) async {
+  /// [sectionId] (phase 1 2.5), in the region of its start among the
+  /// section's regions and that region's currency ([regionOf], F68): only
+  /// when the section's settings allow it (Verify Publish, hours
+  /// between rides, the price range around the suggested price), read again
+  /// from the server. Returns the ride as written, so its page shows at once
+  /// (the first read of a ride written by a transaction waits for the
+  /// server). Throws [CpRideException] when the ride cannot be published.
+  static Future<CpRide> publishRide({required CpRideDraft draft, required String sectionId}) async {
     final String uid = uidSource();
     if (uid.isEmpty) throw StateError('sign_in_required');
     // Before the settings are read: the parcels are checked with them and
-    // the item types.
-    final CpProblem? first = CpRules.rideProblem(draft.withoutParcels, now: now(), currency: currency, regionId: regionId);
+    // the item types; the prices in the currency of the start's region (the
+    // same rule, the section's regions not read yet: the region is decided
+    // below).
+    final CpProblem? first = CpRules.rideProblem(draft.withoutParcels, now: now(), currency: regionOf(draft.from)?.currency ?? '');
     if (first != null) throw CpRideException(first);
     await TransactionGuard.requireOnline();
     final CpSettings s = await settings(sectionId, fresh: true);
+    // The same rule as the form, from the start in the same country (the
+    // form's, which the draft carries; else found here the same way) and
+    // with the section's regions as the server has them: the ride's region
+    // and currency.
+    await RegionService.ensureLoaded();
+    final CpPoint start = await withCountry(draft.from);
+    final ({String regionId, String currency})? where = regionOf(start, sectionRegionIds: s.regionIds, sectionActive: s.active);
+    if (where == null) throw const CpRideException.key(CpRules.noStartRegionKey);
+    final String regionId = where.regionId, currency = where.currency;
     final CpProfile me = await myProfileFromServer();
     if (!CpRules.mayPublish(s, approved: me.approved)) throw const CpRideException.key(notApprovedKey);
     final List<CpRide> mine = await _myRidesFromServer(uid);

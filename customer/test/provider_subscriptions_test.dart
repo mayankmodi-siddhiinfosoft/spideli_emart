@@ -1,16 +1,20 @@
 // Client point 114 (APP-SPEC-114-PROVIDER-SUBSCRIPTIONS): a provider's
-// subscription plans on the provider's page, bought on the website the F14
-// way (question 2: the app writes a checkout request and opens the website's
-// page for it), and the customer's provider subscriptions.
-import 'dart:async';
-
+// subscription plans on the provider's page and on its services' pages, and
+// the customer's provider subscriptions. 23 Dec 2026 (the client): paying in
+// the app waits for the website's server API (ProviderSubscriptionPay); until
+// then Subscribe shows the plan and "coming soon", and nothing is written.
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
+import 'package:customer/lang/app_ar.dart';
+import 'package:customer/lang/app_en.dart';
+import 'package:customer/lang/app_fr.dart';
 import 'package:customer/models/currency_model.dart';
+import 'package:customer/models/provider_serivce_model.dart';
 import 'package:customer/models/provider_subscription_model.dart';
 import 'package:customer/models/user_model.dart';
-import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
+import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/on_demand_details_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_plans_section.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/provider_subscription_service.dart';
@@ -128,52 +132,33 @@ void main() {
     });
   });
 
-  group('the checkout request (spec 3.5; question 2 answered yes)', () {
+  group('paying waits for the website\'s server API (23 Dec 2026)', () {
     final plan = ProviderSubscriptionPlan.fromJson(planDoc('monthly'), id: 'monthly');
-    const requestKeys = {'id', 'planId', 'providerId', 'customerId', 'method', 'regionId', 'sectionId', 'source', 'status', 'createdAt'};
 
-    test('exactly the request: the plan, the provider, the customer and the method; status created, source app, server time; never an amount', () {
-      final r = ProviderSubscriptionCheckouts.request(id: 'psc_Ab12Cd34', plan: plan, customerId: 'amina', method: 'mycoolpay');
-      expect(r.keys.toSet(), requestKeys);
-      expect((r['id'], r['planId'], r['providerId'], r['customerId'], r['method'], r['regionId'], r['sectionId']), ('psc_Ab12Cd34', 'monthly', 'p1', 'amina', 'mycoolpay', 'yde', 'ondemand'));
-      expect((r['source'], r['status']), ('app', 'created'));
-      expect(r['createdAt'], FieldValue.serverTimestamp());
-      for (final String serverOnly in ['amount', 'price', 'currency', 'days', 'adminCommission', 'adminCommissionType', 'adminCommissionRate', 'providerEarning', 'plan', 'subscriptionId', 'paymentId']) {
-        expect(r.containsKey(serverOnly), isFalse, reason: '$serverOnly: the website\'s server works it out');
-      }
-    });
-
-    test('the methods a request may name, as the website names them', () {
-      expect(ProviderSubscriptionCheckouts.methods, ['wallet', 'mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi']);
-      for (final m in ['stripe', 'paypal', 'cod', 'Wallet', 'myCoolPay', '', null]) {
-        expect(ProviderSubscriptionCheckouts.isMethod(m), isFalse, reason: '$m');
-      }
-      expect(ProviderSubscriptionCheckouts.newId('Ab12'), 'psc_Ab12');
-    });
-
-    test('created in Firestore with a psc_ id, as the request alone: nothing else is written', () async {
+    test('switched off, and the call is not wired: it charges nothing and writes nothing', () async {
       final db = FakeFirebaseFirestore();
       FireStoreUtils.fireStore = db;
-      ProviderSubscriptionService.uidSource = () => 'amina';
-      final String id = await ProviderSubscriptionService.createCheckout(plan: plan, method: 'wallet');
-      await pumpEventQueue();
-      expect(id, startsWith('psc_'));
-      expect(id.length, 'psc_'.length + 20, reason: 'a Firestore auto id');
-      final Map<String, dynamic> stored = (await db.collection('provider_subscription_checkouts').doc(id).get()).data()!;
-      expect(stored.keys.toSet(), requestKeys);
-      expect((stored['id'], stored['customerId'], stored['method'], stored['status'], stored['source']), (id, 'amina', 'wallet', 'created', 'app'));
-      expect(stored['createdAt'], isA<Timestamp>(), reason: 'the server time');
-      for (final String collection in ['provider_subscriptions', 'provider_subscription_payments', 'wallet', 'users']) {
+      expect(ProviderSubscriptionPay.available, isFalse);
+      await expectLater(ProviderSubscriptionPay.start(plan: plan, method: 'wallet'), throwsUnsupportedError);
+      for (final String collection in ['provider_subscription_checkouts', 'provider_subscriptions', 'provider_subscription_payments', 'wallet', 'users']) {
         expect((await db.collection(collection).get()).docs, isEmpty, reason: '$collection: only the website\'s server writes it');
       }
     });
 
-    test('never another method, nor without a signed-in customer', () async {
-      FireStoreUtils.fireStore = FakeFirebaseFirestore();
-      ProviderSubscriptionService.uidSource = () => 'amina';
-      await expectLater(ProviderSubscriptionService.createCheckout(plan: plan, method: 'stripe'), throwsArgumentError);
-      ProviderSubscriptionService.uidSource = () => '';
-      await expectLater(ProviderSubscriptionService.createCheckout(plan: plan, method: 'wallet'), throwsStateError);
+    test('the methods a purchase may name, as the website names them', () {
+      expect(ProviderSubscriptionCheckouts.methods, ['wallet', 'mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi']);
+      for (final m in ['stripe', 'paypal', 'cod', 'Wallet', 'myCoolPay', '', null]) {
+        expect(ProviderSubscriptionCheckouts.isMethod(m), isFalse, reason: '$m');
+      }
+    });
+
+    test('the customer\'s wallet line of a plan (spec 3.4) opens My provider subscriptions, in the app\'s language', () {
+      expect(ProviderSubscriptionWalletLine.isSubscription(WalletTransactionModel(id: 'psc_Ab12_c', note: 'Provider subscription', isTopup: false)), isTrue);
+      expect(ProviderSubscriptionWalletLine.isSubscription(WalletTransactionModel(id: 'psc_Ab12_c')), isTrue, reason: 'by its id');
+      expect(ProviderSubscriptionWalletLine.isSubscription(WalletTransactionModel(id: 'w1', note: ' Provider subscription ')), isTrue, reason: 'by its note');
+      expect(ProviderSubscriptionWalletLine.isSubscription(WalletTransactionModel(id: 'w2', note: 'Wallet Top-up')), isFalse);
+      expect(ProviderSubscriptionWalletLine.isSubscription(WalletTransactionModel(id: 'psc_Ab12_p', note: 'Subscription payment')), isFalse, reason: 'the provider\'s line, never in a customer\'s wallet');
+      expect((enUS['Provider subscription'], frFR['Provider subscription'], arAR['Provider subscription']), ('Provider subscription', 'Abonnement à un prestataire', 'اشتراك لدى مقدم خدمة'));
     });
   });
 
@@ -230,33 +215,7 @@ void main() {
     });
   });
 
-  group('the website\'s page (question 2) and its errors, as F14 handles them', () {
-    const id = 'psc_Ab12Cd34Ef56Gh78Ij90';
-    final page = ProviderSubscriptionCheckouts.page(id);
-
-    test('the page of the request', () {
-      expect(page.toString(), 'https://spideli.com/provider-subscription/app/psc_Ab12Cd34Ef56Gh78Ij90');
-    });
-
-    test('Retry only when this page is not found or failing; F14 keeps its own page', () {
-      bool e(int status, {Uri? uri, Uri? started, bool shown = false}) => FinanceTopups.pageError(status: status, uri: uri, started: started, shown: shown, id: id, pageUri: page);
-      expect(e(404, uri: page), isTrue, reason: 'Android: not built yet, or the request unknown');
-      expect(e(404, started: page), isTrue, reason: 'iOS names no page: the one started stands in');
-      expect(e(500, uri: page), isTrue);
-      expect(e(503, started: page), isTrue);
-      expect(e(404, uri: Uri.parse('https://www.spideli.com/provider-subscription/app/$id/')), isTrue);
-      for (final refusal in [400, 403, 410, 422]) {
-        expect(e(refusal, uri: page), isFalse, reason: '$refusal: the website\'s own answer, which the customer reads');
-      }
-      expect(e(404, uri: page, shown: true), isFalse, reason: 'once shown, the page\'s forms answer for themselves');
-      expect(e(404, uri: FinanceTopups.page(id)), isFalse, reason: 'a top-up\'s page is not this one');
-      expect(e(404, uri: Uri.parse('https://spideli.com/provider-subscription/monthly')), isFalse, reason: 'the signed-in website page');
-      expect(e(404, uri: Uri.parse('https://pay.mycoolpay.example/checkout/$id')), isFalse, reason: 'the gateway\'s page shows its own answer');
-      // F14 unchanged: without pageUri, the top-up's own page.
-      expect(FinanceTopups.pageError(status: 404, uri: FinanceTopups.page(id), shown: false, id: id), isTrue);
-      expect(FinanceTopups.pageError(status: 404, uri: page, shown: false, id: id), isFalse);
-    });
-
+  group('what a purchase\'s status tells the customer (spec 3.5)', () {
     test('what each status tells the customer, and where they go next (spec 3.5)', () {
       expect((ProviderSubscriptionCheckouts.title(TopupStatus.completed), ProviderSubscriptionCheckouts.message(TopupStatus.completed)),
           ('Subscribed successfully', 'Your subscription is active. You will find it in My provider subscriptions.'));
@@ -273,143 +232,6 @@ void main() {
       expect((ProviderSubscriptionCheckouts.title(null), ProviderSubscriptionCheckouts.message(null)), ('Payment not confirmed', reassure));
       expect([ProviderSubscriptionCheckouts.next(TopupStatus.paying), ProviderSubscriptionCheckouts.next(null)], [CheckoutNext.close, CheckoutNext.close], reason: 'it may still complete');
       expect([for (final s in TopupStatus.values) s.key], ['created', 'paying', 'completed', 'failed', 'paid_not_credited'], reason: 'the statuses of spec 3.5');
-    });
-  });
-
-  group('F14\'s in-app browser on the request\'s page', () {
-    const id = 'psc_Ab12Cd34Ef56Gh78Ij90';
-    final page = ProviderSubscriptionCheckouts.page(id).toString();
-
-    // The "Payment in progress" banner spins: never pumpAndSettle while it shows.
-    Future<void> settle(WidgetTester tester) async {
-      for (int i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 150));
-      }
-    }
-
-    Future<(Map<String, dynamic>?, bool)> run(WidgetTester tester, StreamController<Map<String, dynamic>?> status, Future<void> Function() during,
-        {Future<Map<String, dynamic>?> Function()? readNow}) async {
-      Map<String, dynamic>? result;
-      bool closed = false;
-      await tester.pumpWidget(GetMaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () async {
-                result = await Navigator.of(context).push<Map<String, dynamic>?>(MaterialPageRoute(
-                  builder: (_) => FinanceTopupScreen(
-                    topupId: id,
-                    title: 'MyCoolPay',
-                    page: ProviderSubscriptionCheckouts.page(id),
-                    leaveMessage: ProviderSubscriptionCheckouts.leaveMessage,
-                    showWebView: false,
-                    status: status.stream,
-                    readNow: readNow ?? () async => null,
-                  ),
-                ));
-                closed = true;
-              },
-              child: const Text('subscribe'),
-            ),
-          ),
-        ),
-      ));
-      await tester.tap(find.text('subscribe'));
-      await settle(tester);
-      await during();
-      return (result, closed);
-    }
-
-    testWidgets('this page not found (not built yet) or failing: the panel and Retry, in Android\'s order and iOS\'s', (tester) async {
-      final status = StreamController<Map<String, dynamic>?>();
-      await run(tester, status, () async {
-        final s = tester.state<FinanceTopupScreenState>(find.byType(FinanceTopupScreen));
-        // Android, as seen on the phone: the HTTP error, then started, then finished.
-        s.httpError(404, Uri.parse(page));
-        s.pageStarted(page);
-        s.pageFinished(page);
-        await settle(tester);
-        expect(find.text('Could not open the payment page.'), findsOneWidget);
-        await tester.tap(find.text('Retry'));
-        await tester.pump();
-        // iOS: started, then the HTTP error naming no page, then finished.
-        s.pageStarted(page);
-        s.httpError(500, null);
-        s.pageFinished(page);
-        await settle(tester);
-        expect(find.text('Retry'), findsOneWidget, reason: 'iOS: answered again, Retry is back');
-        await tester.tap(find.text('Retry'));
-        await tester.pump();
-        s.pageStarted(page);
-        s.pageFinished(page);
-        await settle(tester);
-        expect(find.text('Could not open the payment page.'), findsNothing, reason: 'the page loaded');
-        status.add({'status': 'completed'});
-        await settle(tester);
-      });
-      unawaited(status.close());
-    });
-
-    testWidgets('another page\'s 404, or the website\'s own refusal, is shown as it is', (tester) async {
-      final status = StreamController<Map<String, dynamic>?>();
-      await run(tester, status, () async {
-        final s = tester.state<FinanceTopupScreenState>(find.byType(FinanceTopupScreen));
-        s.pageStarted(page);
-        s.httpError(404, FinanceTopups.page(id));
-        s.httpError(410, Uri.parse(page));
-        s.httpError(403, null);
-        s.pageFinished(page);
-        await settle(tester);
-        expect(find.text('Could not open the payment page.'), findsNothing);
-        status.add({'status': 'completed'});
-        await settle(tester);
-      });
-      unawaited(status.close());
-    });
-
-    testWidgets('created, then paying (banner), then completed: closes with the request', (tester) async {
-      final status = StreamController<Map<String, dynamic>?>();
-      final (r, closed) = await run(tester, status, () async {
-        status.add({'status': 'created'});
-        await tester.pump();
-        expect(find.text('Payment in progress'), findsNothing);
-        status.add({'status': 'paying'});
-        await tester.pump();
-        expect(find.text('Payment in progress'), findsOneWidget);
-        status.add({'status': 'completed', 'subscriptionId': 'ps_1'});
-        await settle(tester);
-      });
-      expect((closed, r?['status'], r?['subscriptionId']), (true, 'completed', 'ps_1'));
-      unawaited(status.close());
-    });
-
-    testWidgets('failed and paid_not_credited close too', (tester) async {
-      for (final s in ['failed', 'paid_not_credited']) {
-        final status = StreamController<Map<String, dynamic>?>();
-        final (r, closed) = await run(tester, status, () async {
-          status.add({'status': s, 'failureReason': 'refused'});
-          await settle(tester);
-        });
-        expect((closed, r?['status'], r?['failureReason']), (true, s, 'refused'));
-        unawaited(status.close());
-      }
-    });
-
-    testWidgets('leaving asks first, in the subscription\'s words; the request\'s own last word comes back', (tester) async {
-      final status = StreamController<Map<String, dynamic>?>();
-      final (r, closed) = await run(tester, status, () async {
-        status.add({'status': 'created'});
-        await tester.pump();
-        await tester.tap(find.byIcon(Icons.arrow_back));
-        await settle(tester);
-        expect(find.text('Leave the payment?'), findsOneWidget);
-        expect(find.text(ProviderSubscriptionCheckouts.leaveMessage), findsOneWidget);
-        expect(find.text('If you already paid, the money reaches your wallet once the payment is confirmed, even if you leave.'), findsNothing, reason: 'a subscription, not a top-up');
-        await tester.tap(find.text('Leave'));
-        await settle(tester);
-      }, readNow: () async => {'status': 'paying'});
-      expect((closed, r?['status']), (true, 'paying'), reason: 'the website had just started it: never "not started"');
-      unawaited(status.close());
     });
   });
 
@@ -448,7 +270,20 @@ void main() {
       await db.collection('settings').doc('pispi_settings').set({'isEnabled': true});
     });
 
-    tearDown(() => Constant.userModel = null);
+    tearDown(() {
+      Constant.userModel = null;
+      ProviderSubscriptionPay.available = false;
+      ProviderSubscriptionPay.start = ProviderSubscriptionPay.notWired;
+    });
+
+    /// Nothing a purchase writes is there: no checkout, subscription, payment
+    /// or wallet line, and the customer's balance as it was.
+    Future<void> nothingWritten({num? balance}) async {
+      for (final String collection in ['provider_subscription_checkouts', 'provider_subscriptions', 'provider_subscription_payments', 'wallet']) {
+        expect((await db.collection(collection).get()).docs, isEmpty, reason: '$collection: nothing is bought in the app yet');
+      }
+      if (balance != null) expect((await db.collection('users').doc('amina').get()).data()?['wallet_amount'], balance);
+    }
 
     testWidgets('the enabled plans: title, price in the plan\'s currency, monthly or annual, what it includes, Subscribe', (tester) async {
       await phone(tester);
@@ -476,7 +311,49 @@ void main() {
       expect(find.text('Subscribe'), findsNothing);
     });
 
-    testWidgets('a guest sees the plans and is asked to sign in to subscribe', (tester) async {
+    testWidgets('23 Dec 2026: Subscribe shows the plan and "coming soon"; no request is written, nothing is charged', (tester) async {
+      await phone(tester);
+      Constant.userModel = UserModel(id: 'amina', walletAmount: 25000);
+      await db.collection('users').doc('amina').set({'id': 'amina', 'wallet_amount': 25000});
+      await tester.pumpWidget(section('p1'));
+      await settle(tester);
+      await tester.tap(find.text('Subscribe').first);
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ProviderSubscribeScreen), findsNothing, reason: 'no payment methods, no Pay Now');
+      expect(find.byType(DsSheet), findsOneWidget);
+      final Finder sheet = find.byType(DsSheet);
+      expect(find.descendant(of: sheet, matching: find.text('Home cleaning monthly')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('20000 FCFA')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('Monthly')), findsWidgets);
+      expect(find.descendant(of: sheet, matching: find.text('2 visits a month')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('Kitchen and living room')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('Awa Ndiaye')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text(ProviderSubscriptionPay.comingSoon)), findsOneWidget);
+      expect(find.text('Pay Now'), findsNothing);
+      await tester.tap(find.descendant(of: sheet, matching: find.text('Close')));
+      await settle(tester);
+      expect(find.byType(DsSheet), findsNothing);
+      await nothingWritten(balance: 25000);
+    });
+
+    testWidgets('a guest gets the same sheet: nothing is bought, so no sign-in is asked', (tester) async {
+      await phone(tester);
+      await tester.pumpWidget(section('p1'));
+      await settle(tester);
+      await tester.ensureVisible(find.text('Subscribe').last);
+      await settle(tester);
+      await tester.tap(find.text('Subscribe').last);
+      await settle(tester);
+      expect(find.text('Please log in to subscribe'), findsNothing);
+      expect(find.descendant(of: find.byType(DsSheet), matching: find.text('Home cleaning annual')), findsOneWidget);
+      expect(find.descendant(of: find.byType(DsSheet), matching: find.text('Annual')), findsWidgets);
+      expect(find.descendant(of: find.byType(DsSheet), matching: find.text(ProviderSubscriptionPay.comingSoon)), findsOneWidget);
+      await nothingWritten();
+    });
+
+    testWidgets('once the API is wired: a guest is asked to sign in to subscribe', (tester) async {
+      ProviderSubscriptionPay.available = true;
       await phone(tester);
       await tester.pumpWidget(section('p1'));
       await settle(tester);
@@ -490,7 +367,31 @@ void main() {
       expect(find.byType(ProviderSubscribeScreen), findsNothing, reason: 'no checkout for a guest');
     });
 
-    testWidgets('signed in: Subscribe opens the plan with the wallet and its balance, and the gateways the website takes there', (tester) async {
+    testWidgets('once the API is wired: Pay Now hands the plan and the method to it, and shows its answer; the app writes nothing', (tester) async {
+      ProviderSubscriptionPay.available = true;
+      final List<(String, String)> calls = [];
+      ProviderSubscriptionPay.start = ({required ProviderSubscriptionPlan plan, required String method}) async {
+        calls.add((plan.id, method));
+        return {'status': 'failed', 'failureReason': 'Refused by the bank'};
+      };
+      await phone(tester);
+      Constant.userModel = UserModel(id: 'amina', walletAmount: 25000);
+      await db.collection('users').doc('amina').set({'id': 'amina', 'wallet_amount': 25000});
+      await tester.pumpWidget(host(ProviderSubscribeScreen(plan: ProviderSubscriptionPlan.fromJson(planDoc('monthly'), id: 'monthly'), providerName: 'Awa Ndiaye')));
+      await settle(tester);
+      await tester.tap(find.text('Pay Now'));
+      await settle(tester);
+      expect(calls, [('monthly', 'wallet')]);
+      expect(find.text('Payment not completed'), findsOneWidget);
+      expect(find.textContaining('Refused by the bank'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await settle(tester);
+      expect(find.byType(ProviderSubscribeScreen), findsOneWidget, reason: 'not paid: the customer may try again');
+      await nothingWritten(balance: 25000);
+    });
+
+    testWidgets('once the API is wired, signed in: Subscribe opens the plan with the wallet and its balance, and the gateways the website takes there', (tester) async {
+      ProviderSubscriptionPay.available = true;
       await phone(tester);
       Constant.userModel = UserModel(id: 'amina', walletAmount: 25000);
       await db.collection('users').doc('amina').set({'id': 'amina', 'wallet_amount': 25000});
@@ -514,6 +415,7 @@ void main() {
     });
 
     testWidgets('a wallet short of the price stays listed, greyed out with the reason; a gateway is chosen instead', (tester) async {
+      ProviderSubscriptionPay.available = true;
       await phone(tester);
       Constant.userModel = UserModel(id: 'amina', walletAmount: 500);
       await db.collection('users').doc('amina').set({'id': 'amina', 'wallet_amount': 500});
@@ -528,6 +430,7 @@ void main() {
     });
 
     testWidgets('a short wallet and no gateway there: listed, but nothing can pay', (tester) async {
+      ProviderSubscriptionPay.available = true;
       await phone(tester);
       Constant.userModel = UserModel(id: 'amina', walletAmount: 500);
       await db.collection('users').doc('amina').set({'id': 'amina', 'wallet_amount': 500});
@@ -538,6 +441,66 @@ void main() {
       expect(find.text('MyCoolPay'), findsNothing);
       expect(find.byIcon(Icons.radio_button_checked), findsNothing);
       expect(tester.widget<DsButton>(find.widgetWithText(DsButton, 'Pay Now')).onPressed, isNull);
+    });
+  });
+
+  group('the plans on a service\'s page (23 Dec 2026, as the website does)', () {
+    late FakeFirebaseFirestore db;
+
+    Future<void> settle(WidgetTester tester) async {
+      for (int i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    setUp(() async {
+      db = FakeFirebaseFirestore();
+      FireStoreUtils.fireStore = db;
+      Constant.currencyModel = CurrencyModel(code: 'XAF', symbol: 'FCFA', decimal: 0, symbolatright: true);
+      Constant.userModel = null;
+      await seedRegion(db);
+      final plans = db.collection('provider_subscription_plans');
+      await plans.doc('monthly').set(planDoc('monthly'));
+      await plans.doc('off').set(planDoc('off', enabled: false));
+      await plans.doc('other').set(planDoc('other', provider: 'p2'));
+      await db.collection('users').doc('p1').set({'id': 'p1', 'firstName': 'Awa', 'lastName': 'Ndiaye', 'email': 'awa@example.test', 'reviewsCount': 0, 'reviewsSum': 0});
+    });
+
+    tearDown(() => Constant.userModel = null);
+
+    Future<void> open(WidgetTester tester, String author) async {
+      tester.view.physicalSize = const Size(390, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(Get.reset);
+      await tester.pumpWidget(GetMaterialApp(theme: DsTheme.light(), home: const Scaffold()));
+      final service = ProviderServiceModel.fromJson({'id': 'svc1', 'author': author, 'title': 'Deep cleaning', 'categoryId': 'cat1', 'price': '5000', 'priceUnit': 'Fixed', 'regionId': 'yde'});
+      Get.to(() => const OnDemandDetailsScreen(), arguments: {'providerModel': service});
+      await settle(tester);
+    }
+
+    testWidgets('the enabled plans of the service\'s provider, under the provider; Subscribe shows the plan and "coming soon"', (tester) async {
+      await open(tester, 'p1');
+      expect(tester.takeException(), isNull);
+      expect(find.text('Deep cleaning'), findsOneWidget);
+      expect(find.text('Subscriptions'), findsOneWidget);
+      expect(find.text('Home cleaning monthly'), findsOneWidget);
+      expect(find.text('Home cleaning off'), findsNothing, reason: 'switched off by the provider');
+      expect(find.text('Home cleaning other'), findsNothing, reason: 'another provider\'s');
+      await tester.ensureVisible(find.text('Subscribe'));
+      await tester.tap(find.text('Subscribe'));
+      await settle(tester);
+      expect(find.descendant(of: find.byType(DsSheet), matching: find.text(ProviderSubscriptionPay.comingSoon)), findsOneWidget);
+      expect(find.descendant(of: find.byType(DsSheet), matching: find.text('Awa Ndiaye')), findsOneWidget, reason: 'the provider read for the page');
+      expect((await db.collection('provider_subscription_checkouts').get()).docs, isEmpty);
+    });
+
+    testWidgets('a provider who sells none: nothing more on the page', (tester) async {
+      await open(tester, 'p9');
+      expect(tester.takeException(), isNull);
+      expect(find.text('Deep cleaning'), findsOneWidget);
+      expect(find.text('Subscriptions'), findsNothing);
+      expect(find.text('Subscribe'), findsNothing);
     });
   });
 

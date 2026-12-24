@@ -41,7 +41,7 @@ class ChatScreen extends StatelessWidget {
         final User? receiver = controller.receiverUser.value;
         final String passedName = controller.receivedName.value.trim();
         final String title = controller.receivedId.value == 'admin'
-            ? 'Admin'
+            ? 'Admin'.tr
             : (receiver?.fullName().trim().isNotEmpty ?? false)
                 ? receiver!.fullName()
                 : passedName.isNotEmpty
@@ -292,7 +292,7 @@ class ChatScreen extends StatelessWidget {
                     Timer(const Duration(milliseconds: 500), () => _scrollToNewest(controller.scrollController.value));
                   }
                 } catch (e) {
-                  ShowToastDialog.showToast("Storage permission is not enabled. Please allow it.");
+                  ShowToastDialog.showToast("Storage permission is not enabled. Please allow it.".tr);
                 }
               },
             ),
@@ -326,7 +326,7 @@ class ChatScreen extends StatelessWidget {
                     Timer(const Duration(milliseconds: 500), () => _scrollToNewest(controller.scrollController.value));
                   }
                 } catch (e) {
-                  ShowToastDialog.showToast("Camera access is not enabled. Please allow camera permission.");
+                  ShowToastDialog.showToast("Camera access is not enabled. Please allow camera permission.".tr);
                 }
               },
             ),

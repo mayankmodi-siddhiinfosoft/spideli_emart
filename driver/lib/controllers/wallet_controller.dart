@@ -711,8 +711,25 @@ class WalletController extends GetxController {
     );
   }
 
+  /// The currency [createStripeIntent] asks Stripe for (the amount in its cents).
+  static const String stripeCurrency = 'USD';
+
+  /// Null when Stripe can charge a top-up in [currency] (the driver's live
+  /// currency), else why not. The intent is in [stripeCurrency]: since the
+  /// sheet charges (21 Dec 2026), a 5000 XAF top-up would be charged 5000 USD.
+  /// Until this app charges its own currency, as the customer app does
+  /// (GatewayCharge), Stripe takes top-ups in [stripeCurrency] only.
+  static String? stripeRefusal(String? currency) => (currency ?? '').trim().toUpperCase() == stripeCurrency
+      ? null
+      : '@method cannot take payments in this currency. Choose another payment method.'.trParams({'method': 'Stripe'});
+
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
+    final String? refusal = stripeRefusal(Constant.currencyModel?.code);
+    if (refusal != null) {
+      ShowToastDialog.showToast(refusal);
+      return;
+    }
     log(double.parse(amount).toStringAsFixed(0));
     _startTopUp(amount);
     try {
@@ -732,7 +749,8 @@ class WalletController extends GetxController {
                   testEnv: true,
                   currencyCode: "USD",
                 ),
-                customFlow: true,
+                // Not custom flow: presentPaymentSheet() itself confirms (charges).
+                customFlow: false,
                 style: ThemeMode.system,
                 appearance: flutterStipe.PaymentSheetAppearance(
                   colors: flutterStipe.PaymentSheetAppearanceColors(
@@ -744,7 +762,8 @@ class WalletController extends GetxController {
       }
     } catch (e, s) {
       log("$e \n$s");
-      TransactionGuard.show(e, refused: "exception:$e \n$s");
+      // Never the raw exception and stack trace (17 Dec 2026).
+      TransactionGuard.show(e);
     }
   }
 
@@ -759,7 +778,8 @@ class WalletController extends GetxController {
       ShowToastDialog.showToast(lom.error.message);
       return;
     } catch (e) {
-      TransactionGuard.show(e, refused: e.toString());
+      log("stripe sheet: $e");
+      TransactionGuard.show(e);
       return;
     }
     await walletTopUp();
@@ -768,7 +788,7 @@ class WalletController extends GetxController {
   Future createStripeIntent({required String amount}) async {
     Map<String, dynamic> body = {
       'amount': ((double.parse(amount) * 100).round()).toString(),
-      'currency': "USD",
+      'currency': stripeCurrency,
       'payment_method_types[]': 'card',
       "description": "Strip Payment",
       "shipping[name]": userModel.value.fullName(),

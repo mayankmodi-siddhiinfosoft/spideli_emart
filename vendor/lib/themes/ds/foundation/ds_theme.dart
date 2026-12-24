@@ -132,7 +132,7 @@ abstract final class DsTheme {
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: c.surface,
-        selectedItemColor: c.brand,
+        selectedItemColor: c.brandStrong,
         unselectedItemColor: c.textMuted,
         selectedLabelStyle: DsTypography.labelSm,
         unselectedLabelStyle: DsTypography.labelSm.copyWith(fontWeight: FontWeight.w500),
@@ -148,12 +148,12 @@ abstract final class DsTheme {
         labelTextStyle: WidgetStateProperty.resolveWith(
           (s) => DsTypography.labelSm.copyWith(color: s.contains(WidgetState.selected) ? c.brandStrong : c.textMuted),
         ),
-        iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? c.brand : c.textMuted, size: 24)),
+        iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? c.brandStrong : c.textMuted, size: 24)),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: c.surface,
         indicatorColor: c.brandSoft,
-        selectedIconTheme: IconThemeData(color: c.brand),
+        selectedIconTheme: IconThemeData(color: c.brandStrong),
         unselectedIconTheme: IconThemeData(color: c.textMuted),
         selectedLabelTextStyle: DsTypography.labelSm.copyWith(color: c.brandStrong),
         unselectedLabelTextStyle: DsTypography.labelSm.copyWith(color: c.textMuted),
@@ -309,7 +309,7 @@ abstract final class DsTheme {
         side: BorderSide(color: c.borderStrong, width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       ),
-      radioTheme: RadioThemeData(fillColor: selectedColor(c.brand, c.borderStrong)),
+      radioTheme: RadioThemeData(fillColor: selectedColor(c.brandStrong, c.borderStrong)),
       sliderTheme: SliderThemeData(activeTrackColor: c.brand, inactiveTrackColor: c.surfaceAlt, thumbColor: c.brand, overlayColor: c.brand.withValues(alpha: 0.12)),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(color: c.surfaceInverse, borderRadius: DsRadius.brSm),
@@ -354,10 +354,10 @@ abstract final class DsTheme {
   }
 }
 
-/// Re-applies the DS theme whenever the runtime brand color
-/// (`AppThemeData.primary300`, loaded from Firestore settings) changes, so
-/// Material widgets (switches, pickers, selection handles...) always use the
-/// store brand color.
+/// Re-applies the DS theme whenever the brand color (`AppThemeData.primary300`)
+/// changes, so Material widgets (switches, pickers, selection handles...)
+/// always use it. It is the Vendors logo red (`AppThemeData.logoBrand`); the
+/// Firestore `app_store_color` is no longer applied.
 ///
 /// Put it in `GetMaterialApp.builder` and add [DsBrandTheme.observer] to
 /// `navigatorObservers`; every route change re-checks the brand color.

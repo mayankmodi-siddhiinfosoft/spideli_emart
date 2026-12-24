@@ -2,6 +2,7 @@ import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:get/get.dart';
 
 /// Shared building blocks for every order / booking / job surface (delivery,
 /// cab, parcel, rental and the owner's fleet list).
@@ -32,6 +33,13 @@ abstract final class OrderUi {
 
   /// The one price style used for item / package prices across the surfaces.
   static TextStyle price(BuildContext context) => context.dsText.titleSm.w700.tabular;
+
+  /// A history tab's title as drawn (tabs and the export sheet's headings).
+  /// "Cancelled" alone also names one cancelled parcel, project or route
+  /// (French "Annulé"). Beside "Completed" (French "Terminées": the rides,
+  /// rentals and orders of the list) the tab has its own words, so the two
+  /// agree ("Annulées"; Arabic "ملغاة" beside "مكتملة").
+  static String tabLabel(String tab) => tab == 'Cancelled' ? 'order_tab_cancelled'.tr : tab.tr;
 }
 
 /// Order identity on a single line: a muted heading, the short id in tabular

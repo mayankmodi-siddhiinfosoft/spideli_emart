@@ -1,6 +1,7 @@
 import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/controller/signup_controller.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/ui/auth/auth_language_button.dart';
 import 'package:spideliprovider/ui/auth/auth_layout.dart';
 import 'package:spideliprovider/ui/privacyPolicy/privacy_policy.dart';
 import 'package:spideliprovider/ui/termsAndCondition/terms_and_codition.dart';
@@ -39,7 +40,7 @@ class SignupScreen extends StatelessWidget {
 
         return DsScaffold(
           backgroundColor: c.background,
-          appBar: DsAppBar(backgroundColor: c.background),
+          appBar: DsAppBar(backgroundColor: c.background, actions: const [AuthLanguageButton()]),
           maxContentWidth: null,
           body: AuthShell(
             cardOnWide: false,

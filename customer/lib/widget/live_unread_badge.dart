@@ -105,7 +105,7 @@ class _LiveUnreadBadgeState extends State<LiveUnreadBadge> {
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: DsSpace.xs),
       child: Semantics(
-        label: '@n unread'.trParams({'n': label}),
+        label: (_count == 1 ? '1 unread' : '@n unread').trParams({'n': label}),
         excludeSemantics: true,
         child: DsBadge(label: label, tone: DsTone.danger, style: DsBadgeStyle.solid, small: true),
       ),

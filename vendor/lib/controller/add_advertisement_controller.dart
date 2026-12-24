@@ -10,7 +10,9 @@ import 'package:intl/intl.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/models/advertisement_model.dart';
-import 'package:vendor/utils/fire_store_utils.dart';
+import 'package:vendor/models/vendor_model.dart';
+import 'package:vendor/service/advert_service.dart';
+import 'package:vendor/utils/region_service.dart';
 
 class AddAdvertisementController extends GetxController {
   RxBool isLoading = false.obs;
@@ -25,7 +27,59 @@ class AddAdvertisementController extends GetxController {
   @override
   void onInit() {
     getArgument();
+    loadStores();
     super.onInit();
+  }
+
+  // Client point #113, spec 4 item 0: the Store list. An owner's stores in
+  // every region, "Store name · Region", searchable; nothing chosen in
+  // advance on Create (also with one store, also for a copied advert); an
+  // employee only their store, fixed; Edit keeps the advert's store, and a
+  // paid advert cannot change it.
+  RxList<VendorModel> stores = <VendorModel>[].obs;
+  RxString selectedStoreId = ''.obs;
+
+  /// The store cannot be changed: an employee's, or a paid advert's.
+  RxBool storeLocked = false.obs;
+
+  bool get isEmployee => AdvertService.isEmployee(Constant.userModel);
+
+  bool get isEdit => advertisementModel.value.id != null && isCopy.value == false;
+
+  Future<void> loadStores() async {
+    isLoading.value = true;
+    try {
+      await RegionService.ensureLoaded();
+      stores.value = await AdvertService.stores(Constant.userModel);
+    } catch (e) {
+      log('advert stores not read: $e');
+    }
+    selectedStoreId.value = initialStoreId(
+      employee: isEmployee,
+      ownStoreId: Constant.userModel?.vendorID,
+      edit: isEdit,
+      advertStoreId: advertisementModel.value.vendorId,
+    );
+    storeLocked.value = isEmployee || (isEdit && advertisementModel.value.paymentStatus == true);
+    isLoading.value = false;
+  }
+
+  /// The store chosen when the form opens (spec 4 item 0).
+  static String initialStoreId({required bool employee, String? ownStoreId, required bool edit, String? advertStoreId}) {
+    if (employee) return (ownStoreId ?? '').trim();
+    if (edit) return (advertStoreId ?? '').trim();
+    return '';
+  }
+
+  /// The chosen store, as the list names it.
+  String get selectedStoreLabel {
+    final VendorModel? s = stores.firstWhereOrNull((e) => e.id == selectedStoreId.value);
+    return s == null ? '' : AdvertService.storeLabel(s);
+  }
+
+  void chooseStore(String storeId) {
+    if (storeLocked.value) return;
+    selectedStoreId.value = storeId;
   }
 
   Rx<AdvertisementModel> advertisementModel = AdvertisementModel().obs;
@@ -94,21 +148,25 @@ class AddAdvertisementController extends GetxController {
   Rx<XFile> thumbnailFile = XFile('').obs;
   Rx<String> thumbnailFileString = ''.obs;
 
+  /// The first thing missing from the form (a translation key), or null.
+  /// The store comes first (spec 4 item 0: "Please select the store.").
+  String? formProblem() {
+    if (selectedStoreId.value.trim().isEmpty) return "Please select the store.";
+    if (advertisementTitleController.value.text.isEmpty) return "Please enter advertisement title";
+    if (descriptionController.value.text.isEmpty) return "Please enter description";
+    if (selectedAdvertisementType.value.isEmpty) return "Please select advertisement type";
+    if (validityController.value.text.isEmpty) return "Please select the validity durations";
+    final bool store = selectedAdvertisementType.value == 'Store Promotion';
+    if (store && profileImage.value.path.isEmpty && profileImageString.value.isEmpty) return "Please select the profile image";
+    if (store && coverImage.value.path.isEmpty && coverImageString.value.isEmpty) return "Please select the advertisement cover image";
+    if (!store && thumbnailFile.value.path.isEmpty && thumbnailFileString.value.isEmpty) return "Please select the advertisement video";
+    return null;
+  }
+
   Future<AdvertisementModel?> saveAdvDetails() async {
-    if (advertisementTitleController.value.text.isEmpty) {
-      ShowToastDialog.showToast("Please enter advertisement title".tr);
-    } else if (descriptionController.value.text.isEmpty) {
-      ShowToastDialog.showToast("Please enter description".tr);
-    } else if (selectedAdvertisementType.value.isEmpty) {
-      ShowToastDialog.showToast("Please select advertisement type".tr);
-    } else if (validityController.value.text.isEmpty) {
-      ShowToastDialog.showToast("Please select the validity durations".tr);
-    } else if ((profileImage.value.path.isEmpty == true && profileImageString.value.isEmpty == true) && selectedAdvertisementType.value == 'Store Promotion') {
-      ShowToastDialog.showToast("Please select the profile image".tr);
-    } else if ((coverImage.value.path.isEmpty == true && coverImageString.value.isEmpty == true) && selectedAdvertisementType.value == 'Store Promotion') {
-      ShowToastDialog.showToast("Please select the advertisement cover image".tr);
-    } else if ((thumbnailFile.value.path.isEmpty == true && thumbnailFileString.value.isEmpty == true) && selectedAdvertisementType.value == 'Video Promotion') {
-      ShowToastDialog.showToast("Please select the advertisement video".tr);
+    final String? problem = formProblem();
+    if (problem != null) {
+      ShowToastDialog.showToast(problem.tr);
     } else {
       ShowToastDialog.showLoader("Please wait...".tr);
       if (thumbnailFile.value.path.isNotEmpty && selectedAdvertisementType.value == 'Video Promotion') {
@@ -148,44 +206,38 @@ class AddAdvertisementController extends GetxController {
           urlVideo = advertisementModel.value.video ?? '';
         }
       }
-      AdvertisementModel model = AdvertisementModel();
-      model.id = uuId;
-      model.vendorId = Constant.userModel?.vendorID;
-      model.title = advertisementTitleController.value.text.trim();
-      model.description = descriptionController.value.text.trim();
-      model.startDate = Timestamp.fromDate(DateTime(startValidityDate.value.year, startValidityDate.value.month, startValidityDate.value.day, 0, 0, 0));
-      model.endDate = Timestamp.fromDate(DateTime(endValidityDate.value.year, endValidityDate.value.month, endValidityDate.value.day, 23, 59, 59));
-      model.showRating = isRatingsSelected.value;
-      model.showReview = isReviewSelected.value;
-      model.type = selectedAdvertisementType.value == 'Video Promotion' ? 'video_promotion' : 'restaurant_promotion';
-      if (model.type == 'restaurant_promotion') {
-        model.profileImage = urlProfile;
-        model.coverImage = urlCover;
-      } else {
-        model.video = urlVideo;
-      }
+      final Map<String, dynamic> fields = {
+        'title': advertisementTitleController.value.text.trim(),
+        'description': descriptionController.value.text.trim(),
+        'startDate': Timestamp.fromDate(DateTime(startValidityDate.value.year, startValidityDate.value.month, startValidityDate.value.day, 0, 0, 0)),
+        'endDate': Timestamp.fromDate(DateTime(endValidityDate.value.year, endValidityDate.value.month, endValidityDate.value.day, 23, 59, 59)),
+        'showRating': isRatingsSelected.value,
+        'showReview': isReviewSelected.value,
+        'type': selectedAdvertisementType.value == 'Video Promotion' ? 'video_promotion' : 'restaurant_promotion',
+        'profileImage': selectedAdvertisementType.value == 'Video Promotion' ? null : urlProfile,
+        'coverImage': selectedAdvertisementType.value == 'Video Promotion' ? null : urlCover,
+        'video': selectedAdvertisementType.value == 'Video Promotion' ? urlVideo : null,
+      };
 
-      if (advertisementModel.value.id != null && isCopy.value == false) {
-        model.isPaused = advertisementModel.value.isPaused;
-        model.priority = advertisementModel.value.priority ?? 'N/A';
-        model.createdAt = advertisementModel.value.createdAt;
-        model.paymentStatus = advertisementModel.value.paymentStatus ?? false;
-        model.pauseNote = advertisementModel.value.pauseNote ?? '';
-        model.canceledNote = advertisementModel.value.canceledNote ?? '';
-        model.status = Constant.adsUpdated;
-      } else {
-        model.status = Constant.adsPending;
-        model.pauseNote = '';
-        model.canceledNote = '';
-        model.isPaused = null;
-        model.priority = 'N/A';
-        model.createdAt = Timestamp.now();
-        model.paymentStatus = false;
+      // Client point #113 (spec 3.5): a new advert is `pending` with
+      // priority N/A for the chosen store; an edit writes only the store's
+      // own fields, never `paymentStatus`, `payment` or `priority`.
+      AdvertisementModel? modeldata;
+      try {
+        if (isEdit) {
+          final Map<String, dynamic> edited = AdvertService.editedAdvert(advertisementModel.value, selectedStoreId.value, fields);
+          await AdvertService.edit(uuId!, edited);
+          modeldata = AdvertisementModel.fromJson({...advertisementModel.value.toJson(), 'payment': advertisementModel.value.payment, ...edited, 'id': uuId});
+        } else {
+          final Map<String, dynamic> created = AdvertService.newAdvert(uuId!, selectedStoreId.value, fields);
+          await AdvertService.create(created);
+          modeldata = AdvertisementModel.fromJson(created);
+        }
+      } catch (e) {
+        log('advert not saved: $e');
+        modeldata = null;
       }
-      model.updatedAt = Timestamp.now();
-
-      AdvertisementModel modeldata = await FireStoreUtils.firebaseCreateAdvertisement(model);
-      if (modeldata.id != null) {
+      if (modeldata?.id != null) {
         profileImage.value = XFile('');
         coverImage.value = XFile('');
         thumbnailFile.value = XFile('');
@@ -194,6 +246,7 @@ class AddAdvertisementController extends GetxController {
         return modeldata;
       } else {
         ShowToastDialog.closeLoader();
+        ShowToastDialog.showToast("Something went wrong. Please try again.".tr);
         return null;
       }
     }
@@ -215,5 +268,7 @@ class AddAdvertisementController extends GetxController {
     thumbnailFileString.value = '';
     startValidityDate.value = DateTime.now();
     endValidityDate.value = DateTime.now();
+    // Spec 4 item 0: nothing chosen in advance (an employee keeps theirs).
+    if (!storeLocked.value) selectedStoreId.value = '';
   }
 }

@@ -70,7 +70,7 @@ class _OrangeMoneyScreenState extends State<OrangeMoneyScreen> with PaymentPage<
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: Colors.black,
-          leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _showMyDialog),
+          leading: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white, semanticLabel: 'Back'.tr), onPressed: _showMyDialog),
           title: Text('Orange Money Payment'.tr),
         ),
         body: pageView(context),

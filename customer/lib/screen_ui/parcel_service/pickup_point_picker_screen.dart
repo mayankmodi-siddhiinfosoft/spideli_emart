@@ -2,6 +2,7 @@ import 'package:customer/models/parcel_shipping_models.dart';
 import 'package:customer/screen_ui/parcel_service/parcel_shipping_widgets.dart';
 import 'package:customer/service/parcel_shipping_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -42,8 +43,8 @@ class _PickupPointPickerScreenState extends State<PickupPointPickerScreen> {
   @override
   Widget build(BuildContext context) {
     final l = context.dsLayout;
-    final String q = query.trim().toLowerCase();
-    final List<PickupPointModel> shown = q.isEmpty ? points : points.where((p) => '${p.name} ${p.quarter} ${p.town}'.toLowerCase().contains(q)).toList();
+    // F87: case and accents ignored.
+    final List<PickupPointModel> shown = points.where((p) => SearchText.contains('${p.name} ${p.quarter} ${p.town}', query)).toList();
     final List<PickupPointModel> located = shown.where((p) => p.hasLocation).toList();
     return DsScaffold(
       title: widget.title,

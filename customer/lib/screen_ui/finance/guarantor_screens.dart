@@ -5,7 +5,7 @@ import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/fin_people.dart';
 import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
-import 'package:customer/screen_ui/finance/lending_screens.dart' show borrowerTermsLines, runLoanStep;
+import 'package:customer/screen_ui/finance/lending_screens.dart' show borrowerTermsRows, runLoanStep;
 import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_lending_service.dart';
 import 'package:customer/service/finance_service.dart';
@@ -200,7 +200,7 @@ class _GuarantorRequestScreenState extends State<GuarantorRequestScreen> {
                         // F38: a loan with the borrower's terms has their rate,
                         // its installments and the day of the last one, no period.
                         if (loan.termsChosenByBorrower) ...[
-                          for (final (label, value) in borrowerTermsLines(loan)) FinRow(label, value),
+                          ...borrowerTermsRows(loan),
                           FinRow("Terms".tr, "Proposed by the borrower".tr),
                         ] else ...[
                           FinRow("Duration".tr, FinanceUi.count(loan.durationMonths, "month", "months")),

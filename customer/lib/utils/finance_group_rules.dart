@@ -14,6 +14,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/service/finance_ledger.dart';
 import 'package:customer/utils/finance_security_rules.dart';
+import 'package:get/get.dart';
 
 int _int(dynamic v) => v is num ? v.round() : int.tryParse('${v ?? ''}') ?? 0;
 
@@ -74,6 +75,15 @@ class SavingsConfig {
   /// `commissionPercent`, 0 to 99; absent = 0). Copied onto each new goal.
   final double commissionPercent;
 
+  /// F84 (APP-SPEC-F84-SAVINGS-DEADLINE-COMMISSION): the commission on money
+  /// taken out of a goal WITH a deadline before it
+  /// (`commissionBeforeDeadlinePercent`) and on or after it
+  /// (`commissionAfterDeadlinePercent`), 0 to 99. Null when blank: the single
+  /// [commissionPercent] applies. Copied onto a new goal only when it has a
+  /// deadline.
+  final double? commissionBeforeDeadlinePercent;
+  final double? commissionAfterDeadlinePercent;
+
   const SavingsConfig({
     required this.purposes,
     required this.currencies,
@@ -83,7 +93,12 @@ class SavingsConfig {
     required this.earlyWithdrawal,
     required this.paymentMethods,
     this.commissionPercent = 0.0,
+    this.commissionBeforeDeadlinePercent,
+    this.commissionAfterDeadlinePercent,
   });
+
+  /// F84: a goal with a deadline gets the deadline rates (the region has one).
+  bool get hasDeadlineRates => commissionBeforeDeadlinePercent != null || commissionAfterDeadlinePercent != null;
 
   static SavingsConfig? parse(Map<String, dynamic>? raw) {
     if (raw == null) return null;
@@ -101,8 +116,41 @@ class SavingsConfig {
       earlyWithdrawal: ew is Map ? ew['allowed'] == true : ew == true,
       paymentMethods: methods,
       commissionPercent: TontineCommission.percentOf(raw['commissionPercent']),
+      commissionBeforeDeadlinePercent: SavingsRate.optional(raw['commissionBeforeDeadlinePercent']),
+      commissionAfterDeadlinePercent: SavingsRate.optional(raw['commissionAfterDeadlinePercent']),
     );
   }
+}
+
+/// F84: the commission a payout of a savings goal takes on a given day, and
+/// which rule gave it (`commissionRule` of the withdrawal, as the admin's
+/// payments record it).
+class SavingsRate {
+  final double percent;
+
+  /// `before_deadline`, `after_deadline` or `flat` (the goal's single rate:
+  /// no deadline, no deadline rates, or the one for that side left blank).
+  final String rule;
+
+  const SavingsRate(this.percent, this.rule);
+
+  static const String flat = 'flat';
+  static const String beforeDeadline = 'before_deadline';
+  static const String afterDeadline = 'after_deadline';
+
+  /// A deadline rate as stored: a number from 0 to 99 (0 is a rate: no
+  /// commission on that side); anything else, blank or absent, is null (the
+  /// single rate applies). Numbers only, as the security rules read it.
+  static double? optional(dynamic v) => v is num && v.isFinite ? TontineCommission.percentOf(v) : null;
+
+  @override
+  bool operator ==(Object other) => other is SavingsRate && other.percent == percent && other.rule == rule;
+
+  @override
+  int get hashCode => Object.hash(percent, rule);
+
+  @override
+  String toString() => 'SavingsRate($percent, $rule)';
 }
 
 /// The tontine settings of a region (`finance_settings/{regionId}_tontines`, admin).
@@ -295,6 +343,11 @@ class SavingsGoal {
   /// pays none.
   final double commissionPercent;
 
+  /// F84: the region's deadline rates, copied at creation onto a goal with a
+  /// deadline (null: not copied; the single rate applies on that side).
+  final double? commissionBeforeDeadlinePercent;
+  final double? commissionAfterDeadlinePercent;
+
   const SavingsGoal({
     required this.id,
     required this.name,
@@ -312,6 +365,8 @@ class SavingsGoal {
     required this.scheduleAmount,
     this.regionId = '',
     this.commissionPercent = 0.0,
+    this.commissionBeforeDeadlinePercent,
+    this.commissionAfterDeadlinePercent,
   });
 
   static SavingsGoal fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) {
@@ -333,8 +388,32 @@ class SavingsGoal {
       scheduleAmount: _int(schedule['amount']),
       regionId: m['regionId']?.toString() ?? '',
       commissionPercent: TontineCommission.percentOf(m['commissionPercent']),
+      commissionBeforeDeadlinePercent: SavingsRate.optional(m['commissionBeforeDeadlinePercent']),
+      commissionAfterDeadlinePercent: SavingsRate.optional(m['commissionAfterDeadlinePercent']),
     );
   }
+
+  /// F84: the goal carries the deadline rates (it was created with a deadline
+  /// in a region that had them). Its deadline is then fixed.
+  bool get hasDeadlineRates => deadline != null && (commissionBeforeDeadlinePercent != null || commissionAfterDeadlinePercent != null);
+
+  /// The rate a payout takes at [now] (F84): before the deadline its "before"
+  /// rate, on or after it (the deadline is the start of the chosen day) its
+  /// "on or after" rate, a blank one the single [commissionPercent]; every
+  /// other goal its single rate (F8). The security rules work it out the
+  /// same way from the request's time.
+  SavingsRate rateAt(DateTime now) {
+    final DateTime? d = deadline;
+    if (d == null || !hasDeadlineRates) return SavingsRate(commissionPercent, SavingsRate.flat);
+    final double? side = now.isBefore(d) ? commissionBeforeDeadlinePercent : commissionAfterDeadlinePercent;
+    if (side == null) return SavingsRate(commissionPercent, SavingsRate.flat);
+    return SavingsRate(side, now.isBefore(d) ? SavingsRate.beforeDeadline : SavingsRate.afterDeadline);
+  }
+
+  /// The rate before the deadline and from it, a blank one the single rate
+  /// (only meaningful with [hasDeadlineRates]).
+  double get rateBeforeDeadline => commissionBeforeDeadlinePercent ?? commissionPercent;
+  double get rateFromDeadline => commissionAfterDeadlinePercent ?? commissionPercent;
 
   bool get isGroup => memberIds.length > 1 || invitedIds.isNotEmpty;
 
@@ -555,6 +634,13 @@ class Tontine {
   /// The number of cycles: the duration (F31), else one per member.
   int get cycleCount => hasPot ? durationCycles : memberIds.length;
 
+  /// Client point 69: a pot with fewer places than cycles, so the payout
+  /// order is repeated and each member receives the pot [turnsEach] times.
+  bool get repeatsTurns => hasPot && TontinePlan.repeats(membersLimit, durationCycles);
+
+  /// How many times each member receives the pot (1 unless [repeatsTurns]).
+  int get turnsEach => hasPot ? TontinePlan.turns(membersLimit, durationCycles) : 1;
+
   bool get isForming => status == 'forming';
   bool get isActive => status == 'active';
   bool get isCompleted => status == 'completed';
@@ -638,10 +724,12 @@ abstract final class TontineCommission {
     return (gross: payout['grossAmount'] == null ? amount + commission : _int(payout['grossAmount']), commission: commission, paid: amount);
   }
 
-  /// "2", "2.5", "0.25", "0.125": the percentage without trailing zeros.
+  /// "2", "2.5", "0.25", "0.125": the percentage without trailing zeros;
+  /// in French with a decimal comma ("0,5", seen with F84's rates).
   static String label(double percent) {
     final String s = percentOf(percent).toStringAsFixed(4);
-    return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
+    final String t = s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
+    return Get.locale?.languageCode == 'fr' ? t.replaceAll('.', ',') : t;
   }
 }
 
@@ -748,6 +836,14 @@ class TontinePenalty {
     return out.values.toList();
   }
 
+  /// Client point 69: a penalty the member would owe to themself (they were
+  /// the cycle's beneficiary). The app never asks for it: the rules of
+  /// paying refuse it ([TontineWrites.penaltyBlocker]), so it is not shown.
+  bool get isOwnBeneficiary => beneficiaryUserId.isNotEmpty && beneficiaryUserId == userId;
+
+  /// The penalties shown to a member: never one to themself ([isOwnBeneficiary]).
+  static List<TontinePenalty> payableTo(Iterable<TontinePenalty> all) => [for (final p in all) if (!p.isOwnBeneficiary) p];
+
   /// Those still owed first, then the newest first.
   static List<TontinePenalty> sorted(Iterable<TontinePenalty> all) => all.toList()
     ..sort((a, b) {
@@ -780,8 +876,13 @@ abstract final class TontineActions {
     if (!t.isAdmin(uid)) return 'Only an administrator of the tontine can start it.';
     if (!t.isForming) return 'This tontine has already started.';
     if (t.memberIds.length < cfg.minMembers) return 'More members are needed to start.';
+    // Client point 69: fewer places than cycles only in whole rounds (a tontine stored otherwise,
+    // which the app and the rules never create, would start with no cycle), and every place taken
+    // (key with @n = the places).
+    if (t.repeatsTurns && t.durationCycles % t.membersLimit != 0) return TontinePlan.cyclesNotMultiple;
+    if (t.repeatsTurns && t.memberIds.length != t.membersLimit) return TontinePlan.allMembersNeeded;
     // F31: every cycle pays somebody (key with @n).
-    if (t.hasPot && t.memberIds.length < t.durationCycles) return TontinePlan.tooFewMembers;
+    if (t.hasPot && !t.repeatsTurns && t.memberIds.length < t.durationCycles) return TontinePlan.tooFewMembers;
     if (t.hasPot && TontinePlan.tooMany(t.memberIds.length, t.durationCycles)) return TontinePlan.tooManyPerCycle;
     if (t.payoutOrderMethod == 'fixed' && (payoutOrder.length != t.memberIds.length || !t.memberIds.every(payoutOrder.contains))) {
       return 'Set the payout order for every member first.';
@@ -795,9 +896,50 @@ abstract final class TontineActions {
 /// n(k) = floor(members x k / duration) - floor(members x (k - 1) / duration)
 /// members: everybody receives exactly once and the fund (the pot account)
 /// is never negative and ends at 0.
+/// Client point 69: with fewer places (`membersLimit`) than cycles, the
+/// duration is a whole number of rounds of the members ([repeats]): cycle k
+/// pays order[(k - 1) mod members], each member receives the pot
+/// duration / members times ([turns]) and pays pot / members a cycle, so the
+/// fund is 0 after every cycle. Every place must be taken before the start.
 abstract final class TontinePlan {
   /// The start refusal (key, @n = the duration).
   static const String tooFewMembers = 'At least @n members are needed for @n cycles';
+
+  /// Client point 69: the start refusal while a place is empty, when the
+  /// places are fewer than the cycles (key, @n = the places).
+  static const String allMembersNeeded = 'All @n members must have joined before the tontine starts.';
+
+  /// Client point 69: each member receives the pot several times (key, @k).
+  static const String turnsText = 'Each member receives the pot @k times.';
+
+  /// Client point 69: the refusals of a plan with fewer places than cycles
+  /// (keys). [cyclesNotMultiple] in the spec's words (F69 §4.3, 23 Dec 2026;
+  /// @m = the places, @list = [exampleDurations], "3, 6, 9 or 12").
+  static const String cyclesNotMultiple = 'With more cycles than members, the duration must be a multiple of the number of members (e.g. @m members: @list cycles).';
+  static const String notDivisibleByMembers = 'The pot must be divisible by the number of members.';
+
+  /// F69 §4.4: the plan under the amount when the order is repeated (key:
+  /// @m places, @d cycles, @r rounds, @amount the pot each member receives).
+  /// Always plural: at least 2 places, 4 cycles and 2 rounds.
+  static const String roundsPlan = '@m members · @d cycles · @r rounds: each member receives @amount @r times';
+
+  /// F69 §4.3: the durations [members] places allow once they are fewer
+  /// than the cycles, for the refusal's example: the first four multiples of
+  /// [members] up to [maxCycles] (3 members: 3, 6, 9, 12); [members] when
+  /// none fits.
+  static List<int> exampleDurations(int members, {int? maxCycles}) {
+    if (members <= 0) return const [];
+    final List<int> out = [
+      for (int k = 1; k <= 4; k++)
+        if (maxCycles == null || members * k <= maxCycles) members * k,
+    ];
+    return out.isEmpty ? [members] : out;
+  }
+
+  /// Client point 69: the only administrator receives several times, and
+  /// nobody else may approve their payouts ([TontineWrites.waitsForSpideli]) (key, @k).
+  static const String soleAdminTurns =
+      'You are the only administrator: Spideli approves each of your @k payouts. Make another member an administrator so that they can approve them.';
 
   /// The start refusal when a member of `memberIds` has no active membership (key).
   static const String inactiveMember = 'Every member must be active before the tontine starts.';
@@ -811,14 +953,37 @@ abstract final class TontinePlan {
   /// Whether [members] over [duration] cycles pay more than [maxPerCycle] in a cycle (ceil(members / duration)).
   static bool tooMany(int members, int duration) => duration > 0 && (members + duration - 1) ~/ duration > maxPerCycle;
 
-  /// n(k) for k = 1..[duration]; empty unless both are positive.
+  /// Client point 69: whether [members] places are fewer than the
+  /// [duration] cycles, so the payout order is repeated.
+  static bool repeats(int members, int duration) => members > 0 && members < duration;
+
+  /// Client point 69: how many times each member receives the pot:
+  /// duration / members when the order is repeated a whole number of times, else 1.
+  static int turns(int members, int duration) => repeats(members, duration) && duration % members == 0 ? duration ~/ members : 1;
+
+  /// What the pot is divided by for the contribution: the places when they
+  /// are fewer than the cycles (client point 69), else the cycles.
+  static int divisor(int members, int duration) => repeats(members, duration) ? members : duration;
+
+  /// n(k) for k = 1..[duration]; empty unless both are positive. With fewer
+  /// members than cycles (client point 69): one a cycle when [duration] is a
+  /// multiple of [members], else empty (no plan).
   static List<int> counts(int members, int duration) {
     if (members <= 0 || duration <= 0) return const [];
+    if (repeats(members, duration)) return duration % members == 0 ? List<int>.filled(duration, 1) : const [];
     return [for (int k = 1; k <= duration; k++) members * k ~/ duration - members * (k - 1) ~/ duration];
   }
 
   /// The beneficiaries of each cycle: [order] taken in turn by [counts].
+  /// With fewer members than cycles (client point 69), one a cycle, the same
+  /// order every round: cycle k pays order[(k - 1) mod members].
   static List<List<String>> beneficiaries(List<String> order, int duration) {
+    if (repeats(order.length, duration)) {
+      if (duration % order.length != 0) return const [];
+      return [
+        for (int k = 0; k < duration; k++) [order[k % order.length]],
+      ];
+    }
     final out = <List<String>>[];
     int from = 0;
     for (final n in counts(order.length, duration)) {
@@ -829,18 +994,28 @@ abstract final class TontinePlan {
   }
 
   /// The fund after each cycle: k x members x contribution -
-  /// floor(members x k / duration) x pot.
+  /// floor(members x k / duration) x pot; with fewer members than cycles
+  /// (client point 69) one pot a cycle, so k x pot.
   static List<int> fundAfter(int members, int duration, int contribution, int pot) => [
         if (members > 0 && duration > 0)
-          for (int k = 1; k <= duration; k++) k * members * contribution - members * k ~/ duration * pot,
+          for (int k = 1; k <= duration; k++) k * members * contribution - (repeats(members, duration) ? k : members * k ~/ duration) * pot,
       ];
 
   /// The contribution of [pot] over [duration] cycles, or null when it is not
-  /// a whole amount (minor units).
-  static int? contribution(int pot, int duration) => pot > 0 && duration > 0 && pot % duration == 0 ? pot ~/ duration : null;
+  /// a whole amount (minor units). Client point 69: with [members] places
+  /// fewer than the cycles, the pot is shared by the places (pot / members),
+  /// and there is none unless [duration] is a multiple of [members].
+  static int? contribution(int pot, int duration, {int? members}) {
+    if (pot <= 0 || duration <= 0) return null;
+    final int places = members ?? duration;
+    if (repeats(places, duration) && duration % places != 0) return null;
+    final int by = divisor(places, duration);
+    return pot % by == 0 ? pot ~/ by : null;
+  }
 
   /// The nearest pots around [pot] that [duration] divides (the lower one
-  /// only when its contribution is at least [min]).
+  /// only when its contribution is at least [min]). Client point 69: pass
+  /// [divisor] (the places when fewer than the cycles).
   static List<int> nearestPots(int pot, int duration, {int min = 1}) {
     if (pot <= 0 || duration <= 0 || pot % duration == 0) return const [];
     final int lower = pot - pot % duration;
@@ -863,20 +1038,32 @@ abstract final class TontinePlan {
     if (pot <= 0 || duration <= 0) return 'pot_missing';
     final int? max = cfg.potMaxCycles;
     if (max != null && duration > max) return 'pot_too_long';
-    final int? each = contribution(pot, duration);
-    if (each == null) return 'pot_not_whole';
+    return shareProblem(pot: pot, duration: duration, membersLimit: membersLimit, cfg: cfg, currency: currency);
+  }
+
+  /// What [problem] checks of how the pot is shared between [membersLimit]
+  /// places and [duration] cycles (both positive), as a reason code, or
+  /// null. Client point 69: fewer places than cycles is allowed when the
+  /// cycles are a multiple of the places and the places divide the pot.
+  static String? shareProblem({required int pot, required int duration, required int membersLimit, required TontineConfig cfg, required String currency}) {
+    final bool repeated = repeats(membersLimit, duration);
+    if (repeated && duration % membersLimit != 0) return 'pot_cycles_not_multiple';
+    final int? each = contribution(pot, duration, members: membersLimit);
+    if (each == null) return repeated ? 'pot_not_divisible_by_members' : 'pot_not_whole';
     if (each < cfg.minFor(currency)) return 'pot_below_minimum';
-    if (membersLimit < duration) return 'pot_members_below_duration';
     if (tooMany(membersLimit, duration)) return 'pot_too_many_per_cycle';
     return null;
   }
 
-  /// The text of a [problem] (keys: @max cycles, @min contribution, @n cycles, @most per cycle).
+  /// The text of a [problem] (keys: @max cycles, @min contribution, @n cycles, @most per cycle;
+  /// @m places and @list durations, FinanceGroupService.multipleParams).
   static String message(String code) => switch (code) {
         'pot_too_long' => 'At most @max cycles.',
         'pot_not_whole' => 'The pot must be divisible by the number of cycles.',
         'pot_below_minimum' => 'The contribution is below the minimum of @min.',
         'pot_members_below_duration' => 'At least @n members are needed for @n cycles',
+        'pot_cycles_not_multiple' => cyclesNotMultiple,
+        'pot_not_divisible_by_members' => notDivisibleByMembers,
         'pot_too_many_per_cycle' => tooManyPerCycle,
         _ => 'Enter the pot and the number of cycles.',
       };
@@ -1501,6 +1688,8 @@ abstract final class SavingsWrites {
     int? scheduleAmount,
     List<String> invitedIds = const [],
     double commissionPercent = 0.0,
+    double? commissionBeforeDeadlinePercent,
+    double? commissionAfterDeadlinePercent,
   }) {
     final String account = FinanceLedger.goalAccountId(goalId);
     return [
@@ -1522,6 +1711,12 @@ abstract final class SavingsWrites {
         // Fixed for the goal's life: a later change of the setting never
         // alters a goal already running (F8).
         'commissionPercent': TontineCommission.percentOf(commissionPercent),
+        // F84: the deadline rates, only on a goal with a deadline (a blank
+        // one is left out: the single rate applies on that side). Fixed too.
+        if (deadline != null && commissionBeforeDeadlinePercent != null)
+          'commissionBeforeDeadlinePercent': TontineCommission.percentOf(commissionBeforeDeadlinePercent),
+        if (deadline != null && commissionAfterDeadlinePercent != null)
+          'commissionAfterDeadlinePercent': TontineCommission.percentOf(commissionAfterDeadlinePercent),
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       }),
@@ -1538,6 +1733,8 @@ abstract final class SavingsWrites {
   }
 
   /// The owner's changes: name, description, deadline, schedule (cleared with [clearSchedule]).
+  /// F84: never the deadline of a goal with deadline rates ([SavingsGoal.hasDeadlineRates]):
+  /// the service refuses it, and so do the rules.
   static List<FinanceWrite> update(String goalId, {String? name, String? description, DateTime? deadline, String? frequency, int? scheduleAmount, bool clearSchedule = false}) => [
         FinanceWrite('savings_goals/$goalId', 'update', {
           'name': ?name,
@@ -1635,6 +1832,7 @@ abstract final class SavingsWrites {
     String reason = '',
     String? txId,
     String? reference,
+    DateTime? now,
   }) {
     final record = <String, dynamic>{
       'id': withdrawalId,
@@ -1651,10 +1849,12 @@ abstract final class SavingsWrites {
         FinanceWrite('savings_withdrawals/$withdrawalId', 'create', {...record, 'status': 'requested'}),
       ]);
     }
-    // Spideli's commission at the goal's own rate (F8) comes off what leaves
-    // the goal, as a third line to platform_{CUR}; the goal and the member's
-    // share fall by the whole amount.
-    final split = TontineCommission.split(amount, goal.commissionPercent);
+    // Spideli's commission at the goal's own rate (F8; F84: the rate of the
+    // day on a goal with deadline rates) comes off what leaves the goal, as a
+    // third line to platform_{CUR}; the goal and the member's share fall by
+    // the whole amount.
+    final SavingsRate rate = goal.rateAt(now ?? DateTime.now());
+    final split = TontineCommission.split(amount, rate.percent);
     final p = FinanceLedger.plan(
       type: 'savings_withdrawal',
       currency: goal.currency,
@@ -1677,6 +1877,10 @@ abstract final class SavingsWrites {
         'status': 'completed',
         'paidAmount': split.paid,
         'commission': split.commission,
+        // F84: the rate used, as the admin's payments record it; only on a
+        // goal with deadline rates (the records of every other goal stay as
+        // before F84).
+        if (goal.hasDeadlineRates) ...{'commissionPercent': rate.percent, 'commissionRule': rate.rule},
         'reference': p.reference,
         'txId': p.txId,
         'completedAt': FieldValue.serverTimestamp(),
@@ -1694,7 +1898,7 @@ abstract final class SavingsWrites {
   /// goes back to the owner's wallet (`savings_withdrawal`, source the goal)
   /// and the goal is `cancelled`. Group goal: `cancellation_requested`; the
   /// admin returns the funds and closes it.
-  static FinancePosting cancel({required SavingsGoal goal, required String uid, required String walletId, required bool walletExists, String? txId, String? reference}) {
+  static FinancePosting cancel({required SavingsGoal goal, required String uid, required String walletId, required bool walletExists, String? txId, String? reference, DateTime? now}) {
     if (!goal.isSolo) {
       return FinancePosting('', '', [
         FinanceWrite('savings_goals/${goal.id}', 'update', {
@@ -1715,7 +1919,8 @@ abstract final class SavingsWrites {
         }),
       ]);
     }
-    final split = TontineCommission.split(balance, goal.commissionPercent);
+    // F84: the rate of the day on a goal with deadline rates.
+    final split = TontineCommission.split(balance, goal.rateAt(now ?? DateTime.now()).percent);
     final p = FinanceLedger.plan(
       type: 'savings_withdrawal',
       currency: goal.currency,
@@ -1924,7 +2129,13 @@ abstract final class TontineWrites {
     String? previousTontineId,
     int round = 0,
   }) {
-    assert((potAmount > 0) == (durationCycles > 0) && (potAmount == 0 || potAmount == contributionAmount * durationCycles), 'pot = contribution x duration');
+    // Client point 69: with fewer places than cycles, the places share the pot, and the cycles are a multiple of them.
+    assert(
+        (potAmount > 0) == (durationCycles > 0) &&
+            (potAmount == 0 ||
+                (potAmount == contributionAmount * TontinePlan.divisor(membersLimit, durationCycles) &&
+                    (!TontinePlan.repeats(membersLimit, durationCycles) || durationCycles % membersLimit == 0))),
+        'pot = contribution x min(places, duration)');
     final String pot = FinanceLedger.tontineAccountId(tontineId);
     final bool isProfessional = type == 'professional';
     return [
@@ -2131,9 +2342,15 @@ abstract final class TontineWrites {
         if (!cfg.potEnabled) return 'invalid_state';
         final String? p = TontinePlan.problem(pot: pot, duration: duration, membersLimit: limit, cfg: cfg, currency: t.currency);
         if (p != null) return p;
-        if (TontinePlan.contribution(pot, duration) != value('contributionAmount', t.contributionAmount)) return 'pot_not_whole';
+        if (TontinePlan.contribution(pot, duration, members: limit) != value('contributionAmount', t.contributionAmount)) return 'pot_not_whole';
       } else if (changed.contains('membersLimit')) {
-        if (limit < duration) return 'pot_members_below_duration';
+        // Client point 69: fewer places than cycles share the pot (pot / places), in whole rounds;
+        // across the duration the contribution changes with the places (a change of the terms).
+        final bool repeated = TontinePlan.repeats(limit, duration);
+        if (repeated && duration % limit != 0) return 'pot_cycles_not_multiple';
+        final int? each = TontinePlan.contribution(pot, duration, members: limit);
+        if (each == null) return repeated ? 'pot_not_divisible_by_members' : 'pot_not_whole';
+        if (each != value('contributionAmount', t.contributionAmount)) return 'pot_not_whole';
         if (TontinePlan.tooMany(limit, duration)) return 'pot_too_many_per_cycle';
       }
     }
@@ -2285,12 +2502,14 @@ abstract final class TontineWrites {
   ///
   /// F31, with a pot: one cycle per [Tontine.durationCycles] instead, each
   /// with its `beneficiaryUserIds` ([TontinePlan] over [order], the active
-  /// members) and the first of them as `beneficiaryUserId`.
+  /// members) and the first of them as `beneficiaryUserId`. Client point 69:
+  /// with fewer places than cycles, every place taken, [order] again every
+  /// round (cycle k pays order[(k - 1) mod members]).
   static List<FinanceWrite> start({required Tontine t, required List<String> order, required DateTime now, bool drawn = false}) {
     final DateTime first = firstDue(t, now);
     final bool moved = t.startDate == null || !_day(t.startDate!).isAtSameMomentAs(first);
     final List<List<String>> plan = t.hasPot ? TontinePlan.beneficiaries(order, t.durationCycles) : [for (final uid in order) [uid]];
-    assert(!t.hasPot || order.length >= t.durationCycles, 'every cycle pays somebody');
+    assert(!t.hasPot || order.length >= t.durationCycles || (order.length == t.membersLimit && t.durationCycles % order.length == 0), 'every cycle pays somebody');
     final dates = <DateTime>[first];
     while (dates.length < plan.length) {
       dates.add(Frequency.next(dates.last, t.frequency));

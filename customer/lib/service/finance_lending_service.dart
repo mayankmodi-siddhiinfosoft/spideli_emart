@@ -378,6 +378,8 @@ abstract final class FinanceLendingService {
     final String? salaryWhy = professional ? LoanChecks.salaryProblem(salary, currency) : null;
     final int? cap = professional && salaryWhy == null ? salary!.loanCap : null;
     final FinanceRestrictionInfo? restriction = await _restriction();
+    // F73: a listed duration ends that many months after the day it is sent.
+    final BorrowerLoanTerms? asked = terms?.on(now, config.borrowerTerms);
     final String? problem = LoanChecks.apply(
       config: config,
       uid: uid,
@@ -393,7 +395,7 @@ abstract final class FinanceLendingService {
       isPublic: isPublic,
       // F35: a guarantor paid for the user: they pay them back first.
       owesGuarantor: restriction?.isGuarantorPaid ?? false,
-      terms: terms,
+      terms: asked,
       now: now,
     );
     if (problem != null) throw FinanceException(problem);
@@ -405,11 +407,12 @@ abstract final class FinanceLendingService {
     if (regional == null || !regional.currencies.contains(currency)) throw const FinanceException('service_unavailable');
     // F38: the limits as the region has them now (the form may have been
     // opened before the admin changed them): the borrower hears which one.
-    final String? outside = terms == null ? null : regional.borrowerTerms.problem(terms, now, sending: true);
+    final BorrowerLoanTerms? sent = terms?.on(now, regional.borrowerTerms);
+    final String? outside = sent == null ? null : regional.borrowerTerms.problem(sent, now, sending: true);
     if (outside != null) throw FinanceException(outside);
     // A request without them: the region's durations and frequencies as they
     // are now (the admin may have turned the borrower's terms on since).
-    if (terms == null && (!regional.durationsMonths.contains(durationMonths) || !regional.repaymentFrequencies.contains(repaymentFrequency))) {
+    if (sent == null && (!regional.durationsMonths.contains(durationMonths) || !regional.repaymentFrequencies.contains(repaymentFrequency))) {
       throw const FinanceException('state_changed');
     }
     final LoanFees fees = await feesFor(regional);
@@ -434,7 +437,7 @@ abstract final class FinanceLendingService {
         liablePartyId: liablePartyId,
         scoreBand: scoreBand,
         fees: fees,
-        terms: terms,
+        terms: sent,
         now: now,
       ),
       regionId,

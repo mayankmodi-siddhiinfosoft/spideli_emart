@@ -169,7 +169,7 @@ class VendorSubscriptionModel {
   static const String statusExpired = "expired";
 
   /// `skippedDates` entries are local calendar days in this format.
-  static final DateFormat dayFormat = DateFormat('yyyy-MM-dd');
+  static final DateFormat dayFormat = DateFormat('yyyy-MM-dd', 'en_US');
 
   String? id;
   String? planId;

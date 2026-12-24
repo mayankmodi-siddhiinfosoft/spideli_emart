@@ -367,7 +367,7 @@ void main() {
       final rows = [for (int i = 0; i < 180; i++) row('order-$i', DateTime(2026, 1, 1).add(Duration(days: i)), charge: 2, tip: i.isEven ? 1 : null)];
       final bytes = OrderHistoryPdf.build(
         labels: labels(),
-        headerLines: ['spideli - Driver', 'Jane Doe'],
+        headerLines: ['Spideli - Driver', 'Jane Doe'],
         range: range,
         generatedAt: DateTime(2026, 7, 1, 9),
         rows: rows,
@@ -387,7 +387,7 @@ void main() {
       final range = ExportDateRange(DateTime(2026, 1, 1), DateTime(2026, 1, 31));
       final bytes = OrderHistoryPdf.build(
         labels: labels(),
-        headerLines: ['spideli - Driver'],
+        headerLines: ['Spideli - Driver'],
         range: range,
         statusFilter: 'Cancelled',
         generatedAt: DateTime(2026, 2, 1, 9),

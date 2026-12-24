@@ -191,8 +191,8 @@ class _ServiceCard extends StatelessWidget {
     }
 
     final bool hasDiscount = !(model.disPrice == "" || model.disPrice == "0");
-    final String priceText = model.priceUnit == 'Fixed' ? amountShow(amount: hasDiscount ? model.disPrice : model.price) : '${amountShow(amount: hasDiscount ? model.disPrice : model.price)}/hr';
-    final String oldPriceText = model.priceUnit == 'Fixed' ? amountShow(amount: model.price) : '${amountShow(amount: model.price)}/hr';
+    final String priceText = model.priceUnit == 'Fixed' ? amountShow(amount: hasDiscount ? model.disPrice : model.price) : '@amount/hr'.trParams({'amount': amountShow(amount: hasDiscount ? model.disPrice : model.price)});
+    final String oldPriceText = model.priceUnit == 'Fixed' ? amountShow(amount: model.price) : '@amount/hr'.trParams({'amount': amountShow(amount: model.price)});
     final String rating = model.reviewsCount != 0 ? (model.reviewsSum! / model.reviewsCount!).toStringAsFixed(1) : 0.toString();
 
     return DsCard(

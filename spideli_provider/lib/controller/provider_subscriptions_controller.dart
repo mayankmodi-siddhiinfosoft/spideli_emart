@@ -1,3 +1,4 @@
+import 'package:spideliprovider/utils/count_words.dart';
 import 'dart:developer';
 
 import 'package:flutter/material.dart';
@@ -160,7 +161,11 @@ class ProviderSubscriptionsController extends GetxController {
     return days > 0 ? '@days days'.trParams({'days': '$days'}) : '-';
   }
 
-  static String subscribersLabel(int count) => count == 1 ? '1 active subscriber'.tr : '@count active subscribers'.trParams({'count': '$count'});
+  // French takes the singular for 0 ("0 abonné actif"), Arabic for 11 and more (23 Dec 2026).
+  static String subscribersLabel(int count) {
+    if (count == 1) return '1 active subscriber'.tr;
+    return (CountWords.singular(count) ? '@count active subscriber' : '@count active subscribers').trParams({'count': '$count'});
+  }
 
   /// A subscription's status ([ProviderSubscriptionModel.statusAt]) as shown.
   static String statusLabel(String status) {

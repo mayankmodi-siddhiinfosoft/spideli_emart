@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:vendor/app/auth_screen/widgets/auth_language_button.dart';
 import 'package:vendor/themes/ds/ds.dart';
 
 /// Shared presentation shell for the auth flow (login, signup, phone, OTP,
@@ -29,7 +30,10 @@ class AuthLayout extends StatelessWidget {
   /// Shown instead of the logo in the phone header (e.g. OTP, reset).
   final IconData? heroIcon;
 
-  const AuthLayout({super.key, required this.title, this.subtitle, this.subtitleWidget, required this.child, this.footer, this.heroIcon});
+  /// The language button at the top end (Login, Sign Up).
+  final bool showLanguage;
+
+  const AuthLayout({super.key, required this.title, this.subtitle, this.subtitleWidget, required this.child, this.footer, this.heroIcon, this.showLanguage = false});
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +42,7 @@ class AuthLayout extends StatelessWidget {
     return Scaffold(
       backgroundColor: c.background,
       resizeToAvoidBottomInset: true,
-      appBar: l.isWide ? null : const DsAppBar(),
+      appBar: l.isWide ? null : DsAppBar(actions: showLanguage ? const [AuthLanguageButton()] : null),
       body: l.isWide ? _wide(context) : _phone(context),
       bottomNavigationBar: l.isWide || footer == null
           ? null
@@ -119,7 +123,8 @@ class AuthLayout extends StatelessWidget {
                 Center(
                   child: SingleChildScrollView(
                     keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.symmetric(horizontal: DsSpace.xxxl, vertical: DsSpace.huge),
+                    // Below the language button (48 high at DsSpace.sm).
+                    padding: EdgeInsets.fromLTRB(DsSpace.xxxl, showLanguage ? DsSpace.giant + DsSpace.sm : DsSpace.huge, DsSpace.xxxl, DsSpace.huge),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 440),
                       child: DsFadeSlideIn(
@@ -142,11 +147,12 @@ class AuthLayout extends StatelessWidget {
                   ),
                 ),
                 if (canPop)
-                  const Positioned(
+                  const PositionedDirectional(
                     top: DsSpace.sm,
-                    left: DsSpace.sm,
+                    start: DsSpace.sm,
                     child: DsBackButton(variant: DsIconButtonVariant.tonal),
                   ),
+                if (showLanguage) const PositionedDirectional(top: DsSpace.sm, end: DsSpace.sm, child: AuthLanguageButton()),
               ],
             ),
           ),

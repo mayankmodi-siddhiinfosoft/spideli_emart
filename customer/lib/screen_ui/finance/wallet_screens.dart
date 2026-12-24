@@ -1,3 +1,4 @@
+import 'package:customer/utils/ago_words.dart';
 import 'package:customer/screen_ui/finance/fin_ds.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/finance_service_switch.dart';
@@ -325,17 +326,43 @@ class _ConvertFormState extends State<_ConvertForm> {
   late final Stream<List<Map<String, dynamic>>> _accounts = FinanceService.myAccounts();
   late String _from = widget.config.convert.currencies.contains(widget.from) ? widget.from! : FinanceRegion.defaultCurrency(widget.config.convert.currencies);
   late String _to = widget.config.convert.currencies.firstWhere((c) => c != _from);
-  late Future<({double rate, DateTime observedAt, String source, String id})?> _rate = _loadRate();
+
+  /// Client point 67 and F67 (23 Dec 2026): the newest rates of every pair
+  /// of the region's currencies, live: the rate line of From -> To (the one
+  /// converted at) and "Today's rates". A swap or another currency reads
+  /// nothing new.
+  late Stream<List<Map<String, dynamic>>> _rates = _watchRates();
+
+  /// "Today's rates" opened (F67 §3.4: a small expandable list).
+  bool _ratesOpen = false;
 
   WalletConvertConfig get cc => widget.config.convert;
 
-  Future<({double rate, DateTime observedAt, String source, String id})?> _loadRate() => FinanceWalletService.rate(_from, _to, cc.maxRateAge);
+  Stream<List<Map<String, dynamic>>> _watchRates() => FinanceWalletService.allRateSnapshots(cc.currencies);
 
   void _pair(String from, String to) => setState(() {
         _from = from;
         _to = to == from ? cc.currencies.firstWhere((c) => c != from) : to;
-        _rate = _loadRate();
       });
+
+  /// F67 §3.3: From and To change places, so the rate line shows the inverse rate.
+  void _swap() => _pair(_to, _from);
+
+  /// A rate of "Today's rates" tapped: its two currencies, From kept when it is one of them.
+  void _choose(String a, String b) {
+    if (a == _from) return _pair(_from, b);
+    if (b == _from) return _pair(_from, a);
+    _pair(a, b);
+  }
+
+  @override
+  void didUpdateWidget(_ConvertForm old) {
+    super.didUpdateWidget(old);
+    // The admin saved other currencies while the screen is open (FinConfig
+    // reloads the settings and keeps this form): read the rates of the new
+    // list, or an added currency would say no rate is published.
+    if (old.config.convert.currencies.join(',') != cc.currencies.join(',')) _rates = _watchRates();
+  }
 
   @override
   void dispose() {
@@ -343,40 +370,123 @@ class _ConvertFormState extends State<_ConvertForm> {
     super.dispose();
   }
 
-  Future<void> _convert(WalletConversion c, ({double rate, DateTime observedAt, String source, String id}) r) async {
-    final ok = await finConfirm(
-      title: "Convert?".tr,
-      lines: [
-        ("From".tr, FinanceMoney.format(c.amount, c.from)),
-        ("Fee".tr, c.fee == 0 ? "Free".tr : '${FinanceMoney.format(c.fee, c.from)} (${_percent(widget.config.convert.feePercent)})'),
-        ("Exchange rate".tr, _rateText(c.from, c.to, r.rate)),
-        // Spec F47: the rate's source and age, before the customer confirms.
-        ("Source".tr, [if (r.source.isNotEmpty) r.source, FinanceUi.ago(r.observedAt)].join(' · ')),
-      ],
-      total: ("You receive".tr, FinanceMoney.format(c.receive, c.to)),
-      confirmLabel: "Convert".tr,
-      cancelLabel: "Not now".tr,
-    );
-    if (!ok) return;
-    String? id;
-    final done = await financeDirectRun(() async {
-      // F36: refused while the wallet is switched off (before the rate is read).
-      await FinanceRegion.requireOn(FinanceModules.wallet);
-      final reply = await FinanceWalletService.convert(config: widget.config, from: c.from, to: c.to, amount: c.amount, expected: c);
-      id = reply['operationId']?.toString();
-    });
-    if (done && id != null && mounted) Get.off(() => WalletOperationScreen(operationId: id!));
-    // The rate moved: show the new one.
-    if (!done && mounted) {
-      setState(() {
-        _rate = _loadRate();
+  /// Confirms [c] at [r], then converts. The rate is read again just before
+  /// writing (FinanceWalletService.convert); when it moved, nothing is
+  /// written and the new figures are shown to confirm again (F67 §3.6).
+  Future<void> _convert(WalletConversion c, WalletRate r) async {
+    WalletConversion conversion = c;
+    WalletRate rate = r;
+    bool moved = false;
+    while (mounted) {
+      final ok = await finConfirm(
+        title: "Convert?".tr,
+        message: moved ? "The exchange rate changed. Please check the new amounts and confirm again.".tr : null,
+        lines: [
+          ("From".tr, FinanceMoney.format(conversion.amount, conversion.from)),
+          ("Fee".tr, conversion.fee == 0 ? "Free".tr : '${FinanceMoney.format(conversion.fee, conversion.from)} (${_percent(widget.config.convert.feePercent)})'),
+          // F67: the rate line of the screen, in the conversion's direction.
+          ("Exchange rate".tr, ltr(WalletRules.rateLine(conversion.from, conversion.to, rate.rate))),
+          // Spec F47: the rate's source and age, before the customer confirms.
+          ("Source".tr, [if (rate.source.isNotEmpty) rate.source, FinanceUi.ago(rate.observedAt)].join(' · ')),
+        ],
+        total: ("You receive".tr, FinanceMoney.format(conversion.receive, conversion.to)),
+        confirmLabel: "Convert".tr,
+        cancelLabel: "Not now".tr,
+      );
+      if (!ok) return;
+      String? id;
+      WalletRateChanged? changed;
+      final WalletConversion confirmed = conversion;
+      final done = await financeDirectRun(() async {
+        // F36: refused while the wallet is switched off (before the rate is read).
+        await FinanceRegion.requireOn(FinanceModules.wallet);
+        try {
+          final reply = await FinanceWalletService.convert(config: widget.config, from: confirmed.from, to: confirmed.to, amount: confirmed.amount, expected: confirmed);
+          id = reply['operationId']?.toString();
+        } on WalletRateChanged catch (e) {
+          changed = e;
+        }
       });
+      final WalletRateChanged? now = changed;
+      if (done && now != null && mounted) {
+        conversion = now.conversion;
+        rate = WalletRate(from: conversion.from, to: conversion.to, rate: now.rate.rate, observedAt: now.rate.observedAt, source: now.rate.source, id: now.rate.id, usable: true);
+        moved = true;
+        continue;
+      }
+      if (done && id != null && mounted) Get.off(() => WalletOperationScreen(operationId: id!));
+      // Refused (the rate is too old now, ...): read the rates again (they also follow it live).
+      if (!done && mounted) {
+        setState(() {
+          _rates = _watchRates();
+        });
+      }
+      return;
     }
   }
 
   static String _percent(num p) => ltr('${NumberFormat('#,##0.##').format(p)} %');
 
-  static String _rateText(String from, String to, double rate) => ltr('1 $from = ${NumberFormat('#,##0.######').format(rate)} $to');
+  /// "updated 12 min ago" (F67 §3.1), the date after 48 hours.
+  static String _updated(DateTime at) {
+    final Duration age = DateTime.now().difference(at);
+    if (age.inMinutes < 1) return "updated just now".tr;
+    if (age.inMinutes < 60) return agoKey(age.inMinutes, "updated @n min ago", "updated @n mins ago").trParams({'n': '${age.inMinutes}'});
+    if (age.inHours < 48) return agoKey(age.inHours, "updated @n h ago", "updated @n hrs ago").trParams({'n': '${age.inHours}'});
+    return "updated on @date".trParams({'date': FinanceUi.date(at)});
+  }
+
+  /// F67 §3.1, under the two currencies: "1 EUR = 655.957 XAF", then in
+  /// small grey "Source: fxapi.app · updated 12 min ago". Only a rate the
+  /// conversion can use: an old one or none says so instead (§3.5).
+  Widget _rateLine(BuildContext context, WalletRate? r) {
+    if (r == null) return FinNotice("Conversion is not available right now. Please try again later.".tr, tone: DsTone.warning);
+    final c = DsColors.of(context);
+    return Padding(
+      key: const Key('convert_rate_line'),
+      padding: const EdgeInsets.only(top: DsSpace.sm, bottom: DsSpace.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(ltr(WalletRules.rateLine(r.from, r.to, r.rate)), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+          const SizedBox(height: 2),
+          Text([if (r.source.isNotEmpty) '${"Source".tr}: ${r.source}', _updated(r.observedAt)].join(' · '), style: DsTypography.caption.copyWith(color: c.textSecondary)),
+        ],
+      ),
+    );
+  }
+
+  /// One rate of "Today's rates" (F67 §3.4): [v], between [a] and [b], with
+  /// its source and age, flagged when too old to convert at; or none
+  /// published. A tap picks the two currencies; the selected pair has a tick.
+  Widget _rateRow(BuildContext context, String a, String b, WalletRate? v) {
+    final bool selected = (a == _from && b == _to) || (a == _to && b == _from);
+    final Widget? tick = selected ? Icon(Icons.check_rounded, color: DsColors.of(context).brandStrong, semanticLabel: "Selected".tr) : null;
+    final VoidCallback? onTap = selected ? null : () => _choose(a, b);
+    if (v == null) {
+      return FinListTile(
+        icon: Icons.currency_exchange_rounded,
+        title: ltr('$b / $a'),
+        subtitle: "No exchange rate is published yet.".tr,
+        trailing: tick,
+        chevron: !selected,
+        onTap: onTap,
+      );
+    }
+    final q = WalletRules.quoted(v.from, v.to, v.rate);
+    return FinListTile(
+      icon: Icons.currency_exchange_rounded,
+      iconTone: v.usable ? DsTone.brand : DsTone.neutral,
+      title: ltr('1 ${q.base}'),
+      amount: ltr('${q.value} ${q.quote}'),
+      subtitle: [if (v.source.isNotEmpty) '${"Source".tr}: ${v.source}', FinanceUi.ago(v.observedAt)].join(' · '),
+      status: v.usable ? null : 'stale',
+      statusLabel: v.usable ? null : "Too old to convert".tr,
+      trailing: tick,
+      chevron: !selected,
+      onTap: onTap,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -386,10 +496,19 @@ class _ConvertFormState extends State<_ConvertForm> {
       builder: (context, snap) {
         final int balance = _balanceOf(snap.data ?? const [], _from);
         final int? amount = FinanceAmount.parse(_amount.text, _from);
-        return FutureBuilder<({double rate, DateTime observedAt, String source, String id})?>(
-          future: _rate,
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          stream: _rates,
           builder: (context, rateSnap) {
-            final r = rateSnap.data;
+            // The first answer: never judged on rates not read yet.
+            final bool waiting = rateSnap.connectionState == ConnectionState.waiting;
+            final List<Map<String, dynamic>>? docs = waiting || rateSnap.hasError ? null : rateSnap.data;
+            final DateTime now = DateTime.now();
+            // The newest rate of From -> To, judged by the conversion's own rule.
+            final WalletRate? selected = docs == null ? null : WalletRules.latestRate(docs, _from, _to, now, cc.maxRateAge, FinanceWalletService.toDate);
+            // Converted at: the selected pair's rate, when fresh enough.
+            final WalletRate? r = selected != null && selected.usable ? selected : null;
+            // F67 §3.2: the preview is the conversion itself (the same
+            // function, rounding and fee as what is posted).
             final conversion = amount == null || r == null ? null : WalletRules.conversion(amount: amount, from: _from, to: _to, rate: r.rate, feePercent: cc.feePercent);
             final bool tooMuch = amount != null && snap.hasData && amount > balance;
             final bool ok = conversion != null && !tooMuch && snap.hasData;
@@ -398,7 +517,7 @@ class _ConvertFormState extends State<_ConvertForm> {
               bottomBar: DsStickyBar(
                 child: FinanceKycGate(
                   builder: (context, verified) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    FinMissing([if (amount == null || tooMuch) "Amount".tr, if (r == null && rateSnap.connectionState == ConnectionState.done) "Exchange rate".tr]),
+                    FinMissing([if (amount == null || tooMuch) "Amount".tr, if (r == null && !waiting) "Exchange rate".tr]),
                     DsButton.primary(
                       label: "Convert".tr,
                       size: DsButtonSize.lg,
@@ -416,6 +535,16 @@ class _ConvertFormState extends State<_ConvertForm> {
                   padding: paymentFormPadding,
                   children: [
                     FinPickerField<String>(label: "From".tr, value: _from, requiredMark: true, options: [for (final x in cc.currencies) (x, x)], onChanged: (v) => _pair(v, _to)),
+                    // F67 §3.3: swap From and To.
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: IconButton(
+                        key: const Key('convert_swap'),
+                        tooltip: "Swap currencies".tr,
+                        icon: Icon(Icons.swap_vert_rounded, color: c.brandStrong),
+                        onPressed: () => _swap(),
+                      ),
+                    ),
                     FinPickerField<String>(
                       label: "To".tr,
                       value: _to,
@@ -423,6 +552,7 @@ class _ConvertFormState extends State<_ConvertForm> {
                       options: [for (final x in cc.currencies) if (x != _from) (x, x)],
                       onChanged: (v) => _pair(_from, v),
                     ),
+                    if (docs != null) _rateLine(context, r),
                     FinAmountField(
                       label: "Amount".tr,
                       controller: _amount,
@@ -433,30 +563,50 @@ class _ConvertFormState extends State<_ConvertForm> {
                     ),
                   ],
                 ),
-                if (rateSnap.connectionState != ConnectionState.done)
+                if (waiting)
                   FinState.loading(rows: 1)
                 else if (rateSnap.hasError)
                   FinState.error("Could not load the exchange rate.".tr, onRetry: () => setState(() {
-                        _rate = _loadRate();
+                        _rates = _watchRates();
                       }))
-                else if (r == null)
-                  FinNotice("Conversion is not available right now. Please try again later.".tr, tone: DsTone.warning)
-                else
+                else if (r != null && amount != null)
+                  // F67 §3.2: the live preview, while the amount is typed.
                   FinSection(
                     title: "Summary".tr,
-                    footnote: '${"Rate published".tr}: ${FinanceUi.ago(r.observedAt)}${r.source.isEmpty ? '' : ' · ${r.source}'}',
                     children: [
-                      FinRow("Exchange rate".tr, _rateText(_from, _to, r.rate)),
+                      if (conversion != null)
+                        Padding(
+                          key: const Key('convert_preview'),
+                          padding: const EdgeInsets.symmetric(vertical: DsSpace.xs),
+                          child: Text(
+                            "You convert @amount → you receive @receive".trParams({
+                              'amount': FinanceMoney.format(conversion.amount, _from),
+                              'receive': FinanceMoney.format(conversion.receive, _to),
+                            }),
+                            style: DsTypography.bodyStrong.copyWith(color: c.textPrimary),
+                          ),
+                        ),
                       FinRow(
-                        "Fee".tr,
-                        conversion == null
-                            ? _percent(cc.feePercent)
-                            : (conversion.fee == 0 ? "Free".tr : FinanceMoney.format(conversion.fee, _from)),
+                        "Fee (@percent)".trParams({'percent': _percent(cc.feePercent)}),
+                        conversion == null ? '-' : (conversion.fee == 0 ? "Free".tr : FinanceMoney.format(conversion.fee, _from)),
                       ),
-                      if (conversion != null) ...[
-                        Divider(height: DsSpace.lg, color: c.divider),
-                        FinRow("You receive".tr, FinanceMoney.format(conversion.receive, _to), strong: true),
-                      ],
+                    ],
+                  ),
+                // F67 §3.4: every published rate of the region's currencies,
+                // whether the conversion can use it or not, and why.
+                if (docs != null)
+                  FinSection(
+                    title: "Today's rates".tr,
+                    actionLabel: _ratesOpen ? "Hide".tr : "Show".tr,
+                    onAction: () => setState(() => _ratesOpen = !_ratesOpen),
+                    surface: _ratesOpen,
+                    divided: true,
+                    padding: paymentListPadding,
+                    footnote: _ratesOpen ? "Tap a rate to convert between its two currencies.".tr : null,
+                    children: [
+                      if (_ratesOpen)
+                        for (final (a, b) in WalletRules.pairsOf(cc.currencies))
+                          _rateRow(context, a, b, WalletRules.latestRate(docs, a, b, now, cc.maxRateAge, FinanceWalletService.toDate)),
                     ],
                   ),
               ]),
@@ -573,7 +723,8 @@ class _WalletOperationScreenState extends State<WalletOperationScreen> {
     final String payoutReference = (op['payoutReference'] ?? op['providerReference'] ?? '').toString();
     final Map<String, dynamic>? destination = op['destination'] is Map ? Map<String, dynamic>.from(op['destination'] as Map) : null;
     final Map<String, dynamic>? gateway = op['gateway'] is Map ? Map<String, dynamic>.from(op['gateway'] as Map) : null;
-    final details = <(String, String)>[
+    // Made again for the receipt, in the language its PDF prints.
+    List<(String, String)> details() => [
       ("Type".tr, WalletOps.typeLabel(type).tr),
       ((deposit ? "Amount" : (type == WalletOps.conversion ? "From" : "You receive")).tr, m(op['amount'])),
       if (!deposit) ("Fee".tr, FinanceSummary.intOf(op['fee']) == 0 ? "Free".tr : m(op['fee'])),
@@ -582,8 +733,12 @@ class _WalletOperationScreenState extends State<WalletOperationScreen> {
       if (destination?['holderName'] != null) ("Account holder".tr, destination!['holderName'].toString()),
       if (gateway != null) ("Paid with".tr, FinanceGateways.label('${gateway['method'] ?? ''}')),
       if (gateway?['reference'] != null) ("Payment reference".tr, ltrRef(gateway!['reference'])),
-      if (type == WalletOps.conversion && op['rate'] is num)
-        ("Exchange rate".tr, ltr('1 $cur = ${NumberFormat('#,##0.######').format(op['rate'])} ${op['toCurrency'] ?? ''}')),
+      // Client point 67: quoted as the Convert screen quotes it (1 EUR = 655.957 XAF,
+      // the stronger currency first), never 1 XAF = 0.001524 EUR.
+      if (type == WalletOps.conversion && op['rate'] is num && (op['rate'] as num).isFinite && (op['rate'] as num) > 0)
+        ("Exchange rate".tr, ltr('${op['toCurrency'] ?? ''}'.trim().isEmpty
+            ? '1 $cur = ${NumberFormat('#,##0.######').format(op['rate'])}'
+            : WalletRules.rateLabel(cur, '${op['toCurrency']}'.trim(), (op['rate'] as num).toDouble()))),
       if (type == WalletOps.conversion) ("You receive".tr, m(op['receiveAmount'], op['toCurrency']?.toString())),
       ("Date".tr, FinanceUi.date(op['createdAt'])),
       if (op['completedAt'] != null) ("Completed on".tr, FinanceUi.date(op['completedAt'])),
@@ -606,12 +761,12 @@ class _WalletOperationScreenState extends State<WalletOperationScreen> {
       if (type == WalletOps.withdrawal && status == 'pending')
         FinNotice("Spideli Finance is paying out this withdrawal. If it cannot, your wallet is refunded. This page updates by itself.".tr),
       if (status == 'reversed') FinNotice("This withdrawal could not be paid out: the money is back in your wallet.".tr, tone: DsTone.warning),
-      FinSection(title: "Details".tr, divided: true, children: [for (final (l, v) in details) FinRow(l, v)]),
+      FinSection(title: "Details".tr, divided: true, children: [for (final (l, v) in details()) FinRow(l, v)]),
       // The admin's signature (F65) closes the operation's receipt.
       const ReceiptSignatureBlock(),
       if (status == 'completed' && reference.isNotEmpty) ...[
         const DsGap(FinSpace.section),
-        PaymentReceiptButton(title: "${WalletOps.typeLabel(type).tr} · ${"Receipt".tr}", reference: reference, lines: details),
+        PaymentReceiptButton(title: () => "${WalletOps.typeLabel(type).tr} · ${"Receipt".tr}", reference: reference, lines: details),
       ],
     ]);
   }

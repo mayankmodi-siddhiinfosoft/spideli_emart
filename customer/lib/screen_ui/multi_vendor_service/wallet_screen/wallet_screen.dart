@@ -4,7 +4,12 @@ import 'package:customer/controllers/wallet_controller.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/models/event_ticket_model.dart';
 import 'package:customer/screen_ui/events/my_event_tickets_screen.dart';
+import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
+import 'package:customer/utils/provider_subscription_rules.dart';
+import 'package:customer/screen_ui/commodities/my_commodities_screen.dart';
+import 'package:customer/screen_ui/finance/finance_ui.dart' show FinanceUi;
 import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
+import 'package:customer/utils/commodities_rules.dart' show ComWalletLine;
 import 'package:customer/screen_ui/multi_vendor_service/wallet_screen/payment_list_screen.dart';
 import 'package:customer/screen_ui/real_estate/re_records_widgets.dart';
 import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
@@ -19,8 +24,9 @@ import '../../../models/onprovider_order_model.dart';
 import '../../../models/order_model.dart';
 import '../../../models/parcel_order_model.dart';
 import '../../../models/rental_order_model.dart';
-import '../../../service/fire_store_utils.dart';
 import '../../../themes/show_toast_dialog.dart';
+import '../../../utils/transaction_guard.dart';
+import '../../../utils/wallet_line_order.dart';
 import '../../auth_screens/login_screen.dart';
 import '../../cab_service_screens/cab_order_details.dart';
 import '../../on_demand_service/on_demand_order_details_screen.dart';
@@ -168,6 +174,12 @@ class WalletScreen extends StatelessWidget {
           Get.to(() => const MyEventTicketsScreen());
           return;
         }
+        // Client point 114: a provider's plan paid from the wallet; the line
+        // has no order: the customer's provider subscriptions.
+        if (ProviderSubscriptionWalletLine.isSubscription(transactionModel)) {
+          Get.to(() => const MyProviderSubscriptionsScreen());
+          return;
+        }
         // A paid estimate (Real Estate RE3): its order id is a request.
         if (ReWalletLine.opensRequests(transactionModel)) {
           Get.to(() => const MyPropertyRequestsScreen());
@@ -184,8 +196,15 @@ class WalletScreen extends StatelessWidget {
           }
           return;
         }
-        final orderId = transactionModel.orderId.toString();
-        final orderData = await FireStoreUtils.getOrderByIdFromAllCollections(orderId);
+        // Spideli Commodities (spec 2.8): a deal's payment, sale or refund;
+        // its ids name the deal, never an order: My deals, on that deal.
+        if (ComWalletLine.isCommodities(transactionModel)) {
+          Get.to(() => MyCommoditiesScreen(initialTab: MyCommoditiesTab.deals, focusDealId: ComWalletLine.dealId(transactionModel)), preventDuplicates: false);
+          return;
+        }
+        // Only the customer's own order: a referral line written with the
+        // order of the friend who used the code opened that friend's order.
+        final orderData = await WalletLineOrder.find(transactionModel, TransactionGuard.uid());
 
         if (orderData != null) {
           final collection = orderData['collection_name'];
@@ -247,7 +266,9 @@ class WalletScreen extends StatelessWidget {
                 // A rent's line reads "Real Estate rent (January 2027)" (ReRentWalletLine).
                 Text(reRentWalletTitle(transactionModel.note) ?? (CpWalletLine.titleKey(transactionModel) ?? ReWalletLine.titleKey(transactionModel) ?? EventWalletLine.titleKey(transactionModel)).tr, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
                 const DsGap(DsSpace.xxs),
-                Text(transactionModel.date == null ? '' : Constant.timestampToDateTime(transactionModel.date!), style: t.caption.tabular),
+                // As the Finance wallet: "16 déc. 2026, 22:34" in French (was
+                // "déc. 16, 2026 10:34 PM", English order with French words).
+                Text(transactionModel.date == null ? '' : FinanceUi.date(transactionModel.date), style: t.caption.tabular),
               ],
             ),
           ),

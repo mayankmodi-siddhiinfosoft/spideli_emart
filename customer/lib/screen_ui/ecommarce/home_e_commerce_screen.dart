@@ -728,7 +728,7 @@ class BannerView extends StatelessWidget {
               return Padding(
                 padding: const EdgeInsetsDirectional.only(end: DsSpace.md),
                 child: DsPressable(
-                  onTap: () => openBanner(bannerModel),
+                  onTap: bannerModel.opensSomething ? () => openBanner(bannerModel) : null,
                   child: DsImage(url: bannerModel.photo.toString(), radius: DsRadius.lg, fit: BoxFit.cover),
                 ),
               );
@@ -778,7 +778,7 @@ class BannerBottomView extends StatelessWidget {
               return Padding(
                 padding: const EdgeInsetsDirectional.only(end: DsSpace.md),
                 child: DsPressable(
-                  onTap: () => openBanner(bannerModel),
+                  onTap: bannerModel.opensSomething ? () => openBanner(bannerModel) : null,
                   child: DsImage(url: bannerModel.photo.toString(), radius: DsRadius.lg, fit: BoxFit.cover),
                 ),
               );
@@ -794,6 +794,8 @@ class BannerBottomView extends StatelessWidget {
 
 /// Banner redirection – unchanged behaviour, shared by both carousels.
 Future<void> openBanner(BannerModel bannerModel) async {
+  // F76: a banner with no link (or no id) opens nothing.
+  if (!bannerModel.opensSomething) return;
   if (bannerModel.redirect_type == "store") {
     ShowToastDialog.showLoader("Please wait...".tr);
     VendorModel? vendorModel = await FireStoreUtils.getVendorById(bannerModel.redirect_id.toString());

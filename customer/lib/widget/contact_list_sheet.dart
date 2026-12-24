@@ -1,6 +1,7 @@
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/phone_fill.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
@@ -59,9 +60,10 @@ List<PickedContact> contactEntries(Iterable<Contact> contacts) {
 /// Whether [entry] matches what was typed: part of the name, or digits of
 /// the number.
 bool contactMatches(PickedContact entry, String query) {
-  final String q = query.trim().toLowerCase();
+  final String q = SearchText.fold(query);
   if (q.isEmpty) return true;
-  if (entry.name.toLowerCase().contains(q)) return true;
+  // F87: case and accents ignored.
+  if (SearchText.fold(entry.name).contains(q)) return true;
   final String digits = q.replaceAll(RegExp(r'\D'), '');
   return digits.isNotEmpty && entry.phone.replaceAll(RegExp(r'\D'), '').contains(digits);
 }

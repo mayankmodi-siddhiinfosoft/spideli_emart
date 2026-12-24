@@ -1,5 +1,6 @@
 import 'package:spideliprovider/controller/login_controller.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/ui/auth/auth_language_button.dart';
 import 'package:spideliprovider/ui/auth/auth_layout.dart';
 import 'package:spideliprovider/ui/auth/phone_number_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
@@ -143,7 +144,7 @@ class LoginScreen extends StatelessWidget {
 
         return DsScaffold(
           backgroundColor: c.background,
-          appBar: DsAppBar(backgroundColor: c.background),
+          appBar: DsAppBar(backgroundColor: c.background, actions: const [AuthLanguageButton()]),
           maxContentWidth: null,
           body: form,
           bottomBar: DsStickyBar(

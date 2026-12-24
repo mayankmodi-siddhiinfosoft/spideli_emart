@@ -2,14 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:vendor/app/add_advertisement_screen/add_advertisement_screen.dart';
+import 'package:vendor/app/add_advertisement_screen/advert_pay_screen.dart';
 import 'package:vendor/app/add_advertisement_screen/view_advertisement_screen.dart';
 import 'package:vendor/app/chat_screens/admin_inbox_screen.dart';
 import 'package:vendor/constant/constant.dart';
-import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/advertisement_list_controller.dart';
 import 'package:vendor/models/advertisement_model.dart';
+import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
+import 'package:vendor/utils/advert_payment_rules.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 import 'package:vendor/widget/video_widget.dart';
 import 'package:vendor/utils/store_chat_session.dart';
@@ -47,7 +49,7 @@ class AdvertisementListScreen extends StatelessWidget {
                 onTap: (value) {
                   controller.selectedTabIndex.value = value;
                 },
-                tabs: const ["All", "Pending", "Approved", "Running", "Paused", "Expired", "Cancelled"],
+                tabs: ["All".tr, "Pending".tr, "Approved".tr, "Running".tr, "Paused".tr, "Expired".tr, "Cancelled".tr],
               ),
             ),
             body: controller.isLoading.value
@@ -187,36 +189,15 @@ void showAdSuccessBottomSheet(BuildContext context) {
           final c = context.dsColors;
           final t = context.dsText;
           return DsSheet(
-            // Report #12: there is no in-app advertisement payment - the
-            // platform has no ad price to charge and the panel sets
-            // `paymentStatus` by hand - so the one thing the app can do is make
-            // reaching the admin a single tap instead of an email address the
-            // vendor has to copy out by hand.
-            actions: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (Constant.adminEmail.trim().isNotEmpty)
-                  DsButton.primary(
-                    label: "Contact Admin".tr,
-                    icon: Icons.mail_outline_rounded,
-                    expand: true,
-                    onPressed: () async {
-                      try {
-                        await Constant().launchURL(Uri(scheme: 'mailto', path: Constant.adminEmail, queryParameters: {'subject': 'Advertisement payment'.tr}));
-                      } catch (_) {
-                        ShowToastDialog.showToast("${"Could not open your mail app. Write to".tr} ${Constant.adminEmail}");
-                      }
-                    },
-                  ),
-                if (Constant.adminEmail.trim().isNotEmpty) const DsGap(DsSpace.sm),
-                DsButton.secondary(
-                  label: "Okay".tr,
-                  expand: true,
-                  onPressed: () {
-                    Get.back();
-                  },
-                ),
-              ],
+            // Client point #113: once the admin approves the advert, the
+            // store pays for it here (Pay on the advert), at the admin's
+            // price per day for the store's zone.
+            actions: DsButton.primary(
+              label: "Okay".tr,
+              expand: true,
+              onPressed: () {
+                Get.back();
+              },
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -232,7 +213,7 @@ void showAdSuccessBottomSheet(BuildContext context) {
                 Text('Ad Created Successfully!'.tr, textAlign: TextAlign.center, style: t.title),
                 const DsGap(DsSpace.sm),
                 Text(
-                  '${"Congratulations on creating your ad! It's now awaiting approval.To finalize the process & make payment arrangements, please contact our Admin.".tr}\n${Constant.adminEmail}',
+                  "Your advertisement is waiting for the admin's approval. Once it is approved, you can pay for it here.".tr,
                   textAlign: TextAlign.center,
                   style: t.bodySecondary,
                 ),
@@ -252,13 +233,8 @@ class AdvertisementCard extends StatelessWidget {
 
   const AdvertisementCard({super.key, required this.index, required this.model, required this.controller});
 
-  String _status() {
-    try {
-      return Constant.getAdsStatus(model);
-    } catch (_) {
-      return model.status ?? '';
-    }
-  }
+  // Client point #113 (spec 3.5): the status as the store panel shows it.
+  AdvertShown get _shown => AdvertisementListController.shownOf(model);
 
   @override
   Widget build(BuildContext context) {
@@ -266,18 +242,21 @@ class AdvertisementCard extends StatelessWidget {
     final isDark = themeController.isDark.value;
     final c = context.dsColors;
     final t = context.dsText;
-    final status = _status();
+    final AdvertShown shown = _shown;
+    final String status = AdvertRules.tone(shown);
+    final VendorModel? store = controller.multiStore ? controller.storeOf(model) : null;
+    // The rating of the advert's own store.
+    final VendorModel reviewsOf = controller.storeOf(model) ?? controller.venderModel.value;
     final isStore = model.type == 'restaurant_promotion';
     final start = model.startDate?.toDate();
     final end = model.endDate?.toDate();
     return DsCard(
       padding: EdgeInsets.zero,
       onTap: () {
+        // Read again on return: the advert may have been paid or edited.
         Get.to(ViewAdvertisementScreen(), arguments: {'advsModel': model})?.then((value) async {
-          if (value == true) {
-            await controller.getAdvertisement();
-            controller.update();
-          }
+          await controller.getAdvertisement();
+          controller.update();
         });
       },
       child: Column(
@@ -296,7 +275,7 @@ class AdvertisementCard extends StatelessWidget {
                   PositionedDirectional(
                     top: DsSpace.md,
                     start: DsSpace.md,
-                    child: DsStatusChip(label: status.capitalizeString(), status: status, pulse: status == Constant.adsRunning),
+                    child: DsStatusChip(label: AdvertRules.label(shown).tr, status: status, pulse: shown == AdvertShown.running),
                   ),
                 PositionedDirectional(
                   top: DsSpace.xs,
@@ -377,7 +356,7 @@ class AdvertisementCard extends StatelessWidget {
                           model.showRating == true ? Icon(Icons.star_rounded, color: c.warning, size: 16) : const SizedBox(),
                           const DsGap(DsSpace.xs),
                           Text(
-                            '${model.showRating == true ? Constant.calculateReview(reviewCount: controller.venderModel.value.reviewsCount?.toStringAsFixed(0), reviewSum: controller.venderModel.value.reviewsSum.toString()) : ""}${model.showRating == true && model.showReview == true ? ' ' : ''}${model.showReview == true ? '(${controller.venderModel.value.reviewsCount?.toStringAsFixed(0)})' : ''}',
+                            '${model.showRating == true ? Constant.calculateReview(reviewCount: reviewsOf.reviewsCount?.toStringAsFixed(0), reviewSum: reviewsOf.reviewsSum.toString()) : ""}${model.showRating == true && model.showReview == true ? ' ' : ''}${model.showReview == true ? '(${reviewsOf.reviewsCount?.toStringAsFixed(0)})' : ''}',
                             style: t.labelSm.withColor(c.textPrimary),
                           ),
                         ],
@@ -387,6 +366,17 @@ class AdvertisementCard extends StatelessWidget {
               ],
             ),
           ),
+          // Spec 4 item 0b: which store, when the owner has several.
+          if (store != null)
+            Padding(
+              key: ValueKey('advert-store-row-${model.id}'),
+              padding: const EdgeInsetsDirectional.fromSTEB(DsSpace.md, DsSpace.md, DsSpace.md, 0),
+              child: Row(children: [
+                DsAvatar(imageUrl: store.logoOrPhoto ?? '', name: store.title ?? '', size: 24),
+                const DsGap(DsSpace.sm),
+                Expanded(child: Text(store.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.labelSm)),
+              ]),
+            ),
           Padding(
             padding: const EdgeInsets.all(DsSpace.md),
             child: Row(
@@ -426,6 +416,9 @@ class AdvertisementCard extends StatelessWidget {
                     style: t.caption.withColor(c.textSecondary),
                   ),
                 ),
+                // Read only: the admin ranks adverts (spec 3.5).
+                DsBadge(label: '${"Priority".tr} ${AdvertRules.priority(model.priority)}', tone: DsTone.neutral, small: true),
+                const DsGap(DsSpace.xs),
                 DsBadge(
                   label: model.paymentStatus == true ? 'Paid'.tr : 'Unpaid'.tr,
                   tone: model.paymentStatus == true ? DsTone.success : DsTone.danger,
@@ -435,9 +428,68 @@ class AdvertisementCard extends StatelessWidget {
               ],
             ),
           ),
+          AdvertPriceRow(model: model, controller: controller),
         ],
       ),
     );
+  }
+}
+
+/// Client point #113 (spec 4 items 1 and 3): under an approved, unpaid
+/// advert its price and Pay (or "Price not set for your zone, contact the
+/// admin"); under a paid one "Paid" with the amount and the method. Nothing
+/// under a waiting one.
+class AdvertPriceRow extends StatelessWidget {
+  final AdvertisementModel model;
+  final AdvertisementListController controller;
+
+  const AdvertPriceRow({super.key, required this.model, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    Widget row(List<Widget> children) => Container(
+          key: ValueKey('advert-price-row-${model.id}'),
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.md, vertical: DsSpace.sm),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: c.divider))),
+          child: Row(children: children),
+        );
+    if (model.paymentStatus == true) {
+      return row([
+        Icon(Icons.verified_rounded, size: 16, color: c.success),
+        const DsGap(DsSpace.xs),
+        Expanded(child: Text(advertPaidText(model), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.labelSm.withColor(c.textPrimary))),
+      ]);
+    }
+    if (!AdvertisementListController.canPay(model)) return const SizedBox.shrink();
+    return Obx(() {
+      if (!controller.quotes.containsKey(model.id)) return const SizedBox.shrink();
+      final AdvertQuote? q = controller.quotes[model.id];
+      if (q == null) {
+        return row([
+          Icon(Icons.info_outline_rounded, size: 16, color: c.warning),
+          const DsGap(DsSpace.xs),
+          Expanded(child: Text("Price not set for your zone, contact the admin".tr, style: t.caption.withColor(c.textSecondary))),
+        ]);
+      }
+      return row([
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(advertMoney(q.total, regionId: q.regionId, code: q.currency), style: t.titleSm),
+            Text(advertDaysTimesPrice(q), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption.withColor(c.textSecondary)),
+          ]),
+        ),
+        const DsGap(DsSpace.sm),
+        DsButton.primary(
+          key: ValueKey('advert-pay-${model.id}'),
+          label: "Pay".tr,
+          icon: Icons.payments_outlined,
+          size: DsButtonSize.sm,
+          onPressed: () => controller.pay(context, model),
+        ),
+      ]);
+    });
   }
 }
 

@@ -8,6 +8,7 @@ import 'package:customer/models/favourite_model.dart';
 import 'package:customer/models/product_model.dart';
 import 'package:customer/models/vendor_category_model.dart';
 import 'package:customer/models/vendor_model.dart';
+import 'package:customer/utils/search_text.dart';
 import '../models/attributes_model.dart';
 import '../utils/product_paging.dart';
 import '../utils/wholesale_pricing.dart';
@@ -205,7 +206,8 @@ class RestaurantDetailsController extends GetxController {
     } else {
       isVag.value = false;
       isNonVag.value = false;
-      productList.value = allProductList.where((p0) => p0.name!.toLowerCase().contains(name.toLowerCase())).toList();
+      // F87: case and accents ignored.
+      productList.value = allProductList.where((p0) => SearchText.contains(p0.name, name)).toList();
       // The rest of the catalogue, so the search reaches products not paged in yet.
       if (hasMoreProducts.value) loadMoreProducts();
     }
@@ -264,13 +266,13 @@ class RestaurantDetailsController extends GetxController {
     if (vendorModel.value.ownerDeleted || storeMark.value.isDeleted) return;
     final now = DateTime.now();
     var day = DateFormat('EEEE', 'en_US').format(now);
-    var date = DateFormat('dd-MM-yyyy').format(now);
+    var date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
     for (var element in vendorModel.value.workingHours ?? []) {
       if (day == element.day.toString()) {
         if (element.timeslot!.isNotEmpty) {
           for (var element in element.timeslot!) {
-            var start = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${element.from}");
-            var end = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${element.to}");
+            var start = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${element.from}");
+            var end = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${element.to}");
             if (isCurrentDateInRange(start, end)) {
               isOpen.value = true;
             }

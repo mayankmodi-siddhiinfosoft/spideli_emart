@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:vendor/app/add_advertisement_screen/add_advertisement_screen.dart';
+import 'package:vendor/app/add_advertisement_screen/advert_pay_screen.dart';
 import 'package:vendor/app/chat_screens/chat_screen.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
+import 'package:vendor/controller/advertisement_list_controller.dart';
 import 'package:vendor/controller/view_advertisement_controller.dart';
 import 'package:vendor/models/vendor_model.dart';
+import 'package:vendor/service/advert_service.dart';
 import 'package:vendor/themes/ds/ds.dart';
+import 'package:vendor/utils/advert_payment_rules.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/network_image_widget.dart';
 import 'package:vendor/widget/video_widget.dart';
@@ -24,7 +28,11 @@ class ViewAdvertisementScreen extends StatelessWidget {
         final t = context.dsText;
         final ad = controller.advertisementModel.value;
         final isVideo = ad.type == 'video_promotion';
-        final status = Constant.getAdsStatus(controller.advertisementModel.value);
+        // Client point #113 (spec 3.5): the status as the store panel shows it.
+        final AdvertShown shown = AdvertisementListController.shownOf(ad);
+        final String status = AdvertRules.tone(shown);
+        final VendorModel? store = controller.vendorModel.value;
+        final AdvertQuote? quote = controller.quote.value;
 
         final media = _MediaHero(
           isVideo: isVideo,
@@ -59,7 +67,7 @@ class ViewAdvertisementScreen extends StatelessWidget {
                   _InfoRow(
                     icon: Icons.verified_outlined,
                     label: 'Request Verify Status:'.tr,
-                    trailing: DsStatusChip(label: status.capitalizeString(), status: status, pulse: status == Constant.adsRunning),
+                    trailing: DsStatusChip(label: AdvertRules.label(shown).tr, status: status, pulse: shown == AdvertShown.running),
                   ),
                   _InfoRow(
                     icon: Icons.account_balance_wallet_outlined,
@@ -70,6 +78,12 @@ class ViewAdvertisementScreen extends StatelessWidget {
                       icon: controller.advertisementModel.value.paymentStatus == true ? Icons.check_circle_rounded : Icons.error_outline_rounded,
                     ),
                   ),
+                  if (ad.paymentStatus == true && ad.payment != null)
+                    _InfoRow(icon: Icons.receipt_long_outlined, label: 'Paid'.tr, value: advertPaidText(ad).replaceFirst('${'Paid'.tr} · ', '')),
+                  if (quote != null)
+                    _InfoRow(icon: Icons.sell_outlined, label: 'Price'.tr, value: '${advertMoney(quote.total, regionId: quote.regionId, code: quote.currency)}\n${advertDaysTimesPrice(quote)}'),
+                  if (store?.id != null) _InfoRow(icon: Icons.storefront_outlined, label: 'Store'.tr, value: AdvertService.storeLabel(store!)),
+                  _InfoRow(icon: Icons.low_priority_rounded, label: 'Priority'.tr, value: AdvertRules.priority(ad.priority)),
                   _InfoRow(
                     icon: isVideo ? Icons.play_circle_outline_rounded : Icons.storefront_outlined,
                     label: 'Ad Type:'.tr,
@@ -100,9 +114,13 @@ class ViewAdvertisementScreen extends StatelessWidget {
                 ],
               ),
             ),
+            if (controller.canPay && controller.quoteRead.value && quote == null) ...[
+              const DsGap(DsSpace.md),
+              DsInlineAlert(tone: DsTone.warning, message: "Price not set for your zone, contact the admin".tr),
+            ],
             if (controller.advertisementModel.value.isPaused == true &&
                 controller.advertisementModel.value.status != Constant.adsCancel &&
-                Constant.getAdsStatus(controller.advertisementModel.value) != Constant.adsExpire) ...[
+                shown != AdvertShown.expired) ...[
               const DsGap(DsSpace.md),
               DsInlineAlert(tone: DsTone.warning, icon: Icons.pause_circle_outline_rounded, title: 'Ad Paused Note:'.tr, message: controller.advertisementModel.value.pauseNote ?? ''),
             ],
@@ -175,15 +193,33 @@ class ViewAdvertisementScreen extends StatelessWidget {
             ),
           ),
           bottomBar: DsStickyBar(
-            child: DsButton.primary(
-              label: "Edit Details".tr,
-              icon: Icons.edit_outlined,
-              expand: true,
-              size: DsButtonSize.lg,
-              onPressed: () async {
-                Get.to(AddAdvertisementScreen(), arguments: {'advsModel': controller.advertisementModel.value});
-              },
-            ),
+            child: Row(children: [
+              Expanded(
+                child: (controller.canPay && quote != null ? DsButton.secondary : DsButton.primary)(
+                  label: "Edit Details".tr,
+                  icon: Icons.edit_outlined,
+                  expand: true,
+                  size: DsButtonSize.lg,
+                  onPressed: () async {
+                    Get.to(AddAdvertisementScreen(), arguments: {'advsModel': controller.advertisementModel.value});
+                  },
+                ),
+              ),
+              // Spec 4 item 1: Pay, on an approved, unpaid advert with a price.
+              if (controller.canPay && quote != null) ...[
+                const DsGap(DsSpace.sm),
+                Expanded(
+                  child: DsButton.primary(
+                    key: const ValueKey('advert-view-pay'),
+                    label: "Pay".tr,
+                    icon: Icons.payments_outlined,
+                    expand: true,
+                    size: DsButtonSize.lg,
+                    onPressed: () => controller.pay(context),
+                  ),
+                ),
+              ],
+            ]),
           ),
         );
       },

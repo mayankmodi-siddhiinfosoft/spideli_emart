@@ -513,14 +513,14 @@ class CartController extends GetxController {
     if (vendorModel.value.specialDiscountEnable == true && Constant.specialDiscountOffer == true) {
       final now = DateTime.now();
       final day = DateFormat('EEEE', 'en_US').format(now);
-      final date = DateFormat('dd-MM-yyyy').format(now);
+      final date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
 
       for (var element in vendorModel.value.specialDiscount!) {
         if (day == element.day.toString()) {
           for (var slot in element.timeslot ?? []) {
             if (slot.discountType == "delivery") {
-              final start = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${slot.from}");
-              final end = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${slot.to}");
+              final start = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${slot.from}");
+              final end = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${slot.to}");
 
               if (isCurrentDateInRange(start, end)) {
                 specialDiscount.value = double.parse(slot.discount.toString());
@@ -1288,7 +1288,8 @@ class CartController extends GetxController {
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
             googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
-            customFlow: true,
+            // Not custom flow: presentPaymentSheet() itself confirms (charges).
+            customFlow: false,
             style: ThemeMode.system,
             appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
             merchantDisplayName: 'GoRide',
@@ -1298,7 +1299,8 @@ class CartController extends GetxController {
       }
     } catch (e, s) {
       log("$e \n$s");
-      ShowToastDialog.showToast("exception:$e \n$s");
+      // Never the raw exception and stack trace (17 Dec 2026).
+      TransactionGuard.show(e);
     }
   }
 
@@ -1314,7 +1316,8 @@ class CartController extends GetxController {
       StripePayFailedModel lom = StripePayFailedModel.fromJson(lo2);
       ShowToastDialog.showToast(lom.error.message);
     } catch (e) {
-      ShowToastDialog.showToast(e.toString());
+      log("stripe sheet: $e");
+      TransactionGuard.show(e);
     }
   }
 
@@ -1864,13 +1867,13 @@ class CartController extends GetxController {
     if (vendorModel.value.ownerDeleted) return false;
     final now = selectedDateTime;
     var day = DateFormat('EEEE', 'en_US').format(now);
-    var date = DateFormat('dd-MM-yyyy').format(now);
+    var date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
     for (var element in vendorModel.value.workingHours!) {
       if (day == element.day.toString()) {
         if (element.timeslot!.isNotEmpty) {
           for (var element in element.timeslot!) {
-            var start = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${element.from}");
-            var end = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${element.to}");
+            var start = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${element.from}");
+            var end = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${element.to}");
             if (isCurrentDateInRange(start, end)) {
               isOpen = true;
             }

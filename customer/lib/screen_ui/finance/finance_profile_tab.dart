@@ -12,6 +12,7 @@ import 'package:customer/screen_ui/finance/finance_security.dart';
 import 'package:customer/screen_ui/finance/kyc_screen.dart';
 import 'package:customer/screen_ui/finance/security_screens.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart';
+import 'package:customer/screen_ui/finance/transfer_qr_screens.dart';
 import 'package:customer/screen_ui/help_support_screen/help_support_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/cashback_screen/cashback_offers_list.dart';
 import 'package:customer/screen_ui/multi_vendor_service/change_language/change_language_screen.dart';
@@ -111,6 +112,8 @@ class FinanceProfileTab extends StatelessWidget {
                   _row(Icons.forum_outlined, "Messages", subtitle: "Your tontine groups and members of your groups", () => Get.to(() => const FinanceChatsScreen())),
                   _row(Icons.picture_as_pdf_outlined, "Account statement", subtitle: "PDF of your transactions for a period", () => shareFinanceStatement(context)),
                   if (signedIn) ...[
+                    // Client point 63: the code a Spideli user scans to send the user money.
+                    _row(Icons.qr_code_2_rounded, "My QR code", subtitle: "Show it to receive money from a Spideli user", () => Get.to(() => const MyTransferQrScreen())),
                     _row(Icons.shield_outlined, "Security", subtitle: "Two-step verification with a code sent by SMS", () => Get.to(() => const FinanceSecurityScreen())),
                     _row(Icons.notifications_active_outlined, "Notifications", subtitle: "What Spideli Finance sends you by push, SMS and email",
                         () => Get.to(() => const FinanceNotificationsScreen())),

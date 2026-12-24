@@ -1,3 +1,4 @@
+import 'package:driver/app/widgets/dashboard_back.dart';
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/controllers/owner_order_list_controller.dart';
 import 'package:driver/services/order_history_export_service.dart';
@@ -134,30 +135,34 @@ class OwnerDashboardScreen extends StatelessWidget {
               }),
             ),
             drawer: const DrawerView(),
-            body: controller.drawerIndex.value == 0
-                ? const OwnerHomeScreen()
-                : controller.drawerIndex.value == 1
-                    ? OwnerOrderListScreen()
-                    : controller.drawerIndex.value == 2
-                        ? const WalletScreen(
-                            isAppBarShow: false,
-                          )
-                        : controller.drawerIndex.value == 3
-                            ? const WithdrawMethodSetupScreen()
-                            : controller.drawerIndex.value == 4
-                                ? const VerificationScreen()
-                                : controller.drawerIndex.value == 5
-                                    ? const DriverInboxScreen()
-                                    : controller.drawerIndex.value == 6
-                                        ? const ChangeLanguageScreen()
-                                        : controller.drawerIndex.value == 7
-                                            ? const TermsAndConditionScreen(type: "temsandcondition")
-                                            : controller.drawerIndex.value == 8
-                                                ? const TermsAndConditionScreen(type: "privacy")
-                                                // 9: Change Password (this menu has no Help &
-                                                // Support, so its items sit one lower than the
-                                                // delivery dashboard's). It opened Terms before.
-                                                : ChangePasswordScreen(),
+            body: DashboardBack(
+              atHome: controller.drawerIndex.value == 0,
+              toHome: () => controller.drawerIndex.value = 0,
+              child: controller.drawerIndex.value == 0
+                  ? const OwnerHomeScreen()
+                  : controller.drawerIndex.value == 1
+                      ? OwnerOrderListScreen()
+                      : controller.drawerIndex.value == 2
+                          ? const WalletScreen(
+                              isAppBarShow: false,
+                            )
+                          : controller.drawerIndex.value == 3
+                              ? const WithdrawMethodSetupScreen()
+                              : controller.drawerIndex.value == 4
+                                  ? const VerificationScreen()
+                                  : controller.drawerIndex.value == 5
+                                      ? const DriverInboxScreen()
+                                      : controller.drawerIndex.value == 6
+                                          ? const ChangeLanguageScreen()
+                                          : controller.drawerIndex.value == 7
+                                              ? const TermsAndConditionScreen(type: "temsandcondition")
+                                              : controller.drawerIndex.value == 8
+                                                  ? const TermsAndConditionScreen(type: "privacy")
+                                                  // 9: Change Password (this menu has no Help &
+                                                  // Support, so its items sit one lower than the
+                                                  // delivery dashboard's). It opened Terms before.
+                                                  : ChangePasswordScreen(),
+            ),
           );
         },
       );

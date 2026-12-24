@@ -19,7 +19,9 @@ import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 import 'package:vendor/utils/order_receipt_pdf.dart';
+import 'package:vendor/utils/print_language.dart';
 import 'package:vendor/utils/receipt_signature.dart';
+import 'package:vendor/utils/printable_generator.dart';
 import 'package:vendor/utils/receipt_signature_print.dart';
 import 'package:vendor/utils/region_service.dart';
 
@@ -30,8 +32,6 @@ class OrderDetailsController extends GetxController {
   /// Currency this order was charged in (its own region), not the store's
   /// current one. Used for every amount on the details screen and receipt.
   CurrencyModel? get orderCurrency => RegionService.currencyForOrder(orderModel.value.regionId);
-
-  int get _orderDecimals => (orderCurrency ?? Constant.currencyModel)?.decimalDigits ?? 2;
 
   @override
   void onInit() {
@@ -392,14 +392,48 @@ class OrderDetailsController extends GetxController {
   }
 
   Future<List<int>> getTicket() async {
-    List<int> bytes = [];
     CapabilityProfile profile = await CapabilityProfile.load();
-    final generator = Generator(PaperSize.mm80, profile);
-    const spaceBetweenColumns = 50;
-    const spaceBetweenColumns1 = 10;
-    double allTotalProduct = 0.0;
-    double totalAddonsPrice = 0.0;
+    // The admin's signature (F65), read before the ticket is written.
+    final ReceiptSignature signature = await ReceiptSignature.fetch();
+    return ticket(PrintableGenerator(PaperSize.mm80, profile), signature);
+  }
 
+  /// The ticket's bytes, [signature] at its end. The ticket is written in the
+  /// printer's Windows-1252 table, whose letters are Latin-1's, like the PDF
+  /// fonts': it is made in a language they can print ([PrintLanguage]),
+  /// English while the app is in Arabic. A character it cannot write prints
+  /// as "?" ([PrintableGenerator]), and a price shows the currency's code
+  /// instead of a symbol it cannot write ([_ticketMoney]).
+  List<int> ticket(PrintableGenerator generator, ReceiptSignature signature) => PrintLanguage.run(() => _ticket(generator, signature));
+
+  /// An amount on the ticket: [OrderReceiptPdf.money], the currency's code
+  /// instead of a symbol outside Latin-1 (₹, €...), as on the PDF receipt.
+  String _ticketMoney(Object amount) => OrderReceiptPdf.money(double.tryParse(amount.toString()) ?? 0, orderCurrency);
+
+  /// Every text the generator makes goes into [_ticket]'s bytes: the
+  /// generator keeps the style it last sent (centred, bold...), so a text
+  /// whose bytes were dropped made it think the printer was back at the
+  /// left and plain. It was not: the separator, the order id and the date
+  /// after the centred header printed centred, the separator after the
+  /// order id bold (21 Dec 2026).
+  List<int> _ticket(PrintableGenerator generator, ReceiptSignature signature) {
+    List<int> bytes = [];
+
+    /// A line of the ticket: [label] on the left, [value] on the right (in
+    /// the "Price" column). A text longer than its column goes on below.
+    List<int> line(String label, String value, {bool boldLabel = false, bool boldValue = false}) => generator.row([
+          PosColumn(text: label, width: 6, styles: PosStyles(bold: boldLabel)),
+          PosColumn(text: value, width: 5, styles: PosStyles(align: PosAlign.right, bold: boldValue)),
+          PosColumn(text: '', width: 1),
+        ]);
+
+    /// A text across the ticket, on as many lines as it takes.
+    List<int> wide(String text, {bool bold = false}) => generator.row([PosColumn(text: text, width: 12, styles: PosStyles(bold: bold))]);
+
+    // The printer's Windows-1252 table (ESC t 16), whose letters are
+    // Latin-1's: the printer starts with its own table (PC437), where the
+    // byte of "é" is a "Θ".
+    bytes += generator.setGlobalCodeTable('CP1252');
     bytes += generator.text(
       orderModel.value.vendor!.title.toString(),
       styles: const PosStyles(align: PosAlign.center, height: PosTextSize.size2, width: PosTextSize.size2, bold: true),
@@ -409,618 +443,124 @@ class OrderDetailsController extends GetxController {
     bytes += generator.text(formatAddress([orderModel.value.vendor!.location]), styles: const PosStyles(align: PosAlign.center));
     bytes += generator.text('Phone: ${orderModel.value.vendor!.phonenumber}', styles: const PosStyles(align: PosAlign.center));
     bytes += generator.text('TIN/VAT No.: xxxxxxxxxxxxx', styles: const PosStyles(align: PosAlign.center));
-    generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
     bytes += generator.text(
       orderModel.value.id.toString(),
       styles: const PosStyles(align: PosAlign.left, bold: true, width: PosTextSize.size1, height: PosTextSize.size2),
     );
 
-    bytes += generator.text(
-      'Date: ${DateFormat('MMM d yyyy, h:mm:ss a').format(DateTime.fromMicrosecondsSinceEpoch(orderModel.value.vendor!.createdAt!.microsecondsSinceEpoch)).toString()} ',
-      styles: const PosStyles(align: PosAlign.left),
-    );
-    bytes += generator.row([
-      PosColumn(
-        text: 'Type'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: orderModel.value.takeAway == false ? 'Deliver to door'.tr : 'Takeaway'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
+    // The order's date and time (it printed the store's creation date before).
+    final placedAt = orderModel.value.createdAt;
+    if (placedAt != null) {
+      bytes += generator.text(
+        'Date: ${DateFormat('MMM d yyyy, h:mm:ss a').format(placedAt.toDate())} ',
+        styles: const PosStyles(align: PosAlign.left),
+      );
+    }
+    bytes += line('Type'.tr, orderModel.value.takeAway == false ? 'Deliver to door'.tr : 'Takeaway'.tr, boldLabel: true, boldValue: true);
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.row([
-      PosColumn(
-        text: 'Item'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: 'Price'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
+    bytes += line('Item'.tr, 'Price'.tr, boldLabel: true, boldValue: true);
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
 
-    List<CartProductModel> products = orderModel.value.products!;
-    for (int i = 0; i < products.length; i++) {
-      allTotalProduct += double.parse(products[i].price.toString()) * double.parse(products[i].quantity.toString());
-      bytes += generator.row([
-        PosColumn(
-          text: products[i].name.toString(),
-          width: 5,
-          styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-        PosColumn(
-          text: '${products[i].price} x ${products[i].quantity}',
-          width: 5,
-          styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-      ]);
+    for (final CartProductModel product in orderModel.value.products ?? <CartProductModel>[]) {
+      // The unit price charged (the discounted or the wholesale price), as
+      // the order's subtotal counts it: the ticket printed the list price.
+      final double qty = double.parse(product.quantity.toString());
+      bytes += line(product.name ?? '', '${_ticketMoney(product.unitPrice)} x ${product.quantity}');
+      bytes += line('', _ticketMoney(product.unitPrice * qty), boldValue: true);
 
-      double singleProductTotal = double.parse(products[i].price.toString()) * double.parse(products[i].quantity.toString());
-      bytes += generator.row([
-        PosColumn(
-          text: '',
-          width: 5,
-          styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-        PosColumn(
-          text: singleProductTotal.toStringAsFixed(_orderDecimals),
-          width: 5,
-          styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-      ]);
-
-      if (products[i].isWholesale == true) {
+      if (product.isWholesale == true) {
         // ASCII only: thermal printers may not render "·".
-        final String minQty = (products[i].wholesaleMinQty ?? '').trim();
+        final String minQty = (product.wholesaleMinQty ?? '').trim();
         bytes += generator.text(
           minQty.isEmpty ? 'Wholesale'.tr : '${'Wholesale'.tr} - ${'from'.tr} $minQty ${'units'.tr}',
           styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
         );
       }
 
-      VariantInfo? variantInfo;
-      if (products[i].variantInfo != null) {
-        variantInfo = products[i].variantInfo;
+      final Map<String, dynamic> options = product.variantInfo?.variantOptions ?? const {};
+      for (final String option in options.keys) {
+        bytes += line('${options[option]}', '');
       }
-      if (variantInfo != null)
-        // ignore: curly_braces_in_flow_control_structures
-        for (int l = 0; l < variantInfo.variantOptions!.length; l++) {
-          bytes += generator.row([
-            PosColumn(
-              text: variantInfo.variantOptions!.isEmpty ? '' : "${variantInfo.variantOptions![variantInfo.variantOptions!.keys.elementAt(l)]}",
-              width: 5,
-              styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-            ),
-            PosColumn(
-              text: '',
-              width: 1, // Spacer column
-            ),
-            PosColumn(
-              text: '',
-              width: 5,
-              styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-            ),
-            PosColumn(text: '', width: 1),
-          ]);
-        }
 
-      generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
       bytes += generator.hr(ch: '-', len: 32);
-      generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
 
       // One row per add-on at its own quantity. A legacy line charged every
       // add-on once per product unit, so its rows carry that quantity and the
       // group is priced on one row after them.
-      final CartProductModel line = products[i];
-      final List<CartAddon> addons = line.addonLines;
-      totalAddonsPrice += line.addonsTotal;
-      for (int k = 0; k < addons.length; k++) {
-        final CartAddon addon = addons[k];
-        bytes += generator.row([
-          PosColumn(
-            text: addon.name,
-            width: 5,
-            styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-          ),
-          PosColumn(
-            text: '',
-            width: 1, // Spacer column
-          ),
-          PosColumn(
-            text: line.hasAddonQuantities ? addon.subtotal.toString() : '',
-            width: 5,
-            styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-          ),
-          PosColumn(
-            text: '',
-            width: 1, // Spacer column
-          ),
-        ]);
-        bytes += generator.row([
-          PosColumn(
-            text: line.hasAddonQuantities ? "${addon.price} x ${addon.quantity}" : "x ${addon.quantity}",
-            width: 5,
-            styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-          ),
-          PosColumn(
-            text: '',
-            width: 1, // Spacer column
-          ),
-          PosColumn(
-            text: '',
-            width: 5,
-            styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-          ),
-          PosColumn(
-            text: '',
-            width: 1, // Spacer column
-          ),
-        ]);
+      final List<CartAddon> addons = product.addonLines;
+      for (final CartAddon addon in addons) {
+        bytes += line(addon.name, product.hasAddonQuantities ? _ticketMoney(addon.subtotal) : '');
+        bytes += line(product.hasAddonQuantities ? '${_ticketMoney(addon.unitPrice)} x ${addon.quantity}' : 'x ${addon.quantity}', '');
 
-        generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
         bytes += generator.hr(ch: '-', len: 32);
-        generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
       }
-      if (!line.hasAddonQuantities && addons.isNotEmpty) {
-        bytes += generator.row([
-          PosColumn(
-            text: 'Addons'.tr,
-            width: 5,
-            styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-          ),
-          PosColumn(
-            text: '',
-            width: 1, // Spacer column
-          ),
-          PosColumn(
-            text: line.addonsTotal.toString(),
-            width: 5,
-            styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-          ),
-          PosColumn(
-            text: '',
-            width: 1, // Spacer column
-          ),
-        ]);
-      }
-    }
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.row([
-      PosColumn(
-        text: 'Subtotal -> Items:'.tr,
-        width: 5,
-        styles: const PosStyles(
-          align: PosAlign.left,
-          height: PosTextSize.size1,
-          width: PosTextSize.size1,
-          //bold: true,
-        ),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: "${allTotalProduct + totalAddonsPrice}",
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-
-    for (int i = 0; i < orderModel.value.taxSetting!.length; i++) {
-      TaxModel taxModel = orderModel.value.taxSetting![i];
-      bytes += generator.row([
-        PosColumn(
-          text: taxModel.title.toString(),
-          width: 5,
-          styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-        PosColumn(
-          text: Constant.amountShow(
-            currency: orderCurrency,
-            amount: Constant.calculateTax(
-              amount: (double.parse(subTotal.value.toString()) - double.parse(orderModel.value.discount.toString()) - specialDiscountAmount.value).toString(),
-              taxModel: taxModel,
-            ).toString(),
-          ),
-          width: 5,
-          styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-      ]);
-    }
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    double totalTaxAmount = 0;
-
-    if (orderModel.value.taxSetting != null) {
-      for (var element in orderModel.value.taxSetting!) {
-        totalTaxAmount = ((double.parse(subTotal.value.toString()) * (element.tax != null ? double.parse(element.tax!.toString()) : 0.0)) / 100);
+      if (!product.hasAddonQuantities && addons.isNotEmpty) {
+        bytes += line('Addons'.tr, _ticketMoney(product.addonsTotal));
       }
     }
 
-    bytes += generator.row([
-      PosColumn(
-        text: 'Subtotal-> Tax:'.tr,
-        width: 5,
-        styles: const PosStyles(
-          align: PosAlign.left,
-          height: PosTextSize.size1,
-          width: PosTextSize.size1,
-          //bold: true,
-        ),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: totalTaxAmount.toStringAsFixed(_orderDecimals),
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
+    // The totals: the figures of the order screen and the PDF receipt
+    // (calculatePrice). Grand Total = items - discounts + packaging + taxes;
+    // what the customer paid adds the delivery, the tip and the platform's
+    // fee. The ticket summed the list prices, left out the special discount
+    // and the packaging, and counted its own tax.
+    bytes += generator.hr(ch: '-', len: 32);
+    bytes += line('Subtotal -> Items:'.tr, _ticketMoney(subTotal.value), boldValue: true);
+    final double discount = couponAmount.value + specialDiscountAmount.value;
+    bytes += line('Discount:'.tr, discount > 0 ? '- ${_ticketMoney(discount)}' : _ticketMoney(0), boldValue: true);
+    if (packagingCharge.value > 0) bytes += line('Packaging charge'.tr, _ticketMoney(packagingCharge.value));
+    bytes += generator.hr(ch: '-', len: 32);
 
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
+    // The order's own taxes: counted for an order taxed as a whole only.
+    if (orderModel.value.taxScope == "order") {
+      for (final TaxModel taxModel in orderModel.value.taxSetting ?? <TaxModel>[]) {
+        bytes += line(taxModel.title.toString(), _ticketMoney(Constant.calculateTax(amount: (subTotal.value - discount).toString(), taxModel: taxModel)));
+      }
+    }
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.row([
-      PosColumn(
-        text: 'Service Charge:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: '0.00',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Delivery Charge:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: orderModel.value.isFreeDelivery == true
-            ? 'Free'
-            : orderModel.value.deliveryCharge == null
-            ? "0.0"
-            : double.parse(orderModel.value.deliveryCharge.toString()).toString(),
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Delivery Man Tip:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: orderModel.value.tipAmount!.isEmpty ? "0.0" : orderModel.value.tipAmount!,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    bytes += generator.row([
-      PosColumn(
-        text: 'Grand Total:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: Constant.amountShow(currency: orderCurrency, amount: totalAmount.value.toString()),
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Discount:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: double.parse(orderModel.value.discount.toString()).toStringAsFixed(_orderDecimals),
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Total due:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: Constant.amountShow(currency: orderCurrency, amount: totalAmount.value.toString()),
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Total payment:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: Constant.amountShow(currency: orderCurrency, amount: totalAmount.value.toString()),
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Change due:'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: '0',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
+    bytes += line('Subtotal-> Tax:'.tr, _ticketMoney(totalTaxAmount.value), boldValue: true);
 
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
-    bytes += generator.row([
-      PosColumn(
-        text: 'Billing to : Walkin'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: '',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
+    bytes += line('Grand Total:'.tr, _ticketMoney(totalAmount.value), boldLabel: true, boldValue: true);
+    bytes += line('Total due:'.tr, _ticketMoney(totalAmount.value), boldValue: true);
+    bytes += line('Total payment:'.tr, _ticketMoney(totalAmount.value), boldValue: true);
+    bytes += line('Change due:'.tr, '0', boldValue: true);
+
+    bytes += generator.hr(ch: '-', len: 32);
+    bytes += line('Service Charge:'.tr, '0.00');
+    // Free delivery: what the customer paid counts neither the delivery nor
+    // a tip (calculatePrice), and the PDF receipt shows no tip. Free unless
+    // it is false, as calculatePrice and the PDF receipt count it.
+    final bool freeDelivery = orderModel.value.isFreeDelivery != false;
+    bytes += line('Delivery Charge:'.tr, freeDelivery ? 'Free'.tr : _ticketMoney(deliveryCharges.value));
+    if (!freeDelivery) bytes += line('Delivery Man Tip:'.tr, _ticketMoney(deliveryTips.value));
+    if (platformFee.value > 0) bytes += line('Platform fee'.tr, _ticketMoney(platformFee.value));
+    if (platformTaxAmount.value > 0) bytes += line('Platform fee tax'.tr, _ticketMoney(platformTaxAmount.value));
+    if (driverDeliveryTaxAmount.value > 0) bytes += line('Delivery tax'.tr, _ticketMoney(driverDeliveryTaxAmount.value));
+
+    bytes += generator.hr(ch: '-', len: 32);
+    // The PDF receipt's two totals.
+    bytes += line('Store total'.tr, _ticketMoney(totalAmount.value), boldValue: true);
+    bytes += line('Total paid by customer'.tr, _ticketMoney(totalRejectAmount.value), boldLabel: true, boldValue: true);
+
+    bytes += generator.hr(ch: '-', len: 32);
+    bytes += wide('Billing to : Walkin'.tr);
     // The ShippingAddress object was interpolated straight into the line,
     // which printed "Instance of 'ShippingAddress'"; the formatter also keeps
     // "null" parts off the printed bill, and an order with no usable address
     // (takeaway, POS) prints no address row at all (report 02#18).
     final String billAddress = orderModel.value.address?.getFullAddress() ?? '';
-    if (billAddress.isNotEmpty) {
-      bytes += generator.row([
-        PosColumn(
-          text: '${'Bill Address:'.tr} $billAddress',
-          width: 5,
-          styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-        PosColumn(
-          text: '',
-          width: 5,
-          styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-        ),
-        PosColumn(
-          text: '',
-          width: 1, // Spacer column
-        ),
-      ]);
-    }
-    bytes += generator.row([
-      PosColumn(
-        text: '${'Bill By:'.tr} ${orderModel.value.vendor!.authorName}'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: '',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: 'Table: none'.tr,
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: '',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(
-        text: '${'Order ID:'.tr} ${orderModel.value.id.toString()}',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.left, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-      PosColumn(
-        text: '',
-        width: 5,
-        styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size1, width: PosTextSize.size1, bold: true),
-      ),
-      PosColumn(
-        text: '',
-        width: 1, // Spacer column
-      ),
-    ]);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
+    if (billAddress.isNotEmpty) bytes += wide('${'Bill Address:'.tr} $billAddress');
+    bytes += wide('${'Bill By:'.tr} ${orderModel.value.vendor!.authorName}');
+    bytes += wide('Table: none'.tr);
+    bytes += wide('${'Order ID:'.tr} ${orderModel.value.id.toString()}', bold: true);
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns1, styles: const PosStyles());
     bytes += generator.text('Thank you very much'.tr, styles: const PosStyles(align: PosAlign.center, bold: true));
     bytes += generator.text('Please do come again!!'.tr, styles: const PosStyles(align: PosAlign.center, bold: true));
-    generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
     bytes += generator.hr(ch: '-', len: 32);
-    generator.text(' ' * spaceBetweenColumns, styles: const PosStyles());
     // The admin's signature (F65), at the end of the ticket.
-    bytes += receiptSignatureTicket(generator, await ReceiptSignature.fetch());
+    bytes += receiptSignatureTicket(generator, signature);
     bytes += generator.cut();
     return bytes;
   }

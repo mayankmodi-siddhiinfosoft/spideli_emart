@@ -23,6 +23,7 @@ import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:customer/utils/receipt_signature.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
 /// The day of a model date ("05 Oct 2026"). Firestore timestamps read from
@@ -513,12 +514,13 @@ class _CatalogState extends State<_Catalog> {
         // Only the funds in the region's currencies can be bought here.
         final all = snap.data!.where((f) => widget.config.currencies.contains(f.currency)).toList();
         final classes = {...widget.config.assetClasses.where((c) => all.any((f) => f.assetClass == c)), ...all.map((f) => f.assetClass)}.toList();
-        final String q = _search.text.trim().toLowerCase();
+        final String q = _search.text;
         final funds = all
             .where((f) =>
                 (_assetClass == null || f.assetClass == _assetClass) &&
                 (_risk == null || RiskScale.band(f.riskLevel) == _risk) &&
-                (q.isEmpty || f.name.toLowerCase().contains(q) || f.manager.toLowerCase().contains(q) || f.partnerName.toLowerCase().contains(q)))
+                // F87: case and accents ignored.
+                SearchText.any([f.name, f.manager, f.partnerName], q))
             .toList();
         int byName(Fund a, Fund b) => a.name.toLowerCase().compareTo(b.name.toLowerCase());
         switch (_sort) {

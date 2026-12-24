@@ -569,12 +569,22 @@ class DsDivider extends StatelessWidget {
     if (label == null) return Divider(height: spacing, thickness: 1, color: c.divider, indent: indent, endIndent: indent);
     return Padding(
       padding: EdgeInsets.symmetric(vertical: spacing / 2),
-      child: Row(
-        children: [
-          Expanded(child: Divider(color: c.divider, thickness: 1, indent: indent)),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: DsSpace.md), child: Text(label!, style: DsTypography.caption.copyWith(color: c.textMuted))),
-          Expanded(child: Divider(color: c.divider, thickness: 1, endIndent: indent)),
-        ],
+      // A long label wraps (at most 70% of the row) rather than overflow:
+      // "or continue with" in Arabic at 1.3x text on a 320 dp phone.
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            Expanded(child: Divider(color: c.divider, thickness: 1, indent: indent)),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: box.maxWidth * 0.7),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: DsSpace.md),
+                child: Text(label!, textAlign: TextAlign.center, style: DsTypography.caption.copyWith(color: c.textMuted)),
+              ),
+            ),
+            Expanded(child: Divider(color: c.divider, thickness: 1, endIndent: indent)),
+          ],
+        ),
       ),
     );
   }
@@ -671,7 +681,9 @@ class _Dot extends StatefulWidget {
   State<_Dot> createState() => _DotState();
 }
 
-class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
+// A pulse that stops and starts again (a paused subscription resumed) makes a
+// new controller: more than one ticker over the state's life (23 Dec 2026).
+class _DotState extends State<_Dot> with TickerProviderStateMixin {
   AnimationController? _c;
 
   @override

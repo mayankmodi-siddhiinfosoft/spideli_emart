@@ -75,6 +75,17 @@ const Map<String, dynamic> _base = {
 /// last one within 12 months, at least 7 days apart.
 const Map<String, dynamic> _choice = {'enabled': true, 'minInterestPercent': 5, 'maxInterestPercent': 12, 'maxInstallments': 6, 'maxMonths': 12, 'minDaysBetween': 7};
 
+/// F73 (APP-SPEC-F73 section 5): the same, with durations of 1, 3, 6 and 12
+/// months or a day on the calendar, and both ways of charging the rate, once
+/// from 1 % to 25 % of the amount.
+const Map<String, dynamic> _f73 = {
+  ..._choice,
+  'durationMonths': [1, 3, 6, 12],
+  'interestTypes': ['per_duration', 'one_time'],
+  'minOneTimePercent': 1,
+  'maxOneTimePercent': 25,
+};
+
 Map<String, dynamic> _settings([Map<String, dynamic> terms = _choice, Map<String, dynamic> extra = const {}]) => {..._base, 'borrowerTerms': terms, ...extra};
 
 LendingConfig _cfg([Map<String, dynamic> terms = _choice, Map<String, dynamic> extra = const {}]) => LendingConfig.parse(_settings(terms, extra))!;
@@ -86,15 +97,15 @@ BorrowerTerms _terms(Map<String, dynamic> raw) => BorrowerTerms.parse(raw);
 const Set<String> _requestKeys = {
   'id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'visibility', 'anonymous', 'interestPercent', 'salaryCap', 'guarantor', 'liablePartyId', 'scoreBand', 'fees', //
   'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'termsChosenByBorrower', 'installmentCount',
-  'finalRepaymentDate', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt',
+  'finalRepaymentDate', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt', 'interestType', 'durationChoice',
 };
 const Set<String> _agreementKeys = {
   'loanId', 'borrowerId', 'version', 'principal', 'currency', 'interestMethod', 'annualInterestPercent', 'fee', 'totalRepayable', 'latePenaltyPercent', 'durationMonths', //
-  'repaymentFrequency', 'terms', 'installments', 'createdAt', 'acceptedAt',
+  'repaymentFrequency', 'terms', 'installments', 'createdAt', 'acceptedAt', 'interestType',
 };
 const Set<String> _offerKeys = {
   'loanId', 'groupId', 'visibility', 'amount', 'currency', 'durationMonths', 'repaymentFrequency', 'interestPercent', 'termsChosenByBorrower', 'installmentCount', //
-  'finalRepaymentDate', 'purpose', 'scoreBand', 'status', 'fundedAmount', 'votes', 'votingEndsAt', 'regionId', 'createdAt', 'updatedAt',
+  'finalRepaymentDate', 'purpose', 'scoreBand', 'status', 'fundedAmount', 'votes', 'votingEndsAt', 'regionId', 'createdAt', 'updatedAt', 'interestType', 'durationChoice',
 };
 const Set<String> _installmentKeys = {'number', 'dueDate', 'amount', 'principal', 'interest', 'penalty', 'amountDue', 'paidAmount', 'status'};
 
@@ -915,6 +926,319 @@ void main() {
     });
   });
 
+  // F73 (APP-SPEC-F73-LOAN-DURATION-AND-INTEREST-TYPE, client point 73):
+  // the region lists the durations offered (`durationMonths`, with or
+  // without a day on the calendar: `durationsOnly`) and the ways the rate
+  // may be charged (`interestTypes`: a year over the loan's days, or once
+  // on the amount with its own limits). The request keeps `durationChoice`
+  // and `interestType`; a loan of the 22 Dec 2026 test builds keeps
+  // `interestMode`, still read.
+  group('F73: durations listed by the region and a rate charged once', () {
+    final BorrowerTerms limits = _terms(_f73);
+    BorrowerTerms limitsWith(Map<String, dynamic> change) => _terms({..._f73, ...change});
+    BorrowerLoanTerms terms({double rate = 8, int count = 3, DateTime? day, String type = BorrowerTerms.interestPerDuration, int? months}) => BorrowerLoanTerms(
+        interestPercent: rate, installmentCount: count, finalDate: day ?? (months == null ? DateTime(2027, 3, 4) : limits.monthsDay(now, months)), interestType: type, listedMonths: months);
+
+    test('the settings: the durations listed, only the list, the types offered and their limits', () {
+      expect((limits.enabled, limits.durationsOnly, limits.customAllowed, limits.minOneTimePercent, limits.maxOneTimePercent), (true, false, true, 1.0, 25.0));
+      expect(limits.durationMonths, [1, 3, 6, 12]);
+      expect(limits.interestTypes, ['per_duration', 'one_time']);
+      expect((limits.minPercentOf('one_time'), limits.maxPercentOf('one_time'), limits.minPercentOf('per_duration'), limits.maxPercentOf('per_duration')), (1.0, 25.0, 5.0, 12.0));
+      // The list sorted, once each, whole months from 1 to 120 only.
+      expect(limitsWith({'durationMonths': [12, 3, 3, 6.0, 1.5, 0, -1, '2', null, 121]}).durationMonths, [3, 6, 12]);
+      expect(limitsWith({'durationMonths': 'every month'}).durationMonths, isEmpty);
+      // The types in the app's order; an unknown one left out; none known: off.
+      expect(limitsWith({'interestTypes': ['one_time', 'per_duration']}).interestTypes, ['per_duration', 'one_time']);
+      expect(limitsWith({'interestTypes': ['one_time', 'monthly']}).interestTypes, ['one_time']);
+      expect(limitsWith({'interestTypes': ['monthly']}).enabled, isFalse);
+      // Missing or empty: a year only (F38).
+      expect(limitsWith({'interestTypes': <String>[]}).interestTypes, ['per_duration']);
+      expect(_terms(_choice).interestTypes, ['per_duration']);
+      // Once offered without a usable highest rate: not offered.
+      final Map<String, dynamic> noOnce = Map.of(_f73)..remove('maxOneTimePercent');
+      expect(_terms(noOnce).enabled, isTrue);
+      expect(_terms(noOnce).interestTypes, ['per_duration']);
+      expect(limitsWith({'maxOneTimePercent': '25'}).interestTypes, ['per_duration']);
+      expect(limitsWith({'minOneTimePercent': 30}).interestTypes, ['per_duration'], reason: 'the lowest above the highest');
+      expect(_terms({...noOnce, 'interestTypes': ['one_time']}).enabled, isFalse, reason: 'once only, and no limit for it');
+      // Once only: the yearly limits are not needed.
+      final Map<String, dynamic> onceOnly = Map.of(_f73)
+        ..remove('maxInterestPercent')
+        ..['interestTypes'] = ['one_time'];
+      expect(_terms(onceOnly).enabled, isTrue);
+      expect(_terms(onceOnly).interestTypes, ['one_time']);
+      // The lowest one-time rate missing: 0.
+      expect(_terms(Map.of(_f73)..remove('minOneTimePercent')).minOneTimePercent, 0.0);
+      // Only the list: no calendar; with no listed duration the region's months hold, off.
+      expect((limitsWith({'durationsOnly': true}).durationsOnly, limitsWith({'durationsOnly': true}).customAllowed), (true, false));
+      expect(limitsWith({'durationsOnly': 'true'}).durationsOnly, isFalse);
+      expect(limitsWith({'durationsOnly': true, 'durationMonths': <int>[]}).enabled, isFalse);
+      expect(limitsWith({'durationsOnly': true, 'durationMonths': [12], 'maxMonths': 6}).enabled, isFalse);
+    });
+
+    test('no F73 settings: the F38 form as before, a day on the calendar and a rate a year', () {
+      final BorrowerTerms f38 = _terms(_choice);
+      expect((f38.enabled, f38.durationsOnly, f38.customAllowed), (true, false, true));
+      expect(f38.durationMonths, isEmpty);
+      expect(f38.durationsOn(now), isEmpty, reason: 'no 1, 3, 6 or 12 months of its own');
+      expect(f38.interestTypes, ['per_duration']);
+      expect(f38.problem(terms(), now), isNull, reason: 'a day on the calendar, a rate a year');
+      expect(f38.problem(terms(type: 'one_time'), now), 'loan_interest_type_unavailable');
+      expect(f38.problem(terms(months: 3), now), 'loan_duration_unavailable');
+      expect(BorrowerTerms.off.interestTypes, ['per_duration']);
+    });
+
+    test('the durations offered: the region\'s, those within its months and long enough for one installment', () {
+      expect(limits.durationsOn(now), [1, 3, 6, 12]);
+      expect(limitsWith({'durationMonths': [2, 5]}).durationsOn(now), [2, 5]);
+      expect(limitsWith({'maxMonths': 6}).durationsOn(now), [1, 3, 6]);
+      expect(limitsWith({'maxMonths': 2}).durationsOn(now), [1]);
+      // 45 days between installments: a month is too short for one.
+      expect(limitsWith({'minDaysBetween': 45}).durationsOn(now), [3, 6, 12]);
+    });
+
+    test('the day of a duration: that many months from the request, never past the latest day', () {
+      expect(limits.monthsDay(now, 3), DateTime(2027, 3, 4));
+      expect(limits.monthsDay(now, 12), DateTime(2027, 12, 4));
+      // One month at most: 31 days ahead is one too many (maxMonths x 31 - 1).
+      expect(limitsWith({'maxMonths': 1}).monthsDay(now, 1), DateTime(2027, 1, 3));
+      // Every duration offered passes the checks with every count it leaves.
+      for (final Map<String, dynamic> change in [{}, {'maxMonths': 6}, {'maxMonths': 1}, {'minDaysBetween': 45}, {'maxInstallments': 12, 'minDaysBetween': 30}]) {
+        final BorrowerTerms t = limitsWith(change);
+        for (final int m in t.durationsOn(now)) {
+          final DateTime day = t.monthsDay(now, m);
+          for (int n = 1; n <= t.mostInstallmentsUntil(now, day); n++) {
+            expect(t.problem(BorrowerLoanTerms(interestPercent: 8, installmentCount: n, finalDate: day, listedMonths: m), now), isNull, reason: '$change, $m months, $n installments');
+          }
+        }
+      }
+    });
+
+    test('the installments a duration leaves: as many as fit, the region\'s days apart, up to the region\'s most', () {
+      expect(limits.mostInstallmentsUntil(now, DateTime(2027, 1, 4)), 4, reason: '31 days, 7 apart');
+      expect(limits.mostInstallmentsUntil(now, DateTime(2027, 3, 4)), 6, reason: 'the region\'s most');
+      expect(limitsWith({'minDaysBetween': 30}).mostInstallmentsUntil(now, DateTime(2027, 3, 4)), 3);
+      expect(limits.mostInstallmentsUntil(now, DateTime(2026, 12, 8)), 1, reason: 'at least 1');
+      expect(limits.problem(terms(count: 6, months: 1), now), 'loan_date_too_early', reason: '6 installments 7 days apart do not fit in a month');
+    });
+
+    test('the spec\'s example: 250 000 XAF, 6 months, 3 installments, 20 % once: 50 000 of interest, 300 000 to repay', () {
+      final BorrowerLoanTerms example = terms(rate: 20, count: 3, type: 'one_time', months: 6);
+      expect(example.finalDate, DateTime(2027, 6, 4));
+      expect((example.durationChoice, example.isOneTime), (6, true));
+      expect(limits.problem(example, now), isNull);
+      for (final String method in ['flat', 'declining']) {
+        final LoanEstimate e = LoanCalculator.custom(
+            principal: 250000, count: 3, start: now, finalDate: example.finalRepaymentDate, minDaysBetween: 7, method: method, annualPercent: 20, feePercent: 2, oneTime: true);
+        expect((e.totalInterest, e.totalRepaid, e.fee), (50000, 300000, 5000), reason: method);
+        expect([for (final i in e.installments) (i.principal, i.interest)], [(83333, 16666), (83333, 16666), (83334, 16668)], reason: method);
+        expect([for (final i in e.installments) i.dueDate], [DateTime(2027, 2, 2, 23, 59, 59, 999), DateTime(2027, 4, 4, 23, 59, 59, 999), DateTime(2027, 6, 4, 23, 59, 59, 999)]);
+      }
+      final Map<String, dynamic> sent = LoanPlans.apply(
+        loanId: 'l1', uid: 'me', groupId: '', groupName: 'Loan Centre', memberIds: const [], amount: 250000, currency: 'XAF', purpose: 'business',
+        description: '', visibility: 'public', terms: example, now: now,
+      ).single.data;
+      expect((sent['durationChoice'], sent['interestType'], sent['interestPercent'], sent['installmentCount'], sent['durationMonths']), (6, 'one_time', 20.0, 3, 6));
+      expect(sent['finalRepaymentDate'], Timestamp.fromDate(_endOf(DateTime(2027, 6, 4))));
+      expect(sent.containsKey('interestMode'), isFalse);
+      // 20 % a year is above the region's yearly 12 %.
+      expect(limits.problem(terms(rate: 20, count: 3, months: 6), now), 'loan_rate_out_of_range');
+    });
+
+    test('a rate charged once on the amount: the rate of the amount, spread evenly, whatever the method and the days', () {
+      for (final String method in ['flat', 'declining']) {
+        final LoanEstimate e = LoanCalculator.custom(
+          principal: 100000, count: 3, start: now, finalDate: DateTime(2027, 3, 4, 23, 59, 59, 999), minDaysBetween: 7, method: method, annualPercent: 8, oneTime: true);
+        expect(e.totalInterest, 8000, reason: method);
+        expect([for (final i in e.installments) (i.principal, i.interest)], [(33333, 2666), (33333, 2666), (33334, 2668)], reason: method);
+        expect(e.totalRepaid, 108000);
+      }
+      LoanEstimate once({int count = 3, double rate = 8, DateTime? last}) => LoanCalculator.custom(
+          principal: 100000, count: count, start: now, finalDate: last ?? DateTime(2027, 3, 4), minDaysBetween: 7, method: 'flat', annualPercent: rate, oneTime: true);
+      expect([for (final i in once(count: 1).installments) (i.principal, i.interest)], [(100000, 8000)]);
+      // The dates move later (3 installments in 10 days): still 8 000.
+      final LoanEstimate late = once(last: DateTime(2026, 12, 14));
+      expect((late.totalInterest, late.movedLater), (8000, true));
+      expect(once(rate: 0).totalInterest, 0);
+      expect(once(rate: double.nan).totalInterest, 0);
+      // Whatever the amount, the count and the rate: the rate of the amount, in whole minor units.
+      for (final int p in [1, 7, 999, 100001, 3333333]) {
+        for (int n = 1; n <= 12; n++) {
+          for (final double r in [0, 0.5, 7.5, 12, 25, 100]) {
+            final LoanEstimate e = LoanCalculator.custom(
+                principal: p, count: n, start: now, finalDate: DateTime(2027, 12, 4), minDaysBetween: 7, method: 'declining', annualPercent: r, oneTime: true);
+            expect(e.totalInterest, (p * r / 100).round(), reason: '$p, $n, $r');
+            expect(e.installments.fold<int>(0, (a, i) => a + i.principal), p, reason: '$p, $n, $r');
+            // Evenly: every installment but the last the same interest.
+            expect(e.installments.take(n - 1).map((i) => i.interest).toSet().length, lessThanOrEqualTo(1), reason: '$p, $n, $r');
+          }
+        }
+      }
+    });
+
+    test('a year: the worked example, as before (1 907 over 87 days)', () {
+      final LoanEstimate e = LoanCalculator.custom(
+          principal: 100000, count: 3, start: now, finalDate: DateTime(2027, 3, 1, 23, 59, 59, 999), minDaysBetween: 7, method: 'flat', annualPercent: 8);
+      expect(e.totalInterest, 1907);
+    });
+
+    test('the limits of each type: the rate checked against the limits of the type chosen; a type the region does not offer, refused', () {
+      expect(limits.problem(terms(rate: 20, type: 'one_time'), now), isNull);
+      expect(limits.problem(terms(rate: 25, type: 'one_time'), now), isNull);
+      expect(limits.problem(terms(rate: 1, type: 'one_time'), now), isNull);
+      expect(limits.problem(terms(rate: 25.5, type: 'one_time'), now), 'loan_rate_out_of_range');
+      expect(limits.problem(terms(rate: 0.5, type: 'one_time'), now), 'loan_rate_out_of_range');
+      expect(limits.problem(terms(rate: 20), now), 'loan_rate_out_of_range', reason: 'a year: above 12 %');
+      expect(limits.problem(terms(rate: 4), now), 'loan_rate_out_of_range', reason: 'a year: below 5 %');
+      expect(limits.problem(terms(rate: 12), now), isNull);
+      expect(limits.problem(terms(type: 'monthly'), now), 'loan_terms_unavailable');
+      expect(limits.problem(terms(type: 'duration'), now), 'loan_terms_unavailable', reason: 'the 22 Dec value is not sent any more');
+      final BorrowerTerms onceOnly = limitsWith({'interestTypes': ['one_time']});
+      expect(onceOnly.problem(terms(), now), 'loan_interest_type_unavailable');
+      expect(onceOnly.problem(terms(rate: 20, type: 'one_time'), now), isNull);
+      expect(limitsWith({'interestTypes': ['per_duration']}).problem(terms(type: 'one_time'), now), 'loan_interest_type_unavailable');
+    });
+
+    test('a listed duration: one of the region\'s, within its months, its last day that many months after the request; a day on the calendar unless only the list', () {
+      expect(limits.problem(terms(months: 3), now), isNull);
+      expect(limits.problem(terms(months: 2, day: limits.monthsDay(now, 2)), now), 'loan_duration_unavailable');
+      expect(limitsWith({'maxMonths': 6}).problem(terms(months: 12, day: DateTime(2027, 6, 3)), now), 'loan_duration_unavailable');
+      expect(limits.problem(terms(months: 3, day: DateTime(2027, 3, 5)), now), 'loan_date_too_late', reason: 'later than 3 months');
+      expect(limits.problem(terms(months: 3, day: DateTime(2027, 3, 1)), now), isNull, reason: 'earlier is not refused');
+      expect(limits.problem(terms(), now), isNull, reason: 'a day on the calendar');
+      final BorrowerTerms listOnly = limitsWith({'durationsOnly': true});
+      expect(listOnly.problem(terms(), now), 'loan_duration_unavailable');
+      expect(listOnly.problem(terms(months: 6), now), isNull);
+      // Sent on another day than the form showed: the listed duration ends that many months after the sending day.
+      final DateTime later = DateTime(2026, 12, 20, 9);
+      final BorrowerLoanTerms stale = terms(months: 3);
+      final BorrowerLoanTerms sent = stale.on(later, limits);
+      expect((sent.finalDate, sent.listedMonths, sent.interestType, sent.installmentCount), (DateTime(2027, 3, 20), 3, 'per_duration', 3));
+      expect(limits.problem(sent, later, sending: true), isNull);
+      final BorrowerLoanTerms custom = terms(day: DateTime(2027, 2, 1));
+      expect(identical(custom.on(later, limits), custom), isTrue, reason: 'a day on the calendar stays the one picked');
+      expect((custom.durationChoice, stale.durationChoice), ('custom', 3));
+    });
+
+    Map<String, dynamic> request(BorrowerLoanTerms? t) => LoanPlans.apply(
+          loanId: 'l1',
+          uid: 'me',
+          groupId: '',
+          groupName: 'Loan Centre',
+          memberIds: const [],
+          amount: 100000,
+          currency: 'XAF',
+          purpose: 'business',
+          durationMonths: t == null ? 6 : 0,
+          repaymentFrequency: t == null ? 'monthly' : '',
+          description: '',
+          visibility: 'public',
+          terms: t,
+          now: now,
+        ).single.data;
+
+    test('the request keeps interestType and durationChoice, in English, never interestMode; nothing of them with the region\'s terms', () {
+      final Map<String, dynamic> once = request(terms(type: 'one_time', months: 3));
+      expect((once['interestType'], once['durationChoice'], once['interestPercent'], once['durationMonths']), ('one_time', 3, 8.0, 3));
+      expect(once.keys.toSet().difference(_requestKeys), isEmpty);
+      final Map<String, dynamic> custom = request(terms());
+      expect((custom['interestType'], custom['durationChoice']), ('per_duration', 'custom'));
+      for (final Map<String, dynamic> r in [once, custom, request(null)]) {
+        expect(r.containsKey('interestMode'), isFalse);
+      }
+      expect(request(null).keys.toSet().intersection({'interestType', 'durationChoice'}), isEmpty);
+    });
+
+    test('the loan and its copy read interestType, else the interestMode of the 22 Dec test builds, and durationChoice', () {
+      final DateTime day = DateTime(2027, 3, 4);
+      Loan loan(Map<String, dynamic> extra) => Loan.fromMap(_ownLoan(finalDay: day, extra: extra), _d);
+      expect((loan({}).interestType, loan({}).oneTimeInterest, loan({}).durationChoice), ('per_duration', false, null));
+      expect((loan({'interestType': 'one_time'}).interestType, loan({'interestType': 'one_time'}).oneTimeInterest), ('one_time', true));
+      expect(loan({'interestMode': 'one_time'}).interestType, 'one_time', reason: 'a 22 Dec 2026 test build\'s loan');
+      expect(loan({'interestMode': 'duration'}).interestType, 'per_duration');
+      expect(loan({'interestType': 'per_duration', 'interestMode': 'one_time'}).interestType, 'per_duration', reason: 'interestType first');
+      expect(loan({'interestType': 'monthly'}).interestType, 'per_duration');
+      expect(loan({'interestType': 'one_time', 'termsChosenByBorrower': false}).oneTimeInterest, isFalse);
+      expect([for (final v in [6, 6.0, 'custom', '6', 0, 2.5, -1, null]) loan({'durationChoice': v}).durationChoice], [6, 6, 'custom', null, null, null, null, null]);
+      // The copy: the loan's type and duration.
+      final Map<String, dynamic> copy = LoanPlans.offerCopy(loan({'interestType': 'one_time', 'durationChoice': 6}));
+      expect((copy['interestType'], copy['durationChoice'], copy.containsKey('interestMode')), ('one_time', 6, false));
+      expect(copy.keys.toSet().difference(_offerKeys), isEmpty);
+      final LoanOffer offer = LoanOffer.fromMap(copy, _d);
+      expect((offer.interestType, offer.oneTimeInterest, offer.durationChoice), ('one_time', true, 6));
+      expect(LoanOffer.fromMap({...copy}..remove('interestType'), _d).oneTimeInterest, isFalse);
+      expect(LoanOffer.fromMap({...copy}..remove('interestType')..['interestMode'] = 'one_time', _d).oneTimeInterest, isTrue, reason: 'a 22 Dec copy');
+      // A 22 Dec loan: its copy says one_time in interestType, and no duration.
+      final Map<String, dynamic> older = LoanPlans.offerCopy(loan({'interestMode': 'one_time'}));
+      expect((older['interestType'], older.containsKey('durationChoice'), older.containsKey('interestMode')), ('one_time', false, false));
+      // A loan with the region's terms: none of them on its copy.
+      final Map<String, dynamic> other = Map.of(_ownLoan(finalDay: day))
+        ..remove('termsChosenByBorrower')
+        ..remove('installmentCount')
+        ..remove('finalRepaymentDate')
+        ..['repaymentFrequency'] = 'monthly';
+      expect(LoanPlans.offerCopy(Loan.fromMap(other, _d)).keys.toSet().intersection({'interestType', 'durationChoice', 'interestMode'}), isEmpty);
+    });
+
+    test('the agreement of a loan whose rate is charged once: the rate of the amount, within the new cap (above the yearly one)', () {
+      final Loan l = Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 4), extra: {'interestType': 'one_time'}), _d);
+      final Map<String, dynamic> a = LoanPlans.agreement(l, _cfg(), now);
+      expect((a['totalRepayable'], a['interestType'], a['annualInterestPercent']), (108000, 'one_time', 8.0));
+      expect(a.containsKey('interestMode'), isFalse);
+      expect([for (final i in a['installments'] as List) (i as Map)['amount']], [35999, 35999, 36002]);
+      expect(a.keys.toSet().difference(_agreementKeys), isEmpty);
+      // fAgreementTermsOk for a rate charged once: P + ceil(P x R / 100) + n.
+      expect(a['totalRepayable'], lessThanOrEqualTo(100000 + (100000 * 8 / 100).ceil() + 3));
+      expect(a['totalRepayable'], greaterThan(_rulesMost(principal: 100000, rate: 8, now: now, finalDate: _endOf(DateTime(2027, 3, 4)), count: 3, minDays: 7)),
+          reason: 'the yearly cap would refuse it: the rules must know the type');
+      // Funded 80 days late, or declining in the region: the same.
+      expect(LoanPlans.agreement(l, _cfg(), LoanCalculator.daysAfter(now, 80))['totalRepayable'], 108000);
+      expect(LoanPlans.agreement(l, _cfg(_choice, {'interest': {'method': 'declining', 'annualPercent': 12}}), now)['totalRepayable'], 108000);
+      // A 22 Dec loan (interestMode): the agreement says one_time in interestType.
+      final Map<String, dynamic> older = LoanPlans.agreement(Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 4), extra: {'interestMode': 'one_time'}), _d), _cfg(), now);
+      expect((older['interestType'], older['totalRepayable'], older.containsKey('interestMode')), ('one_time', 108000, false));
+      // A year, on a loan with F73's fields: the agreement says so, and the
+      // total is as before.
+      final Map<String, dynamic> b =
+          LoanPlans.agreement(Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 1), extra: {'interestType': 'per_duration', 'durationChoice': 3}), _d), _cfg(), now);
+      expect((b['interestType'], b['totalRepayable']), ('per_duration', 101907));
+      // F73-6 (emulator, 23 Dec 2026): a loan of F38 alone (neither field)
+      // gets the agreement of before F73, no interestType (rules without F73
+      // refuse it; the draft reads it missing as 'per_duration'); a custom
+      // date with F73's fields still says it.
+      final Map<String, dynamic> f38 = LoanPlans.agreement(Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 1)), _d), _cfg(), now);
+      expect((f38.containsKey('interestType'), f38['totalRepayable']), (false, 101907));
+      final Map<String, dynamic> custom =
+          LoanPlans.agreement(Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 1), extra: {'interestType': 'per_duration', 'durationChoice': 'custom'}), _d), _cfg(), now);
+      expect(custom['interestType'], 'per_duration');
+      // The region's terms: none.
+      final Map<String, dynamic> other = Map.of(_ownLoan(finalDay: DateTime(2027, 3, 1)))
+        ..remove('termsChosenByBorrower')
+        ..remove('installmentCount')
+        ..remove('finalRepaymentDate')
+        ..['repaymentFrequency'] = 'monthly';
+      expect(LoanPlans.agreement(Loan.fromMap(other, _d), _cfg(), now).keys.toSet().intersection({'interestType', 'interestMode'}), isEmpty);
+    });
+
+    test('an agreement that lists no installment: worked out once on the amount, as the agreement says', () {
+      final Loan l = Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 4), extra: {'interestType': 'one_time'}), _d);
+      final Map<String, dynamic> bare = Map.of(LoanPlans.agreement(l, _cfg(), now))..remove('installments');
+      expect([for (final i in LoanPlans.schedule(bare, l.frequency, now, loan: l)) i['amount']], [35999, 35999, 36002]);
+      // The agreement's type first.
+      final Loan plain = Loan.fromMap(_ownLoan(finalDay: DateTime(2027, 3, 4)), _d);
+      expect([for (final i in LoanPlans.schedule(bare, plain.frequency, now, loan: plain)) i['amount']], [35999, 35999, 36002]);
+      // An agreement of the 22 Dec test builds (interestMode only): still once.
+      final Map<String, dynamic> older = Map.of(bare)
+        ..remove('interestType')
+        ..['interestMode'] = 'one_time';
+      expect([for (final i in LoanPlans.schedule(older, plain.frequency, now, loan: plain)) i['amount']], [35999, 35999, 36002]);
+      // Neither: the loan's.
+      final Map<String, dynamic> none = Map.of(bare)..remove('interestType');
+      expect([for (final i in LoanPlans.schedule(none, l.frequency, now, loan: l)) i['amount']], [35999, 35999, 36002]);
+      expect(LoanPlans.schedule(none, plain.frequency, now, loan: plain).fold<int>(0, (s, i) => s + (i['interest'] as int)), lessThan(8000));
+    });
+  });
+
   group('against a database', () {
     late FakeFirebaseFirestore real;
     late _Db db;
@@ -961,11 +1285,12 @@ void main() {
       String? guarantorUserId,
       int months = 0,
       String frequency = '',
+      int amount = 100000,
     }) =>
         FinanceLendingService.apply(
           loanId: loanId,
           config: config ?? _cfg(),
-          amount: 100000,
+          amount: amount,
           currency: 'XAF',
           purpose: 'business',
           durationMonths: months,
@@ -1030,6 +1355,67 @@ void main() {
         expect((copy['termsChosenByBorrower'], copy['installmentCount'], copy['finalRepaymentDate'], copy['interestPercent']), (true, 3, loan['finalRepaymentDate'], 8.0));
         expect(copy.containsKey('borrowerId'), isFalse);
         expect(copy.keys.toSet().difference(_offerKeys), isEmpty);
+      });
+
+      test('F73: the spec\'s example: 250 000 XAF, 6 months listed, 3 installments, 20 % once; kept on the request and on its copy', () async {
+        await settings(_f73);
+        // The form was opened 10 days ago: a listed duration ends 6 months after the day it is sent.
+        final BorrowerLoanTerms stale = BorrowerLoanTerms(interestPercent: 20, installmentCount: 3, finalDate: inDays(-10), interestType: BorrowerTerms.interestOneTime, listedMonths: 6);
+        await apply('loan1', config: _cfg(_f73), amount: 250000, terms: stale);
+        final loan = (await read('loan_applications/loan1'))!;
+        final DateTime last = _cfg(_f73).borrowerTerms.monthsDay(DateTime.now(), 6);
+        expect((loan['interestType'], loan['durationChoice'], loan['interestPercent'], loan['installmentCount'], loan['amount']), ('one_time', 6, 20.0, 3, 250000));
+        expect((loan['finalRepaymentDate'], loan['durationMonths']), (Timestamp.fromDate(_endOf(last)), 6));
+        expect(loan.containsKey('interestMode'), isFalse);
+        expect(loan.keys.toSet().difference(_requestKeys), isEmpty);
+        final copy = (await read('loan_offers/loan1'))!;
+        expect((copy['interestType'], copy['durationChoice'], copy.containsKey('interestMode')), ('one_time', 6, false));
+        expect(copy.keys.toSet().difference(_offerKeys), isEmpty);
+        // A day on the calendar, a year: said so too.
+        await apply('loan2', config: _cfg(_f73), terms: BorrowerLoanTerms(interestPercent: 8, installmentCount: 3, finalDate: inDays(90)));
+        final loan2 = (await read('loan_applications/loan2'))!;
+        expect((loan2['interestType'], loan2['durationChoice'], loan2['finalRepaymentDate']), ('per_duration', 'custom', Timestamp.fromDate(_endOf(inDays(90)))));
+      });
+
+      test('F73-6 (emulator, 23 Dec 2026): a region with F38 alone (no F73 settings): the request and its copy as before F73, neither interestType nor durationChoice', () async {
+        // setUp: the region's borrowerTerms are F38's only (_choice).
+        final DateTime chosen = inDays(30);
+        await apply('loan1', terms: BorrowerLoanTerms(interestPercent: 8, installmentCount: 1, finalDate: chosen));
+        final loan = (await read('loan_applications/loan1'))!;
+        expect((loan['termsChosenByBorrower'], loan['interestPercent'], loan['installmentCount'], loan['repaymentFrequency']), (true, 8.0, 1, 'custom'));
+        expect(loan['finalRepaymentDate'], Timestamp.fromDate(_endOf(chosen)));
+        expect(loan.keys.toSet().intersection({'interestType', 'durationChoice', 'interestMode'}), isEmpty);
+        final copy = (await read('loan_offers/loan1'))!;
+        expect((copy['termsChosenByBorrower'], copy['installmentCount']), (true, 1));
+        expect(copy.keys.toSet().intersection({'interestType', 'durationChoice', 'interestMode'}), isEmpty);
+        // Read back: a day on the calendar, a rate a year (the fields' meaning when missing).
+        final Loan read1 = Loan.fromMap(loan, _d);
+        expect((read1.interestType, read1.oneTimeInterest, read1.durationChoice), ('per_duration', false, null));
+        // The form was opened while the region had F73's settings, the admin took them away before it was sent:
+        // the region's settings at sending decide.
+        final BorrowerLoanTerms underF73 = BorrowerLoanTerms(interestPercent: 8, installmentCount: 1, finalDate: chosen).on(today, _cfg(_f73).borrowerTerms);
+        expect(underF73.durationChoice, 'custom');
+        await apply('loan2', config: _cfg(_f73), terms: underF73);
+        expect((await read('loan_applications/loan2'))!.keys.toSet().intersection({'interestType', 'durationChoice'}), isEmpty);
+        // And the other way round: the region given F73's settings, both are kept.
+        await settings(_f73);
+        await apply('loan3', terms: BorrowerLoanTerms(interestPercent: 8, installmentCount: 1, finalDate: chosen).on(today, _cfg().borrowerTerms));
+        final loan3 = (await read('loan_applications/loan3'))!;
+        expect((loan3['interestType'], loan3['durationChoice']), ('per_duration', 'custom'));
+      });
+
+      test('F73: refused outside its type\'s limits, a type or a duration the region does not offer; nothing is written', () async {
+        await settings(_f73);
+        BorrowerLoanTerms t({double rate = 8, String type = BorrowerTerms.interestPerDuration, int? months}) =>
+            BorrowerLoanTerms(interestPercent: rate, installmentCount: 3, finalDate: inDays(90), interestType: type, listedMonths: months);
+        await expectLater(apply('loan1', config: _cfg(_f73), terms: t(rate: 30, type: BorrowerTerms.interestOneTime)), _reason('loan_rate_out_of_range'));
+        await expectLater(apply('loan2', config: _cfg(_f73), terms: t(rate: 20)), _reason('loan_rate_out_of_range'));
+        await expectLater(apply('loan3', config: _cfg(_f73), terms: t(months: 2)), _reason('loan_duration_unavailable'));
+        await settings({..._f73, 'durationsOnly': true});
+        await expectLater(apply('loan4', config: _cfg(_f73), terms: t()), _reason('loan_duration_unavailable'));
+        await settings(_choice);
+        await expectLater(apply('loan5', config: _cfg(_choice), terms: t(type: BorrowerTerms.interestOneTime)), _reason('loan_interest_type_unavailable'));
+        expect((await real.collection('loan_applications').get()).docs, isEmpty);
       });
 
       test('a region that lists no duration and no frequency: the request is sent all the same', () async {
@@ -1128,7 +1514,7 @@ void main() {
       Future<void> publish(Map<String, dynamic> loan) async {
         await real.doc('loan_applications/l1').set(loan);
         await real.doc('loan_offers/l1').set({
-          'loanId': 'l1', 'visibility': 'public', 'groupId': '', 'status': 'funding', 'amount': 100000, 'currency': 'XAF', 'fundedAmount': 0, 'purpose': 'business', //
+          'loanId': 'l1', 'visibility': 'public', 'groupId': '', 'status': 'funding', 'amount': loan['amount'], 'currency': 'XAF', 'fundedAmount': 0, 'purpose': 'business', //
           'durationMonths': loan['durationMonths'], 'repaymentFrequency': loan['repaymentFrequency'], 'interestPercent': loan['interestPercent'],
           if (loan['termsChosenByBorrower'] == true) ...{
             'termsChosenByBorrower': true,
@@ -1241,6 +1627,43 @@ void main() {
         expect(schedule, hasLength(3));
         final DateTime first = (schedule.first['dueDate'] as Timestamp).toDate();
         expect((first.year * 12 + first.month) - (today.year * 12 + today.month), 1, reason: 'a month after the pay-out');
+      });
+
+      test('F73: a rate charged once: the agreement, the schedule and what is owed are the rate of the amount', () async {
+        final Map<String, dynamic> loan = _ownLoan(finalDay: inDays(90), extra: {'interestType': 'one_time', 'durationChoice': 3});
+        await publish(loan);
+        final a = await fund();
+        expect((a['interestType'], a['annualInterestPercent'], a['totalRepayable']), ('one_time', 8, 108000));
+        expect(a.containsKey('interestMode'), isFalse);
+        expect(a.keys.toSet().difference(_agreementKeys), isEmpty);
+        final schedule = await accept();
+        expect([for (final i in schedule) (i['amount'], i['principal'], i['interest'])], [(35999, 33333, 2666), (35999, 33333, 2666), (36002, 33334, 2668)]);
+        expect(daysOf(schedule), [30, 60, 90]);
+        expect((await read('loan_applications/l1'))!['outstandingAmount'], 108000);
+      });
+
+      test('F73: a loan of the 22 Dec 2026 test builds (interestMode one_time): still charged once, its agreement says interestType', () async {
+        await publish(_ownLoan(finalDay: inDays(90), extra: {'interestMode': 'one_time'}));
+        final a = await fund();
+        expect((a['interestType'], a['totalRepayable'], a.containsKey('interestMode')), ('one_time', 108000, false));
+        final schedule = await accept();
+        expect([for (final i in schedule) i['amount']], [35999, 35999, 36002]);
+        expect((await read('loan_applications/l1'))!['outstandingAmount'], 108000);
+      });
+
+      test('F73: the spec\'s example paid out: 250 000 at 20 % once in 3 installments over 6 months: 300 000 owed', () async {
+        final DateTime six = LoanCalculator.monthsAfter(today, 6);
+        await publish(_ownLoan(finalDay: six, rate: 20, months: 6, extra: {'amount': 250000, 'interestType': 'one_time', 'durationChoice': 6}));
+        // x lends 100 000, then y the 150 000 left.
+        signIn('x');
+        await FinanceLendingService.fund('l1', 100000, const FinanceFunding.wallet(), 'k1', currency: 'XAF', regionId: _region);
+        signIn('y');
+        await FinanceLendingService.fund('l1', 150000, const FinanceFunding.wallet(), 'k2', currency: 'XAF', regionId: _region);
+        final a = (await read('loan_agreements/l1'))!;
+        expect((a['interestType'], a['annualInterestPercent'], a['totalRepayable']), ('one_time', 20, 300000));
+        final schedule = await accept();
+        expect([for (final i in schedule) (i['amount'], i['principal'], i['interest'])], [(99999, 83333, 16666), (99999, 83333, 16666), (100002, 83334, 16668)]);
+        expect((await read('loan_applications/l1'))!['outstandingAmount'], 300000);
       });
     });
   });

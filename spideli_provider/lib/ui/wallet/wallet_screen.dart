@@ -11,6 +11,7 @@ import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/ui/booking_list/booking_details_screen.dart';
 import 'package:spideliprovider/ui/wallet/withdraw_history.dart';
+import 'package:spideliprovider/utils/booking_settlement.dart';
 import 'package:spideliprovider/utils/plan_purchase.dart';
 import 'package:spideliprovider/utils/product_service_commission.dart';
 import 'package:spideliprovider/utils/task_job_rules.dart';
@@ -90,7 +91,7 @@ class WalletScreen extends StatelessWidget {
                                     (controller.withdrawMethodModel.value.myCoolPay != null && controller.myCoolPayWithdrawOffered.value)))) {
                           withdrawAmount(context, controller);
                         } else {
-                          ShowToastDialog.showToast("Please add payment method");
+                          ShowToastDialog.showToast("Please add payment method".tr);
                         }
                       }
                     },
@@ -117,8 +118,37 @@ class WalletScreen extends StatelessWidget {
 
   /// A line's title in the ledger: the provider's credit for a client's
   /// subscription (client point 114) by its translated name, any other line
-  /// by its note as stored.
-  static String rowTitle(TopupTranHistoryModel row) => row.isSubscriptionPayment ? 'Subscription payment'.tr : row.note.toString();
+  /// by its note. The app's own notes ("Booking Amount"...) are saved in
+  /// English and shown in the app's language; any other note as stored.
+  static String rowTitle(TopupTranHistoryModel row) => row.isSubscriptionPayment ? 'Subscription payment'.tr : row.note.toString().tr;
+
+  /// The app's own notes, shown by name in the details sheet.
+  static const Set<String> namedNotes = {
+    ProductServiceCommission.deductedNote,
+    ProductServiceCommission.refundNote,
+    TaskJob.creditedNote,
+    'Booking Amount Refund',
+    'Admin commission refund',
+    BookingSettlement.amountNote,
+    BookingSettlement.extraChargesNote,
+    PlanPurchase.walletNote,
+  };
+
+  /// What a line is, under its amount in the details sheet. 17 Dec 2026: a
+  /// plan bought from the wallet ("Subscription amount debit") read "Admin
+  /// commission Deducted", and a booking's extra charges "Order Amount".
+  static String detailTitle(TopupTranHistoryModel row) => row.isSubscriptionPayment
+      ? 'Subscription payment'.tr
+      : namedNotes.contains(row.note?.trim())
+      ? row.note!.trim().tr
+      : row.isTopup
+      ? "Order Amount".tr
+      : "Admin commission Deducted".tr;
+
+  /// Whether the line has a booking to open: not a client's subscription
+  /// (client point 114), not a plan the provider bought (its `order_id` is
+  /// the plan purchase), and an `order_id` at all.
+  static bool opensBooking(TopupTranHistoryModel row) => !row.isSubscriptionPayment && row.note?.trim() != PlanPurchase.walletNote && row.orderId.trim().isNotEmpty;
 
   /// Ledger rows grouped by day, each group introduced by a light date header.
   List<Widget> _historySlivers(BuildContext context, WalletController controller, List<TopupTranHistoryModel> rows, Map<String, CurrencyModel?> currencies) {
@@ -218,13 +248,7 @@ class WalletScreen extends StatelessWidget {
                         Text(amount, textAlign: TextAlign.center, style: t.metric.tabular.withColor(c.tone(tone).strong)),
                         const DsGap(DsSpace.xs),
                         Text(
-                          topupTranHistory.isSubscriptionPayment
-                              ? 'Subscription payment'.tr
-                              : const {ProductServiceCommission.deductedNote, ProductServiceCommission.refundNote, TaskJob.creditedNote, 'Booking Amount Refund', 'Admin commission refund'}.contains(topupTranHistory.note)
-                              ? topupTranHistory.note.toString().tr
-                              : topupTranHistory.isTopup
-                              ? "Order Amount".tr
-                              : "Admin commission Deducted".tr,
+                          detailTitle(topupTranHistory),
                           textAlign: TextAlign.center,
                           style: t.bodySecondary,
                         ),
@@ -250,9 +274,9 @@ class WalletScreen extends StatelessWidget {
                   ),
                   // The admin's signature (F65) closes the transaction's receipt.
                   const ReceiptSignatureBlock(),
-                  // A client's subscription (client point 114) is not a
-                  // booking: its `order_id` has no booking to open.
-                  if (!topupTranHistory.isSubscriptionPayment) ...[
+                  // A client's subscription (client point 114) or a plan the
+                  // provider bought is not a booking: no booking to open.
+                  if (opensBooking(topupTranHistory)) ...[
                     const DsGap(DsSpace.lg),
                     DsButton.tonal(
                       label: "View Booking".tr.toUpperCase(),
@@ -457,7 +481,7 @@ class WalletScreen extends StatelessWidget {
                       loading: controller.withdrawing.value,
                       onPressed: () {
                         if (controller.amountController.value.text.isEmpty) {
-                          ShowToastDialog.showToast("Please enter amount");
+                          ShowToastDialog.showToast("Please enter amount".tr);
                         } else {
                           withdrawRequest(controller);
                         }
@@ -477,12 +501,12 @@ class WalletScreen extends StatelessWidget {
     if (controller.withdrawing.value) return;
     // Only a method the sheet shows is sent (never "bank" without a bank account).
     if (!controller.withdrawOptionsShown.contains(controller.selectedValue.value)) {
-      ShowToastDialog.showToast("Please select payment method");
+      ShowToastDialog.showToast("Please select payment method".tr);
       return;
     }
     final double? amount = double.tryParse(controller.amountController.value.text);
     if (amount == null || amount <= 0) {
-      ShowToastDialog.showToast("*Invalid Amount");
+      ShowToastDialog.showToast("*Invalid Amount".tr);
       return;
     }
     controller.withdrawing.value = true;
@@ -528,11 +552,11 @@ class WalletScreen extends StatelessWidget {
       ShowToastDialog.closeLoader();
     }
     if (failure is InsufficientBalanceException) {
-      ShowToastDialog.showToast("*withdraw is more then wallet balance");
+      ShowToastDialog.showToast("*withdraw is more then wallet balance".tr);
     } else if (failure != null) {
       TransactionGuard.show(failure);
     } else {
-      ShowToastDialog.showToast("WithDraw request place successfully");
+      ShowToastDialog.showToast("WithDraw request place successfully".tr);
       await TransactionGuard.after(done);
     }
   }

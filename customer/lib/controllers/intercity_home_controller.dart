@@ -1580,7 +1580,8 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
               paymentIntentClientSecret: paymentIntentData['client_secret'],
               allowsDelayedPaymentMethods: false,
               googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
-              customFlow: true,
+              // Not custom flow: presentPaymentSheet() itself confirms (charges).
+              customFlow: false,
               style: ThemeMode.system,
               appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
               merchantDisplayName: 'GoRide',
@@ -1608,7 +1609,8 @@ class IntercityHomeController extends GetxController with CabRideOptions, CabTra
       StripePayFailedModel lom = StripePayFailedModel.fromJson(lo2);
       ShowToastDialog.showToast(lom.error.message);
     } catch (e) {
-      ShowToastDialog.showToast(e.toString());
+      log("stripe sheet: $e");
+      TransactionGuard.show(e);
     }
   }
 

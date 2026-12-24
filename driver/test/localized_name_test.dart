@@ -53,6 +53,13 @@ void main() {
     expect(Constant.sectionNameFromId(''), '');
   });
 
+  test('the stored English copy is shown decoded, as F62 §2 asks ("&amp;" shows "&"); a blank copy shows the id', () {
+    Constant.sectionModels = {};
+    Constant.userModel = UserModel(sectionNames: {'shop': 'Online Shopping &amp; Restaurant', 'blank': '  '});
+    expect(Constant.sectionNameFromId('shop'), 'Online Shopping & Restaurant');
+    expect(Constant.sectionNameFromId('blank'), 'blank');
+  });
+
   test('"Restaurant" or "Store" is still decided on the English names, not the shown one', () {
     Constant.userModel = UserModel(sectionNames: {'food': 'Food Delivery'});
     Constant.sectionModels = {'food': SectionModel.fromJson({'id': 'food', 'name': 'Food Delivery', 'names': {'en': 'Food Delivery', 'fr': 'Livraison de repas'}})};

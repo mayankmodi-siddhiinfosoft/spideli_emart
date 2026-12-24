@@ -1,26 +1,30 @@
+import 'dart:developer';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:get/get.dart';
+import 'package:vendor/app/add_advertisement_screen/advert_pay_screen.dart';
 import 'package:vendor/constant/constant.dart';
 import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/models/advertisement_model.dart';
 import 'package:vendor/models/vendor_model.dart';
+import 'package:vendor/service/advert_service.dart';
 import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/themes/custom_dialog_box.dart';
 import 'package:vendor/themes/text_field_widget.dart';
+import 'package:vendor/utils/advert_payment_rules.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
 
 class AdvertisementListController extends GetxController {
   @override
   void onInit() {
-    // TODO: implement onInit
     initCall();
     super.onInit();
   }
 
   Future<void> initCall() async {
     await getVendor();
-    getAdvertisement();
+    await getAdvertisement();
   }
 
   RxBool isLoading = true.obs;
@@ -36,41 +40,76 @@ class AdvertisementListController extends GetxController {
 
   RxInt contr = 0.obs;
 
+  // Client point #113 (spec 4 items 0b and 1): every advert of the owner's
+  // stores (an employee: their store), whatever its status; the store on
+  // each row when there are several; the price and Pay of an approved,
+  // unpaid one.
+  RxList<VendorModel> stores = <VendorModel>[].obs;
+
+  /// The price of each payable advert, by advert id; null: no price is set
+  /// for its store's zone and region.
+  RxMap<String, AdvertQuote?> quotes = <String, AdvertQuote?>{}.obs;
+
+  bool get multiStore => stores.length > 1;
+
+  VendorModel? storeOf(AdvertisementModel ad) => stores.firstWhereOrNull((s) => s.id == ad.vendorId);
+
+  /// How [ad] shows now (spec 3.5).
+  static AdvertShown shownOf(AdvertisementModel ad, {DateTime? now}) => AdvertRules.shown(
+        status: ad.status,
+        isPaused: ad.isPaused,
+        paid: ad.paymentStatus,
+        start: ad.startDate?.toDate(),
+        end: ad.endDate?.toDate(),
+        now: now ?? DateTime.now(),
+      );
+
+  static bool canPay(AdvertisementModel ad, {DateTime? now}) =>
+      AdvertRules.canPay(status: ad.status, paid: ad.paymentStatus, end: ad.endDate?.toDate(), now: now ?? DateTime.now());
+
   Future<void> getAdvertisement() async {
-    await FireStoreUtils.getAdvertisement().then((value) {
-      if (value != null) {
-        advertisementList.value = value;
-        allAdvertisementList.value = value.toList();
-        pendingAdvertisementList.value = advertisementList
-            .where((item) => (item.status == Constant.adsPending || item.status == Constant.adsUpdated) && item.isPaused != true && item.endDate!.toDate().isAfter(DateTime.now()))
-            .toList();
-        runningAdvertisementList.value = advertisementList
-            .where(
-              (item) =>
-                  (item.status == Constant.adsApproved) &&
-                  item.isPaused != true &&
-                  item.paymentStatus == true &&
-                  item.endDate!.toDate().isAfter(DateTime.now()) &&
-                  item.startDate!.toDate().isBefore(DateTime.now()),
-            )
-            .toList();
-        appovedAdvertisementList.value = advertisementList
-            .where(
-              (item) =>
-                  (item.status == Constant.adsApproved) &&
-                  item.isPaused != true &&
-                  (item.paymentStatus == false || (item.paymentStatus == true && item.startDate!.toDate().isAfter(DateTime.now()))) &&
-                  !item.endDate!.toDate().isBefore(DateTime.now()),
-            )
-            .toList();
-        pausedAdvertisementList.value = advertisementList
-            .where((item) => (item.isPaused == true && item.status != Constant.adsCancel) && !item.endDate!.toDate().isBefore(DateTime.now()))
-            .toList();
-        expiredAdvertisementList.value = advertisementList.where((item) => item.endDate != null && item.endDate!.toDate().isBefore(DateTime.now())).toList();
-        cancelAdvertisementList.value = advertisementList.where((item) => item.status == Constant.adsCancel).toList();
-      }
-    });
+    try {
+      stores.value = await AdvertService.stores(Constant.userModel);
+      final List<AdvertisementModel> value = await AdvertService.advertsOf(stores.map((s) => s.id ?? ''));
+      final DateTime now = DateTime.now();
+      List<AdvertisementModel> of(AdvertShown s) => value.where((a) => shownOf(a, now: now) == s).toList();
+      advertisementList.value = value;
+      allAdvertisementList.value = value.toList();
+      pendingAdvertisementList.value = of(AdvertShown.pending);
+      runningAdvertisementList.value = of(AdvertShown.running);
+      appovedAdvertisementList.value = of(AdvertShown.approved);
+      pausedAdvertisementList.value = of(AdvertShown.paused);
+      expiredAdvertisementList.value = of(AdvertShown.expired);
+      cancelAdvertisementList.value = of(AdvertShown.canceled);
+      await _loadQuotes(value.where((a) => canPay(a, now: now)));
+    } catch (e) {
+      log('adverts not read: $e');
+    }
     isLoading.value = false;
+  }
+
+  Future<void> _loadQuotes(Iterable<AdvertisementModel> payable) async {
+    final Map<String, Map<String, dynamic>?> cache = {};
+    final Map<String, AdvertQuote?> out = {};
+    for (final AdvertisementModel ad in payable) {
+      final VendorModel? store = storeOf(ad);
+      if (ad.id == null || store == null) continue;
+      try {
+        out[ad.id!] = await AdvertService.quote(ad, store, cache: cache);
+      } catch (e) {
+        log('advert price not read: $e');
+      }
+    }
+    quotes.assignAll(out);
+  }
+
+  /// Pay [ad] (spec 4 items 2-4), then read the adverts again.
+  Future<void> pay(BuildContext context, AdvertisementModel ad) async {
+    final VendorModel? store = storeOf(ad);
+    final AdvertQuote? quote = quotes[ad.id];
+    if (store == null || quote == null) return;
+    await showAdvertPaySheet(context, ad: ad, store: store, quote: quote);
+    await getAdvertisement();
   }
 
   Rx<VendorModel> venderModel = VendorModel().obs;
@@ -85,14 +124,12 @@ class AdvertisementListController extends GetxController {
 
   void removeAdvertisement(AdvertisementModel model) async {
     ShowToastDialog.showLoader("Please wait".tr);
-    await FireStoreUtils.removeAdvertisement(model);
-    if (model.status == 'pending' || model.status == 'updated') {
-      pendingAdvertisementList.remove(model);
-    } else if (model.status == 'approved') {
-      runningAdvertisementList.remove(model);
-    } else if (model.endDate!.toDate().isBefore(DateTime.now())) {
-      expiredAdvertisementList.remove(model);
+    try {
+      await AdvertService.delete(model.id ?? '');
+    } catch (e) {
+      log('advert not deleted: $e');
     }
+    await getAdvertisement();
     update();
     ShowToastDialog.closeLoader();
   }
@@ -117,9 +154,7 @@ class AdvertisementListController extends GetxController {
             } else {
               Get.back();
               ShowToastDialog.showLoader("Please wait".tr);
-              model.isPaused = true;
-              model.pauseNote = pauseNote.value.text;
-              await FireStoreUtils.pauseAndResumeAdvertisement(model);
+              await AdvertService.setPaused(model.id ?? '', paused: true, note: pauseNote.value.text);
               await getAdvertisement();
               update();
               ShowToastDialog.closeLoader();
@@ -146,9 +181,7 @@ class AdvertisementListController extends GetxController {
           positiveClick: () async {
             Get.back();
             ShowToastDialog.showLoader("Please wait".tr);
-            model.isPaused = false;
-            model.pauseNote = '';
-            await FireStoreUtils.pauseAndResumeAdvertisement(model);
+            await AdvertService.setPaused(model.id ?? '', paused: false, note: '');
             await getAdvertisement();
             update();
             ShowToastDialog.closeLoader();
@@ -174,10 +207,8 @@ class AdvertisementListController extends GetxController {
           positiveClick: () async {
             Get.back();
             ShowToastDialog.showLoader("Please wait".tr);
-            removeAdvertisement(model);
-            await getAdvertisement();
-            update();
             ShowToastDialog.closeLoader();
+            removeAdvertisement(model);
           },
           negativeClick: () {
             Get.back();

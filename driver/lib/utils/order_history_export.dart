@@ -65,7 +65,7 @@ class ExportDateRange {
 /// for all statuses): `orders_<status>_<from>_<to>.pdf`, the label made safe
 /// for a file name by [fileNamePart].
 String orderExportFileName(ExportDateRange range, {String? statusLabel}) {
-  final DateFormat f = DateFormat('yyyy-MM-dd');
+  final DateFormat f = DateFormat('yyyy-MM-dd', 'en_US'); // Latin digits in a file name, whatever the app's language
   final String status = fileNamePart(statusLabel ?? '');
   return 'orders_${status.isEmpty ? '' : '${status}_'}${f.format(range.from)}_${f.format(range.to)}.pdf';
 }

@@ -84,9 +84,11 @@ Store (`vendor/`) app. The customer app adds **service sections**
 | `DsGradients` | `brand(context)` (active section), `section(context, DsSection.cab)`, `brandFrom(color)`, `deep(context)` (wallet/premium), `subtle(context)`, `tone(context, DsTone.x)`, `imageScrim` |
 
 ### 1.1 Brand = active service section
-`AppThemeData.primary300` is a runtime value. The app sets it from
-`globalSettings.app_customer_color` at start-up (`FireStoreUtils`), then to the
-tapped section's Firestore `color` in `ServiceListController.onServiceTap`.
+`AppThemeData.primary300` is a runtime value. It starts as the app's own
+brand, the Customer logo's black (`AppThemeData.logoBrand`; `c.brand` turns it
+near-white `#F5F5F5` in dark mode, `AppThemeData.brandFor`), then becomes the
+tapped section's Firestore `color` in `ServiceListController.onServiceTap`. The
+admin's `globalSettings.app_customer_color` is no longer applied (Dec 2026).
 `c.brand` reads it at call time and `DsBrandTheme` re-themes Material widgets on
 the next navigation, so inside a service everything that uses `c.brand`,
 `DsTone.brand`, `DsButton.primary`, `DsGradients.brand`, switches, tabs and the
@@ -101,7 +103,7 @@ by using `c.brand`.**
 | `parcel` | `parcel_delivery` | `parcelService*` | green `#2AD587` | dark ink |
 | `rental` | `rental-service` | `carRent*` | green `#47CF88` | dark ink |
 | `onDemand` | `ondemand-service` | `onDemand*` | cyan `#0DBDFD` | dark ink |
-| `none` | no section yet (splash, auth, service list) | app brand | orange `#FF6839` by default | white |
+| `none` | no section yet (splash, auth, service list) | app brand | black `#000000` (light), near-white `#F5F5F5` (dark) | white (light), dark ink (dark) |
 
 ```dart
 final c = context.dsColors;
@@ -312,7 +314,7 @@ sliders, date and time pickers, dialogs, bottom sheets, snackbars, tooltips,
 menus and progress indicators. The global input theme only sets hint, label and
 error styles. Borders and fills come from `DsInputDecoration` or `DsTextField`,
 because legacy fields use `InputBorder.none` inside custom boxes.
-`DsBrandTheme` re-themes when `AppThemeData.primary300` changes (app color from `globalSettings.app_customer_color`, then the tapped section's color), so opening a service re-themes switches, pickers, the bottom navigation and selection handles to that service.
+`DsBrandTheme` re-themes when `AppThemeData.primary300` changes (the logo's black / near-white, then the tapped section's color), so opening a service re-themes switches, pickers, the bottom navigation and selection handles to that service.
 Page transitions: `GetMaterialApp(customTransition: DsPageTransition(), transitionDuration: DsMotion.page)`.
 Android gets a shared-axis slide and fade. iOS keeps the native slide with swipe-back.
 Legacy widgets (`RoundedButtonFill`, `RoundedButtonBorder`, `TextFieldWidget`,

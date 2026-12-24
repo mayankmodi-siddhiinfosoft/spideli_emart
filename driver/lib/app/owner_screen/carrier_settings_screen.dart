@@ -178,10 +178,10 @@ class CarrierSettingsScreen extends StatelessWidget {
                                 title: "Pricing".tr,
                                 icon: Icons.payments_outlined,
                                 children: [
-                                  _numberField(controller, 'baseCharge', 'Base Charge'.tr, 'e.g. 500'),
-                                  _numberField(controller, 'perKmCharge', 'Distance price (per km)'.tr, 'e.g. 75'),
-                                  _numberField(controller, 'perKgCharge', 'Weight price (per kg)'.tr, 'e.g. 200'),
-                                  _numberField(controller, 'minimumCharge', 'Minimum Charge'.tr, 'e.g. 1000', last: true),
+                                  _numberField(controller, 'baseCharge', 'Base Charge'.tr, 'e.g. @value'.trParams({'value': '500'})),
+                                  _numberField(controller, 'perKmCharge', 'Distance price (per km)'.tr, 'e.g. @value'.trParams({'value': '75'})),
+                                  _numberField(controller, 'perKgCharge', 'Weight price (per kg)'.tr, 'e.g. @value'.trParams({'value': '200'})),
+                                  _numberField(controller, 'minimumCharge', 'Minimum Charge'.tr, 'e.g. @value'.trParams({'value': '1000'}), last: true),
                                 ],
                               )
                             else
@@ -195,10 +195,10 @@ class CarrierSettingsScreen extends StatelessWidget {
                                       padding: const EdgeInsets.only(bottom: DsSpace.sm),
                                       child: Text(regionLabels[regionId] ?? regionId, style: context.dsText.titleSm),
                                     ),
-                                    _regionField(controller, errors, regionId, 'baseCharge', 'Base Charge'.tr, 'e.g. 500'),
-                                    _regionField(controller, errors, regionId, 'perKmCharge', 'Distance price (per km)'.tr, 'e.g. 75'),
-                                    _regionField(controller, errors, regionId, 'perKgCharge', 'Weight price (per kg)'.tr, 'e.g. 200'),
-                                    _regionField(controller, errors, regionId, 'minimumCharge', 'Minimum Charge'.tr, 'e.g. 1000'),
+                                    _regionField(controller, errors, regionId, 'baseCharge', 'Base Charge'.tr, 'e.g. @value'.trParams({'value': '500'})),
+                                    _regionField(controller, errors, regionId, 'perKmCharge', 'Distance price (per km)'.tr, 'e.g. @value'.trParams({'value': '75'})),
+                                    _regionField(controller, errors, regionId, 'perKgCharge', 'Weight price (per kg)'.tr, 'e.g. @value'.trParams({'value': '200'})),
+                                    _regionField(controller, errors, regionId, 'minimumCharge', 'Minimum Charge'.tr, 'e.g. @value'.trParams({'value': '1000'})),
                                     _regionField(controller, errors, regionId, 'volumetricDivisor', 'Volumetric Divisor'.tr, controller.regionHint(regionId, 'volumetricDivisor')),
                                     _regionField(controller, errors, regionId, 'homePickupCharge', 'Home Pickup Charge'.tr, controller.regionHint(regionId, 'homePickupCharge')),
                                     _regionField(controller, errors, regionId, 'pointDropoffCharge', 'Point Drop-off Charge'.tr, controller.regionHint(regionId, 'pointDropoffCharge')),
@@ -223,13 +223,13 @@ class CarrierSettingsScreen extends StatelessWidget {
                               title: "Service Parameters".tr,
                               icon: Icons.tune_rounded,
                               children: [
-                                _numberField(controller, 'maxWeight', 'Maximum Weight (kg)'.tr, 'e.g. 30'),
+                                _numberField(controller, 'maxWeight', 'Maximum Weight (kg)'.tr, 'e.g. @value'.trParams({'value': '30'})),
                                 Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(child: _numberField(controller, 'minDeliveryTime', 'Minimum Delivery Time'.tr, 'e.g. 1')),
+                                    Expanded(child: _numberField(controller, 'minDeliveryTime', 'Minimum Delivery Time'.tr, 'e.g. @value'.trParams({'value': '1'}))),
                                     const DsGap(DsSpace.md),
-                                    Expanded(child: _numberField(controller, 'maxDeliveryTime', 'Maximum Delivery Time'.tr, 'e.g. 3')),
+                                    Expanded(child: _numberField(controller, 'maxDeliveryTime', 'Maximum Delivery Time'.tr, 'e.g. @value'.trParams({'value': '3'}))),
                                   ],
                                 ),
                                 DsDropdown<String>(

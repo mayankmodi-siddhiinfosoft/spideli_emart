@@ -1,4 +1,6 @@
+import 'package:customer/constant/constant.dart';
 import 'package:customer/utils/address_format.dart';
+import 'package:customer/widget/place_picker/location_controller.dart';
 import 'dart:convert';
 import 'package:customer/widget/osm_map/place_model.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,6 +11,13 @@ import '../../utils/utils.dart';
 import 'package:latlong2/latlong.dart';
 
 class OSMMapController extends GetxController {
+  OSMMapController({this.askLocation = true});
+
+  /// False (a guest's "Set from map"): the map opens without asking for the
+  /// location permission, on the last place set or Yaoundé, and moves to the
+  /// device's position only when the permission was already given.
+  final bool askLocation;
+
   final mapController = MapController();
   // Store only one picked place instead of multiple
   var pickedPlace = Rxn<PlaceModel>(); // Use Rxn to hold a nullable value
@@ -76,7 +85,37 @@ class OSMMapController extends GetxController {
   void onInit() {
     // TODO: implement onInit
     super.onInit();
+    if (!askLocation) {
+      _openWithoutAsking();
+      return;
+    }
     getCurrentLocation();
+  }
+
+  /// Where the map opens without the device's position: the place last set,
+  /// else Yaoundé (the Google picker's fallback).
+  static LatLng knownStart() {
+    final double? lat = Constant.selectedLocation.location?.latitude;
+    final double? lng = Constant.selectedLocation.location?.longitude;
+    if (lat != null && lng != null && !(lat == 0 && lng == 0)) return LatLng(lat, lng);
+    return LatLng(LocationController.fallbackCenter.latitude, LocationController.fallbackCenter.longitude);
+  }
+
+  Future<void> _openWithoutAsking() async {
+    // Set at once, so the map's first frame is already there.
+    pickedPlace.value = PlaceModel(coordinates: knownStart(), address: '');
+    try {
+      final LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
+        await getCurrentLocation();
+        return;
+      }
+    } catch (_) {
+      // No position service: stay on the known place.
+    }
+    try {
+      addLatLngOnly(pickedPlace.value!.coordinates);
+    } catch (_) {}
   }
 
   Future<void> getCurrentLocation() async {

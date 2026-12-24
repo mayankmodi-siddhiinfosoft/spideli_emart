@@ -1,5 +1,6 @@
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/constant/constant.dart';
+import 'package:customer/screen_ui/on_demand_service/provider_plans_section.dart';
 import 'package:customer/screen_ui/on_demand_service/provider_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/widgets/service_open_chip.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -281,6 +282,9 @@ class OnDemandDetailsScreen extends StatelessWidget {
             ),
           );
         }),
+        // Client point 114 (23 Dec 2026, as the website does): the
+        // subscriptions this service's provider sells (nothing when none).
+        Obx(() => ProviderPlansSection(providerId: (providerModel.author ?? '').trim(), providerName: controller.userModel.value?.fullName().trim())),
       ],
     );
   }

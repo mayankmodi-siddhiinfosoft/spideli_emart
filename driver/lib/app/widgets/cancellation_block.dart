@@ -35,7 +35,9 @@ class CancellationSummary {
           ? (action == 'rejected' ? "Rejected".tr : "Cancelled".tr)
           : (action == 'rejected' ? "${'Rejected by'.tr} $party" : "${'Cancelled by'.tr} $party");
       if (info.byName != null && info.byName != party) title = "$title (${info.byName})";
-      return CancellationSummary(title: title, reason: info.reason ?? "No reason recorded".tr, at: info.at);
+      // A reason picked from a list is saved as the list's English text: it
+      // is shown in the app's language. A reason typed in is shown as typed.
+      return CancellationSummary(title: title, reason: info.reason?.tr ?? "No reason recorded".tr, at: info.at);
     }
 
     // A driver passed on / handed back the offer (`driverRejections`): show
@@ -46,7 +48,7 @@ class CancellationSummary {
       final afterAccept = entry['afterAccept'] == true;
       return CancellationSummary(
         title: afterAccept ? "${'Cancelled by'.tr} ${'Driver'.tr}" : "${'Rejected by'.tr} ${'Driver'.tr}",
-        reason: CancellationInfo.text(entry['reason']) ?? "No reason recorded".tr,
+        reason: CancellationInfo.text(entry['reason'])?.tr ?? "No reason recorded".tr,
         at: CancellationInfo.parseAt(entry['at']),
       );
     }

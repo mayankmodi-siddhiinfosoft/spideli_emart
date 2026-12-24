@@ -123,7 +123,15 @@ class CpPoint {
   final double? latitude;
   final double? longitude;
 
-  const CpPoint({this.name = '', this.address = '', this.latitude, this.longitude});
+  /// The country the place lies in (ISO code) when it is known: Google's
+  /// place details or the map's address gave it, or its position was
+  /// geocoded (`CarpoolService.withCountry`); '' when not. A new ride's
+  /// region is one of its start's country (client point 68). Never read
+  /// from nor written to Firestore: a ride's points are `{name, address,
+  /// latitude, longitude}`.
+  final String countryCode;
+
+  const CpPoint({this.name = '', this.address = '', this.latitude, this.longitude, this.countryCode = ''});
 
   factory CpPoint.fromJson(Object? value) {
     final Map<String, dynamic> m = _map(value);
@@ -132,6 +140,9 @@ class CpPoint {
 
   /// It has a position (never 0, 0).
   bool get located => latitude != null && longitude != null && !(latitude == 0 && longitude == 0);
+
+  /// The same place, in the country [iso].
+  CpPoint withCountry(String iso) => CpPoint(name: name, address: address, latitude: latitude, longitude: longitude, countryCode: iso.trim().toUpperCase());
 
   Map<String, dynamic> toJson() => {'name': name.trim(), 'address': address.trim(), 'latitude': latitude, 'longitude': longitude};
 }
@@ -672,8 +683,14 @@ class CpSettings {
   final CpParcelSettings parcel;
 
   /// The section's regions (`sections.regionIds`): a shipping request is
-  /// posted in one of them (phase 5 3.4.2).
+  /// posted in one of them (phase 5 3.4.2), and a ride's start is served
+  /// through one of them (F68 3, `CpRules.servedRegion`).
   final List<String> regionIds;
+
+  /// The section is active (`sections.isActive`): F68 3 serves a carpool
+  /// place only through an active section. Only an explicit false turns it
+  /// off (a section not read keeps the defaults).
+  final bool active;
 
   const CpSettings({
     this.searchRadiusKm = defaultSearchRadiusKm,
@@ -684,6 +701,7 @@ class CpSettings {
     this.freeCancelHours = defaultFreeCancelHours,
     this.parcel = const CpParcelSettings(),
     this.regionIds = const [],
+    this.active = true,
   });
 
   factory CpSettings.fromSection(Map<String, dynamic>? section) {
@@ -706,6 +724,7 @@ class CpSettings {
         for (final Object? id in _list(section?['regionIds']))
           if (_text(id).isNotEmpty) _text(id),
       ],
+      active: _text(section?['isActive']).toLowerCase() != 'false',
     );
   }
 }

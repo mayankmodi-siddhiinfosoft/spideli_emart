@@ -1,3 +1,4 @@
+import 'package:driver/app/widgets/dashboard_back.dart';
 import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
@@ -105,38 +106,42 @@ class DashBoardScreen extends StatelessWidget {
               }),
             ),
             drawer: const DrawerView(),
-            body: controller.drawerIndex.value == 0
-                ? Constant.singleOrderReceive == true
-                    ? const HomeScreen(
-                        isAppBarShow: false,
-                      )
-                    : const HomeScreenMultipleOrder()
-                : controller.drawerIndex.value == 1
-                    ? const OrderListScreen()
-                    : controller.drawerIndex.value == 2
-                        ? const WalletScreen(
-                            isAppBarShow: false,
-                          )
-                        : controller.drawerIndex.value == 3
-                            ? const WithdrawMethodSetupScreen()
-                            // Fixed indices (client point 25): the document
-                            // screen used to disappear — together with its
-                            // drawer entry — as soon as verification was
-                            // automatic, which left a driver no way to upload
-                            // a licence or an ID after signing up.
-                            : controller.drawerIndex.value == 4
-                                ? const VerificationScreen()
-                                : controller.drawerIndex.value == 5
-                                    ? const DriverInboxScreen()
-                                    : controller.drawerIndex.value == 6
-                                        ? const ChangeLanguageScreen()
-                                        : controller.drawerIndex.value == 7
-                                            ? HelpSupportScreen()
-                                            : controller.drawerIndex.value == 8
-                                                ? const TermsAndConditionScreen(type: "temsandcondition")
-                                                : controller.drawerIndex.value == 9
-                                                    ? const TermsAndConditionScreen(type: "privacy")
-                                                    : ChangePasswordScreen(),
+            body: DashboardBack(
+              atHome: controller.drawerIndex.value == 0,
+              toHome: () => controller.drawerIndex.value = 0,
+              child: controller.drawerIndex.value == 0
+                  ? Constant.singleOrderReceive == true
+                      ? const HomeScreen(
+                          isAppBarShow: false,
+                        )
+                      : const HomeScreenMultipleOrder()
+                  : controller.drawerIndex.value == 1
+                      ? const OrderListScreen()
+                      : controller.drawerIndex.value == 2
+                          ? const WalletScreen(
+                              isAppBarShow: false,
+                            )
+                          : controller.drawerIndex.value == 3
+                              ? const WithdrawMethodSetupScreen()
+                              // Fixed indices (client point 25): the document
+                              // screen used to disappear — together with its
+                              // drawer entry — as soon as verification was
+                              // automatic, which left a driver no way to upload
+                              // a licence or an ID after signing up.
+                              : controller.drawerIndex.value == 4
+                                  ? const VerificationScreen()
+                                  : controller.drawerIndex.value == 5
+                                      ? const DriverInboxScreen()
+                                      : controller.drawerIndex.value == 6
+                                          ? const ChangeLanguageScreen()
+                                          : controller.drawerIndex.value == 7
+                                              ? HelpSupportScreen()
+                                              : controller.drawerIndex.value == 8
+                                                  ? const TermsAndConditionScreen(type: "temsandcondition")
+                                                  : controller.drawerIndex.value == 9
+                                                      ? const TermsAndConditionScreen(type: "privacy")
+                                                      : ChangePasswordScreen(),
+            ),
           );
         },
       );

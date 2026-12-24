@@ -13,6 +13,7 @@ import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/order_receipt_pdf.dart' show Code128, OrderReceiptPdf;
 import 'package:customer/utils/parcel_pricing.dart' show ParcelPricing;
+import 'package:customer/utils/print_language.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:flutter/material.dart';
@@ -173,7 +174,7 @@ class ParcelReceiptPdf {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ListTile(
-                  leading: Icon(Icons.share_outlined, color: AppThemeData.primary300),
+                  leading: Icon(Icons.share_outlined, color: AppThemeData.brandFor(Theme.of(ctx).brightness == Brightness.dark)),
                   title: Text("${"Share".tr} $what ${"(WhatsApp, email...)".tr}"),
                   onTap: () async {
                     Navigator.pop(ctx);
@@ -181,7 +182,7 @@ class ParcelReceiptPdf {
                   },
                 ),
                 ListTile(
-                  leading: Icon(Icons.download_outlined, color: AppThemeData.primary300),
+                  leading: Icon(Icons.download_outlined, color: AppThemeData.brandFor(Theme.of(ctx).brightness == Brightness.dark)),
                   title: Text("${"Download".tr} $what (PDF)"),
                   onTap: () async {
                     Navigator.pop(ctx);
@@ -285,9 +286,14 @@ class ParcelReceiptPdf {
 
   static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.map((r) => r <= 0xFF ? r : 0x3F));
 
-  /// The PDF's bytes; the admin's signature (F65) at the bottom.
+  /// The PDF's bytes; the admin's signature (F65) at the bottom. Made in a
+  /// language the PDF fonts can print ([PrintLanguage]): English while the
+  /// app is in Arabic.
   @visibleForTesting
-  static List<int> build(ParcelOrderModel o, CurrencyModel? currency, List<int> qr, List<int> logo, PickupPointModel? from, PickupPointModel? to, {ReceiptSignature signature = ReceiptSignature.none}) {
+  static List<int> build(ParcelOrderModel o, CurrencyModel? currency, List<int> qr, List<int> logo, PickupPointModel? from, PickupPointModel? to, {ReceiptSignature signature = ReceiptSignature.none}) =>
+      PrintLanguage.run(() => _build(o, currency, qr, logo, from, to, signature));
+
+  static List<int> _build(ParcelOrderModel o, CurrencyModel? currency, List<int> qr, List<int> logo, PickupPointModel? from, PickupPointModel? to, ReceiptSignature signature) {
     final PdfDocument doc = PdfDocument();
     PdfPage page = doc.pages.add();
     double y = 0;

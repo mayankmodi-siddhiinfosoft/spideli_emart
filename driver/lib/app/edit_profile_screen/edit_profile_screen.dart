@@ -381,7 +381,7 @@ class _ProfileAvatar extends StatelessWidget {
                 label: "Edit Profile".tr,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
-                  child: Icon(Icons.photo_camera_rounded, size: 18, color: context.dsColors.brand),
+                  child: Icon(Icons.photo_camera_rounded, size: 18, color: context.dsColors.brandStrong),
                 ),
               ),
             ),
@@ -495,7 +495,7 @@ class _CompanyDocumentRow extends StatelessWidget {
             )
           else
             PopupMenuButton<ImageSource>(
-              icon: Icon(Icons.add_a_photo_outlined, color: c.brand),
+              icon: Icon(Icons.add_a_photo_outlined, color: c.brandStrong),
               tooltip: "Upload".tr,
               onSelected: onPick,
               itemBuilder: (_) => [

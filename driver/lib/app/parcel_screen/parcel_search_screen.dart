@@ -193,7 +193,7 @@ class ParcelSearchScreen extends StatelessWidget {
                                         hasCategoryImage: controller.getSelectedCategory(parcelBookingData)?.image != null &&
                                             controller.getSelectedCategory(parcelBookingData)!.image!.isNotEmpty,
                                         scheduleLabel: parcelBookingData.isSchedule == true
-                                            ? "Schedule Pickup time: ${controller.formatDate(parcelBookingData.senderPickupDateTime!)}"
+                                            ? "${'Schedule Pickup time:'.tr} ${controller.formatDate(parcelBookingData.senderPickupDateTime!)}"
                                             : null,
                                         onOpen: () {
                                           Get.to(() => const ParcelOrderDetails(), arguments: parcelBookingData);
@@ -217,9 +217,8 @@ class ParcelSearchScreen extends StatelessWidget {
                                             if (driverWallet >= minDeposit) {
                                               controller.acceptParcelBooking(parcelBookingData);
                                             } else {
-                                              ShowToastDialog.showToast(
-                                                  "You must have at least ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} in your wallet to accept this order"
-                                                      .trParams({"amount": Constant.amountShow(amount: Constant.minimumDepositToRideAccept)}).tr);
+                                              ShowToastDialog.showToast("You must have at least @amount in your wallet to accept this order"
+                                                  .trParams({"amount": Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}));
                                             }
                                           }
                                         },

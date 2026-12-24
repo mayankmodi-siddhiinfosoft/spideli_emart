@@ -23,6 +23,7 @@ import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/widget/osm_map/map_picker_page.dart';
 import 'package:vendor/widget/store_verified_name.dart';
+import 'package:vendor/utils/search_text.dart';
 
 class AddRestaurantScreen extends StatelessWidget {
   const AddRestaurantScreen({super.key});
@@ -42,7 +43,7 @@ class AddRestaurantScreen extends StatelessWidget {
             Constant.selectedSection!.serviceTypeFlag == "ecommerce-service"
                 ? const SizedBox()
                 : Obx(
-                    () => controller.canShowQRCodeButton.value && !controller.isNewStore
+                    () => controller.canShowQRCodeButton && !controller.isNewStore
                         ? Padding(
                             padding: const EdgeInsetsDirectional.only(end: DsSpace.sm),
                             child: DsButton.tonal(
@@ -360,6 +361,8 @@ class AddRestaurantScreen extends StatelessWidget {
                                 ),
                                 // By id: two categories may have the same title.
                                 compareFn: VendorCategoryModel.isSame,
+                                // F87: the search ignores case and accents.
+                                filterFn: (VendorCategoryModel item, String filter) => SearchText.contains(item.title, filter),
                                 popupProps: MultiSelectionPopupProps.modalBottomSheet(
                                   showSearchBox: true,
                                   searchFieldProps: TextFieldProps(decoration: DsInputDecoration.of(context, hint: 'Search'.tr, prefixIcon: Icons.search_rounded)),

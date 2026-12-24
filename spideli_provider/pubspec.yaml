@@ -90,6 +90,8 @@ dependencies:
   sign_in_with_apple: ^8.1.0
   syncfusion_flutter_pdf: ^34.2.8
   share_plus: ^13.3.0
+  in_app_update: ^5.0.0
+  package_info_plus: ^10.2.2
 
 
 dev_dependencies:

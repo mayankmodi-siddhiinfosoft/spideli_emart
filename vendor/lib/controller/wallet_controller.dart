@@ -20,6 +20,7 @@ import 'package:vendor/models/withdrawal_model.dart';
 import 'package:vendor/payment/hosted_gateway/mycoolpay_withdrawal.dart';
 import 'package:vendor/models/currency_model.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
+import 'package:vendor/utils/print_language.dart';
 import 'package:vendor/utils/region_service.dart';
 import 'package:vendor/utils/receipt_signature.dart';
 
@@ -163,7 +164,12 @@ class WalletController extends GetxController {
     return id.length >= 10 ? Constant.orderId(orderId: id) : '#$id';
   }
 
-  Future<void> createAndSavePdf() async {
+  /// The statement PDF of this store's rows, [signature] under the table.
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): its dates
+  /// in English while the app is in Arabic.
+  List<int> statementPdf(ReceiptSignature signature) => PrintLanguage.run(() => _statementPdf(signature));
+
+  List<int> _statementPdf(ReceiptSignature signature) {
     // Create a new PDF document
     final PdfDocument document = PdfDocument();
 
@@ -198,15 +204,21 @@ class WalletController extends GetxController {
     // Draw the grid on the page
     final PdfLayoutResult? drawn = grid.draw(page: page, bounds: const Rect.fromLTWH(0, 0, 0, 0));
 
-    // The admin's signature (F65) under the table, read when the statement
-    // is made: an old PDF keeps what it had.
-    (await ReceiptSignature.fetch()).drawPdf(document, drawn?.page ?? page, drawn?.bounds.bottom ?? 0);
+    // The admin's signature (F65) under the table.
+    signature.drawPdf(document, drawn?.page ?? page, drawn?.bounds.bottom ?? 0);
 
     // Save the document
     final List<int> bytes = document.saveSync();
 
     // Dispose of the document
     document.dispose();
+    return bytes;
+  }
+
+  Future<void> createAndSavePdf() async {
+    // The admin's signature (F65) under the table, read when the statement
+    // is made: an old PDF keeps what it had.
+    final List<int> bytes = statementPdf(await ReceiptSignature.fetch());
 
     // Get the application directory
     final Directory downloadsDirectory = Directory('/storage/emulated/0/Download');

@@ -1,3 +1,4 @@
+import 'package:driver/app/widgets/dashboard_back.dart';
 import 'package:driver/app/change_language/change_language_screen.dart';
 import 'package:driver/app/change_password_screen/change_password_screen.dart';
 import 'package:driver/app/edit_profile_screen/edit_profile_screen.dart';
@@ -66,54 +67,54 @@ class RealEstateOwnerDashboardScreen extends StatelessWidget {
         init: RealEstateOwnerController(),
         builder: (controller) {
           final int page = controller.drawerIndex.value;
-          return PopScope(
-            // Back on another page returns to the home first.
-            canPop: page == ReOwnerPage.home,
-            onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) controller.drawerIndex.value = ReOwnerPage.home;
-            },
-            child: Scaffold(
-              backgroundColor: c.background,
-              drawerEnableOpenDragGesture: false,
-              appBar: DsAppBar(
-                showBack: false,
-                titleWidget: page == ReOwnerPage.home
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('Welcome Back 👋'.tr, style: t.caption),
-                          AccountName(
-                            mark: DriverVerifiedBadge.mark(controller.userModel.value),
-                            child: Text(Constant.userModel?.fullName() ?? '', style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          ),
-                        ],
-                      )
-                    : Text(_title(page), style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
-                actions: [
-                  DsIconButton(
-                    icon: Icons.person_outline_rounded,
-                    semanticLabel: 'Profile'.tr,
+          return Scaffold(
+            backgroundColor: c.background,
+            drawerEnableOpenDragGesture: false,
+            appBar: DsAppBar(
+              showBack: false,
+              titleWidget: page == ReOwnerPage.home
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Welcome Back 👋'.tr, style: t.caption),
+                        AccountName(
+                          mark: DriverVerifiedBadge.mark(controller.userModel.value),
+                          child: Text(Constant.userModel?.fullName() ?? '', style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ),
+                      ],
+                    )
+                  : Text(_title(page), style: t.titleSm, maxLines: 1, overflow: TextOverflow.ellipsis),
+              actions: [
+                DsIconButton(
+                  icon: Icons.person_outline_rounded,
+                  semanticLabel: 'Profile'.tr,
+                  variant: DsIconButtonVariant.tonal,
+                  onPressed: () => Get.to(const EditProfileScreen()),
+                ),
+                const DsGap(DsSpace.sm),
+              ],
+              leading: Builder(builder: (context) {
+                return Padding(
+                  padding: const EdgeInsets.all(DsSpace.sm),
+                  child: DsIconButton(
+                    key: const Key('re_owner_menu'),
+                    icon: Icons.menu_rounded,
+                    semanticLabel: 'Menu'.tr,
                     variant: DsIconButtonVariant.tonal,
-                    onPressed: () => Get.to(const EditProfileScreen()),
+                    onPressed: () => Scaffold.of(context).openDrawer(),
                   ),
-                  const DsGap(DsSpace.sm),
-                ],
-                leading: Builder(builder: (context) {
-                  return Padding(
-                    padding: const EdgeInsets.all(DsSpace.sm),
-                    child: DsIconButton(
-                      key: const Key('re_owner_menu'),
-                      icon: Icons.menu_rounded,
-                      semanticLabel: 'Menu'.tr,
-                      variant: DsIconButtonVariant.tonal,
-                      onPressed: () => Scaffold.of(context).openDrawer(),
-                    ),
-                  );
-                }),
-              ),
-              drawer: const _ReOwnerDrawer(),
-              body: switch (page) {
+                );
+              }),
+            ),
+            drawer: const _ReOwnerDrawer(),
+            // Back on another page returns to the home first. On the home page
+            // Back used to be left to Android, which closed the app, also with
+            // the menu open (API 37, predictive Back).
+            body: DashboardBack(
+              atHome: page == ReOwnerPage.home,
+              toHome: () => controller.drawerIndex.value = ReOwnerPage.home,
+              child: switch (page) {
                 ReOwnerPage.properties => const ReOwnerPropertiesScreen(),
                 ReOwnerPage.requests => const ReOwnerRequestsScreen(),
                 ReOwnerPage.documents => const VerificationScreen(),

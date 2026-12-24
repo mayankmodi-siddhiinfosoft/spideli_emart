@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/carpool_model.dart';
@@ -36,7 +37,15 @@ import 'package:get/get.dart';
 // requests: the open requests of the customer's region, newest first, 6 then
 // More, and "Post a shipping request".
 //
-// Archetype **A - list**.
+// Client point 70 (16 Dec 2026): the two services as two cards (icon,
+// colour, what it is; the chosen one filled and checked), How it works for
+// the chosen one, Trips | Shipping requests as underline tabs, and one
+// action per service in a bar at the bottom: no floating button. Passengers
+// in the section's colour, parcels in the info blue (amber beside a blue
+// section: CpModeColors); the search and the lists take the chosen
+// service's colour.
+//
+// Archetype **A - service home**.
 
 class CarpoolHomeScreen extends StatefulWidget {
   final SectionModel section;
@@ -194,6 +203,12 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
     final String title = shown.isEmpty ? "Carpool".tr : shown;
     final bool parcel = _parcelSearch;
     final bool requests = parcel && _requestsTab;
+    // Client point 70: each service's colour, from this page's colours (the
+    // DsAccentScope below makes the chosen one the brand of what it holds).
+    final DsToneColors rideAccent = CpModeColors.ride(c);
+    final DsToneColors parcelAccent = CpModeColors.parcel(c);
+    final DsToneColors accent = parcel ? parcelAccent : rideAccent;
+    final ({Color fill, Color on}) solid = CpModeColors.solid(accent);
     final CpItemType? type = _type;
     final num? quantity = _quantity;
     // Before the quantity is typed: the rides with any room for the type.
@@ -220,7 +235,7 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
         padding: const EdgeInsets.symmetric(vertical: DsSpace.sm),
         child: Row(
           children: [
-            Icon(icon, size: 22, color: c.brand),
+            Icon(icon, size: 22, color: accent.strong),
             const DsGap(DsSpace.md),
             Expanded(
               child: Column(
@@ -304,12 +319,19 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
                         for (final CpItemType x in published)
                           DropdownMenuItem<String>(
                             value: x.id,
-                            child: Row(
-                              children: [
-                                CpItemIcon(x.icon, size: 24),
-                                const DsGap(DsSpace.sm),
-                                Flexible(child: Text(x.title, overflow: TextOverflow.ellipsis)),
-                              ],
+                            // Client point 70: the open menu is a route of its
+                            // own, outside the page's DsAccentScope below; its
+                            // icons keep the service's colour.
+                            child: DsAccentScope(
+                              color: accent.main,
+                              retheme: false,
+                              child: Row(
+                                children: [
+                                  CpItemIcon(x.icon, size: 24),
+                                  const DsGap(DsSpace.sm),
+                                  Flexible(child: Text(x.title, overflow: TextOverflow.ellipsis)),
+                                ],
+                              ),
                             ),
                           ),
                       ],
@@ -354,7 +376,7 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
       ),
     );
 
-    return DsScaffold.collapsing(
+    final Widget page = DsScaffold.collapsing(
       title: title,
       onRefresh: _load,
       actions: [
@@ -377,27 +399,7 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
           ),
         ],
       ],
-      floatingActionButton: !_signedIn
-          ? null
-          : requests
-          ? FloatingActionButton.extended(
-              key: const Key('cp_post_request'),
-              heroTag: 'cp_post_request',
-              backgroundColor: c.brand,
-              foregroundColor: c.onBrand,
-              onPressed: _region == null ? null : _postRequest,
-              icon: const Icon(Icons.post_add_rounded),
-              label: Text("Post a shipping request".tr),
-            )
-          : FloatingActionButton.extended(
-              key: const Key('cp_offer'),
-              heroTag: 'cp_offer',
-              backgroundColor: c.brand,
-              foregroundColor: c.onBrand,
-              onPressed: _offer,
-              icon: const Icon(Icons.add_road_rounded),
-              label: Text("Publish a ride".tr),
-            ),
+      bottomBar: _actionBar(parcel: parcel, solid: solid),
       slivers: [
         if (!_signedIn)
           pad(
@@ -417,33 +419,30 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
             pad(
               Padding(
                 padding: const EdgeInsets.only(top: DsSpace.sm),
-                child: DsSegmentedTabs(
+                child: _CpModeCards(
                   key: const Key('cp_search_mode'),
-                  segments: [
-                    DsSegment("Find a ride".tr, icon: Icons.directions_car_outlined),
-                    DsSegment("Send a parcel".tr, icon: Icons.inventory_2_outlined),
-                  ],
-                  index: parcel ? 1 : 0,
-                  onChanged: (i) => setState(() {
-                    _parcel = i == 1;
-                  }),
+                  parcel: parcel,
+                  ride: rideAccent,
+                  parcelAccent: parcelAccent,
+                  onChanged: (p) => setState(() => _parcel = p),
                 ),
               ),
             ),
+          pad(
+            Padding(
+              padding: const EdgeInsets.only(top: DsSpace.md),
+              child: _CpHowItWorks(parcel: parcel, accent: accent),
+            ),
+          ),
           if (parcel)
             pad(
               Padding(
-                padding: const EdgeInsets.only(top: DsSpace.sm),
-                child: DsSegmentedTabs(
+                padding: const EdgeInsets.only(top: DsSpace.md),
+                child: _CpParcelTabs(
                   key: const Key('cp_parcel_tabs'),
-                  segments: [
-                    DsSegment("Trips".tr, icon: Icons.route_outlined),
-                    DsSegment("Shipping requests".tr, icon: Icons.post_add_rounded),
-                  ],
-                  index: requests ? 1 : 0,
-                  onChanged: (i) => setState(() {
-                    _requestsTab = i == 1;
-                  }),
+                  requests: requests,
+                  accent: parcelAccent,
+                  onChanged: (r) => setState(() => _requestsTab = r),
                 ),
               ),
             ),
@@ -469,22 +468,37 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
               pad(
                 Padding(
                   padding: const EdgeInsets.only(top: DsSpace.xl),
+                  // Client point 70: the bar at the bottom has the service's
+                  // action, so an empty list does not repeat it.
                   child: parcel
                       ? DsEmptyState(
                           key: const Key('cp_no_parcel_ride'),
                           icon: Icons.inventory_2_outlined,
                           title: "No ride takes this parcel yet".tr,
                           message: "Try another day, a place nearby or another item type, or post a shipping request.".tr,
-                          actionLabel: _region == null ? null : "Post a shipping request".tr,
-                          onAction: _region == null ? null : _postRequest,
                           compact: true,
+                        )
+                      : _search.filtered
+                      ? Column(
+                          children: [
+                            DsEmptyState(
+                              icon: Icons.directions_car_outlined,
+                              title: "No ride matches your search".tr,
+                              message: "Try another day or a place nearby.".tr,
+                              compact: true,
+                            ),
+                            DsButton.ghost(
+                              key: const Key('cp_search_clear'),
+                              label: "Clear the search".tr,
+                              icon: Icons.close_rounded,
+                              onPressed: () => setState(() => _search = const CpSearch()),
+                            ),
+                          ],
                         )
                       : DsEmptyState(
                           icon: Icons.directions_car_outlined,
-                          title: _search.filtered ? "No ride matches your search".tr : "No ride yet".tr,
-                          message: _search.filtered ? "Try another day or a place nearby.".tr : "New rides will show here. You can offer one too.".tr,
-                          actionLabel: _search.filtered ? "Clear the search".tr : null,
-                          onAction: _search.filtered ? () => setState(() => _search = const CpSearch()) : null,
+                          title: "No ride yet".tr,
+                          message: "New rides will show here. You can offer one too.".tr,
                           compact: true,
                         ),
                 ),
@@ -518,9 +532,43 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
               ),
             ],
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
         ],
       ],
+    );
+    return DsAccentScope(color: accent.main, child: page);
+  }
+
+  /// The chosen service's one action, in a bar at the bottom (client point
+  /// 70): "Publish a ride" for passengers; "Post a shipping request" for
+  /// parcels, on both tabs, waiting while the customer's region is read. No
+  /// bar for a guest, nor for parcels when the customer has no region of the
+  /// section (the Shipping requests tab says why).
+  Widget? _actionBar({required bool parcel, required ({Color fill, Color on}) solid}) {
+    if (!_signedIn || (parcel && _regionKnown && _region == null)) return null;
+    return DsStickyBar(
+      child: AnimatedSwitcher(
+        duration: DsMotion.of(context, DsMotion.fast),
+        child: parcel
+            ? DsButton.primary(
+                key: const Key('cp_post_request'),
+                label: "Post a shipping request".tr,
+                icon: Icons.post_add_rounded,
+                size: DsButtonSize.lg,
+                expand: true,
+                color: solid.fill,
+                loading: !_regionKnown,
+                onPressed: _region == null ? null : _postRequest,
+              )
+            : DsButton.primary(
+                key: const Key('cp_offer'),
+                label: "Publish a ride".tr,
+                icon: Icons.add_road_rounded,
+                size: DsButtonSize.lg,
+                expand: true,
+                color: solid.fill,
+                onPressed: _offer,
+              ),
+      ),
     );
   }
 
@@ -582,8 +630,6 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
                     icon: Icons.inventory_2_outlined,
                     title: "No shipping request yet".tr,
                     message: "Senders of your region post what they need to send here. Travellers make offers.".tr,
-                    actionLabel: "Post a shipping request".tr,
-                    onAction: _postRequest,
                     compact: true,
                   ),
                 for (int i = 0; i < shown.length; i++)
@@ -601,5 +647,278 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
         ),
       ),
     ];
+  }
+}
+
+/// The two services side by side (client point 70): an icon, the service's
+/// colour and what it is; the chosen one filled and checked, the other
+/// outlined. A screen reader hears "Find a ride, Book a seat or offer your
+/// empty seats, selected, button".
+class _CpModeCards extends StatelessWidget {
+  final bool parcel;
+  final DsToneColors ride;
+  final DsToneColors parcelAccent;
+  final ValueChanged<bool> onChanged;
+
+  const _CpModeCards({super.key, required this.parcel, required this.ride, required this.parcelAccent, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _CpModeCard(
+              key: const Key('cp_mode_ride'),
+              icon: Icons.people_alt_rounded,
+              title: "Find a ride".tr,
+              hint: "Book a seat or offer your empty seats".tr,
+              accent: ride,
+              selected: !parcel,
+              onTap: () => onChanged(false),
+            ),
+          ),
+          const DsGap(DsSpace.md),
+          Expanded(
+            child: _CpModeCard(
+              key: const Key('cp_mode_parcel'),
+              icon: Icons.inventory_2_rounded,
+              title: "Send a parcel".tr,
+              hint: "A traveller going there carries your parcel".tr,
+              accent: parcelAccent,
+              selected: parcel,
+              onTap: () => onChanged(true),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CpModeCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String hint;
+  final DsToneColors accent;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _CpModeCard({super.key, required this.icon, required this.title, required this.hint, required this.accent, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    final ({Color fill, Color on}) solid = CpModeColors.solid(accent);
+    return MergeSemantics(
+      child: Semantics(
+        selected: selected,
+        inMutuallyExclusiveGroup: true,
+        child: DsPressable(
+          onTap: onTap,
+          haptic: true,
+          child: AnimatedContainer(
+            duration: DsMotion.of(context, DsMotion.base),
+            curve: DsMotion.emphasized,
+            constraints: const BoxConstraints(minHeight: 112),
+            // The chosen card's 2 dp border takes 1 dp of its padding, so
+            // the content stays still when the choice changes.
+            padding: EdgeInsets.all(selected ? DsSpace.md - 1 : DsSpace.md),
+            decoration: BoxDecoration(
+              color: selected ? solid.fill : c.surface,
+              borderRadius: DsRadius.brLg,
+              border: Border.all(color: selected ? solid.fill : c.border, width: selected ? 2 : 1),
+              boxShadow: selected ? DsShadows.glow(context, color: solid.fill) : DsShadows.xs(context),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: selected ? solid.on.withValues(alpha: 0.14) : accent.soft, borderRadius: DsRadius.brMd),
+                      child: Icon(icon, size: 26, color: selected ? solid.on : accent.strong),
+                    ),
+                    const Spacer(),
+                    AnimatedSwitcher(
+                      duration: DsMotion.of(context, DsMotion.fast),
+                      transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+                      child: Icon(
+                        selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                        key: ValueKey<bool>(selected),
+                        size: 22,
+                        color: selected ? solid.on : c.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                const DsGap(DsSpace.sm),
+                Text(title, style: t.titleSm.copyWith(color: selected ? solid.on : c.textPrimary)),
+                const DsGap(DsSpace.xxs),
+                Text(hint, style: t.bodySm.copyWith(color: selected ? solid.on : c.textSecondary)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// How the chosen service works, in three steps on its soft tint (client
+/// point 70).
+class _CpHowItWorks extends StatelessWidget {
+  final bool parcel;
+  final DsToneColors accent;
+
+  const _CpHowItWorks({required this.parcel, required this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    final ({Color fill, Color on}) solid = CpModeColors.solid(accent);
+    final List<String> steps = parcel
+        ? ["Choose a trip going there".tr, "Pay and hand over your parcel".tr, "The receiver gives the code".tr]
+        : ["Search your route".tr, "Book and pay your seat".tr, "Travel together".tr];
+    // A step's number in a circle that grows with the text size.
+    final double circle = max(28.0, MediaQuery.textScalerOf(context).scale(20));
+    return AnimatedSize(
+      duration: DsMotion.of(context, DsMotion.base),
+      curve: DsMotion.emphasized,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: DsMotion.of(context, DsMotion.base),
+        child: Container(
+          key: Key(parcel ? 'cp_how_parcel' : 'cp_how_ride'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(DsSpace.md),
+          decoration: BoxDecoration(color: accent.soft, borderRadius: DsRadius.brMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text("How it works".tr, style: t.labelSm.copyWith(color: DsColors.readableOn(accent.strong, accent.soft))),
+              ),
+              const DsGap(DsSpace.sm),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (int i = 0; i < steps.length; i++) ...[
+                    if (i > 0) const DsGap(DsSpace.sm),
+                    Expanded(
+                      child: MergeSemantics(
+                        child: Column(
+                          children: [
+                            Container(
+                              width: circle,
+                              height: circle,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(color: solid.fill, shape: BoxShape.circle),
+                              child: Text('${i + 1}', style: t.labelSm.copyWith(color: solid.on)),
+                            ),
+                            const DsGap(DsSpace.xs),
+                            Text(steps[i], textAlign: TextAlign.center, style: t.caption.copyWith(color: c.textPrimary)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Trips | Shipping requests (client point 70): light underline tabs in the
+/// parcel colour, a second level under the service cards.
+class _CpParcelTabs extends StatelessWidget {
+  final bool requests;
+  final DsToneColors accent;
+  final ValueChanged<bool> onChanged;
+
+  const _CpParcelTabs({super.key, required this.requests, required this.accent, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.dsColors;
+    final t = context.dsText;
+    Widget tab({required Key key, required IconData icon, required String label, required bool selected, required VoidCallback onTap}) {
+      final Color fg = selected ? accent.strong : c.textSecondary;
+      return MergeSemantics(
+        key: key,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          inMutuallyExclusiveGroup: true,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(DsSpace.sm),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(icon, size: 18, color: fg),
+                          const DsGap(6),
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: t.label.copyWith(color: fg, fontWeight: selected ? FontWeight.w600 : FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  AnimatedContainer(
+                    duration: DsMotion.of(context, DsMotion.base),
+                    curve: DsMotion.emphasized,
+                    height: 3,
+                    decoration: BoxDecoration(color: selected ? accent.strong : Colors.transparent, borderRadius: const BorderRadius.vertical(top: Radius.circular(3))),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Both tabs as tall as the taller, their lines on the divider.
+    return DecoratedBox(
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.divider))),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: tab(key: const Key('cp_parcel_tab_trips'), icon: Icons.route_outlined, label: "Trips".tr, selected: !requests, onTap: () => onChanged(false)),
+            ),
+            Expanded(
+              child: tab(key: const Key('cp_parcel_tab_requests'), icon: Icons.post_add_rounded, label: "Shipping requests".tr, selected: requests, onTap: () => onChanged(true)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

@@ -382,7 +382,7 @@ class HostedPayinScreenState extends State<HostedPayinScreen> {
           foregroundColor: Colors.white,
           // Light status bar icons on the black bar (the theme's are dark: they vanished).
           systemOverlayStyle: SystemUiOverlayStyle.light,
-          leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: _confirmLeave),
+          leading: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white, semanticLabel: 'Back'.tr), onPressed: _confirmLeave),
           title: Text('Pay with @gateway'.trParams({'gateway': widget.title}), style: const TextStyle(color: Colors.white)),
         ),
         body: SafeArea(

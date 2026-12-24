@@ -250,10 +250,12 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
             currency: RegionService.currencyForBooking(onProviderOrder.regionId),
             amount: total.toString(),
           )
-        : "${amountShow(
-            currency: RegionService.currencyForBooking(onProviderOrder.regionId),
-            amount: total.toString(),
-          )}/hr";
+        : '@amount/hr'.trParams({
+            'amount': amountShow(
+              currency: RegionService.currencyForBooking(onProviderOrder.regionId),
+              amount: total.toString(),
+            ),
+          });
 
     final Widget? actions = _actionsFor(
       context: context,
@@ -310,7 +312,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                     const DsGap(DsSpace.xs),
                     Text(
                       priceText,
-                      style: t.titleSm.withColor(c.brand).tabular,
+                      style: t.titleSm.withColor(c.brandStrong).tabular,
                     ),
                   ],
                 ),
@@ -455,7 +457,7 @@ class _BookingListScreenState extends State<BookingListScreen> with TickerProvid
                 ? DsStatusChip(label: "Accepted".tr, status: onProviderOrder.status)
                 : onProviderOrder.status == ORDER_STATUS_REJECTED || onProviderOrder.status == ORDER_STATUS_CANCELLED
                     ? DsStatusChip(
-                        label: onProviderOrder.status == ORDER_STATUS_REJECTED ? "Rejected" : "Cancelled".tr,
+                        label: onProviderOrder.status == ORDER_STATUS_REJECTED ? "Rejected".tr : "Cancelled".tr,
                         status: onProviderOrder.status,
                       )
                     : DsStatusChip(label: "On Going".tr, status: onProviderOrder.status, pulse: true);

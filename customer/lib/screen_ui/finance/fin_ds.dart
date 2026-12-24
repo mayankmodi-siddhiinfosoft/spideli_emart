@@ -111,6 +111,8 @@ abstract final class FinStatus {
   static const Set<String> _warning = {
     'pending', 'pending_payment', 'awaiting_confirmation', 'due', 'guarantor_pending', 'voting', 'funding', 'agreement_pending', 'info_requested', 'additional_info_required',
     'renewal_due', 'cancellation_requested', 'partially_paid', 'draft', 'payout_pending', 'pending_approval', 'invited', 'open',
+    // Client point 67: an exchange rate too old to convert at.
+    'stale',
   };
   static const Set<String> _danger = {
     'failed', 'rejected', 'overdue', 'defaulted', 'lapsed', 'payment_failed', 'declined', 'restricted', 'suspended',

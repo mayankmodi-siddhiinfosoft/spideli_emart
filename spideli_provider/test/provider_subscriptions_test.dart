@@ -23,6 +23,7 @@ import 'package:spideliprovider/services/provider_region.dart';
 import 'package:spideliprovider/services/provider_subscription_service.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/ui/profile/edit_profile_screen.dart';
 import 'package:spideliprovider/ui/provider_subscriptions/provider_subscriptions_screen.dart';
 import 'package:spideliprovider/ui/wallet/wallet_screen.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
@@ -742,6 +743,44 @@ void main() {
       await settle(tester);
       expect(find.text('Choose your management zone'), findsOneWidget);
       expect((await db.collection('provider_subscription_plans').get()).docs, hasLength(1));
+    });
+
+    // 23 Dec 2026 (AVD, PS-Z3): the read-only phone field was checked as an
+    // e-mail, so "Save" refused every provider with a phone number and the
+    // new zone was never saved.
+    testWidgets('the profile saves a new zone for a provider with a phone number: the read-only contact fields are not checked', (tester) async {
+      await phone(tester);
+      await db.collection('users').doc('p1').set({
+        'id': 'p1',
+        'firstName': 'Lina',
+        'lastName': 'Ekane',
+        'phoneNumber': '650114001',
+        'email': '',
+        'role': 'provider',
+        'regionId': 'old',
+      });
+      await db.collection('providers_services').doc('s1').set({'id': 's1', 'author': 'p1', 'regionId': 'old'});
+      MyAppState.currentUser = User(id: 'p1', regionId: 'old');
+      await tester.pumpWidget(host(EditProfileScreen()));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Your management zone is no longer offered. Choose the zone you operate in.'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Select the zone you operate in'));
+      await settle(tester);
+      await tester.tap(find.text('Select the zone you operate in'));
+      await settle(tester);
+      await tester.tap(find.text('Cameroun').last);
+      await settle(tester);
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+
+      // "Please use a valid mail" (English: "Please use a valid email").
+      expect(find.textContaining('Please use a valid'), findsNothing);
+      expect(await field('users/p1', 'regionId'), 'cm');
+      expect(await field('providers_services/s1', 'regionId'), 'cm');
+      expect(await field('users/p1', 'phoneNumber'), '650114001');
+      await tester.pump(const Duration(seconds: 4));
     });
   });
 }

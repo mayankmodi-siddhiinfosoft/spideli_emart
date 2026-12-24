@@ -52,27 +52,61 @@ String _monthsLabel(int n) => FinanceUi.count(n, "month", "months");
 /// "8 % a year": a rate a borrower proposed, kept left to right.
 String _ratePerYear(double percent) => '${ltr('${LoanFees.label(percent)} %')} ${"a year".tr}';
 
+/// F73: a borrower's rate as it is charged: "20 % once" once on the amount
+/// ([oneTime]), else "8 % a year" ([_ratePerYear]).
+String _rateText(double percent, {bool oneTime = false}) =>
+    oneTime ? "@rate once".trParams({'rate': ltr('${LoanFees.label(percent)} %')}) : _ratePerYear(percent);
+
+/// Client point 73: the grey line under a borrower's rate: charged once,
+/// else how the region's [method] counts it.
+String _interestSub(bool oneTime, String method) =>
+    (oneTime ? "charged once, whatever the duration" : (method == 'flat' ? 'flat rate' : 'on the remaining balance')).tr;
+
 /// "3 installments · last on 01 Mar 2027" ([last] unknown: the count alone).
 String _installmentsUntil(int count, DateTime? last) => [
       FinanceUi.count(count, "installment", "installments"),
       if (last != null) "last on @date".trParams({'date': _date(last)}),
     ].join(' · ');
 
+/// F73: the duration a borrower picked ([Loan.durationChoice]): "6 months",
+/// [custom] for a day on the calendar ("custom date" inside a line,
+/// "Custom date" as a value); null when the loan keeps none (an older one).
+String? _durationText(Object? choice, {String custom = "custom date"}) =>
+    choice is int ? _monthsLabel(choice) : (choice == BorrowerTerms.durationCustom ? custom.tr : null);
+
+/// F73: "6 months · 3 installments · last on 23 Jun 2027" ("custom date ·
+/// ..." for a day on the calendar; the installments alone for a loan that
+/// keeps no duration).
+String _termsUntil(Object? choice, int count, DateTime? last) => [?_durationText(choice), _installmentsUntil(count, last)].join(' · ');
+
 /// The terms a borrower proposed, as voters, lenders and their guarantor
-/// read them: "8 % a year · 3 installments · last on 01 Mar 2027".
-String borrowerTermsLine(double percent, int count, DateTime? last) => '${_ratePerYear(percent)} · ${_installmentsUntil(count, last)}';
+/// read them: "8 % a year · 3 installments · last on 01 Mar 2027" (F73:
+/// "20 % once · 6 months · 3 installments · last on 23 Jun 2027", with the
+/// [duration] picked and [oneTime]).
+String borrowerTermsLine(double percent, int count, DateTime? last, {bool oneTime = false, Object? duration}) =>
+    '${_rateText(percent, oneTime: oneTime)} · ${_termsUntil(duration, count, last)}';
 
 /// Who proposed the terms of [l], for the one reading: "Proposed by you"
 /// for its borrower, "Proposed by the borrower" for everyone else.
 String _proposedBy(Loan l) => (l.borrowerId == FinanceService.uid ? "Proposed by you" : "Proposed by the borrower").tr;
 
 /// The rows a loan with the borrower's terms shows where another loan
-/// shows its duration and its frequency: the rate (when [interest]), the
-/// number of installments and the day of the last one.
+/// shows its duration and its frequency: the rate (when [interest]), F73
+/// the duration picked (when the loan keeps it), the number of
+/// installments and the day of the last one.
 List<(String, String)> borrowerTermsLines(Loan l, {bool interest = true}) => [
-      if (interest) ("Interest".tr, _ratePerYear(l.interestPercent)),
+      if (interest) ("Interest".tr, _rateText(l.interestPercent, oneTime: l.oneTimeInterest)),
+      if (_durationText(l.durationChoice, custom: "Custom date") case final String d) ("Duration".tr, d),
       ("Number of installments".tr, '${l.borrowerInstallments}'),
       ("Last repayment date".tr, _date(l.finalRepaymentDate)),
+    ];
+
+/// The same rows as [borrowerTermsLines], as [FinRow]s: F73, a rate
+/// charged once on the amount says so in grey under it.
+List<Widget> borrowerTermsRows(Loan l) => [
+      FinRow("Interest".tr, _rateText(l.interestPercent, oneTime: l.oneTimeInterest),
+          sub: l.oneTimeInterest ? "charged once, whatever the duration".tr : null),
+      for (final (label, value) in borrowerTermsLines(l, interest: false)) FinRow(label, value),
     ];
 
 /// The terms of a loan whose borrower chose them (F38), for everyone who
@@ -95,7 +129,7 @@ class BorrowerTermsSection extends StatelessWidget {
       top: top ?? FinSpace.section,
       divided: true,
       footnote: _proposedBy(l),
-      children: [for (final (label, value) in borrowerTermsLines(l)) FinRow(label, value)],
+      children: borrowerTermsRows(l),
     );
   }
 }
@@ -441,7 +475,7 @@ class LoanOfferTile extends StatelessWidget {
     final double? interest = o.annualInterest(config);
     final String terms = [
       if (own)
-        '${"Interest".tr} ${borrowerTermsLine(o.interestPercent, o.borrowerInstallments, o.finalRepaymentDate)}'
+        '${"Interest".tr} ${borrowerTermsLine(o.interestPercent, o.borrowerInstallments, o.finalRepaymentDate, oneTime: o.oneTimeInterest, duration: o.durationChoice)}'
       else if (interest != null)
         '${"Interest".tr} ${ltr(_pct(interest))} ${"a year".tr}',
       if (LoanRisk.bands.contains(o.scoreBand)) _riskScore(o.scoreBand),
@@ -467,7 +501,7 @@ class LoanOfferTile extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: DsSpace.md),
           child: FinProgress(
             value: o.fundingProgress,
-            label: '${FinanceMoney.format(o.fundedAmount, o.currency)} / ${FinanceMoney.format(o.amount, o.currency)}',
+            label: ltr('${FinanceMoney.format(o.fundedAmount, o.currency)} / ${FinanceMoney.format(o.amount, o.currency)}'),
           ),
         ),
       ],
@@ -528,8 +562,8 @@ class _LoanTile extends StatelessWidget {
       iconTone: late ? DsTone.danger : (closed ? DsTone.neutral : DsTone.brand),
       title: GroupLabels.purpose(l.purpose).tr,
       subtitle: [
-        // F38: a loan with the borrower's terms has installments and a last day, no period.
-        l.termsChosenByBorrower ? _installmentsUntil(l.borrowerInstallments, l.finalRepaymentDate) : _monthsLabel(l.durationMonths),
+        // F38: a loan with the borrower's terms has installments and a last day, no period (F73: and the duration picked).
+        l.termsChosenByBorrower ? _termsUntil(l.durationChoice, l.borrowerInstallments, l.finalRepaymentDate) : _monthsLabel(l.durationMonths),
         ?_groupOf(l),
         ?mine,
         if (l.outstandingAmount > 0) '${"Still to repay".tr} ${FinanceMoney.format(l.outstandingAmount, l.currency)}',
@@ -721,16 +755,28 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
   BorrowerTerms get _limits => widget.config.borrowerTerms;
   bool get _ownTerms => _limits.enabled;
 
-  /// The rate the borrower proposes, % a year: the region's own when its
-  /// lowest and highest are the same.
-  late final _rate = TextEditingController(text: _ownTerms && _limits.minInterestPercent == _limits.maxInterestPercent ? LoanFees.label(_limits.maxInterestPercent) : '');
+  /// F73: how the rate is charged, one of the region's
+  /// [BorrowerTerms.interestTypes]: a year over the loan's days unless the
+  /// region offers only a rate charged once (the first it offers).
+  late String _interestType = _limits.interestTypes.first;
+
+  /// The rate the borrower proposes, in % ([_interestType]: a year, or once
+  /// on the amount): the region's own when that type's lowest and highest
+  /// are the same.
+  late final _rate = TextEditingController(text: _ownTerms && _fixedRate(_interestType) ? LoanFees.label(_limits.maxPercentOf(_interestType)) : '');
   final _lastDateText = TextEditingController();
 
   /// In how many installments the loan is repaid (1: in one go).
   int _count = 1;
 
-  /// The day of the last installment.
+  /// The day of the last installment, picked on the calendar ('Custom date').
   DateTime? _lastDate;
+
+  /// F73: the duration chosen among the region's listed ones
+  /// ([BorrowerTerms.durationsOn]): null none yet, 0 'Custom date'
+  /// ([_lastDate]), else that many months from the request
+  /// ([BorrowerTerms.monthsDay]). [_choiceOn] says which one applies.
+  int? _termMonths;
 
   /// The confirmation of the borrower's terms is open: a second tap is ignored.
   bool _confirming = false;
@@ -795,37 +841,99 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
     return RegExp(r'^\d+(\.\d+)?$').hasMatch(t) ? double.tryParse(t) : null;
   }
 
-  /// F38: the rate, when it is within the region's limits.
+  /// F73: the region's lowest and highest rate of [type] are the same: that
+  /// rate is shown, not asked.
+  bool _fixedRate(String type) => _limits.minPercentOf(type) == _limits.maxPercentOf(type);
+
+  /// F38: the rate, when it is within the region's limits (F73: those of
+  /// the type chosen).
   double? get _validRate {
+    final double min = _limits.minPercentOf(_interestType), max = _limits.maxPercentOf(_interestType);
     // One rate in the region: that one, shown but not asked (its label may
     // be rounded).
-    if (_limits.minInterestPercent == _limits.maxInterestPercent) return _limits.maxInterestPercent;
+    if (min == max) return max;
     final double? v = _typedRate;
-    return v == null || v < _limits.minInterestPercent || v > _limits.maxInterestPercent ? null : v;
+    return v == null || v < min || v > max ? null : v;
+  }
+
+  /// F73: the borrower chooses how the rate is charged; a rate fixed by the
+  /// region for that type is filled in, and one filled in for the other
+  /// type is taken away.
+  void _chooseInterestType(String type) => setState(() {
+        if (type == _interestType) return;
+        final bool wasFixed = _fixedRate(_interestType);
+        _interestType = type;
+        if (_fixedRate(type)) {
+          _rate.text = LoanFees.label(_limits.maxPercentOf(type));
+        } else if (wasFixed) {
+          _rate.clear();
+        }
+      });
+
+  /// F73: the duration that applies on [now]: the listed one chosen (while
+  /// the region still lists it), 0 for a day on the calendar ('Custom date',
+  /// unless the region allows only its list), null before either. A region
+  /// that lists no duration asks only the day (F38).
+  int? _choiceOn(DateTime now) {
+    final List<int> listed = _limits.durationsOn(now);
+    if (listed.isEmpty) return _limits.customAllowed ? 0 : null;
+    final int? m = _termMonths;
+    if (m == 0) return _limits.customAllowed ? 0 : null;
+    return m != null && listed.contains(m) ? m : null;
+  }
+
+  /// F73: the day of the last installment of a request made on [now]: the
+  /// chosen duration's, or the day picked for 'Custom date'; null before
+  /// either.
+  DateTime? _finalDayOn(DateTime now) {
+    final int? m = _choiceOn(now);
+    return m == null ? null : (m == 0 ? _lastDate : _limits.monthsDay(now, m));
+  }
+
+  /// Client point 73: the most installments the chosen duration leaves (the
+  /// whole allowed period before one is chosen).
+  int _mostOn(DateTime now) {
+    final DateTime? day = _finalDayOn(now);
+    return day == null ? _limits.mostInstallments(now) : _limits.mostInstallmentsUntil(now, day);
   }
 
   /// F38: the number of installments, never more than a request made on
-  /// [now] can have.
-  int _installmentsOn(DateTime now) => math.min(_count, _limits.mostInstallments(now));
+  /// [now] can have (client point 73: than its duration leaves; a count
+  /// chosen earlier comes down to that).
+  int _installmentsOn(DateTime now) => math.min(_count, _mostOn(now));
 
   /// F38: the day chosen for the last installment, when a request made on
   /// [now] may ask for it: far enough for the installments, and within the
   /// region's months.
   DateTime? _validLastDate(DateTime now) {
-    final DateTime? d = _lastDate;
+    final DateTime? d = _finalDayOn(now);
     if (d == null) return null;
     return d.isBefore(_limits.earliestFinalDay(now, _installmentsOn(now))) || d.isAfter(_limits.latestFinalDay(now)) ? null : d;
   }
 
-  /// F38: the terms to send, when each is within the region's limits.
+  /// F38: the terms to send, when each is within the region's limits (F73:
+  /// with the type of interest and the listed duration chosen).
   BorrowerLoanTerms? _termsOn(DateTime now) {
     final double? rate = _validRate;
     final DateTime? day = _validLastDate(now);
-    return rate == null || day == null ? null : BorrowerLoanTerms(interestPercent: rate, installmentCount: _installmentsOn(now), finalDate: day);
+    final int? m = _choiceOn(now);
+    return rate == null || day == null || m == null
+        ? null
+        : BorrowerLoanTerms(
+            interestPercent: rate,
+            installmentCount: _installmentsOn(now),
+            finalDate: day,
+            interestType: _interestType,
+            listedMonths: m > 0 ? m : null,
+            // F73-6: F38 alone keeps no duration (none shown, none sent).
+            f73Fields: _limits.f73Choices,
+          );
   }
 
-  /// F38: the borrower picks the day of the last installment, among those
-  /// the number of installments leaves.
+  /// F38: the borrower picks the day of the last installment ('Custom
+  /// date'). F73 section 3.1: from today + the installments chosen x the
+  /// region's days between them, to today + its months; a day that leaves
+  /// fewer installments brings the count down.
   Future<void> _pickLastDate() async {
     final DateTime now = DateTime.now();
     final DateTime first = _limits.earliestFinalDay(now, _installmentsOn(now)), last = _limits.latestFinalDay(now);
@@ -928,7 +1036,12 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
         if (_validAmount == null) "Amount".tr,
         // F38: the borrower's own terms.
         if (_ownTerms && _validRate == null) "Interest rate".tr,
-        if (_ownTerms && _validLastDate(DateTime.now()) == null) "Last repayment date".tr,
+        // F73: a duration first (where the region lists some), then (a
+        // custom date) its day.
+        if (_ownTerms && _choiceOn(DateTime.now()) == null)
+          "Duration".tr
+        else if (_ownTerms && _validLastDate(DateTime.now()) == null)
+          "Last repayment date".tr,
         if (_guarantorRequired && (_guarantorUserId == null || _guarantorUserId!.isEmpty)) "Guarantor".tr,
         if (_professional && (!_salaryRead || _salaryFailed || _salaryProblem != null)) "Confirmed salary".tr,
         if (_salaryCap != null && _validAmount != null && _validAmount! > _salaryCap!) "Amount exceeds salary cap (⅓)".tr,
@@ -1086,19 +1199,36 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
         method: widget.config.interestMethod,
         annualPercent: terms.interestPercent,
         feePercent: widget.config.feePercent,
+        oneTime: terms.isOneTime,
       );
 
   /// F38: the borrower's own terms, asked in place of a duration and a
   /// frequency: the rate they propose, in how many installments they repay
-  /// and the day of the last one, each with what the region allows.
+  /// and the day of the last one, each with what the region allows. F73
+  /// (APP-SPEC-F73 section 3.1): the duration first, one of the region's
+  /// listed ones (its last day then shown, not asked) or 'Custom date' (a
+  /// day on the calendar, unless the region allows only its list; a region
+  /// that lists none asks only the day, as F38); the installments that
+  /// duration leaves; how the rate is charged, when the region offers both
+  /// ways; then "Interest rate (%)" with one line under it saying how it is
+  /// applied and that type's limits. The grey window of days shows only
+  /// while a custom day is being chosen.
   List<Widget> _termsFields(DateTime now) {
     final int count = _installmentsOn(now);
+    final List<int> listed = _limits.durationsOn(now);
+    final int? choice = _choiceOn(now);
     final DateTime first = _limits.earliestFinalDay(now, count), last = _limits.latestFinalDay(now);
-    // "From 5 % to 12 %": each rate kept left to right with its sign, as "8 % a year" is.
-    final String rates = "From @min to @max".trParams({'min': ltr('${LoanFees.label(_limits.minInterestPercent)} %'), 'max': ltr('${LoanFees.label(_limits.maxInterestPercent)} %')});
+    // "A year, over the loan's duration · from 5 % to 12 %": each rate kept
+    // left to right with its sign, as "8 % a year" is.
+    final bool once = _interestType == BorrowerTerms.interestOneTime;
+    final String rates = (once ? "Once on the amount, whatever the duration · from @min to @max" : "A year, over the loan's duration · from @min to @max").trParams({
+      'min': ltr('${LoanFees.label(_limits.minPercentOf(_interestType))} %'),
+      'max': ltr('${LoanFees.label(_limits.maxPercentOf(_interestType))} %'),
+    });
     final bool rateWrong = _rate.text.trim().isNotEmpty && _validRate == null;
     final String days = "From @first to @last".trParams({'first': _date(first), 'last': _date(last)});
-    // Fewer installments were chosen when the day was: it may now be too early.
+    // A day picked earlier may no longer be one the region allows (the form
+    // was left open): said in red, with the allowed window.
     final DateTime? chosen = _lastDate;
     final String? dayWrong = chosen == null
         ? null
@@ -1106,35 +1236,72 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
             ? 'loan_date_too_early'
             : (chosen.isAfter(last) ? 'loan_date_too_late' : null);
     return [
+      if (listed.isNotEmpty) ...[
+        DsFieldLabel("Duration".tr, required: true),
+        Wrap(
+          spacing: DsSpace.sm,
+          runSpacing: DsSpace.xs,
+          children: [
+            for (final m in listed) ChoiceChip(label: Text(_monthsLabel(m)), selected: choice == m, onSelected: (_) => setState(() => _termMonths = m)),
+            if (_limits.customAllowed) ChoiceChip(label: Text("Custom date".tr), selected: choice == 0, onSelected: (_) => setState(() => _termMonths = 0)),
+          ],
+        ),
+        const DsGap(DsSpace.md),
+      ],
+      // A listed duration sets the last day itself: shown, not asked.
+      if (choice != null && choice > 0)
+        Padding(
+          padding: const EdgeInsets.only(bottom: DsSpace.md),
+          child: Text(
+            "Last repayment: @date".trParams({'date': _date(_limits.monthsDay(now, choice))}),
+            style: DsTypography.bodyStrong.copyWith(color: DsColors.of(context).textPrimary),
+          ),
+        ),
+      // The grey window only while the day is being chosen (F73 section
+      // 3.1 item 5); the calendar keeps to it.
+      if (choice == 0)
+        DsTextField(
+          label: "Last repayment date".tr,
+          controller: _lastDateText,
+          readOnly: true,
+          requiredMark: true,
+          hint: "Choose a date".tr,
+          suffix: const Icon(Icons.event_outlined, size: 18),
+          helper: chosen == null ? days : null,
+          errorText: dayWrong == null ? null : '${_error(dayWrong)} $days',
+          onTap: _pickLastDate,
+        ),
+      FinPickerField<int>(
+        label: "Number of installments".tr,
+        requiredMark: true,
+        value: count,
+        options: [for (int n = 1; n <= _mostOn(now); n++) (n, n == 1 ? '1 (${"in one go".tr})' : '$n')],
+        onChanged: (n) => setState(() => _count = n),
+      ),
+      // Only when the region offers both ways (F73 question 1: one way, no choice).
+      if (_limits.interestTypes.length > 1) ...[
+        DsFieldLabel("Interest type".tr, required: true),
+        Wrap(
+          spacing: DsSpace.sm,
+          runSpacing: DsSpace.xs,
+          children: [
+            for (final (type, label) in const [(BorrowerTerms.interestPerDuration, "Spread over the duration"), (BorrowerTerms.interestOneTime, "Charged once on the amount")])
+              if (_limits.interestTypes.contains(type)) ChoiceChip(label: Text(label.tr), selected: _interestType == type, onSelected: (_) => _chooseInterestType(type)),
+          ],
+        ),
+        const DsGap(DsSpace.md),
+      ],
       DsTextField(
-        label: "Interest rate (% a year)".tr,
+        label: "Interest rate (%)".tr,
         controller: _rate,
         requiredMark: true,
         // Nothing to choose when the region's lowest and highest are the same.
-        enabled: _limits.minInterestPercent != _limits.maxInterestPercent,
+        enabled: !_fixedRate(_interestType),
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         inputFormatters: [TextInputFormatter.withFunction((before, after) => RegExp(r'^\d{0,3}([.,]\d{0,2})?$').hasMatch(after.text) ? after : before)],
         helper: rateWrong ? null : rates,
         errorText: rateWrong ? rates : null,
         onChanged: (_) => setState(() {}),
-      ),
-      FinPickerField<int>(
-        label: "Number of installments".tr,
-        requiredMark: true,
-        value: count,
-        options: [for (int n = 1; n <= _limits.mostInstallments(now); n++) (n, n == 1 ? '1 (${"in one go".tr})' : '$n')],
-        onChanged: (n) => setState(() => _count = n),
-      ),
-      DsTextField(
-        label: "Last repayment date".tr,
-        controller: _lastDateText,
-        readOnly: true,
-        requiredMark: true,
-        hint: "Choose a date".tr,
-        suffix: const Icon(Icons.event_outlined, size: 18),
-        helper: dayWrong == null ? days : null,
-        errorText: dayWrong == null ? null : '${_error(dayWrong)} $days',
-        onTap: _pickLastDate,
       ),
     ];
   }
@@ -1172,7 +1339,9 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
                 ),
               ),
               FinRow("Amount".tr, FinanceMoney.format(amount, cur)),
-              FinRow("Interest".tr, _ratePerYear(terms.interestPercent), sub: (cfg.interestMethod == 'flat' ? 'flat rate' : 'on the remaining balance').tr),
+              FinRow("Interest".tr, _rateText(terms.interestPercent, oneTime: terms.isOneTime), sub: _interestSub(terms.isOneTime, cfg.interestMethod)),
+              // F73: the duration picked ("6 months", or "Custom date").
+              if (_durationText(terms.durationChoice, custom: "Custom date") case final String d) FinRow("Duration".tr, d),
               FinRow("Number of installments".tr, '${e.installments.length}'),
               FinRow("Last repayment date".tr, _date(e.installments.last.dueDate)),
               Divider(height: DsSpace.lg, color: c.divider),
@@ -1414,8 +1583,8 @@ class _LoanApplyScreenState extends State<LoanApplyScreen> {
                     if (_ownTerms) FinRow("Last repayment date".tr, _date(estimate.installments.last.dueDate)),
                     FinRow(
                       "Interest".tr,
-                      terms != null ? _ratePerYear(terms.interestPercent) : '${_pct(cfg.annualInterestPercent)} ${"a year".tr}',
-                      sub: (cfg.interestMethod == 'flat' ? 'flat rate' : 'on the remaining balance').tr,
+                      terms != null ? _rateText(terms.interestPercent, oneTime: terms.isOneTime) : '${_pct(cfg.annualInterestPercent)} ${"a year".tr}',
+                      sub: _interestSub(terms?.isOneTime ?? false, cfg.interestMethod),
                     ),
                     if (cfg.latePenaltyPercent > 0) FinRow("Late payment penalty".tr, _pct(cfg.latePenaltyPercent)),
                     FinRow("Total interest".tr, FinanceMoney.format(estimate.totalInterest, _currency)),
@@ -1861,7 +2030,7 @@ class _LoanHeader extends StatelessWidget {
       title: FinanceMoney.format(l.amount, l.currency),
       // F38: a loan with the borrower's terms has installments and a last day, no period.
       subtitle: '${GroupLabels.purpose(l.purpose).tr} · '
-          '${l.termsChosenByBorrower ? _installmentsUntil(l.borrowerInstallments, l.finalRepaymentDate) : '${_monthsLabel(l.durationMonths)} · ${Frequency.label(l.frequency).tr}'}'
+          '${l.termsChosenByBorrower ? _termsUntil(l.durationChoice, l.borrowerInstallments, l.finalRepaymentDate) : '${_monthsLabel(l.durationMonths)} · ${Frequency.label(l.frequency).tr}'}'
           '${group == null ? '' : '\n${l.isLoanCentre ? group : '${"Group".tr}: $group'}'}',
       status: l.status,
       statusLabel: statusLabel,
@@ -2085,9 +2254,12 @@ class _Voting extends StatelessWidget {
             // F38: what the member votes on, when the borrower chose the terms.
             if (loan.termsChosenByBorrower) ...[
               Text(
-                borrowerTermsLine(loan.interestPercent, loan.borrowerInstallments, loan.finalRepaymentDate),
+                borrowerTermsLine(loan.interestPercent, loan.borrowerInstallments, loan.finalRepaymentDate, oneTime: loan.oneTimeInterest, duration: loan.durationChoice),
                 style: DsTypography.bodyStrong.copyWith(color: DsColors.of(context).textPrimary),
               ),
+              // F73: a rate charged once says so.
+              if (loan.oneTimeInterest)
+                Text("charged once, whatever the duration".tr, style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary)),
               Text("Proposed by the borrower".tr, style: DsTypography.caption.copyWith(color: DsColors.of(context).textSecondary)),
               const DsGap(DsSpace.lg),
             ],
@@ -2115,8 +2287,8 @@ class _Voting extends StatelessWidget {
               : "The request did not get enough votes or approvals: it will not be funded.")
           .tr,
       lines: [
-        ("Votes".tr, '${tally.cast} / ${tally.eligible}'),
-        ("Approve / decline".tr, '${tally.yes} / ${tally.no}'),
+        ("Votes".tr, ltr('${tally.cast} / ${tally.eligible}')),
+        ("Approve / decline".tr, ltr('${tally.yes} / ${tally.no}')),
       ],
       confirmLabel: "Close the vote".tr,
     );
@@ -2139,8 +2311,8 @@ class _Voting extends StatelessWidget {
           title: "Group vote".tr,
           divided: true,
           children: [
-            FinRow("Votes".tr, '${tally.cast} / ${tally.eligible}', sub: '${"needed".tr}: ${tally.needed}'),
-            FinRow("Approve / decline".tr, '${tally.yes} / ${tally.no}'),
+            FinRow("Votes".tr, ltr('${tally.cast} / ${tally.eligible}'), sub: '${"needed".tr}: ${tally.needed}'),
+            FinRow("Approve / decline".tr, ltr('${tally.yes} / ${tally.no}')),
             FinRow("Approval needed".tr, _pct(tally.approvalPercent)),
             if (l.votingEndsAt != null)
               FinRow((ended ? "Voting closed on" : "Voting closes").tr, ltr(DateFormat('dd MMM yyyy, HH:mm').format(l.votingEndsAt!))),
@@ -2224,6 +2396,7 @@ class _Funding extends StatelessWidget {
         // F38: the borrower's own terms (their rate, their installments and
         // the day of the last one), said to be theirs.
         if (l.termsChosenByBorrower) ...[
+          // (F73: "20 % once" or "8 % a year", and the duration picked.)
           ...borrowerTermsLines(l),
           ("Terms".tr, "Proposed by the borrower".tr),
         ] else ...[
@@ -2315,7 +2488,7 @@ class _Funding extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: DsSpace.md),
                   child: FinProgress(
                     value: l.fundingProgress,
-                    label: '${FinanceMoney.format(l.fundedAmount, l.currency)} / ${FinanceMoney.format(l.amount, l.currency)}',
+                    label: ltr('${FinanceMoney.format(l.fundedAmount, l.currency)} / ${FinanceMoney.format(l.amount, l.currency)}'),
                   ),
                 ),
                 if (l.status == 'funding' && l.fundingRemaining > 0) FinRow("Left to fund".tr, FinanceMoney.format(l.fundingRemaining, l.currency)),
@@ -2397,6 +2570,7 @@ class _AgreementState extends State<_Agreement> {
   /// those of a pay-out today ([LoanCalculator.customDates], as
   /// [LoanPlans.schedule] sets them), to the day the borrower chose, or
   /// later when [minDays] (the region's) between two of them need it.
+  /// Client point 73: a rate charged once ([_oneTime]) is worked out so.
   (List<(int, DateTime?, int)>, bool, bool) _installments(Map<String, dynamic> a, int minDays) {
     final l = widget.loan;
     final bool own = l.termsChosenByBorrower;
@@ -2434,6 +2608,7 @@ class _AgreementState extends State<_Agreement> {
             minDaysBetween: minDays,
             method: method!,
             annualPercent: rate.toDouble(),
+            oneTime: _oneTime(a),
           )
         : LoanCalculator.estimate(
             principal: principal,
@@ -2445,6 +2620,12 @@ class _AgreementState extends State<_Agreement> {
           );
     return ([for (final i in e.installments) (i.number, i.dueDate, i.total)], true, true);
   }
+
+  /// F73: the borrower's rate is charged once on the amount, as the
+  /// agreement [a] says (`interestType`; an agreement of the 22 Dec 2026
+  /// test builds: its `interestMode`), else as the loan does.
+  bool _oneTime(Map<String, dynamic> a) =>
+      widget.loan.termsChosenByBorrower && (a['interestType'] ?? a['interestMode'] ?? widget.loan.interestType) == BorrowerTerms.interestOneTime;
 
   @override
   Widget build(BuildContext context) {
@@ -2488,9 +2669,11 @@ class _AgreementState extends State<_Agreement> {
                   // The fee is taken from the pay-out.
                   if (fee > 0 && principal > fee) FinRow((borrower ? "You receive" : "Paid out to the borrower").tr, FinanceMoney.format(principal - fee, cur)),
                 ],
-                // F38: the rate the borrower proposed reads as everywhere else ("8 % a year"), and says whose it is.
+                // F38: the rate the borrower proposed reads as everywhere else ("8 % a year"), and says whose it is
+                // (F73: "20 % once", charged once on the amount).
                 if (a['annualInterestPercent'] case final num rate when own)
-                  FinRow("Interest".tr, _ratePerYear(rate.toDouble()), sub: _proposedBy(l))
+                  FinRow("Interest".tr, _rateText(rate.toDouble(), oneTime: _oneTime(a)),
+                      sub: _oneTime(a) ? '${"charged once, whatever the duration".tr} · ${_proposedBy(l)}' : _proposedBy(l))
                 else
                   FinRow("Interest".tr, '${_pctOf(a['annualInterestPercent'])} ${"a year".tr}', sub: own ? _proposedBy(l) : null),
                 if (a['latePenaltyPercent'] != null) FinRow("Late payment penalty".tr, _pctOf(a['latePenaltyPercent'])),

@@ -3,6 +3,7 @@ import 'package:spideliworker/model/currency_model.dart';
 import 'package:spideliworker/model/tax_model.dart';
 import 'package:spideliworker/themes/app_colors.dart';
 import 'package:spideliworker/themes/ds/components/ds_feedback.dart';
+import 'package:spideliworker/themes/ds/tokens/ds_colors.dart';
 import 'package:spideliworker/themes/ds/loading/ds_loaders.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -83,12 +84,14 @@ Future<void> showProgress(BuildContext context, String message, bool isDismissib
       backgroundColor: AppColors.colorPrimary,
       progressWidget: Container(
           padding: const EdgeInsets.all(8.0),
-          child: const CircularProgressIndicator(
-            backgroundColor: Colors.white,
+          child: CircularProgressIndicator(
+            color: DsColors.onColor(AppColors.colorPrimary),
+            backgroundColor: DsColors.onColor(AppColors.colorPrimary).withValues(alpha: 0.2),
           )),
       elevation: 10.0,
       insetAnimCurve: Curves.easeInOut,
-      messageTextStyle: const TextStyle(color: Colors.white, fontSize: 18.0, fontWeight: FontWeight.w600));
+      // Dark ink on the Workers yellow (white would not read).
+      messageTextStyle: TextStyle(color: DsColors.onColor(AppColors.colorPrimary), fontSize: 18.0, fontWeight: FontWeight.w600));
 
   await progressDialog.show();
 }

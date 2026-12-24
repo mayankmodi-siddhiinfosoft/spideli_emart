@@ -19,7 +19,7 @@ class ChangePasswordController extends GetxController {
         email: emailEditingController.value.text.trim(),
       );
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast('${'Reset Password link sent your'.tr} ${emailEditingController.value.text} ${'email'.tr}');
+      ShowToastDialog.showToast('Reset Password link sent to your @email email'.trParams({'email': emailEditingController.value.text}));
       // Back to the home of the driver's own dashboards (a cab, parcel,
       // rental or company account was sent to the delivery one), reused
       // rather than rebuilt (DashboardNavigation).

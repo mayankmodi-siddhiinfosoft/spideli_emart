@@ -192,7 +192,7 @@ class PaymentListScreen extends StatelessWidget {
                     child: IconButton(
                       icon: Icon(
                         selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
-                        color: selected ? c.brand : c.textMuted,
+                        color: selected ? c.brandStrong : c.textMuted,
                       ),
                       tooltip: PaymentMethodLabel.of(value.name),
                       onPressed: () {

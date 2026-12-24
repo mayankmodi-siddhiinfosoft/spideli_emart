@@ -20,9 +20,12 @@ Do not add a new token or package.
 2. **No hard-coded colors.** Use `context.dsColors` (`c.surface`,
    `c.textPrimary`, `c.brand`...). Only exceptions: `Colors.white` on gradient
    or brand surfaces, and `Colors.transparent`. The worker brand color is
-   `AppColors.colorPrimary` (default green `#00B761`, replaced at runtime by
-   Firestore `settings/globalSettings.worker_app_color`); always read it as
-   `c.brand`. **Never use `AppThemeData.primary*`** – that is an unrelated
+   `AppColors.colorPrimary`: the Workers logo's yellow `#FFBC00`
+   (`AppColors.logoBrand`). The admin's Firestore
+   `settings/globalSettings.worker_app_color` is no longer applied (Dec
+   2026). Always read it as `c.brand`. The yellow is light: anything on a
+   yellow fill uses `c.onBrand` (dark ink, never `Colors.white`), and yellow
+   words or icons on a surface use `c.brandStrong` (>= 4.5:1). **Never use `AppThemeData.primary*`** – that is an unrelated
    orange palette (`primary300 = #FF6839`) that a few legacy screens (chat)
    use by mistake. Replace legacy `AppColors.colorDark/colorWhite/
    assetColor*/DARK_BG_COLOR` with DS roles.
@@ -271,9 +274,10 @@ sliders, date and time pickers, dialogs, bottom sheets, snackbars, tooltips,
 menus and progress indicators. The global input theme only sets hint, label and
 error styles. Borders and fills come from `DsInputDecoration` or `DsTextField`,
 because legacy fields use `InputBorder.none` inside custom boxes.
-`DsBrandTheme` re-themes when the Firestore brand color loads
-(`main.dart` calls `DsBrandTheme.refresh()` right after setting
-`AppColors.colorPrimary`; every navigation re-checks too).
+`DsBrandTheme` re-themes when `AppColors.colorPrimary` changes
+(`DsBrandTheme.refresh()`; every navigation re-checks too). It is the logo's
+yellow, which no longer changes at run time. `DsGradients.brand` deepens the
+yellow towards amber so the white content of gradient heroes stays readable.
 Page transitions: `GetMaterialApp(customTransition: DsPageTransition(), transitionDuration: DsMotion.page)`.
 Android gets a shared-axis slide and fade. iOS keeps the native slide with swipe-back.
 Legacy widgets (`CommonUI.customAppBar`, `CommonUI.showAddExtraChargesDialog`,

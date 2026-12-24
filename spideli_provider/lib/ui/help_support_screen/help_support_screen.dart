@@ -338,7 +338,7 @@ class HelpSupportScreen extends StatelessWidget {
                     controller.sendMessage(message: '', url: url, videoThumbnail: '', messageType: 'image');
                   }
                 } catch (e) {
-                  ShowToastDialog.showToast("Storage permission is not enabled. Please allow it.");
+                  ShowToastDialog.showToast("Storage permission is not enabled. Please allow it.".tr);
                 }
               },
             ),
@@ -354,7 +354,7 @@ class HelpSupportScreen extends StatelessWidget {
                   if (videoContainer != null) {
                     controller.sendMessage(message: '', url: videoContainer.videoUrl, videoThumbnail: videoContainer.thumbnailUrl, messageType: 'video');
                   } else {
-                    ShowToastDialog.showToast("Message sent failed");
+                    ShowToastDialog.showToast("Message sent failed".tr);
                   }
                 }
               },
@@ -372,7 +372,7 @@ class HelpSupportScreen extends StatelessWidget {
                     controller.sendMessage(message: '', url: url, videoThumbnail: '', messageType: 'image');
                   }
                 } catch (e) {
-                  ShowToastDialog.showToast("Camera access is not enabled. Please allow camera permission.");
+                  ShowToastDialog.showToast("Camera access is not enabled. Please allow camera permission.".tr);
                 }
               },
             ),
@@ -388,7 +388,7 @@ class HelpSupportScreen extends StatelessWidget {
                   if (videoContainer != null) {
                     controller.sendMessage(message: '', url: videoContainer.videoUrl, videoThumbnail: videoContainer.thumbnailUrl, messageType: 'video');
                   } else {
-                    ShowToastDialog.showToast("Message sent failed");
+                    ShowToastDialog.showToast("Message sent failed".tr);
                   }
                 }
               },

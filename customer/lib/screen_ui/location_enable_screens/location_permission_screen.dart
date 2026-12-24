@@ -19,6 +19,42 @@ import 'package:customer/utils/address_format.dart';
 class LocationPermissionScreen extends StatelessWidget {
   const LocationPermissionScreen({super.key});
 
+  /// "Set from map": the map picker the admin chose; the place picked becomes
+  /// the delivery place and the home opens. [askLocation] false: the picker
+  /// does not ask for the location permission (the Google picker never does).
+  @visibleForTesting
+  static Future<void> openMap({required bool askLocation}) async {
+    ShippingAddress addressModel = ShippingAddress();
+    if (Constant.selectedMapType == 'osm') {
+      final result = await Get.to(() => MapPickerPage(askLocation: askLocation));
+      if (result != null) {
+        final firstPlace = result;
+        final lat = firstPlace.coordinates.latitude;
+        final lng = firstPlace.coordinates.longitude;
+        final address = firstPlace.address;
+
+        addressModel.addressAs = "Home";
+        addressModel.locality = address.toString();
+        addressModel.location = UserLocation(latitude: lat, longitude: lng);
+        Constant.selectedLocation = addressModel;
+        Get.offAll(const ServiceListScreen());
+      }
+    } else {
+      Get.to(LocationPickerScreen())!.then((value) async {
+        if (value != null) {
+          SelectedLocationModel selectedLocationModel = value;
+
+          addressModel.addressAs = "Home";
+          addressModel.locality = Utils.formatAddress(selectedLocation: selectedLocationModel);
+          addressModel.location = UserLocation(latitude: selectedLocationModel.latLng!.latitude, longitude: selectedLocationModel.latLng!.longitude);
+          Constant.selectedLocation = addressModel;
+
+          Get.offAll(const ServiceListScreen());
+        }
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.dsColors;
@@ -135,6 +171,14 @@ class LocationPermissionScreen extends StatelessWidget {
                     size: DsButtonSize.lg,
                     expand: true,
                     onPressed: () async {
+                      // A guest: the map opens without the location permission,
+                      // on the place last set or Yaoundé, so declining it no
+                      // longer leaves them unable to set a place (23 Dec 2026).
+                      // Only "Use current location" asks for it.
+                      if (Constant.userModel == null) {
+                        await openMap(askLocation: false);
+                        return;
+                      }
                       Constant.checkPermission(
                         context: context,
                         onTap: () async {
@@ -144,34 +188,7 @@ class LocationPermissionScreen extends StatelessWidget {
                             await Geolocator.requestPermission();
                             await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
                             ShowToastDialog.closeLoader();
-                            if (Constant.selectedMapType == 'osm') {
-                              final result = await Get.to(() => MapPickerPage());
-                              if (result != null) {
-                                final firstPlace = result;
-                                final lat = firstPlace.coordinates.latitude;
-                                final lng = firstPlace.coordinates.longitude;
-                                final address = firstPlace.address;
-
-                                addressModel.addressAs = "Home";
-                                addressModel.locality = address.toString();
-                                addressModel.location = UserLocation(latitude: lat, longitude: lng);
-                                Constant.selectedLocation = addressModel;
-                                Get.offAll(const ServiceListScreen());
-                              }
-                            } else {
-                              Get.to(LocationPickerScreen())!.then((value) async {
-                                if (value != null) {
-                                  SelectedLocationModel selectedLocationModel = value;
-
-                                  addressModel.addressAs = "Home";
-                                  addressModel.locality = Utils.formatAddress(selectedLocation: selectedLocationModel);
-                                  addressModel.location = UserLocation(latitude: selectedLocationModel.latLng!.latitude, longitude: selectedLocationModel.latLng!.longitude);
-                                  Constant.selectedLocation = addressModel;
-
-                                  Get.offAll(const ServiceListScreen());
-                                }
-                              });
-                            }
+                            await openMap(askLocation: true);
                           } catch (e) {
                             // The geocoder may return nothing (no locality, rural point) or fail
                             // offline: never index [0] of its result, never throw out of here (02#27).

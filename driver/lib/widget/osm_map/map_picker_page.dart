@@ -1,5 +1,6 @@
 
 import 'package:driver/themes/app_them_data.dart';
+import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/round_button_fill.dart';
 import 'package:driver/themes/theme_controller.dart';
 import 'package:driver/utils/address_format.dart';
@@ -117,7 +118,7 @@ class MapPickerPage extends StatelessWidget {
             children: [
               Text(
                 controller.pickedPlace.value != null ? "Picked Location:".tr : "No Location Picked".tr,
-                style: TextStyle(color: isDark ? AppThemeData.primary300 : AppThemeData.primary300, fontFamily: AppThemeData.semiBold, fontWeight: FontWeight.w600),
+                style: TextStyle(color: DsColors.resolve(false).brandStrong, fontFamily: AppThemeData.semiBold, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               if (controller.pickedPlace.value != null)

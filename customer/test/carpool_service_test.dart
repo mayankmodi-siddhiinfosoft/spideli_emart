@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:customer/constant/constant.dart';
 import 'package:customer/models/carpool_model.dart';
+import 'package:customer/models/user_model.dart';
 import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/service/carpool_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
@@ -89,6 +91,8 @@ void main() {
     CarpoolService.routeSource = (_) async => null;
     CarpoolService.uploader = (File f, String path) async => 'https://storage.test/$path';
     CarpoolService.positionSource = () async => (latitude: 3.9, longitude: 11.5);
+    // No geocoder (client point 68).
+    CarpoolService.countrySource = (_, _) async => null;
     NetworkMonitor.probe = () async => true;
     TransactionGuard.reset();
   });
@@ -108,6 +112,34 @@ void main() {
   }
 
   const CpVehicle corolla = CpVehicle(id: 'cpv_1', userId: 'driver_1', vehicleTypeId: 'vt_car', makeName: 'Toyota', modelName: 'Corolla', plateNumber: 'LT 123 AB', color: 'Grey', seats: 5);
+
+  /// A square zone of ±[d] degrees around [lat], [lng] serving [regionIds].
+  Map<String, dynamic> zoneDoc(String name, double lat, double lng, List<String> regionIds, {double d = 0.3}) => {
+    'name': name,
+    'publish': true,
+    'regionIds': regionIds,
+    'latitude': lat,
+    'longitude': lng,
+    'area': [GeoPoint(lat - d, lng - d), GeoPoint(lat - d, lng + d), GeoPoint(lat + d, lng + d), GeoPoint(lat + d, lng - d)],
+  };
+
+  /// The regions and zones of the test in RegionService, emptied after it.
+  Future<void> loadRegions() async {
+    await RegionService.ensureLoaded(force: true);
+    addTearDown(() async {
+      FireStoreUtils.fireStore = FakeFirebaseFirestore();
+      await RegionService.ensureLoaded(force: true);
+    });
+  }
+
+  /// The service finds a ride's region from its start (client point 68):
+  /// Cameroun ('cm', XAF) served around Yaoundé, where the rides start.
+  Future<void> seedRideRegion() async {
+    await db.doc('regions/cm').set({'name': 'Cameroun', 'countryCode': 'CM', 'currencyId': 'xaf', 'publish': true});
+    await db.doc('currencies/xaf').set({'id': 'xaf', 'code': 'XAF', 'symbol': 'FCFA', 'decimal_degits': 0, 'isActive': true});
+    await db.doc('zone/z_cm').set(zoneDoc('Yaounde', 3.848, 11.5021, ['cm']));
+    await loadRegions();
+  }
 
   group('reads', () {
     test('the search reads the section\'s published rides; the passenger\'s own and full ones do not match', () async {
@@ -258,7 +290,8 @@ void main() {
         luggage: 2,
         womenOnly: false,
       );
-      Future<CpRide> publish(CpRideDraft d) => CarpoolService.publishRide(draft: d, sectionId: 'sec_cp', regionId: 'cm', currency: 'XAF');
+      Future<CpRide> publish(CpRideDraft d) => CarpoolService.publishRide(draft: d, sectionId: 'sec_cp');
+      await seedRideRegion();
       await db.doc('users/driver_1').set({'firstName': 'Paul', 'carpoolDocumentVerify': false});
       await db.doc('carpool_vehicle_types/vt_car').set({'name': 'Car', 'active': true, 'pricePerKm': 20});
       expect(await refusal(() => publish(draft())), CarpoolService.notApprovedKey);
@@ -612,7 +645,8 @@ void main() {
         vehicle: corolla,
         parcelOffers: lines,
       );
-      Future<CpRide> publish(CpRideDraft d) => CarpoolService.publishRide(draft: d, sectionId: 'sec_cp', regionId: 'cm', currency: 'XAF');
+      Future<CpRide> publish(CpRideDraft d) => CarpoolService.publishRide(draft: d, sectionId: 'sec_cp');
+      await seedRideRegion();
       await seedTypes();
       await db.doc('users/driver_1').set({'firstName': 'Paul', 'carpoolDocumentVerify': true});
       await db.doc('vehicle_type/vt_car').set({'name': 'Car', 'sectionId': 'sec_cp', 'isActive': true, 'delivery_charges_per_km': 20});
@@ -894,6 +928,400 @@ void main() {
       expect(await CarpoolService.readRequestOutcome('cpr_req'), accepted);
       expect(await CarpoolService.watchRequestOutcome('cpr_req').first, accepted);
       expect(await CarpoolService.readRequestOutcome('cpr_none'), isNull);
+    });
+  });
+
+  group('a new ride\'s region (client point 68)', () {
+    // The live shape: Cameroon's three regions in XAF; the Yaoundé and Douala
+    // zones each serve Cameroun AND the city's region. The customer stands in
+    // Douala's zone, so their own region is none (as the client).
+    const Map<String, dynamic> edea = {'name': 'Edéa', 'address': 'Edéa, Cameroon', 'latitude': 3.8, 'longitude': 10.1333};
+    setUp(() async {
+      for (final (String id, String name) in const [('cm', 'Cameroun'), ('cm_yde', 'Yaounde-Cameroun'), ('cm_dla', 'Douala-Cameroun')]) {
+        await db.doc('regions/$id').set({'name': name, 'countryCode': 'CM', 'currencyId': 'xaf', 'publish': true});
+      }
+      await db.doc('currencies/xaf').set({'id': 'xaf', 'code': 'XAF', 'symbol': 'FCFA', 'decimal_degits': 0, 'isActive': true});
+      await db.doc('zone/z_yde').set(zoneDoc('Yaounde', 3.848, 11.5021, ['cm', 'cm_yde']));
+      await db.doc('zone/z_dla').set(zoneDoc('Douala', 4.0511, 9.7679, ['cm', 'cm_dla']));
+      Constant.selectedLocation = ShippingAddress(location: UserLocation(latitude: 4.0483, longitude: 9.7043));
+      addTearDown(() {
+        Constant.selectedLocation = ShippingAddress();
+        Constant.userModel = null;
+      });
+      await loadRegions();
+    });
+
+    ({String regionId, String currency})? at(Map<String, dynamic> place, [List<String> section = const []]) => CarpoolService.regionOf(CpPoint.fromJson(place), sectionRegionIds: section);
+
+    test('a ride from Yaoundé or Douala: the city\'s region, in XAF; the section\'s regions only; elsewhere refused', () {
+      expect(RegionService.customerRegionId, isNull);
+      expect(at(yaounde), (regionId: 'cm_yde', currency: 'XAF'));
+      expect(at(douala), (regionId: 'cm_dla', currency: 'XAF'));
+      expect(at(yaounde, const ['cm']), (regionId: 'cm', currency: 'XAF'));
+      expect(at(yaounde, const ['cm', 'cm_yde', 'cm_dla']), (regionId: 'cm_yde', currency: 'XAF'));
+      expect(at(yaounde, const ['cm_dla']), isNull);
+      expect(at(edea), isNull, reason: 'outside every zone, and the customer has no region');
+      expect(at(const {'name': 'Paris', 'latitude': 48.8566, 'longitude': 2.3522}), isNull);
+      // Outside every zone, not served (F68 3, 23 Dec 2026): 16-21 Dec took
+      // the shipping requests' rule (the customer's regions in the section,
+      // else the section's region of their country).
+      Constant.userModel = UserModel(regionIds: const ['cm_dla'], countryISOCode: 'CM');
+      expect(at(edea, const ['cm', 'cm_dla']), isNull);
+      expect(at(edea, const ['cm_yde']), isNull);
+      expect(at(edea), isNull);
+    });
+
+    test('a customer who has a region: theirs first when the start\'s zone serves it, never theirs from elsewhere', () async {
+      // Outside every zone (Edéa), the admin's default region: Douala-Cameroun.
+      Constant.selectedLocation = ShippingAddress(location: UserLocation(latitude: 3.8, longitude: 10.1333));
+      await db.doc('settings/RegionDefaults').set({'defaultRegionId': 'cm_dla'});
+      await loadRegions();
+      expect(RegionService.customerRegionId, 'cm_dla');
+      expect(at(douala), (regionId: 'cm_dla', currency: 'XAF'));
+      expect(at(yaounde), (regionId: 'cm_yde', currency: 'XAF'));
+      expect(at(yaounde, const ['cm_dla']), isNull, reason: 'Yaoundé is not served by the section: not filed under Douala');
+      expect(at(edea, const ['cm_dla']), isNull, reason: 'outside every zone: not served, not theirs (F68; 16-21 Dec: theirs)');
+      await db.doc('settings/RegionDefaults').set({'defaultRegionId': 'cm'});
+      await loadRegions();
+      expect(at(yaounde), (regionId: 'cm', currency: 'XAF'), reason: 'Cameroun is theirs and served in Yaoundé');
+    });
+
+    test('a ride filed under Yaounde-Cameroun is found by passengers in Yaoundé and in Douala (the same-country regions)', () async {
+      CarpoolService.regionsSource = () => RegionService.customerRegionIds;
+      await db.doc('carpool_rides/cpr_y').set({...rideDoc('cpr_y'), 'regionId': 'cm_yde'});
+      await db.doc('carpool_rides/cpr_d').set({...rideDoc('cpr_d', at: now.add(const Duration(days: 3))), 'regionId': 'cm_dla', 'from': douala, 'to': yaounde});
+      final List<CpRide> rides = await CarpoolService.rides('sec_cp');
+      List<String> found() => [for (final CpMatch m in CarpoolService.matches(rides, const CpSearch(), sectionId: 'sec_cp')) m.ride.id];
+      expect(found(), ['cpr_y', 'cpr_d'], reason: 'a passenger in Douala');
+      Constant.selectedLocation = ShippingAddress(location: UserLocation(latitude: 3.86, longitude: 11.52));
+      expect(RegionService.customerRegionIds, unorderedEquals(['cm', 'cm_yde', 'cm_dla']));
+      expect(found(), ['cpr_y', 'cpr_d'], reason: 'a passenger in Yaoundé');
+    });
+
+    test('a region without a currency: refused, as before', () async {
+      await db.doc('regions/cm_yde').update({'currencyId': 'none'});
+      await loadRegions();
+      expect(at(yaounde), isNull);
+      expect(at(yaounde, const ['cm']), (regionId: 'cm', currency: 'XAF'));
+    });
+
+    test('publishing: the ride in the region the rule finds with the section as the server has it; refused, and nothing written, when none', () async {
+      CarpoolService.uidSource = () => 'driver_1';
+      await db.doc('users/driver_1').set({'firstName': 'Paul', 'carpoolDocumentVerify': true});
+      await db.doc('carpool_vehicle_types/vt_car').set({'name': 'Car', 'active': true, 'pricePerKm': 20});
+      Future<void> section(List<String> regionIds) => db.doc('sections/sec_cp').set({
+        'serviceTypeFlag': 'carpool-service',
+        'regionIds': regionIds,
+        'carpoolSettings': {'publishNeedsVerification': false},
+      });
+      Future<Map<String, dynamic>> publish(Map<String, dynamic> from, Map<String, dynamic> to, int days) async {
+        final CpRide r = await CarpoolService.publishRide(
+          draft: CpRideDraft(
+            from: CpPoint.fromJson(from),
+            to: CpPoint.fromJson(to),
+            legPrices: const [5000],
+            legDistancesKm: const [240],
+            durationMin: 230,
+            departureAt: now.add(Duration(days: days)),
+            totalSeats: 3,
+            vehicle: corolla,
+          ),
+          sectionId: 'sec_cp',
+        );
+        expect([r.regionId, r.currency], [(await stored('carpool_rides/${r.id}'))['regionId'], 'XAF']);
+        return stored('carpool_rides/${r.id}');
+      }
+
+      await section(const []);
+      expect((await publish(yaounde, douala, 1))['regionId'], 'cm_yde');
+      expect((await publish(douala, yaounde, 2))['regionId'], 'cm_dla');
+      await section(const ['cm']);
+      expect((await publish(yaounde, douala, 3))['regionId'], 'cm');
+      // The admin took Yaoundé out of the section after the form opened.
+      await section(const ['cm_dla']);
+      expect(await refusal(() => publish(yaounde, douala, 4)), CpRules.noStartRegionKey);
+      expect(await refusal(() => publish(edea, douala, 4)), CpRules.noStartRegionKey);
+      expect((await db.collection('carpool_rides').get()).size, 3);
+    });
+
+    // Live: India in INR, its city zone, and "Worldwide" (a deleted region +
+    // India) over West Africa and India; the test's geocoder places Cameroon
+    // west of 40° E.
+    const Map<String, dynamic> ahmedabad = {'name': 'Ahmedabad', 'address': 'Ahmedabad, India', 'latitude': 23.0225, 'longitude': 72.5714};
+    Future<void> seedIndia({bool worldwide = true}) async {
+      await db.doc('regions/in').set({'name': 'India', 'countryCode': 'IN', 'currencyId': 'inr', 'publish': true});
+      await db.doc('currencies/inr').set({'id': 'inr', 'code': 'INR', 'symbol': '₹', 'decimal_degits': 2, 'isActive': true});
+      if (worldwide) {
+        await db.doc('zone/z_ahmedabad').set(zoneDoc('Ahmedabad', 23.0225, 72.5714, ['in']));
+        await db.doc('zone/z_world').set(zoneDoc('Worldwide', 15, 40, ['gone', 'in'], d: 40));
+      }
+      await loadRegions();
+    }
+
+    /// The region of a ride from [place], found as the form finds it.
+    Future<({String regionId, String currency})?> from(Map<String, dynamic> place) async => CarpoolService.regionOf(await CarpoolService.withCountry(CpPoint.fromJson(place)));
+
+    test('the country where the ride starts decides, not the phone number\'s: Yaoundé for a +91 number, Edéa refused, India for a Cameroonian', () async {
+      await seedIndia();
+      final List<(double, double)> asked = [];
+      CarpoolService.countrySource = (lat, lng) async {
+        asked.add((lat, lng));
+        return lng < 40 ? 'cm' : 'IN';
+      };
+      // An Indian number (17 Dec 2026: India in INR, as "Worldwide" overlaps Yaoundé's zone).
+      Constant.userModel = UserModel(countryISOCode: 'IN');
+      expect(await from(yaounde), (regionId: 'cm_yde', currency: 'XAF'));
+      expect(await from(douala), (regionId: 'cm_dla', currency: 'XAF'));
+      expect(await from(edea), isNull, reason: 'inside "Worldwide" only: India is not of Cameroon');
+      expect(await from(ahmedabad), (regionId: 'in', currency: 'INR'));
+      // A Gabonese number (no region in Gabon): the same.
+      Constant.userModel = UserModel(countryISOCode: 'GA');
+      expect(await from(yaounde), (regionId: 'cm_yde', currency: 'XAF'));
+      expect(await from(edea), isNull, reason: '17 Dec 2026: India in INR');
+      // A Cameroonian number: a ride starting in India is India's (17 Dec 2026: refused).
+      Constant.userModel = UserModel(countryISOCode: 'CM');
+      expect(await from(ahmedabad), (regionId: 'in', currency: 'INR'));
+      expect(await from(edea), isNull);
+      // Each position geocoded once.
+      expect(asked, [(3.848, 11.5021), (4.0511, 9.7679), (3.8, 10.1333), (23.0225, 72.5714)]);
+      // A start in a country where Spideli has no region (inside "Worldwide"):
+      // refused, never India (17 Dec 2026, for a Nigerian number: India in INR).
+      CarpoolService.countrySource = (_, _) async => 'NG';
+      Constant.userModel = UserModel(countryISOCode: 'NG');
+      expect(await from(const {'name': 'Lagos', 'latitude': 6.5244, 'longitude': 3.3792}), isNull);
+      // No region names its country: nothing to compare, no limit (as before 17 Dec 2026).
+      for (final String id in const ['cm', 'cm_yde', 'cm_dla', 'in']) {
+        await db.doc('regions/$id').update({'countryCode': FieldValue.delete()});
+      }
+      await loadRegions();
+      expect(await from(edea), (regionId: 'in', currency: 'INR'));
+    });
+
+    test('the start\'s country: the place\'s own, else its position geocoded (tried again when it fails); never the customer\'s location\'s nor their phone number\'s', () async {
+      await seedIndia();
+      int asked = 0;
+      String? answer;
+      CarpoolService.countrySource = (_, _) async {
+        asked++;
+        if (answer == null) throw Exception('no geocoder');
+        return answer;
+      };
+      // Google's place details or the map's address gave the country: not geocoded.
+      final CpPoint mvan = CpPoint.fromJson(yaounde).withCountry('CM');
+      expect(identical(await CarpoolService.withCountry(mvan), mvan), isTrue);
+      expect(asked, 0);
+      Constant.userModel = UserModel(countryISOCode: 'IN');
+      expect(CarpoolService.regionOf(mvan), (regionId: 'cm_yde', currency: 'XAF'));
+      // Not found: the place as it was, and no guard, whatever the phone
+      // number (F68, 23 Dec 2026). 16-21 Dec guessed the country from the
+      // customer's location, then their phone number: Edéa was refused for a
+      // +237 number and filed under India for a +91 one. Inside "Worldwide"
+      // only, the spec's rule finds India; the form and the service geocode
+      // the start first.
+      final CpPoint edeaPoint = await CarpoolService.withCountry(CpPoint.fromJson(edea));
+      expect([edeaPoint.countryCode, asked], ['', 1]);
+      for (final String? phone in const ['CM', 'IN', 'GA', null]) {
+        Constant.userModel = phone == null ? null : UserModel(countryISOCode: phone);
+        expect(CarpoolService.regionOf(edeaPoint), (regionId: 'in', currency: 'INR'), reason: 'a $phone number');
+      }
+      // Yaoundé, its country not found, for a +91 number: its city's region
+      // (16-21 Dec: India in INR, the phone number's country).
+      Constant.userModel = UserModel(countryISOCode: 'IN');
+      final CpPoint mvanNoCountry = await CarpoolService.withCountry(CpPoint.fromJson(yaounde));
+      expect([mvanNoCountry.countryCode, asked], ['', 2]);
+      expect(CarpoolService.regionOf(mvanNoCountry), (regionId: 'cm_yde', currency: 'XAF'));
+      // Found the next time, then kept.
+      answer = 'CM';
+      expect((await CarpoolService.withCountry(CpPoint.fromJson(edea))).countryCode, 'CM');
+      expect(CarpoolService.regionOf(await CarpoolService.withCountry(CpPoint.fromJson(edea))), isNull);
+      expect(asked, 3);
+    });
+
+    test('publishing for a +91 number from Yaoundé: in Yaounde-Cameroun, in XAF, with the start\'s country the form found', () async {
+      await seedIndia(worldwide: false);
+      CarpoolService.uidSource = () => 'driver_1';
+      Constant.userModel = UserModel(countryISOCode: 'IN');
+      int asked = 0;
+      CarpoolService.countrySource = (_, _) async {
+        asked++;
+        return 'CM';
+      };
+      await db.doc('users/driver_1').set({'firstName': 'Paul', 'carpoolDocumentVerify': true});
+      await db.doc('carpool_vehicle_types/vt_car').set({'name': 'Car', 'active': true, 'pricePerKm': 20});
+      await db.doc('sections/sec_cp').set({
+        'serviceTypeFlag': 'carpool-service',
+        'carpoolSettings': {'publishNeedsVerification': false},
+      });
+      CpRideDraft draft(CpPoint start, int days) => CpRideDraft(
+        from: start,
+        to: CpPoint.fromJson(douala),
+        legPrices: const [5000],
+        legDistancesKm: const [240],
+        durationMin: 230,
+        departureAt: now.add(Duration(days: days)),
+        totalSeats: 3,
+        vehicle: corolla,
+      );
+      // A published ride's place (no country): geocoded. 17 Dec 2026: refused.
+      final CpRide r = await CarpoolService.publishRide(draft: draft(CpPoint.fromJson(yaounde), 1), sectionId: 'sec_cp');
+      final Map<String, dynamic> w = await stored('carpool_rides/${r.id}');
+      expect([w['regionId'], w['currency']], ['cm_yde', 'XAF']);
+      expect(w['from'], yaounde, reason: 'the country is never written');
+      expect(asked, 1);
+      // The country the form found (carried by the draft) is the one checked: never found again differently.
+      final CpRide r2 = await CarpoolService.publishRide(draft: draft(CpPoint.fromJson(yaounde).withCountry('CM'), 2), sectionId: 'sec_cp');
+      expect([r2.regionId, r2.currency, asked], ['cm_yde', 'XAF', 1]);
+      expect(await refusal(() => CarpoolService.publishRide(draft: draft(CpPoint.fromJson(yaounde).withCountry('IN'), 3), sectionId: 'sec_cp')), CpRules.noStartRegionKey);
+      expect(asked, 1);
+    });
+
+    test('outside every published zone: not served, whatever the phone number or the customer\'s region (16-21 Dec: the section\'s region of the start\'s country); publishing from there is refused and writes nothing', () async {
+      await seedIndia(worldwide: false);
+      CarpoolService.countrySource = (_, _) async => 'CM';
+      final CpPoint start = await CarpoolService.withCountry(CpPoint.fromJson(edea));
+      expect([start.countryCode, RegionService.zoneRegionListsAt(start.latitude, start.longitude), RegionService.customerRegionId], ['CM', isEmpty, isNull]);
+      for (final String phone in const ['CM', 'IN', 'GA']) {
+        Constant.userModel = UserModel(countryISOCode: phone, regionIds: const ['cm_dla']);
+        for (final List<String> section in const [<String>[], ['in', 'cm'], ['in', 'cm_yde'], ['cm_dla']]) {
+          expect(CarpoolService.regionOf(start, sectionRegionIds: section), isNull, reason: 'a $phone number, the section $section');
+        }
+      }
+      // The customer's own region (the admin's default, as they stand in Edéa): not used either.
+      Constant.selectedLocation = ShippingAddress(location: UserLocation(latitude: 3.8, longitude: 10.1333));
+      await db.doc('settings/RegionDefaults').set({'defaultRegionId': 'cm_dla'});
+      await loadRegions();
+      expect(RegionService.customerRegionId, 'cm_dla');
+      expect(CarpoolService.regionOf(start, sectionRegionIds: const ['cm_dla']), isNull);
+
+      // Publishing from Edéa: refused, nothing written.
+      CarpoolService.uidSource = () => 'driver_1';
+      await db.doc('users/driver_1').set({'firstName': 'Paul', 'carpoolDocumentVerify': true});
+      await db.doc('carpool_vehicle_types/vt_car').set({'name': 'Car', 'active': true, 'pricePerKm': 20});
+      await db.doc('sections/sec_cp').set({
+        'serviceTypeFlag': 'carpool-service',
+        'regionIds': ['in', 'cm', 'cm_dla'],
+        'carpoolSettings': {'publishNeedsVerification': false},
+      });
+      Constant.userModel = UserModel(countryISOCode: 'IN', regionIds: const ['cm_dla']);
+      final String? why = await refusal(
+        () => CarpoolService.publishRide(
+          draft: CpRideDraft(
+            from: CpPoint.fromJson(edea),
+            to: CpPoint.fromJson(douala),
+            legPrices: const [5000],
+            legDistancesKm: const [240],
+            durationMin: 230,
+            departureAt: now.add(const Duration(days: 1)),
+            totalSeats: 3,
+            vehicle: corolla,
+          ),
+          sectionId: 'sec_cp',
+        ),
+      );
+      expect(why, CpRules.noStartRegionKey);
+      expect((await db.collection('carpool_rides').get()).size, 0);
+    });
+
+    test('a carpool place is served (F68): the spec\'s tests 1-4 on the live shapes, a +91 number, a region linked by its zoneIds, the section active, any destination', () async {
+      // Live (23 Dec 2026): Cameroun unpublished; Yaounde (regionId
+      // Yaounde-Cameroun, regionIds [Yaounde-Cameroun, Cameroun]); Douala
+      // (regionId Cameroun, regionIds [Cameroun, Douala-Cameroun]);
+      // "Worldwide" over nearly the whole map (a deleted region + India); the
+      // section "Spideli Covoiturage": Douala-Cameroun, India,
+      // Yaounde-Cameroun. Bafoussam's zone names no region; its region names
+      // the zone.
+      await db.doc('regions/cm').update({'publish': false});
+      await db.doc('regions/in').set({'name': 'India', 'countryCode': 'IN', 'currencyId': 'inr', 'publish': true});
+      await db.doc('regions/cm_bfs').set({'name': 'Bafoussam-Cameroun', 'countryCode': 'CM', 'currencyId': 'xaf', 'publish': true, 'zoneIds': ['z_bfs']});
+      await db.doc('currencies/inr').set({'id': 'inr', 'code': 'INR', 'symbol': '₹', 'decimal_degits': 2, 'isActive': true});
+      await db.doc('zone/z_yde').set({...zoneDoc('Yaounde', 3.848, 11.5021, ['cm_yde', 'cm']), 'regionId': 'cm_yde'});
+      await db.doc('zone/z_dla').set({...zoneDoc('Douala', 4.0511, 9.7679, ['cm', 'cm_dla']), 'regionId': 'cm'});
+      // Read before the city zones (its id sorts first).
+      await db.doc('zone/a_world').set({
+        ...zoneDoc('Worldwide', 0, 0, ['gone', 'in']),
+        'regionId': 'gone',
+        'area': const [GeoPoint(-60, -170), GeoPoint(-60, 170), GeoPoint(75, 170), GeoPoint(75, -170)],
+      });
+      await db.doc('zone/z_bfs').set(Map.of(zoneDoc('Bafoussam', 5.4781, 10.4176, const []))..remove('regionIds'));
+      await loadRegions();
+      expect(RegionService.customerRegionId, isNull, reason: 'the customer stands in Douala, in two zones');
+      CarpoolService.uidSource = () => 'driver_1';
+      Constant.userModel = UserModel(countryISOCode: 'IN');
+      // Gabon south of 2° N; else Cameroon.
+      bool geocoder = true;
+      CarpoolService.countrySource = (latitude, _) async {
+        if (!geocoder) throw Exception('no geocoder');
+        return latitude < 2 ? 'GA' : 'CM';
+      };
+      await db.doc('users/driver_1').set({'firstName': 'Paul', 'carpoolDocumentVerify': true});
+      await db.doc('carpool_vehicle_types/vt_car').set({'name': 'Car', 'active': true, 'pricePerKm': 20});
+      Future<void> section({bool? active}) => db.doc('sections/sec_cp').set({
+        'serviceTypeFlag': 'carpool-service',
+        'isActive': ?active,
+        'regionIds': ['cm_dla', 'in', 'cm_yde', 'cm_bfs'],
+        'carpoolSettings': {'publishNeedsVerification': false},
+      });
+      await section(active: true);
+      const Map<String, dynamic> libreville = {'name': 'Libreville', 'address': 'Libreville, Gabon', 'latitude': 0.4162, 'longitude': 9.4673};
+      const Map<String, dynamic> bafoussam = {'name': 'Bafoussam', 'address': 'Bafoussam, Cameroon', 'latitude': 5.4781, 'longitude': 10.4176};
+      int day = 0;
+      Future<Map<String, dynamic>> publish(Map<String, dynamic> from, Map<String, dynamic> to) async {
+        day++;
+        final CpRide r = await CarpoolService.publishRide(
+          draft: CpRideDraft(
+            from: CpPoint.fromJson(from),
+            to: CpPoint.fromJson(to),
+            legPrices: const [5000],
+            legDistancesKm: const [240],
+            durationMin: 230,
+            departureAt: now.add(Duration(days: day)),
+            totalSeats: 3,
+            vehicle: corolla,
+          ),
+          sectionId: 'sec_cp',
+        );
+        return stored('carpool_rides/${r.id}');
+      }
+
+      List<Object?> regionAndCurrency(Map<String, dynamic> ride) => [ride['regionId'], ride['currency']];
+      // 1. Yaoundé -> Douala; 2. Douala -> Yaoundé.
+      expect(regionAndCurrency(await publish(yaounde, douala)), ['cm_yde', 'XAF']);
+      expect(regionAndCurrency(await publish(douala, yaounde)), ['cm_dla', 'XAF']);
+      // 3. Libreville (Gabon): refused, nothing written.
+      expect(await refusal(() => publish(libreville, douala)), CpRules.noStartRegionKey);
+      expect((await db.collection('carpool_rides').get()).size, 2);
+      // Bafoussam, through Bafoussam-Cameroun's zoneIds.
+      expect(regionAndCurrency(await publish(bafoussam, douala)), ['cm_bfs', 'XAF']);
+      // The destination need not be served (Q2): Douala -> Libreville.
+      expect(regionAndCurrency(await publish(douala, libreville)), ['cm_dla', 'XAF']);
+      // The form's answer is the service's.
+      for (final Map<String, dynamic> place in [yaounde, douala, libreville, bafoussam]) {
+        final CpPoint p = await CarpoolService.withCountry(CpPoint.fromJson(place));
+        expect(CarpoolService.regionOf(p, sectionRegionIds: const ['cm_dla', 'in', 'cm_yde', 'cm_bfs']), place == libreville ? isNull : isNotNull, reason: place['name']);
+      }
+
+      // 4. "Worldwide" unpublished: the same.
+      await db.doc('zone/a_world').update({'publish': false});
+      await loadRegions();
+      expect(regionAndCurrency(await publish(yaounde, douala)), ['cm_yde', 'XAF']);
+      expect(regionAndCurrency(await publish(douala, yaounde)), ['cm_dla', 'XAF']);
+      expect(await refusal(() => publish(libreville, douala)), CpRules.noStartRegionKey);
+      // "Worldwide" published again, the places' countries not found: the
+      // city zones still decide for a +91 number (16-21 Dec: India in INR).
+      await db.doc('zone/a_world').update({'publish': true});
+      await loadRegions();
+      CarpoolService.clearCaches();
+      geocoder = false;
+      expect(CarpoolService.regionOf(CpPoint.fromJson(yaounde), sectionRegionIds: const ['cm_dla', 'in', 'cm_yde']), (regionId: 'cm_yde', currency: 'XAF'));
+      expect(CarpoolService.regionOf(CpPoint.fromJson(douala), sectionRegionIds: const ['cm_dla', 'in', 'cm_yde']), (regionId: 'cm_dla', currency: 'XAF'));
+      geocoder = true;
+
+      // The section turned off after the form opened: refused.
+      await section(active: false);
+      expect(await refusal(() => publish(yaounde, douala)), CpRules.noStartRegionKey);
+      // isActive missing: active.
+      await section();
+      expect(regionAndCurrency(await publish(yaounde, douala)), ['cm_yde', 'XAF']);
     });
   });
 }

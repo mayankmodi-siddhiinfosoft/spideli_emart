@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:customer/screen_ui/notification_center/notification_center_screen.dart';
 import 'package:customer/service/customer_notification_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/count_words.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -21,6 +22,11 @@ class NotificationBell extends StatefulWidget {
   final double trailingGap;
 
   const NotificationBell({super.key, this.variant = DsIconButtonVariant.plain, this.size = 40, this.color, this.trailingGap = 0});
+
+  /// The bell's screen-reader label: "1 unread notification", "3 unread
+  /// notifications"; the noun as the language counts it ("1 notification non
+  /// lue", Arabic's singular after 11 to 99).
+  static String unreadLabel(int n) => (CountWords.singular(n) ? '@n unread notification' : '@n unread notifications').trParams({'n': '$n'});
 
   @override
   State<NotificationBell> createState() => _NotificationBellState();
@@ -71,7 +77,7 @@ class _NotificationBellState extends State<NotificationBell> {
     if (_uid == null) return const SizedBox.shrink();
     final Widget bell = DsIconButton(
       icon: _unread > 0 ? Icons.notifications_active_outlined : Icons.notifications_none_rounded,
-      semanticLabel: _unread > 0 ? '@n unread notifications'.trParams({'n': '$_unread'}) : 'Notifications'.tr,
+      semanticLabel: _unread > 0 ? NotificationBell.unreadLabel(_unread) : 'Notifications'.tr,
       variant: widget.variant,
       size: widget.size,
       color: widget.color,

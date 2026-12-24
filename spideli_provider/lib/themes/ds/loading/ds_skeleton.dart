@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' show Trans;
 
 import '../foundation/ds_responsive.dart';
 import '../tokens/ds_colors.dart';
@@ -73,7 +74,7 @@ class _DsShimmerState extends State<DsShimmer> with SingleTickerProviderStateMix
       );
     }
     return Semantics(
-      label: 'Loading',
+      label: 'Loading'.tr,
       liveRegion: true,
       child: ExcludeSemantics(child: content),
     );

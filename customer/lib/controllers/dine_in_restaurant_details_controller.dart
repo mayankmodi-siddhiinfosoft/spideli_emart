@@ -191,7 +191,7 @@ class DineInRestaurantDetailsController extends GetxController {
     ) {
       final now = DateTime.parse(selectedDate.toDate().toString());
       var day = DateFormat('EEEE', 'en_US').format(now);
-      var date = DateFormat('dd-MM-yyyy').format(now);
+      var date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
 
       if (vendorModel.value.specialDiscount?.isNotEmpty == true && vendorModel.value.specialDiscountEnable == true) {
         for (var element in vendorModel.value.specialDiscount!) {
@@ -201,7 +201,7 @@ class DineInRestaurantDetailsController extends GetxController {
                 final DateTime? start = _tryParseSlot(date, element.from);
                 final DateTime? end = _tryParseSlot(date, element.to);
                 if (element.discountType == "dinein" && start != null && end != null) {
-                  var selected = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${DateFormat.Hm().format(time)}");
+                  var selected = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${DateFormat.Hm('en_US').format(time)}");
 
                   if (isCurrentDateInRangeDineIn(start, end, selected)) {
                     var contains = timeSlotList.where((element) => element.time == time);
@@ -292,7 +292,7 @@ class DineInRestaurantDetailsController extends GetxController {
     if (vendorModel.value.ownerDeleted) return;
     final now = DateTime.now();
     var day = DateFormat('EEEE', 'en_US').format(now);
-    var date = DateFormat('dd-MM-yyyy').format(now);
+    var date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
     for (var element in vendorModel.value.workingHours ?? <WorkingHours>[]) {
       if (day == element.day.toString()) {
         if ((element.timeslot ?? const []).isNotEmpty) {
@@ -314,7 +314,7 @@ class DineInRestaurantDetailsController extends GetxController {
     final DateTime? t = Constant.tryStringToDate(time);
     if (t == null) return null;
     try {
-      return DateFormat("dd-MM-yyyy HH:mm").parse("$date ${DateFormat('HH:mm').format(t)}");
+      return DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${DateFormat('HH:mm', 'en_US').format(t)}");
     } catch (_) {
       return null;
     }

@@ -1,11 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:vendor/controller/change_language_controller.dart';
-import 'package:vendor/service/localization_service.dart';
 import 'package:vendor/themes/ds/ds.dart';
-import 'package:vendor/utils/preferences.dart';
+import 'package:vendor/utils/language_choice.dart';
 
 class ChangeLanguageScreen extends StatelessWidget {
   const ChangeLanguageScreen({super.key});
@@ -55,8 +52,8 @@ class ChangeLanguageScreen extends StatelessWidget {
                                 imageUrl: data.image.toString(),
                                 selected: selected,
                                 onTap: () {
-                                  LocalizationService().changeLocale(data.slug.toString());
-                                  Preferences.setString(Preferences.languageCodeKey, jsonEncode(data));
+                                  // The same as the sign-in screens' language button.
+                                  LanguageChoice.apply(data);
                                   controller.selectedLanguage.value = data;
                                 },
                               );

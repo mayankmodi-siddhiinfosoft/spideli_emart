@@ -2,6 +2,7 @@ import 'package:customer/lang/app_ar.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/lang/app_en.dart';
 import 'package:customer/lang/app_fr.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The delivery code / proof of delivery, store location and cancellation
@@ -132,6 +133,28 @@ void main() {
     'No notifications match your search',
     'Try other words.',
     'Clear search',
+    // Refer a Friend (client point 72): the reward, and the sentences when the services pay different rewards.
+    'Each🎉',
+    'Invite your friends to sign up with Spideli using your code, and you’ll earn up to @amount after their first successful order! 💸🍔',
+    'Hey there, thanks for choosing Spideli. Hope you love our product. If you do, share it with your friends using code @code and get up to @amount when the order is completed.',
+    // Paid account statements (client point 74, F22).
+    'Statement fee',
+    'Older history is paid',
+    'Free: from @date to today.',
+    'Free period only',
+    'Unlock @month',
+    // The history's "Select range" follows the paid statements (client point 74, F74).
+    'Older history is locked — unlock a month for @price',
+    '@price per month, from your Finance wallet. A month you unlock stays open.',
+    'Choose months',
+    'Locked',
+    'Unlock older months',
+    '@price per month',
+    'Tick the months to unlock. A month you pay for stays open for good.',
+    'None of your older months holds a transaction: there is nothing to unlock.',
+    '1 transaction',
+    '@count transactions',
+    'Unlocked: @list',
   ];
   const maps = <String, Map<String, String>>{'en_US': enUS, 'ar_AR': arAR};
   final placeholder = RegExp(r'@\w+');
@@ -167,5 +190,28 @@ void main() {
       expect(frFR[status], isNot(status), reason: 'French for "$status"');
       expect(arAR[status], isNotNull, reason: 'Arabic for "$status"');
     }
+  });
+
+  // Arabic is one of the app's languages: a key without Arabic shows its
+  // English in an Arabic screen (343 did until 23 Dec 2026).
+  group('Arabic', () {
+    // `name@example.com` is an address, not a placeholder.
+    final RegExp placeholderIn = RegExp(r'(?<![\w.])@[A-Za-z_]\w*|\{\d*\}|%s');
+    List<String> placeholdersOf(String text) => placeholderIn.allMatches(text).map((m) => m[0]!).toList()..sort();
+
+    test('every English word has its Arabic', () {
+      final List<String> missing = enUS.keys.where((key) => !arAR.containsKey(key)).toList();
+      expect(missing, isEmpty, reason: 'Missing from lib/lang/app_ar.dart:\n${missing.join('\n')}');
+    });
+
+    test('no Arabic word is empty, and none is a key English does not have', () {
+      expect(arAR.keys.where((key) => arAR[key]!.trim().isEmpty), isEmpty);
+      expect(arAR.keys.where((key) => !enUS.containsKey(key)), isEmpty);
+    });
+
+    test('an Arabic word keeps the placeholders of its English', () {
+      final List<String> wrong = arAR.keys.where((key) => enUS.containsKey(key) && !listEquals(placeholdersOf(arAR[key]!), placeholdersOf(enUS[key]!))).toList();
+      expect(wrong, isEmpty, reason: wrong.join('\n'));
+    });
   });
 }

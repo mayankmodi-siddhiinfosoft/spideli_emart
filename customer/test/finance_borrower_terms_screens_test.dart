@@ -140,7 +140,25 @@ const Map<String, dynamic> _base = {
 /// last one within 12 months, at least 7 days apart.
 const Map<String, dynamic> _choice = {'enabled': true, 'minInterestPercent': 5, 'maxInterestPercent': 12, 'maxInstallments': 6, 'maxMonths': 12, 'minDaysBetween': 7};
 
-LendingConfig _cfg({bool on = true, Map<String, dynamic> extra = const {}}) => LendingConfig.parse({..._base, if (on) 'borrowerTerms': _choice, ...extra})!;
+/// F73 (APP-SPEC-F73 section 5): the same, with durations of 1, 3, 6 and 12
+/// months or a day on the calendar, and both ways of charging the rate, once
+/// from 1 % to 25 % of the amount.
+const Map<String, dynamic> _f73 = {
+  ..._choice,
+  'durationMonths': [1, 3, 6, 12],
+  'interestTypes': ['per_duration', 'one_time'],
+  'minOneTimePercent': 1,
+  'maxOneTimePercent': 25,
+};
+
+LendingConfig _cfg({bool on = true, Map<String, dynamic> terms = _choice, Map<String, dynamic> extra = const {}}) =>
+    LendingConfig.parse({..._base, if (on) 'borrowerTerms': terms, ...extra})!;
+
+/// F73: the line under the rate, a year ([min] and [max] as typed).
+String _yearLine(String min, String max) => "A year, over the loan's duration · from ${ltr('$min %')} to ${ltr('$max %')}";
+
+/// F73: the line under the rate, once on the amount.
+String _onceLine(String min, String max) => 'Once on the amount, whatever the duration · from ${ltr('$min %')} to ${ltr('$max %')}';
 
 String _money(int minor) => FinanceMoney.format(minor, 'XAF');
 String _day(DateTime d) => ltr(DateFormat('dd MMM yyyy').format(d));
@@ -292,8 +310,28 @@ void main() {
     await settle(tester);
   }
 
+  /// Client point 73: taps the chip [label] (a duration, how the rate is charged).
+  Future<void> tapChip(WidgetTester tester, String label) async {
+    final Finder chip = find.widgetWithText(ChoiceChip, label);
+    await tester.ensureVisible(chip);
+    await tester.pump();
+    await tester.tap(chip);
+    await settle(tester);
+  }
+
+  /// The number of installments shown, and how many the field offers.
+  (String, int) countShown(WidgetTester tester) {
+    final FinPickerField<int> f = tester.widget(find.byType(FinPickerField<int>));
+    return (f.options.firstWhere((o) => o.$1 == f.value).$2, f.options.length);
+  }
+
+  bool chipOn(WidgetTester tester, String label) => tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).selected;
+
+  /// The day of the last installment, picked on the calendar: 'Custom date'
+  /// first (client point 73) when its field is not on the form yet.
   Future<void> pickDate(WidgetTester tester, DateTime day) async {
     picked = day;
+    if (fieldOf('Last repayment date'.tr).evaluate().isEmpty) await tapChip(tester, 'Custom date'.tr);
     final Finder field = fieldOf('Last repayment date'.tr);
     await tester.ensureVisible(field);
     await tester.pump();
@@ -393,26 +431,35 @@ void main() {
       await toastGone(tester);
     });
 
-    testWidgets('a region that does: the rate with its limits, the number of installments and the last date, in place of a duration and a frequency', (tester) async {
+    testWidgets('a region that does (F38, no F73 settings): the number of installments, a day on the calendar and the rate (%), in place of the region\'s durations and a frequency', (tester) async {
       sized(tester, const Size(420, 2400));
       await tontine('t1', 'Entre associations', 'association');
       await tester.pumpWidget(host(LoanApplyScreen(config: _cfg())));
       await settle(tester);
-      expect(has('Interest rate (% a year)'), findsOneWidget);
-      expect(text('From ${ltr('5 %')} to ${ltr('12 %')}'), findsOneWidget);
+      // F73: "Interest rate (%)", and under it how it is applied and its limits.
+      expect(has('Interest rate (%)'), findsOneWidget);
+      expect(has('Interest rate (% a year)'), findsNothing);
+      expect(text(_yearLine('5', '12')), findsOneWidget);
       expect(has('Number of installments'), findsOneWidget);
       expect(text('1 (in one go)'), findsOneWidget, reason: 'once, unless the borrower chooses more');
+      // The region lists no duration: no duration chip (not even the app's
+      // 1, 3, 6 or 12 months of 22 Dec), the day on the calendar (F38 as before).
+      for (final String d in ['1 month', '3 months', '6 months', '12 months', 'Custom date']) {
+        expect(find.widgetWithText(ChoiceChip, d), findsNothing, reason: d);
+      }
+      expect(find.byWidgetPredicate((w) => w is DsFieldLabel && w.text == 'Duration'), findsNothing);
       expect(fieldOf('Last repayment date'), findsOneWidget);
-      expect(text('Choose a date'), findsOneWidget);
-      // One installment: from a week from today to 12 months from today.
+      // One way of charging the rate: nothing to choose (F73 question 1).
+      expect(find.byWidgetPredicate((w) => w is DsFieldLabel && w.text == 'Interest type'), findsNothing);
+      expect(text('Charged once on the amount'), findsNothing);
+      // The grey window while the day is being chosen: from a week (one installment) to 12 months.
       expect(text('From ${_day(inDays(7))} to ${_day(LoanCalculator.monthsAfter(today, 12))}'), findsOneWidget);
-      expect(has('Duration'), findsNothing);
       expect(has('Repayments'), findsNothing);
-      expect(text('3 months'), findsNothing);
       expect(text('Every month'), findsNothing);
       // Nothing to send yet: the form says what is missing.
       final String missing = shown(tester, has('To continue'));
       expect(missing, allOf(contains('Group'), contains('Amount'), contains('Interest rate'), contains('Last repayment date')));
+      expect(missing, isNot(contains('Duration')));
       expect(button(tester, 'Send my request').onPressed, isNull);
       // The numbers of installments the region allows: 1 to 6.
       await tester.tap(find.byType(DropdownButtonFormField<int>));
@@ -423,8 +470,184 @@ void main() {
       expect(text('7'), findsNothing);
       await tester.tap(text('6').last);
       await settle(tester);
-      // 6 installments 7 days apart: 42 days at the earliest.
+      // F73 section 3.1: the window now starts 6 x 7 days from today.
       expect(text('From ${_day(inDays(42))} to ${_day(LoanCalculator.monthsAfter(today, 12))}'), findsOneWidget);
+    });
+
+    testWidgets('F73: the region\'s durations as chips and Custom date; a listed one shows its last day, not asked, without the grey window', (tester) async {
+      sized(tester, const Size(420, 2400));
+      await settings(terms: _f73);
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(terms: _f73))));
+      await settle(tester);
+      expect(find.byWidgetPredicate((w) => w is DsFieldLabel && w.text == 'Duration'), findsOneWidget);
+      for (final String d in ['1 month', '3 months', '6 months', '12 months', 'Custom date']) {
+        expect(find.widgetWithText(ChoiceChip, d), findsOneWidget, reason: d);
+        expect(chipOn(tester, d), isFalse, reason: d);
+      }
+      expect(shown(tester, has('To continue')), allOf(contains('Duration'), isNot(contains('Last repayment date'))));
+      // No date field, and no grey window, until 'Custom date'.
+      expect(fieldOf('Last repayment date'), findsNothing);
+      expect(has('From ${_day(inDays(7))} to'), findsNothing);
+      // 6 months: its last day, shown, not asked.
+      final DateTime six = LoanCalculator.monthsAfter(today, 6);
+      await tapChip(tester, '6 months');
+      expect(chipOn(tester, '6 months'), isTrue);
+      expect(text('Last repayment: ${_day(six)}'), findsOneWidget);
+      expect(fieldOf('Last repayment date'), findsNothing);
+      expect(has('From ${_day(inDays(7))} to'), findsNothing);
+      // 'Custom date': the calendar, with the grey window while the day is chosen.
+      await tapChip(tester, 'Custom date');
+      expect(text('Last repayment: ${_day(six)}'), findsNothing);
+      expect(fieldOf('Last repayment date'), findsOneWidget);
+      expect(text('From ${_day(inDays(7))} to ${_day(LoanCalculator.monthsAfter(today, 12))}'), findsOneWidget);
+      await pickDate(tester, inDays(60));
+      expect(asked.single, (inDays(7), inDays(7), LoanCalculator.monthsAfter(today, 12)));
+      expect(has('From ${_day(inDays(7))} to'), findsNothing, reason: 'no grey window once the day is chosen');
+      expect(tester.widget<TextField>(fieldOf('Last repayment date')).controller!.text, _day(inDays(60)));
+      // A region of 6 months offers no 12-month duration.
+      final Map<String, dynamic> sixMonths = {..._f73, 'maxMonths': 6};
+      await settings(terms: sixMonths);
+      await tester.pumpWidget(host(LoanApplyScreen(key: UniqueKey(), config: _cfg(terms: sixMonths))));
+      await settle(tester);
+      expect([for (final d in ['1 month', '3 months', '6 months', '12 months', 'Custom date']) find.widgetWithText(ChoiceChip, d).evaluate().length], [1, 1, 1, 0, 1]);
+    });
+
+    testWidgets('F73: only the listed durations: no Custom date; one way of charging the rate: no choice, its own limits under the rate', (tester) async {
+      sized(tester, const Size(420, 2400));
+      final Map<String, dynamic> listOnly = {..._f73, 'durationsOnly': true};
+      await settings(terms: listOnly);
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(terms: listOnly))));
+      await settle(tester);
+      expect([for (final d in ['1 month', '3 months', '6 months', '12 months', 'Custom date']) find.widgetWithText(ChoiceChip, d).evaluate().length], [1, 1, 1, 1, 0]);
+      expect(fieldOf('Last repayment date'), findsNothing);
+      // Both ways offered: the choice, a year first, and the yearly line.
+      expect(find.byWidgetPredicate((w) => w is DsFieldLabel && w.text == 'Interest type'), findsOneWidget);
+      expect(chipOn(tester, 'Spread over the duration'), isTrue);
+      expect(chipOn(tester, 'Charged once on the amount'), isFalse);
+      expect(text(_yearLine('5', '12')), findsOneWidget);
+      // Once only: no choice, used; its own limits.
+      final Map<String, dynamic> onceOnly = {..._f73, 'interestTypes': ['one_time']};
+      await settings(terms: onceOnly);
+      await tester.pumpWidget(host(LoanApplyScreen(key: UniqueKey(), config: _cfg(terms: onceOnly))));
+      await settle(tester);
+      expect(find.byWidgetPredicate((w) => w is DsFieldLabel && w.text == 'Interest type'), findsNothing);
+      expect(text('Spread over the duration'), findsNothing);
+      expect(text(_onceLine('1', '25')), findsOneWidget);
+      expect(text(_yearLine('5', '12')), findsNothing);
+      // 20 % once is fine there (above the yearly 12 %).
+      await typeIn(tester, fieldOf('Interest rate (%)'), '20');
+      expect(shown(tester, has('To continue')), isNot(contains('Interest rate')));
+    });
+
+    testWidgets('F73: switching the way of charging the rate: each with its limits; a rate the region fixes is filled in, then taken away', (tester) async {
+      sized(tester, const Size(420, 2400));
+      final Map<String, dynamic> fixedOnce = {..._f73, 'minOneTimePercent': 10, 'maxOneTimePercent': 10};
+      await settings(terms: fixedOnce);
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(terms: fixedOnce))));
+      await settle(tester);
+      TextField rate() => tester.widget<TextField>(fieldOf('Interest rate (%)'));
+      expect((rate().controller!.text, rate().enabled), ('', true));
+      await typeIn(tester, fieldOf('Interest rate (%)'), '20');
+      expect(tester.widget<DsTextField>(find.byWidgetPredicate((w) => w is DsTextField && w.label == 'Interest rate (%)')).errorText, _yearLine('5', '12'), reason: '20 % a year: above 12 %');
+      await tapChip(tester, 'Charged once on the amount');
+      expect((rate().controller!.text, rate().enabled), ('10', false));
+      expect(text(_onceLine('10', '10')), findsOneWidget);
+      expect(shown(tester, has('To continue')), isNot(contains('Interest rate')));
+      await tapChip(tester, 'Spread over the duration');
+      expect((rate().controller!.text, rate().enabled), ('', true));
+      expect(shown(tester, has('To continue')), contains('Interest rate'));
+    });
+
+    testWidgets('F73: a duration sets the last day; the installments are those it leaves; sent with its day, its months, a year and durationChoice', (tester) async {
+      sized(tester, const Size(420, 2600));
+      await settings(terms: _f73);
+      await tontine('t1', 'Entre associations', 'association');
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(terms: _f73))));
+      await settle(tester);
+      await chooseGroup(tester, 'Entre associations');
+      await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
+      // 6 installments, then a month: 4 fit (7 days apart).
+      await chooseCount(tester, '6');
+      final DateTime month = LoanCalculator.monthsAfter(today, 1), three = LoanCalculator.monthsAfter(today, 3);
+      await tapChip(tester, '1 month');
+      expect(chipOn(tester, '1 month'), isTrue);
+      final int fitMonth = LoanCalculator.daysBetween(today, month) ~/ 7;
+      expect(fitMonth, inInclusiveRange(4, 4), reason: '28 to 31 days');
+      expect(countShown(tester), ('$fitMonth', fitMonth));
+      expect(fieldOf('Last repayment date'), findsNothing, reason: 'no date field for a duration');
+      expect(has('To continue'), findsNothing);
+      expect(text('ESTIMATED REPAYMENTS'), findsOneWidget);
+      expect(text(_day(month)), findsOneWidget, reason: 'the estimate\'s last repayment date');
+      expect(text('Last repayment: ${_day(month)}'), findsOneWidget);
+      // Three months: the 6 chosen before, again.
+      await tapChip(tester, '3 months');
+      expect(countShown(tester), ('6', 6));
+      expect(text(_day(three)), findsOneWidget);
+      // 3 installments, and sent.
+      await chooseCount(tester, '3');
+      await tapSend(tester);
+      final Finder sheet = find.byType(DsSheet);
+      expect(find.descendant(of: sheet, matching: text('3. ${_day(three)}')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: text('3 months')), findsOneWidget, reason: 'the duration picked');
+      await tester.tap(find.descendant(of: sheet, matching: text('Send my request')));
+      await settle(tester);
+      final sent = (await requests()).single;
+      expect(sent['finalRepaymentDate'], Timestamp.fromDate(endOf(three)));
+      expect((sent['durationMonths'], sent['installmentCount'], sent['interestType'], sent['durationChoice'], sent['repaymentFrequency']), (3, 3, 'per_duration', 3, 'custom'));
+      expect(sent.containsKey('interestMode'), isFalse);
+      await toastGone(tester);
+    });
+
+    testWidgets('F73: the spec\'s example: 250 000 XAF, 6 months, 3 installments, 20 % once: 50 000 of interest, 300 000 to repay and the fees, then sent so', (tester) async {
+      sized(tester, const Size(420, 2600));
+      await settings(terms: _f73);
+      await tontine('t1', 'Entre associations', 'association');
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(terms: _f73))));
+      await settle(tester);
+      await chooseGroup(tester, 'Entre associations');
+      await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '250000');
+      final DateTime six = LoanCalculator.monthsAfter(today, 6);
+      await tapChip(tester, '6 months');
+      await chooseCount(tester, '3');
+      await tapChip(tester, 'Charged once on the amount');
+      expect(chipOn(tester, 'Charged once on the amount'), isTrue);
+      expect(chipOn(tester, 'Spread over the duration'), isFalse);
+      expect(text(_onceLine('1', '25')), findsOneWidget);
+      await typeIn(tester, fieldOf('Interest rate (%)'), '20');
+      expect(has('To continue'), findsNothing);
+      // The estimate: 20 % of 250 000 = 50 000, whatever the 6 months; 300 000 to repay; 2 % of it Spideli's (5 000).
+      expect(text('${ltr('20 %')} once'), findsOneWidget);
+      expect(text('charged once, whatever the duration'), findsOneWidget);
+      expect(text(_money(50000)), findsOneWidget);
+      expect(text(_money(300000)), findsOneWidget);
+      expect(text(_money(99999)), findsOneWidget, reason: 'each installment');
+      expect(text('Origination fee (${ltr('2')} %)'), findsOneWidget);
+      expect(text(_money(245000)), findsOneWidget, reason: 'what the borrower receives');
+      // The preview: every date and amount, the interest, the total and the fees.
+      await tapSend(tester);
+      final Finder sheet = find.byType(DsSheet);
+      Finder inSheet(String s) => find.descendant(of: sheet, matching: text(s));
+      expect(inSheet('${ltr('20 %')} once'), findsOneWidget);
+      expect(inSheet('6 months'), findsOneWidget);
+      expect(inSheet('3. ${_day(six)}'), findsOneWidget);
+      expect(inSheet(_money(99999)), findsNWidgets(2));
+      expect(inSheet(_money(100002)), findsOneWidget);
+      expect(inSheet(_money(50000)), findsOneWidget);
+      expect(inSheet(_money(5000)), findsOneWidget);
+      expect(inSheet(_money(300000)), findsOneWidget);
+      await tester.tap(inSheet('Send my request'));
+      await settle(tester);
+      final sent = (await requests()).single;
+      expect((sent['amount'], sent['interestType'], sent['durationChoice'], sent['interestPercent'], sent['installmentCount'], sent['durationMonths']), (250000, 'one_time', 6, 20.0, 3, 6));
+      expect(sent['finalRepaymentDate'], Timestamp.fromDate(endOf(six)));
+      expect(sent.containsKey('interestMode'), isFalse);
+      // The request opens: "20 % once" and "6 months · 3 installments · last on ...".
+      await settle(tester);
+      expect(text('${ltr('20 %')} once'), findsOneWidget);
+      expect(text('charged once, whatever the duration'), findsOneWidget);
+      expect(has('6 months · 3 installments · last on ${_day(six)}'), findsOneWidget);
+      await toastGone(tester);
     });
 
     testWidgets('a region that lists no duration and no frequency: the form opens and asks the borrower\'s terms', (tester) async {
@@ -435,8 +658,9 @@ void main() {
       await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(extra: bare))));
       await settle(tester);
       noError(tester);
-      expect(has('Interest rate (% a year)'), findsOneWidget);
+      expect(has('Interest rate (%)'), findsOneWidget);
       expect(fieldOf('Last repayment date'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, '3 months'), findsNothing, reason: 'F73: no duration of the app\'s own, and never the region\'s list');
     });
 
     testWidgets('one rate only in the region: shown, not asked', (tester) async {
@@ -445,7 +669,7 @@ void main() {
       await settings(terms: one);
       await tester.pumpWidget(host(LoanApplyScreen(config: LendingConfig.parse({..._base, 'borrowerTerms': one})!)));
       await settle(tester);
-      final TextField rate = tester.widget<TextField>(fieldOf('Interest rate (% a year)'));
+      final TextField rate = tester.widget<TextField>(fieldOf('Interest rate (%)'));
       expect((rate.controller!.text, rate.enabled), ('9.5', false));
       expect(shown(tester, has('To continue')), isNot(contains('Interest rate')));
     });
@@ -459,7 +683,7 @@ void main() {
       expect(shown(tester, has('To continue')), isNot(contains('Interest rate')));
     });
 
-    testWidgets('the date picker offers the days the terms leave, and the day picked is the last repayment date', (tester) async {
+    testWidgets('the date picker offers the days the region allows, and the day picked is the last repayment date', (tester) async {
       sized(tester, const Size(420, 2400));
       LoanApplyScreen.debugPickDate = null;
       await tester.pumpWidget(host(LoanApplyScreen(config: _cfg())));
@@ -470,7 +694,7 @@ void main() {
       await tester.pump();
       await tester.tap(field);
       await settle(tester);
-      // Two installments 7 days apart: from 14 days from today to 12 months from today.
+      // F73 section 3.1: from today + 2 installments x 7 days to 12 months from today.
       final DatePickerDialog picker = tester.widget(find.byType(DatePickerDialog));
       expect((picker.initialDate, picker.firstDate, picker.lastDate), (inDays(14), inDays(14), LoanCalculator.monthsAfter(today, 12)));
       await tester.tap(find.text('OK'));
@@ -478,6 +702,10 @@ void main() {
       expect(find.byType(DatePickerDialog), findsNothing);
       expect(tester.widget<TextField>(field).controller!.text, _day(inDays(14)));
       expect(shown(tester, has('To continue')), isNot(contains('Last repayment date')));
+      // Two weeks leave the two installments chosen.
+      expect(countShown(tester), ('2', 2));
+      // No grey window under the day picked.
+      expect(has('to ${_day(LoanCalculator.monthsAfter(today, 12))}'), findsNothing);
     });
 
     testWidgets('what the terms give is shown as they are chosen, then confirmed with every installment before the request is sent', (tester) async {
@@ -488,9 +716,9 @@ void main() {
       await chooseGroup(tester, 'Entre associations');
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
       expect(text('ESTIMATED REPAYMENTS'), findsNothing, reason: 'not before the terms are chosen');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
       await chooseCount(tester, '3');
-      // 3 installments 7 days apart: the picker offers from 21 days from today.
+      // F73 section 3.1: the picker offers from today + 3 installments x 7 days.
       await pickDate(tester, inDays(90));
       expect(asked.single, (inDays(21), inDays(21), LoanCalculator.monthsAfter(today, 12)));
 
@@ -551,7 +779,7 @@ void main() {
       await settle(tester);
       expect(text('Send this loan request?'), findsNothing);
       expect(await requests(), isEmpty);
-      expect(has('Interest rate (% a year)'), findsOneWidget);
+      expect(has('Interest rate (%)'), findsOneWidget);
 
       // Confirmed: the request is sent with the borrower's terms.
       await tapSend(tester);
@@ -578,7 +806,7 @@ void main() {
       await settle(tester);
       await chooseGroup(tester, 'Entre associations');
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '7,5');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '7,5');
       await pickDate(tester, inDays(60));
       // 100 000 at 7.5 % a year over 60 days: 1 233 of interest.
       expect(text(_rate('7.5')), findsOneWidget);
@@ -594,38 +822,63 @@ void main() {
       await toastGone(tester);
     });
 
-    testWidgets('more installments after the date was chosen: the date is too early, said, and the request cannot be sent', (tester) async {
+    testWidgets('F73-6 (emulator, 23 Dec 2026): a region with F38 alone: no duration in the confirmation or on the request, which is sent with neither interestType nor durationChoice', (tester) async {
       sized(tester, const Size(420, 2600));
       await tontine('t1', 'Entre associations', 'association');
       await tester.pumpWidget(host(LoanApplyScreen(config: _cfg())));
       await settle(tester);
       await chooseGroup(tester, 'Entre associations');
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
-      // One installment in 10 days: fine.
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
+      await pickDate(tester, inDays(60));
+      await tapSend(tester);
+      final Finder sheet = find.byType(DsSheet);
+      expect(find.descendant(of: sheet, matching: text('Last repayment date')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: text('Duration')), findsNothing, reason: 'F38 as before: no duration was offered');
+      expect(find.descendant(of: sheet, matching: text('Custom date')), findsNothing);
+      await tester.tap(find.descendant(of: sheet, matching: text('Send my request')));
+      await settle(tester);
+      final sent = (await requests()).single;
+      expect((sent['termsChosenByBorrower'], sent['installmentCount'], sent['interestPercent']), (true, 1, 8.0));
+      expect(sent.keys.toSet().intersection({'interestType', 'durationChoice'}), isEmpty);
+      // The request opens: its terms as F38 showed them.
+      await settle(tester);
+      expect(text('Proposed by you'), findsOneWidget);
+      expect(text('Duration'), findsNothing);
+      expect(has('custom date'), findsNothing);
+      expect(has('1 installment · last on ${_day(inDays(60))}'), findsOneWidget);
+      await toastGone(tester);
+    });
+
+    testWidgets('client point 73: a day that leaves fewer installments brings the count down; a day no longer allowed is said in red, with the window', (tester) async {
+      sized(tester, const Size(420, 2600));
+      await tontine('t1', 'Entre associations', 'association');
+      await tester.pumpWidget(host(LoanApplyScreen(config: _cfg())));
+      await settle(tester);
+      await chooseGroup(tester, 'Entre associations');
+      await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
+      await chooseCount(tester, '3');
+      // Ten days leave one installment: the count comes down, and the request can be sent.
       await pickDate(tester, inDays(10));
+      expect(countShown(tester), ('1 (in one go)', 1));
+      expect(has('The last repayment date is too early'), findsNothing);
       expect(has('To continue'), findsNothing);
       expect(text('ESTIMATED REPAYMENTS'), findsOneWidget);
-      // Three of them need 21 days.
-      await chooseCount(tester, '3');
+      // Thirty days: the 3 chosen before, again.
+      await pickDate(tester, inDays(30));
+      expect(countShown(tester), ('3', 4));
+      expect(has('To continue'), findsNothing);
+      expect(text(_day(inDays(30))), findsNWidgets(2), reason: 'the field and the estimate');
+      // A day before the window (the form was left open): in red, with the days that do.
+      await pickDate(tester, inDays(3));
       expect(has('The last repayment date is too early for this number of installments.'), findsOneWidget);
-      expect(has('From ${_day(inDays(21))} to'), findsOneWidget, reason: 'with the days that do');
+      expect(has('From ${_day(inDays(7))} to ${_day(LoanCalculator.monthsAfter(today, 12))}'), findsOneWidget);
       expect(shown(tester, has('To continue')), contains('Last repayment date'));
-      expect(text('ESTIMATED REPAYMENTS'), findsNothing);
       expect(button(tester, 'Send my request').onPressed, isNull);
       await tapSend(tester);
       expect(text('Send this loan request?'), findsNothing);
       expect(await requests(), isEmpty);
-      // The picker opens on the earliest day that does.
-      await pickDate(tester, inDays(30));
-      expect(asked.last.$1, inDays(21));
-      expect(has('The last repayment date is too early'), findsNothing);
-      expect(has('To continue'), findsNothing);
-      expect(text('ESTIMATED REPAYMENTS'), findsOneWidget);
-      // Fewer again: the date stays.
-      await chooseCount(tester, '2');
-      expect(has('To continue'), findsNothing);
-      expect(text(_day(inDays(30))), findsNWidgets(2));
     });
 
     testWidgets('a rate outside the region\'s limits: said under the field, and the request cannot be sent', (tester) async {
@@ -637,17 +890,17 @@ void main() {
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
       await pickDate(tester, inDays(60));
       for (final String wrong in ['13', '4.99', '0']) {
-        await typeIn(tester, fieldOf('Interest rate (% a year)'), wrong);
+        await typeIn(tester, fieldOf('Interest rate (%)'), wrong);
         expect(shown(tester, has('To continue')), contains('Interest rate'), reason: wrong);
         expect(button(tester, 'Send my request').onPressed, isNull, reason: wrong);
         expect(text('ESTIMATED REPAYMENTS'), findsNothing, reason: wrong);
-        final DsTextField field = tester.widget<DsTextField>(find.byWidgetPredicate((w) => w is DsTextField && w.label == 'Interest rate (% a year)'));
-        expect(field.errorText, 'From ${ltr('5 %')} to ${ltr('12 %')}', reason: wrong);
+        final DsTextField field = tester.widget<DsTextField>(find.byWidgetPredicate((w) => w is DsTextField && w.label == 'Interest rate (%)'));
+        expect(field.errorText, _yearLine('5', '12'), reason: wrong);
       }
       // Letters and a third decimal are not typed at all.
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '12');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8 %');
-      expect(tester.widget<TextField>(fieldOf('Interest rate (% a year)')).controller!.text, '12');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '12');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8 %');
+      expect(tester.widget<TextField>(fieldOf('Interest rate (%)')).controller!.text, '12');
       expect(has('To continue'), findsNothing);
       expect(text(_rate('12')), findsOneWidget);
     });
@@ -665,7 +918,7 @@ void main() {
       expect(text('GUARANTOR'), findsNothing);
       expect(text("No guarantor needed: \u2068Quartier Uni\u2069 answers for this tontine's loans."), findsOneWidget);
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
       await chooseCount(tester, '2');
       await pickDate(tester, inDays(60));
       expect(has('To continue'), findsNothing);
@@ -690,7 +943,7 @@ void main() {
       expect(has('Guarantor Spideli Email'), findsNothing);
       expect(has('No guarantor needed'), findsNothing, reason: 'nobody answers for it in its place');
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
       await chooseCount(tester, '2');
       await pickDate(tester, inDays(60));
       expect(has('To continue'), findsNothing);
@@ -712,7 +965,7 @@ void main() {
       expect(text('GUARANTOR'), findsOneWidget);
       expect(has('Guarantor Spideli Email'), findsOneWidget);
       await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
-      await typeIn(tester, fieldOf('Interest rate (% a year)'), '8');
+      await typeIn(tester, fieldOf('Interest rate (%)'), '8');
       await chooseCount(tester, '2');
       await pickDate(tester, inDays(60));
       // Everything but the guarantor.
@@ -922,6 +1175,132 @@ void main() {
     });
   });
 
+  // F73 section 3.2: a rate charged once reads "20 % once" wherever the
+  // loan's terms are shown, and the duration picked comes first ("6 months ·
+  // 3 installments · last on ..."); a loan of the 22 Dec 2026 test builds
+  // (interestMode) still reads once; an older loan reads "a year" and no
+  // duration.
+  group('F73: how the rate is charged and the duration picked, for everyone who reads them', () {
+    final String once = '${ltr('8 %')} once';
+
+    testWidgets('the Loan Centre tile', (tester) async {
+      sized(tester, const Size(420, 1400));
+      final DateTime last = DateTime(2027, 3, 1);
+      LoanOffer offer(String id, Map<String, dynamic> extra) => LoanOffer.fromMap({
+            'loanId': id, 'visibility': 'public', 'status': 'funding', 'amount': 100000, 'currency': 'XAF', 'fundedAmount': 0, 'purpose': 'business', //
+            'durationMonths': 3, 'repaymentFrequency': 'custom', 'interestPercent': 8, 'termsChosenByBorrower': true, 'installmentCount': 3,
+            'finalRepaymentDate': Timestamp.fromDate(endOf(last)), 'regionId': _region, ...extra,
+          }, FinanceGroupService.toDate);
+      await tester.pumpWidget(host(Scaffold(
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          LoanOfferTile(offer: offer('l1', {'interestType': 'one_time', 'durationChoice': 3}), config: _cfg()),
+          LoanOfferTile(offer: offer('l2', {'interestType': 'per_duration', 'durationChoice': 'custom'}), config: _cfg()),
+          LoanOfferTile(offer: offer('l3', {'interestMode': 'one_time'}), config: _cfg()),
+          LoanOfferTile(offer: offer('l4', {}), config: _cfg()),
+        ]),
+      )));
+      await settle(tester);
+      // The spec's lines: "20 % once" and "6 months · 3 installments · last on 23 Jun 2027".
+      expect(has('Interest $once · 3 months · 3 installments · last on ${_day(last)}'), findsOneWidget);
+      expect(has('Interest ${_rate('8')} · custom date · 3 installments · last on ${_day(last)}'), findsOneWidget);
+      expect(has('Interest $once · 3 installments · last on ${_day(last)}'), findsOneWidget, reason: 'a 22 Dec copy: once, no duration');
+      expect(has('Interest ${_rate('8')} · 3 installments · last on ${_day(last)}'), findsOneWidget, reason: 'an older copy: a year');
+    });
+
+    testWidgets('a member who votes: the terms and the vote', (tester) async {
+      sized(tester, const Size(420, 2200));
+      signIn('x');
+      await tontine('t1', 'Entre associations', 'association');
+      await real.doc('loan_applications/l1').set(ownLoan(
+        finalDay: inDays(90),
+        status: 'voting',
+        public: false,
+        extra: {'interestType': 'one_time', 'durationChoice': 3, 'votingEndsAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 40)))},
+      ));
+      await tester.pumpWidget(host(const LoanScreen(loanId: 'l1')));
+      await settle(tester);
+      expect(text(once), findsOneWidget);
+      expect(text('charged once, whatever the duration'), findsOneWidget);
+      expect(text(_rate('8')), findsNothing);
+      expect(has('3 months · 3 installments · last on ${_day(inDays(90))}'), findsOneWidget);
+      expect(text('Duration'), findsOneWidget);
+      expect(text('3 months'), findsOneWidget);
+      await tester.ensureVisible(text('Approve'));
+      await tester.pump();
+      await tester.tap(text('Approve'));
+      await settle(tester);
+      final Finder sheet = find.byType(DsSheet);
+      expect(find.descendant(of: sheet, matching: text('$once · 3 months · 3 installments · last on ${_day(inDays(90))}')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: text('charged once, whatever the duration')), findsOneWidget);
+    });
+
+    testWidgets('a member who votes on a loan of the 22 Dec 2026 test builds (interestMode): still once', (tester) async {
+      sized(tester, const Size(420, 2200));
+      signIn('x');
+      await tontine('t1', 'Entre associations', 'association');
+      await real.doc('loan_applications/l1').set(ownLoan(
+        finalDay: inDays(90),
+        status: 'voting',
+        public: false,
+        extra: {'interestMode': 'one_time', 'votingEndsAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 40)))},
+      ));
+      await tester.pumpWidget(host(const LoanScreen(loanId: 'l1')));
+      await settle(tester);
+      expect(text(once), findsOneWidget);
+      expect(text(_rate('8')), findsNothing);
+      expect(text('Duration'), findsNothing, reason: 'no duration kept');
+      await tester.ensureVisible(text('Approve'));
+      await tester.pump();
+      await tester.tap(text('Approve'));
+      await settle(tester);
+      expect(find.descendant(of: find.byType(DsSheet), matching: text('$once · 3 installments · last on ${_day(inDays(90))}')), findsOneWidget);
+    });
+
+    testWidgets('the guarantor', (tester) async {
+      sized(tester, const Size(420, 2600));
+      signIn('g');
+      Constant.userModel = UserModel(id: 'g', firstName: 'Binta', lastName: 'Test', regionIds: [_region]);
+      await real.doc('loan_applications/l1').set(ownLoan(
+        finalDay: inDays(90),
+        status: 'guarantor_pending',
+        extra: {'interestType': 'one_time', 'durationChoice': 'custom', 'borrowerName': 'Awa Test', 'guarantor': {'userId': 'g', 'status': 'invited'}},
+      ));
+      await tester.pumpWidget(host(const GuarantorRequestScreen(loanId: 'l1')));
+      await settle(tester);
+      expect(text(once), findsOneWidget);
+      expect(text('charged once, whatever the duration'), findsOneWidget);
+      expect(text(_rate('8')), findsNothing);
+      expect(text('Custom date'), findsOneWidget, reason: 'the duration picked');
+    });
+
+    testWidgets('the agreement: the rate of the amount and its total', (tester) async {
+      sized(tester, const Size(420, 2600));
+      final Map<String, dynamic> raw = ownLoan(finalDay: inDays(90), status: 'agreement_pending', extra: {'interestType': 'one_time', 'durationChoice': 3, 'fundedAmount': 100000, 'lenderIds': ['x']});
+      await real.doc('loan_applications/l1').set(raw);
+      await real.doc('loan_agreements/l1').set({...LoanPlans.agreement(Loan.fromMap(raw, FinanceGroupService.toDate), _cfg(), DateTime.now()), 'createdAt': Timestamp.now()});
+      await tester.pumpWidget(host(const LoanScreen(loanId: 'l1')));
+      await settle(tester);
+      expect(text('LOAN AGREEMENT'), findsOneWidget);
+      expect(text(once), findsNWidgets(2), reason: 'the terms and the agreement');
+      expect(text('charged once, whatever the duration · Proposed by you'), findsOneWidget);
+      expect(text(_money(108000)), findsOneWidget);
+      expect(text(_rate('8')), findsNothing);
+    });
+
+    testWidgets('an agreement of the 22 Dec 2026 test builds (interestMode): still once', (tester) async {
+      sized(tester, const Size(420, 2600));
+      final Map<String, dynamic> raw = ownLoan(finalDay: inDays(90), status: 'agreement_pending', extra: {'fundedAmount': 100000, 'lenderIds': ['x']});
+      await real.doc('loan_applications/l1').set(raw);
+      final Map<String, dynamic> agreement = LoanPlans.agreement(Loan.fromMap(raw, FinanceGroupService.toDate), _cfg(), DateTime.now())
+        ..remove('interestType')
+        ..['interestMode'] = 'one_time';
+      await real.doc('loan_agreements/l1').set({...agreement, 'createdAt': Timestamp.now()});
+      await tester.pumpWidget(host(const LoanScreen(loanId: 'l1')));
+      await settle(tester);
+      expect(text('charged once, whatever the duration · Proposed by you'), findsOneWidget);
+    });
+  });
+
   group('the agreement, for the borrower', () {
     Future<void> agreed(DateTime finalDay, {int count = 3}) async {
       final Map<String, dynamic> raw = ownLoan(finalDay: finalDay, count: count, status: 'agreement_pending', extra: {'fundedAmount': 100000, 'lenderIds': ['x']});
@@ -986,16 +1365,28 @@ void main() {
 
       testWidgets('the form with the borrower\'s terms and its confirmation ($name)', (tester) async {
         sized(tester, const Size(320, 640));
+        await settings(terms: _f73);
         await tontine('t1', 'Entre associations', 'association');
-        await tester.pumpWidget(host(LoanApplyScreen(config: _cfg()), locale: locale, scale: scale));
+        await tester.pumpWidget(host(LoanApplyScreen(config: _cfg(terms: _f73)), locale: locale, scale: scale));
         await settle(tester);
         noError(tester);
         await chooseGroup(tester, 'Entre associations');
         await typeIn(tester, find.descendant(of: find.byType(FinAmountField), matching: find.byType(TextField)), '100000');
-        await typeIn(tester, fieldOf('Interest rate (% a year)'.tr), '8');
+        await typeIn(tester, fieldOf('Interest rate (%)'.tr), '8');
         await chooseCount(tester, '3');
-        // Too early first: the error under the field.
-        await pickDate(tester, inDays(10));
+        // F73: a listed duration and its last day, the way the rate is charged
+        // and its line, then 'Custom date' and a day before the window: the
+        // error under the field.
+        await tapChip(tester, '3 ${'months'.tr}');
+        noError(tester);
+        expect(has("Last repayment: @date".trParams({'date': ''}).trim()), findsOneWidget);
+        await tapChip(tester, 'Charged once on the amount'.tr);
+        noError(tester);
+        await typeIn(tester, fieldOf('Interest rate (%)'.tr), '20');
+        noError(tester);
+        await tapChip(tester, 'Custom date'.tr);
+        noError(tester);
+        await pickDate(tester, inDays(3));
         noError(tester);
         expect(has('The last repayment date is too early for this number of installments.'.tr), findsOneWidget);
         await pickDate(tester, inDays(90));
@@ -1036,6 +1427,8 @@ void main() {
           'loanId': 'l1', 'visibility': 'public', 'status': 'funding', 'amount': 100000000, 'currency': 'XAF', 'fundedAmount': 25000000, 'purpose': 'business', //
           'durationMonths': 12, 'repaymentFrequency': 'custom', 'interestPercent': 12.75, 'termsChosenByBorrower': true, 'installmentCount': 12,
           'finalRepaymentDate': Timestamp.fromDate(endOf(inDays(360))), 'scoreBand': 'excellent', 'regionId': _region,
+          // F73: the longest line, a rate charged once and a duration.
+          'interestType': 'one_time', 'durationChoice': 12,
         }, FinanceGroupService.toDate);
         await tester.pumpWidget(host(Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [LoanOfferTile(offer: own, config: _cfg())])), locale: locale, scale: scale));
         await settle(tester);
@@ -1048,7 +1441,7 @@ void main() {
           count: 12,
           status: 'voting',
           public: false,
-          extra: {'amount': 100000000, 'interestPercent': 12.75, 'votingEndsAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 40)))},
+          extra: {'amount': 100000000, 'interestPercent': 12.75, 'interestType': 'one_time', 'durationChoice': 12, 'votingEndsAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 40)))},
         ));
         await tester.pumpWidget(host(const LoanScreen(loanId: 'l1'), locale: locale, scale: scale));
         await settle(tester);

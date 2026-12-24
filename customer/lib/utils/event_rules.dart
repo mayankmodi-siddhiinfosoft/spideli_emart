@@ -7,6 +7,7 @@ library;
 
 import 'package:customer/models/event_model.dart';
 import 'package:customer/models/section_model.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:intl/intl.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -193,12 +194,10 @@ abstract final class EventRules {
   }
 
   /// The events matching the category chip [categoryId] (null: all) and the
-  /// search [query] (title or venue, any case).
+  /// search [query] (title or venue; case and accents ignored, F87).
   static bool matches(EventModel event, {String? categoryId, String query = ''}) {
     if (categoryId != null && event.categoryId != categoryId) return false;
-    final String q = query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return event.title.toLowerCase().contains(q) || event.venueName.toLowerCase().contains(q) || event.venueAddress.toLowerCase().contains(q);
+    return SearchText.any([event.title, event.venueName, event.venueAddress], query);
   }
 
   /// Up to [limit] events like [event] (spec 3.2): same category, published,

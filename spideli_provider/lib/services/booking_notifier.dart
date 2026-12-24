@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:developer';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/main.dart';
 import 'package:spideliprovider/model/onprovider_order_model.dart';
 import 'package:spideliprovider/services/booking_push.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
+import 'package:spideliprovider/services/push_message.dart';
+import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/services/send_notification.dart';
 
 /// The one place a provider action on an on-demand booking notifies the other
@@ -17,6 +21,12 @@ import 'package:spideliprovider/services/send_notification.dart';
 /// `unawaited(...)`, each push is sent independently, a failure is logged.
 class BookingNotifier {
   static final BookingPushDeduper _deduper = BookingPushDeduper();
+
+  /// Sends one push ([SendNotification.sendFcmMessage]); tests replace it to
+  /// see who each push goes to and what it is given.
+  @visibleForTesting
+  static Future<bool> Function(String type, String token, Map<String, dynamic>? payload, {String? recipientId, PushApp? recipient, Map<String, String> values}) sendPush =
+      SendNotification.sendFcmMessage;
 
   /// The facts of [order] as written, for [planProviderBookingPushes].
   static BookingPushFacts factsOf(OnProviderOrderModel order, {String previousWorkerId = '', String workerToken = ''}) {
@@ -39,14 +49,16 @@ class BookingNotifier {
 
   /// The `{placeholders}` of a push about [order] ([bookingPushValues]): the
   /// booking, its service, customer and provider, and with [taskTitle] the
-  /// task's title.
-  static Map<String, String> valuesOf(OnProviderOrderModel order, {String? taskTitle}) {
+  /// task's title, with [taskPrice] its price in the booking's money, written
+  /// as the app shows it ([amountShow]).
+  static Map<String, String> valuesOf(OnProviderOrderModel order, {String? taskTitle, double? taskPrice}) {
     return bookingPushValues(
       bookingId: order.id,
       serviceName: order.provider.title,
       customerName: order.author.fullName(),
       providerName: order.provider.authorName,
       taskTitle: taskTitle,
+      taskPrice: taskPrice == null ? null : amountShow(amount: taskPrice.toString(), currency: RegionService.currencyForBooking(order.regionId)),
     );
   }
 
@@ -63,13 +75,13 @@ class BookingNotifier {
     }
   }
 
-  /// The pushes about the task [taskTitle] of [order] (already written),
-  /// [planTaskPushes]. Not de-duplicated: two comments in a row are two
-  /// pushes.
-  static Future<void> notifyTask(String event, OnProviderOrderModel order, {String taskWorkerId = '', String taskTitle = ''}) async {
-    final Map<String, String> values = valuesOf(order, taskTitle: taskTitle);
+  /// The pushes about the task [taskTitle] (price [taskPrice]) of [order]
+  /// (already written), [planTaskPushes]. Not de-duplicated: two comments in
+  /// a row are two pushes.
+  static Future<void> notifyTask(String event, OnProviderOrderModel order, {String taskWorkerId = '', String taskTitle = '', double? taskPrice}) async {
     try {
-      await Future.wait(planTaskPushes(event, factsOf(order), taskWorkerId: taskWorkerId).map((push) => SendNotification.sendFcmMessage(push.template, push.fallbackToken, push.data, values: values, recipientId: push.recipientId, recipient: push.recipient)));
+      final Map<String, String> values = valuesOf(order, taskTitle: taskTitle, taskPrice: taskPrice);
+      await Future.wait(planTaskPushes(event, factsOf(order), taskWorkerId: taskWorkerId).map((push) => sendPush(push.template, push.fallbackToken, push.data, values: values, recipientId: push.recipientId, recipient: push.recipient)));
     } catch (e) {
       log("Task push '$event' not sent: $e");
     }
@@ -82,7 +94,7 @@ class BookingNotifier {
     }
     try {
       // The title and body are the template's (`dynamic_notification`).
-      final bool sent = await SendNotification.sendFcmMessage(
+      final bool sent = await sendPush(
         push.template,
         push.fallbackToken,
         push.data,

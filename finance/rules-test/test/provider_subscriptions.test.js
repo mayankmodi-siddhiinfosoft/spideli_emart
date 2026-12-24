@@ -1,7 +1,8 @@
 // Subscriptions a provider sells to its clients (client point 114, APP-SPEC-114
 // section 5): the Provider app's plans (create, mergeFields edit, enable /
-// disable, delete), the Customer app's plan list (guests too) and its checkout
-// request, and the server-written subscriptions and payments (read only).
+// disable, delete), the Customer app's plan list (guests too), and the
+// server-written subscriptions, payments and checkouts (read only; 23 Dec
+// 2026: no app writes a checkout, the app pays through the server's API).
 // PROV is the provider (zone REGION, section 'sec_od'), PROV2 another provider,
 // ALICE a customer, MALLORY another customer, ROOT the admin.
 
@@ -25,7 +26,7 @@ const plan = (id, extra = {}) => ({
   photo: '', price: '20000', expiryDay: '30', plan_points: ['2 visits a month'], isEnable: true, createdAt: new Date('2026-11-19T10:00:00Z'), ...extra,
 });
 
-// ProviderSubscriptionCheckouts.request: exactly these 10 fields.
+// The request the Customer app wrote until 23 Dec 2026 (now refused).
 const checkout = (id, extra = {}) => ({
   id, planId: 'p_on', providerId: PROV, customerId: ALICE, method: 'wallet', regionId: REGION, sectionId: SECTION,
   source: 'app', status: 'created', createdAt: SERVER_TIME, ...extra,
@@ -213,46 +214,29 @@ describe('provider subscriptions (#114)', () => {
 
   // ---------------------------------------------------------------- checkouts
 
-  it('the customer creates its checkout request as the app writes it, then reads it', async () => {
-    allowed(await write(ALICE, create('provider_subscription_checkouts/psc_A1b2C3', checkout('psc_A1b2C3'))));
-    allowed(await write(ALICE, create('provider_subscription_checkouts/psc_A1b2C4', checkout('psc_A1b2C4', { method: 'sebpay_gn' }))));
-    allowed(await as(ALICE).get('provider_subscription_checkouts/psc_A1b2C3'));
-    assert.equal((await as(ALICE).get('provider_subscription_checkouts/psc_missing')).status, 404, 'a lost create reads as missing, not refused');
-    denied(await as(MALLORY).get('provider_subscription_checkouts/psc_A1b2C3'), 'another customer');
-    denied(await as(ALICE).get('provider_subscription_checkouts/psc_mallory'), 'another customer\'s request');
-    denied(await as(ALICE).query('provider_subscription_checkouts', { where: [['customerId', '==', ALICE]] }), 'lists are the admin\'s');
-  });
-
-  it('a plan with no region / section is bought with regionId and sectionId \'\'', async () => {
-    allowed(await write(ALICE, create('provider_subscription_checkouts/psc_nr', checkout('psc_nr', { planId: 'p_noregion', regionId: '', sectionId: '' }))));
-  });
-
-  it('a checkout is refused with an amount, for someone else, a wrong method or a disabled / mismatched plan', async () => {
-    const bad = {
-      'an amount': { ...checkout('psc_x'), amount: 1 },
-      'a missing key': (({ sectionId, ...rest }) => rest)(checkout('psc_x')),
-      'another customer\'s id': checkout('psc_x', { customerId: MALLORY }),
-      'a wrong method': checkout('psc_x', { method: 'stripe' }),
-      'a disabled plan': checkout('psc_x', { planId: 'p_off' }),
-      'a missing plan': checkout('psc_x', { planId: 'p_none' }),
-      'another provider': checkout('psc_x', { providerId: PROV2 }),
-      'another region': checkout('psc_x', { regionId: OTHER_REGION }),
-      'another section': checkout('psc_x', { sectionId: 'sec_other' }),
-      'a completed status': checkout('psc_x', { status: 'completed' }),
-      'another source': checkout('psc_x', { source: 'web' }),
-      'a device time': checkout('psc_x', { createdAt: new Date() }),
-      'an id that is not the document id': checkout('psc_y'),
-    };
-    for (const [what, data] of Object.entries(bad)) denied(await write(ALICE, create('provider_subscription_checkouts/psc_x', data)), what);
-    denied(await write(ALICE, create('provider_subscription_checkouts/x1', checkout('x1'))), 'an id without psc_');
-    denied(await write(PROV, create('provider_subscription_checkouts/psc_x', checkout('psc_x', { customerId: PROV }))), 'the provider buying its own plan');
+  // 23 Dec 2026 (the client): the app pays through the website's server API;
+  // only the server writes provider_subscription_checkouts.
+  it('no app creates a checkout, not even the request the app used to write; the server (admin) does', async () => {
+    denied(await write(ALICE, create('provider_subscription_checkouts/psc_A1b2C3', checkout('psc_A1b2C3'))), 'the customer\'s old request');
+    denied(await write(ALICE, create('provider_subscription_checkouts/psc_A1b2C4', checkout('psc_A1b2C4', { method: 'sebpay_gn' }))));
+    denied(await write(ALICE, create('provider_subscription_checkouts/psc_A1b2C5', { ...checkout('psc_A1b2C5'), amount: 1, status: 'completed' })));
+    denied(await write(PROV, create('provider_subscription_checkouts/psc_x', checkout('psc_x', { customerId: PROV }))), 'the provider');
     denied(await guest.commit(rawBatchOf([create('provider_subscription_checkouts/psc_x', checkout('psc_x'))])), 'signed out');
+    allowed(await write(ROOT, create('provider_subscription_checkouts/psc_srv', { ...checkout('psc_srv'), createdAt: new Date(), amount: 20000 })), 'the admin');
   });
 
-  it('the customer never updates or deletes a checkout', async () => {
-    allowed(await write(ALICE, create('provider_subscription_checkouts/psc_A1', checkout('psc_A1'))));
-    denied(await write(ALICE, update('provider_subscription_checkouts/psc_A1', { status: 'completed' })));
-    denied(await write(ALICE, del('provider_subscription_checkouts/psc_A1')));
-    allowed(await write(ROOT, update('provider_subscription_checkouts/psc_A1', { status: 'completed' })), 'the admin');
+  it('a customer reads only its own checkout (a missing one reads as missing); lists are the admin\'s', async () => {
+    allowed(await as(MALLORY).get('provider_subscription_checkouts/psc_mallory'));
+    assert.equal((await as(ALICE).get('provider_subscription_checkouts/psc_missing')).status, 404, 'missing, not refused');
+    denied(await as(ALICE).get('provider_subscription_checkouts/psc_mallory'), 'another customer\'s');
+    denied(await as(PROV).get('provider_subscription_checkouts/psc_mallory'), 'the provider');
+    denied(await as(MALLORY).query('provider_subscription_checkouts', { where: [['customerId', '==', MALLORY]] }), 'lists are the admin\'s');
+    allowed(await as(ROOT).query('provider_subscription_checkouts', {}), 'the admin');
+  });
+
+  it('the customer never updates or deletes a checkout; the admin may (a paid_not_credited one completed by hand)', async () => {
+    denied(await write(MALLORY, update('provider_subscription_checkouts/psc_mallory', { status: 'completed' })));
+    denied(await write(MALLORY, del('provider_subscription_checkouts/psc_mallory')));
+    allowed(await write(ROOT, update('provider_subscription_checkouts/psc_mallory', { status: 'completed' })), 'the admin');
   });
 });

@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:driver/lang/app_ar.dart';
 import 'package:driver/lang/app_de.dart';
 import 'package:driver/lang/app_en.dart';
@@ -41,8 +42,27 @@ class LocalizationService extends Translations {
         'ar': lnAr,
       };
 
-  // Gets locale from language, and updates the locale
+  /// Dates formatted without a locale follow the app's language ("23 déc.
+  /// 2026" in French; they were English, emulator 23 Dec 2026), as in the
+  /// Provider and Worker apps. A language intl has no data for stays
+  /// English, and so does every date before `initializeDateFormatting()`
+  /// (main). File names and the e-mail date name 'en_US'; a PDF follows
+  /// PrintLanguage (made in English when the app's language is Arabic).
+  static void followInIntl(Locale locale) {
+    final String code = locale.languageCode;
+    bool known;
+    try {
+      known = DateFormat.localeExists(code);
+    } on Exception {
+      // The date data is not loaded yet: only intl's built-in English.
+      known = false;
+    }
+    Intl.defaultLocale = known ? code : null;
+  }
+
+  /// The words, Flutter's own words and the dates switch together.
   void changeLocale(String lang) {
+    followInIntl(Locale(lang));
     Get.updateLocale(Locale(lang));
   }
 }

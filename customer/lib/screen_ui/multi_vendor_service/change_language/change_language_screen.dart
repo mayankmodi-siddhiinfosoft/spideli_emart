@@ -1,11 +1,9 @@
-import 'dart:convert';
 import 'package:customer/controllers/change_language_controller.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/language_choice.dart';
 import 'package:customer/utils/network_image_widget.dart';
-import 'package:customer/utils/preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import '../../../service/localization_service.dart';
 
 /// Archetype **H — settings**: a picker screen. Languages are selectable
 /// cards in an adaptive grid (2 columns on phones, more on tablets) with a
@@ -63,8 +61,8 @@ class ChangeLanguageScreen extends StatelessWidget {
                               borderColor: selected ? c.brand : null,
                               color: selected ? c.brandSoft : null,
                               onTap: () async {
-                                LocalizationService().changeLocale(data.slug.toString());
-                                await Preferences.setString(Preferences.languageCodeKey, jsonEncode(data));
+                                // The same as the sign-in screens' language button.
+                                await LanguageChoice.apply(data);
                                 controller.selectedLanguage.value = data;
                               },
                               semanticLabel: "${data.title}",

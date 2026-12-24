@@ -73,8 +73,8 @@ class HomeScreenMultipleOrder extends StatelessWidget {
                               child: DsInlineAlert(
                                 tone: DsTone.warning,
                                 icon: Icons.account_balance_wallet_outlined,
-                                message:
-                                    "You must have a minimum ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} in your wallet to receive orders",
+                                message: "You must have a minimum @amount in your wallet to receive orders"
+                                    .trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
                               ),
                             ),
                           Expanded(

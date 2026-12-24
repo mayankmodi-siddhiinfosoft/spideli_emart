@@ -113,7 +113,7 @@ class BookingDetailsScreen extends StatelessWidget {
                                     ],
                                     _timelineCard(context, onProviderOrder),
                                     DsGap.lg,
-                                    TaskJobSection(order: onProviderOrder),
+                                    TaskJobSection(order: onProviderOrder, focus: controller.focusTasks),
                                     _workerSection(context, controller, onProviderOrder),
                                     _customerSection(context, onProviderOrder, themeChange),
                                     DsGap.lg,
@@ -678,7 +678,7 @@ class BookingDetailsScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DsSectionHeader(title: "Reviews (${controller.ratingService.length})", icon: Icons.star_outline_rounded),
+        DsSectionHeader(title: 'Reviews (@count)'.trParams({'count': '${controller.ratingService.length}'}), icon: Icons.star_outline_rounded),
         reviewTabViewWidget(controller),
       ],
     );

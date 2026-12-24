@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 /// | [parcel] | `parcel_delivery` | `parcelService*` (green) |
 /// | [rental] (car rent) | `rental-service` | `carRent*` (green) |
 /// | [onDemand] (services / providers) | `ondemand-service` | `onDemand*` (cyan) |
-/// | [none] | no section selected | the app brand (`AppThemeData.primary300`) |
+/// | [none] | no section selected | the app brand (`AppThemeData.brandFor`: the logo's black, near-white in dark mode) |
 ///
 /// ```dart
 /// final s = DsSection.current;                        // active section
@@ -79,7 +79,7 @@ enum DsSection {
       case DsSection.finance:
         return isDark ? const Color(0xFF8DB4FF) : const Color(0xFF0B2A4A);
       case DsSection.none:
-        return AppThemeData.primary300;
+        return AppThemeData.brandFor(isDark);
     }
   }
 
@@ -101,7 +101,7 @@ enum DsSection {
       case DsSection.finance:
         return isDark ? const Color(0xFFB5CEFF) : const Color(0xFF0B2A4A);
       case DsSection.none:
-        final b = AppThemeData.primary300;
+        final b = AppThemeData.brandFor(isDark);
         return isDark ? Color.lerp(b, Colors.white, 0.22)! : Color.lerp(b, Colors.black, 0.28)!;
     }
   }
@@ -124,7 +124,7 @@ enum DsSection {
       case DsSection.finance:
         return const Color(0xFFE8EEF6);
       case DsSection.none:
-        return AppThemeData.primary50;
+        return Color.alphaBlend(AppThemeData.brandFor(false).withValues(alpha: 0.10), AppThemeData.surface);
     }
   }
 

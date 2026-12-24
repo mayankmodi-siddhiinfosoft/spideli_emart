@@ -65,7 +65,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${'Reject settlement of'.tr} ${Constant.amountShow(amount: (tx.amount ?? 0).toString())} ${'from'.tr} ${tx.driverName}?',
+              'Reject settlement of @amount from @name?'.trParams({'amount': Constant.amountShow(amount: (tx.amount ?? 0).toString()), 'name': '${tx.driverName}'}),
               style: context.dsText.bodySm,
             ),
             const DsGap(DsSpace.md),
@@ -103,7 +103,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                 ShowToastDialog.showToast('Settlement rejected'.tr);
               } catch (e) {
                 ShowToastDialog.closeLoader();
-                TransactionGuard.show(e, refused: e is String ? e : 'Error: $e');
+                TransactionGuard.show(e, refused: e is String ? e : 'Error: @error'.trParams({'error': '$e'}));
               }
             },
             child: Text('Reject'.tr, style: const TextStyle(color: Colors.white)),
@@ -239,7 +239,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                     ShowToastDialog.showToast('Adjustment recorded successfully'.tr);
                   } catch (e) {
                     ShowToastDialog.closeLoader();
-                    TransactionGuard.show(e, refused: e is String ? e : 'Error: $e');
+                    TransactionGuard.show(e, refused: e is String ? e : 'Error: @error'.trParams({'error': '$e'}));
                   }
                 },
                 child: Text('Save Adjustment'.tr),
@@ -311,7 +311,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                               const DsGap(DsSpace.xs),
                               Text(
                                 Constant.amountShow(amount: summary.outstandingBalance.toString()),
-                                style: t.metric.withColor(summary.outstandingBalance > 0 ? c.danger : c.brand),
+                                style: t.metric.withColor(summary.outstandingBalance > 0 ? c.danger : c.brandStrong),
                               ),
                               const DsGap(DsSpace.lg),
                               Row(
@@ -343,11 +343,11 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                                 child: DropdownButton<String?>(
                                   isExpanded: true,
                                   value: _selectedDriverId,
-                                  hint: Text('All Drivers (${_companyDrivers.length})'.tr),
+                                  hint: Text('All Drivers (@count)'.trParams({'count': '${_companyDrivers.length}'})),
                                   items: [
                                     DropdownMenuItem<String?>(
                                       value: null,
-                                      child: Text('All Drivers (${_companyDrivers.length})'.tr),
+                                      child: Text('All Drivers (@count)'.trParams({'count': '${_companyDrivers.length}'})),
                                     ),
                                     ..._companyDrivers.map((d) {
                                       return DropdownMenuItem<String?>(
@@ -366,7 +366,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                         const DsGap(DsSpace.sm),
                         TabBar(
                           controller: _tabController,
-                          labelColor: c.brand,
+                          labelColor: c.brandStrong,
                           unselectedLabelColor: c.textSecondary,
                           indicatorColor: c.brand,
                           tabs: [
@@ -462,7 +462,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      RecordName(id: tx.driverId, kind: AccountKind.documents, name: tx.driverName ?? 'Driver', maxLines: 2, style: t.titleSm.w700),
+                      RecordName(id: tx.driverId, kind: AccountKind.documents, name: tx.driverName ?? 'Driver'.tr, maxLines: 2, style: t.titleSm.w700),
                       Text(
                         isCollection ? 'COD Collection'.tr : (isSettlement ? 'Cash Settlement'.tr : 'Adjustment'.tr),
                         style: t.caption,
@@ -497,7 +497,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
             ],
             if (tx.rejectionReason != null && tx.rejectionReason!.isNotEmpty) ...[
               const DsGap(DsSpace.xxs),
-              Text('Rejection reason: ${tx.rejectionReason}', style: t.caption.withColor(c.danger)),
+              Text('Rejection reason: @reason'.trParams({'reason': tx.rejectionReason!}), style: t.caption.withColor(c.danger)),
             ],
             if (isPending) ...[
               const DsDivider(spacing: DsSpace.md),
@@ -519,7 +519,7 @@ class _OwnerCashSettlementsScreenState extends State<OwnerCashSettlementsScreen>
                         ShowToastDialog.showToast('Settlement confirmed'.tr);
                       } catch (e) {
                         ShowToastDialog.closeLoader();
-                        TransactionGuard.show(e, refused: e is String ? e : 'Error: $e');
+                        TransactionGuard.show(e, refused: e is String ? e : 'Error: @error'.trParams({'error': '$e'}));
                       }
                     },
                     child: Text('Confirm Receipt'.tr, style: const TextStyle(color: Colors.white)),

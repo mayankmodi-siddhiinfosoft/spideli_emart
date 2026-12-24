@@ -126,12 +126,13 @@ void main() {
     final cfg = TontineConfig.parse(settings)!;
     String? problem(int pot, int duration, [int limit = 10]) => TontinePlan.problem(pot: pot, duration: duration, membersLimit: limit, cfg: cfg, currency: 'XAF');
 
-    test('refused: not whole, below the minimum, too long, fewer members than cycles, more than 6 in a cycle', () {
+    test('refused: not whole, below the minimum, too long, fewer members than cycles but not whole rounds, more than 6 in a cycle', () {
       expect(problem(9000, 3), isNull);
       expect(problem(10000, 3), 'pot_not_whole');
       expect(problem(2000, 4), 'pot_below_minimum', reason: '500 < 1,000');
       expect(problem(25000, 25, 30), 'pot_too_long');
-      expect(problem(9000, 3, 2), 'pot_members_below_duration');
+      // Client point 69: 2 members cannot share 3 cycles in whole rounds.
+      expect(problem(9000, 3, 2), 'pot_cycles_not_multiple');
       expect(problem(9000, 3, 19), 'pot_too_many_per_cycle', reason: 'ceil(19 / 3) = 7');
       expect(problem(9000, 3, 18), isNull, reason: '6 a cycle at most');
       expect(problem(0, 3), 'pot_missing');

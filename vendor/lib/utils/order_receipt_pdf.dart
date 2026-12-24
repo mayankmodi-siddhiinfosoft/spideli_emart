@@ -16,6 +16,7 @@ import 'package:vendor/models/order_model.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/utils/address_format.dart';
 import 'package:vendor/utils/pdf_latin1.dart';
+import 'package:vendor/utils/print_language.dart';
 import 'package:vendor/utils/receipt_signature.dart';
 
 /// PDF receipt of one order (spec 7.6 / 8.4), built with syncfusion_flutter_pdf
@@ -55,9 +56,13 @@ class OrderReceiptPdf {
     return const [];
   }
 
-  /// The PDF's bytes; the admin's signature (F65) at the bottom.
+  /// The PDF's bytes; the admin's signature (F65) at the bottom. Made in a
+  /// language the PDF fonts can print ([PrintLanguage]): English while the
+  /// app is in Arabic.
   @visibleForTesting
-  static List<int> build(OrderDetailsController c, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none}) {
+  static List<int> build(OrderDetailsController c, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none}) => PrintLanguage.run(() => _build(c, logo, signature));
+
+  static List<int> _build(OrderDetailsController c, List<int> logo, ReceiptSignature signature) {
     final OrderModel order = c.orderModel.value;
     final CurrencyModel? currency = c.orderCurrency;
     String money(double value) => OrderReceiptPdf.money(value, currency);

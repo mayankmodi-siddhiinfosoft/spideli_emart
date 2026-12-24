@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer';
 
 import 'package:firebase_auth/firebase_auth.dart' as auth;
+import 'package:spideliworker/utils/app_update.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -19,6 +20,7 @@ import 'package:spideliworker/ui/chat_screen/chat_screen.dart';
 import 'package:spideliworker/ui/chat_screen/inbox_screen.dart';
 import 'package:spideliworker/ui/help_support_screen/help_support_screen.dart';
 import 'package:spideliworker/utils/fcm_token_reset.dart';
+import 'package:spideliworker/utils/task_job_rules.dart';
 import 'package:spideliworker/services/chat_sound.dart';
 
 /// Pushes that arrive while the app is in the background or killed.
@@ -168,6 +170,8 @@ class NotificationService {
 
   static void _onTap(Map<String, dynamic> data) {
     if (data.isEmpty) return;
+    // Client point 81: nothing opens over the "Update required" screen.
+    if (AppUpdate.blocking) return;
     if (MyAppState.currentUser == null || auth.FirebaseAuth.instance.currentUser == null) {
       _pendingTap = Map<String, dynamic>.from(data);
       return;
@@ -192,7 +196,7 @@ class NotificationService {
     try {
       switch (pushRouteFor(data)) {
         case PushRoute.booking:
-          unawaited(_openJob(value('orderId')));
+          unawaited(_openJob(value('orderId'), task: isTaskPush(data)));
         case PushRoute.jobList:
           _openJobList();
         case PushRoute.documents:
@@ -235,15 +239,23 @@ class NotificationService {
 
   /// A booking push (assigned, reassigned, cancelled, rejected): its details
   /// when the booking is still this worker's, else the job list
-  /// ([jobTapTarget]). Never throws.
-  static Future<void> _openJob(String orderId) async {
+  /// ([jobTapTarget]). A [task] push (client point 71) opens the job at its
+  /// Tasks section, also for a worker who does one of its tasks without
+  /// being the job's worker. Never throws.
+  static Future<void> _openJob(String orderId, {bool task = false}) async {
     bool? exists;
     String? assignedWorker;
+    bool doesATask = false;
+    final String? me = auth.FirebaseAuth.instance.currentUser?.uid;
     if (jobTapTarget(orderId: orderId) == JobTapTarget.details) {
       try {
         final snapshot = await FireStoreUtils.firestore.collection(PROVIDER_ORDER).doc(orderId).get().timeout(const Duration(seconds: 8));
         exists = snapshot.exists;
         assignedWorker = snapshot.data()?['workerId']?.toString();
+        if (task && snapshot.exists && me != null && (assignedWorker ?? '').isNotEmpty && assignedWorker != me) {
+          final mine = await snapshot.reference.collection(TaskJob.tasks).where('workerId', isEqualTo: me).limit(1).get().timeout(const Duration(seconds: 8));
+          doesATask = mine.docs.isNotEmpty;
+        }
       } catch (e) {
         // Offline or not readable: the details screen shows its own state.
         log("Tapped booking not read: $e");
@@ -254,12 +266,13 @@ class NotificationService {
         orderId: orderId,
         orderExists: exists,
         orderWorkerId: assignedWorker,
-        currentWorkerId: auth.FirebaseAuth.instance.currentUser?.uid,
+        currentWorkerId: me,
+        doesATask: doesATask,
       );
       if (target == JobTapTarget.details) {
         // Not deduplicated: a push for another booking opened from a booking's
         // details must still open (each screen has its own controller).
-        Get.to(() => const BookingDetailsScreen(), arguments: {"orderId": orderId.trim()}, preventDuplicates: false);
+        Get.to(() => const BookingDetailsScreen(), arguments: {"orderId": orderId.trim(), if (task) "tasks": true}, preventDuplicates: false);
       } else {
         _openJobList();
       }

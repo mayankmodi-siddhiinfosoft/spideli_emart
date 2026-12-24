@@ -12,6 +12,7 @@ import 'package:customer/models/order_model.dart';
 import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/address_format.dart';
+import 'package:customer/utils/print_language.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/traffic_pricing_rules.dart';
 import 'package:flutter/material.dart';
@@ -60,9 +61,16 @@ class OrderReceiptPdf {
   /// Bottom sheet with "Share" (WhatsApp, email ... via the share sheet) and
   /// "Download". The receipt is resolved first so both rows can be named for
   /// what the document actually is (WEB spec 8).
-  static Future<void> showOptions(BuildContext context, Future<ReceiptData> Function() data) async {
-    final ReceiptData receipt = await data();
+  ///
+  /// [data] loads what the receipt needs and gives what makes it, without
+  /// waiting. It is made now, twice: in the app's language for the sheet and
+  /// the share text, and for the PDF in a language its fonts can print
+  /// ([PrintLanguage]: English while the app is in Arabic).
+  static Future<void> showOptions(BuildContext context, Future<ReceiptData Function()> Function() data) async {
+    final ReceiptData Function() make = await data();
     if (!context.mounted) return;
+    final ReceiptData receipt = make();
+    final ReceiptData printed = PrintLanguage.run(make);
     final String what = receipt.documentTitle;
     showModalBottomSheet(
       context: context,
@@ -73,19 +81,19 @@ class OrderReceiptPdf {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ListTile(
-                  leading: Icon(Icons.share_outlined, color: AppThemeData.primary300),
+                  leading: Icon(Icons.share_outlined, color: AppThemeData.brandFor(Theme.of(ctx).brightness == Brightness.dark)),
                   title: Text("${"Share".tr} $what ${"(WhatsApp, email...)".tr}"),
                   onTap: () async {
                     Navigator.pop(ctx);
-                    await share(receipt);
+                    await share(receipt, printed);
                   },
                 ),
                 ListTile(
-                  leading: Icon(Icons.download_outlined, color: AppThemeData.primary300),
+                  leading: Icon(Icons.download_outlined, color: AppThemeData.brandFor(Theme.of(ctx).brightness == Brightness.dark)),
                   title: Text("${"Download".tr} $what (PDF)"),
                   onTap: () async {
                     Navigator.pop(ctx);
-                    await download(receipt);
+                    await download(receipt, printed);
                   },
                 ),
                 ListTile(leading: const Icon(Icons.close, color: Colors.grey), title: Text("Cancel".tr), onTap: () => Navigator.pop(ctx)),
@@ -95,8 +103,9 @@ class OrderReceiptPdf {
     );
   }
 
-  static Future<void> share(ReceiptData data) async {
-    final File? file = await _save(data);
+  /// Shares the PDF of [printed], [data] as the PDF prints it ([showOptions]).
+  static Future<void> share(ReceiptData data, ReceiptData printed) async {
+    final File? file = await _save(printed);
     if (file == null) return;
     try {
       await SharePlus.instance.share(
@@ -112,8 +121,9 @@ class OrderReceiptPdf {
     }
   }
 
-  static Future<void> download(ReceiptData data) async {
-    final File? file = await _save(data);
+  /// Saves the PDF of [printed], [data] as the PDF prints it ([showOptions]).
+  static Future<void> download(ReceiptData data, ReceiptData printed) async {
+    final File? file = await _save(printed);
     if (file == null) return;
     // The documents directory is private to the app; on Android also drop a
     // copy in the public Download folder (as the Store app does).
@@ -156,10 +166,17 @@ class OrderReceiptPdf {
   }
 
   // ---------------- data from the order screens ----------------
+  //
+  // Each loads what its receipt needs, then gives what makes the receipt,
+  // without waiting: [showOptions] makes it in two languages.
 
   /// Multivendor / e-commerce order (vendor_orders).
-  static Future<ReceiptData> fromOrder(OrderDetailsController c) async {
+  static Future<ReceiptData Function()> fromOrder(OrderDetailsController c) async {
     await RegionService.ensureLoaded();
+    return () => _order(c);
+  }
+
+  static ReceiptData _order(OrderDetailsController c) {
     final OrderModel order = c.orderModel.value;
     final CurrencyModel? currency = RegionService.currencyForRecord(order.regionId);
     final List<ReceiptItem> items = [];
@@ -231,15 +248,19 @@ class OrderReceiptPdf {
   }
 
   /// On-demand booking (provider_orders).
-  static Future<ReceiptData> fromProviderOrder(OnDemandOrderDetailsController c) async {
+  static Future<ReceiptData Function()> fromProviderOrder(OnDemandOrderDetailsController c) async {
     await RegionService.ensureLoaded();
     final OnProviderOrderModel order = c.onProviderOrder.value!;
+    final BookingTasksReceipt tasks = await loadTasks(order);
+    return () => _providerOrder(c, order, tasks);
+  }
+
+  static ReceiptData _providerOrder(OnDemandOrderDetailsController c, OnProviderOrderModel order, BookingTasksReceipt tasks) {
     final CurrencyModel? currency = RegionService.currencyForRecord(order.regionId);
     final double qty = order.quantity;
     final double unit = qty > 0 ? c.price.value / qty : c.price.value;
     final double extra = order.extraChargesTotal;
     final double platformFee = double.tryParse(order.platformFee ?? '') ?? 0;
-    final BookingTasksReceipt tasks = await loadTasks(order);
     final List<ReceiptTotal> totals = [
       ReceiptTotal('Item totals'.tr, c.price.value),
       if (c.discountAmount.value > 0) ReceiptTotal('Discount'.tr, -c.discountAmount.value),
@@ -328,9 +349,13 @@ class OrderReceiptPdf {
 
   // ---------------- PDF ----------------
 
-  /// The PDF's bytes; the admin's signature (F65) at the bottom.
+  /// The PDF's bytes; the admin's signature (F65) at the bottom. Made in a
+  /// language the PDF fonts can print ([PrintLanguage]): English while the
+  /// app is in Arabic. [d] is made in the same way ([showOptions]).
   @visibleForTesting
-  static List<int> build(ReceiptData d, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none}) {
+  static List<int> build(ReceiptData d, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none}) => PrintLanguage.run(() => _build(d, logo, signature));
+
+  static List<int> _build(ReceiptData d, List<int> logo, ReceiptSignature signature) {
     String money(double value) => pdfMoney(value, d.currency);
 
     final PdfDocument document = PdfDocument();

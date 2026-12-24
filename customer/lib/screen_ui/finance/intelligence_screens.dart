@@ -896,7 +896,7 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
         below: o.targetAmount > 0
             ? FinProgress(
                 value: o.progress,
-                label: '${"Raised".tr} ${FinanceMoney.format(o.raisedAmount, o.currency)} / ${FinanceMoney.format(o.targetAmount, o.currency)}',
+                label: '${"Raised".tr} ${ltr('${FinanceMoney.format(o.raisedAmount, o.currency)} / ${FinanceMoney.format(o.targetAmount, o.currency)}')}',
               )
             : null,
       ),
@@ -914,7 +914,7 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
           FinRow("Country".tr, IntelLabels.country(o.country).tr),
           FinRow("Type".tr, IntelLabels.type(o.type).tr),
           FinRow("Minimum ticket".tr, FinanceMoney.format(o.minTicket, o.currency)),
-          if (o.targetAmount > 0) FinRow("Raised".tr, '${FinanceMoney.format(o.raisedAmount, o.currency)} / ${FinanceMoney.format(o.targetAmount, o.currency)}'),
+          if (o.targetAmount > 0) FinRow("Raised".tr, ltr('${FinanceMoney.format(o.raisedAmount, o.currency)} / ${FinanceMoney.format(o.targetAmount, o.currency)}')),
           if (o.horizonMonths > 0) FinRow("Horizon".tr, FinanceUi.count(o.horizonMonths, "month", "months")),
           FinRow("Risk level".tr, '${RiskScale.label(o.riskLevel).tr} · ${ltr('${o.riskLevel}/7')}'),
           if (o.targetReturnPercent != null) FinRow("Target return (not guaranteed)".tr, InvestmentLabels.percent(o.targetReturnPercent)),

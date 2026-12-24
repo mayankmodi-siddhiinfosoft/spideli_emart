@@ -83,7 +83,7 @@ class CabHomeScreen extends StatelessWidget {
                                 tone: DsTone.danger,
                                 icon: Icons.account_balance_wallet_outlined,
                                 message:
-                                    "${'You must have at least'.tr} ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} ${'in your wallet to receive orders'.tr}",
+                                    "You must have at least @amount in your wallet to receive orders".trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
                               ),
                             );
                           } else if (ownerId != null && ownerId.isNotEmpty && ownerWallet < ownerMinDeposit) {
@@ -444,7 +444,7 @@ class CabHomeScreen extends StatelessWidget {
               controller.acceptOrder();
             } else {
               ShowToastDialog.showToast(
-                "${'You must have at least'.tr} ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} ${'in your wallet to receive orders'.tr}",
+                "You must have at least @amount in your wallet to receive orders".trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
               );
             }
           }
@@ -622,7 +622,7 @@ class CabHomeScreen extends StatelessWidget {
               ],
               const DsGap(DsSpace.md),
               const DsDivider(spacing: DsSpace.xs),
-              DsInfoRow(label: "Payment Type".tr, value: (order.paymentMethod ?? '').toLowerCase() == "cod" ? "Cash on delivery".tr : "Online".tr),
+              DsInfoRow(label: "Payment Type".tr, value: (order.paymentMethod ?? '').toLowerCase() == "cod" ? "Cash on delivery".tr : "payment_type_online".tr),
               DsInfoRow(label: "Ride Type".tr, value: order.rideType ?? ''),
               // The part of the fare the traffic added (client point 103).
               if (TrafficBill.chargeOf(order.trafficPricing) > 0)

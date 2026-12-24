@@ -42,6 +42,16 @@ rules_version = '2';
 // re_agencies, re_properties (+ private/ownership), re_requests, and on
 // users: agencyId the admin's, a property owner's sign-up, its sections and
 // services - APP-SPEC-RE-REAL-ESTATE-MODULE section 6, section 1.14;
+// 21 Dec 2026: Spideli Commodities - com_categories, com_products,
+// com_settings (signed-in read), com_items, com_interests, com_deals (reads
+// only: the admin and the website's server write them), the commodities
+// wallet lines the server's, and on users: commoditiesDocumentVerify the
+// admin's (an account only ever writes false on its own document) -
+// APP-SPEC-CO-COMMODITIES section 4, section 1.16;
+// 22 Dec 2026: Spideli Travel - tr_routes, tr_departures (signed-in read),
+// tr_bookings (its customer reads it); no client writes a tr_* document, and
+// tr_companies, tr_checkouts, tr_settings, tr_withdrawals stay the admin's -
+// APP-SPEC-TR-TRAVEL section 4, section 1.18;
 // 4 Dec 2026: F30 - account deletion (no client deletes a profile, a store,
 // an order, a wallet row or a payout; who owns an account is locked) -
 // section 1.11. Its profile and store deletes must be published ONLY WITH OR
@@ -315,6 +325,9 @@ service cloud.firestore {
         && txt(d, 'carrierId') == ''
         && txt(d, 'agencyId') == ''
         && !flag(d, 'carpoolDocumentVerify')
+        // Spideli Commodities (spec CO 4): absent or false only (a text
+        // 'true' or a 1 would pass a loose check of the flag).
+        && d.get('commoditiesDocumentVerify', false) == false
         && cpReviewKeysUntouched()
         && vendorIdOk()
         && !hasPlan(d)
@@ -370,6 +383,9 @@ service cloud.firestore {
               'agencyId',
               // Spideli Carpool (spec 4): the admin approves a customer as a driver.
               'carpoolDocumentVerify',
+              // Spideli Commodities (spec CO 2.7, 4): the admin approves a
+              // customer's Commodities documents.
+              'commoditiesDocumentVerify',
               // Carpool phase 1 2.7: the rating reviews add (cpReviewBumpOk only).
               'carpoolReviewSum', 'carpoolReviewCount', 'carpoolReviewLast',
               // Client point 104: the level is the admin job's, never the driver's.
@@ -461,6 +477,9 @@ service cloud.firestore {
         && (!('ownerId' in ch) || sameTxt('ownerId'))
         && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carpoolDocumentVerify' in ch) || notRaised('carpoolDocumentVerify'))
+        // Spideli Commodities (spec CO 4): the account writes only false (its
+        // document send), never true, null, a text or a deleted field.
+        && (!('commoditiesDocumentVerify' in ch) || val(newU(), 'commoditiesDocumentVerify') == false)
         && !ch.hasAny(cpReviewKeys())
         && (!('employeePermissionId' in ch) || sameTxt('employeePermissionId'))
         && (!('carrierId' in ch) || sameTxt('carrierId') || ownCarrierLinkOk())
@@ -507,6 +526,9 @@ service cloud.firestore {
         && (!('vendorID' in ch) || sameTxt('vendorID'))
         && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carpoolDocumentVerify' in ch) || sameFlag('carpoolDocumentVerify'))
+        // Spideli Commodities: never changed (absent == null; false is "being
+        // checked", absent "not sent": spec CO 2.7).
+        && (!('commoditiesDocumentVerify' in ch) || sameVal('commoditiesDocumentVerify'))
         && !ch.hasAny(cpReviewKeys())
         && (!('employeePermissionId' in ch) || sameTxt('employeePermissionId'))
         && (!('carrierId' in ch) || sameTxt('carrierId'))
@@ -558,6 +580,7 @@ service cloud.firestore {
         && (!('isAutoVerify' in ch) || notRaised('isAutoVerify'))
         && (!('agencyId' in ch) || sameTxt('agencyId'))
         && (!('carpoolDocumentVerify' in ch) || sameFlag('carpoolDocumentVerify'))
+        && (!('commoditiesDocumentVerify' in ch) || sameVal('commoditiesDocumentVerify'))
         && !ch.hasAny(cpReviewKeys())
         && (!('carrierId' in ch) || sameTxt('carrierId'))
         && (!('subscriptionPlanId' in ch) || sameTxt('subscriptionPlanId'))
@@ -621,6 +644,7 @@ service cloud.firestore {
       return !flag(d, 'isOwner') && !flag(d, 'isAutoVerify') && !flag(d, 'isDocumentVerify') && !hasPlan(d)
         && txt(d, 'carrierId') == '' && txt(d, 'agencyId') == '' && val(d, 'businessProfile') == null
         && !flag(d, 'carpoolDocumentVerify') && !d.keys().hasAny(cpReviewKeys())
+        && val(d, 'commoditiesDocumentVerify') == null
         && (val(d, 'wallet_amount') == null || d.wallet_amount == 0);
     }
 
@@ -1245,6 +1269,17 @@ service cloud.firestore {
         || id.matches('company_handover_.+_c|(refund|earning)_company_handover_.+');
     }
 
+    // Spideli Commodities (spec CO 2.8, 3.6): the buyer's payment
+    // (com_{dealId}_b), the seller's sale (com_{dealId}_s) and the buyer's
+    // refund (refund_com_{dealId}) are the website's and the admin's lines,
+    // as is any line naming a deal (cmdd_...): no app writes one.
+    function comWalletLine(d, id) {
+      let o = d.get('order_id', '');
+      return d.get('serviceType', '') == 'commodities-service'
+        || id.matches('(refund_)?com_.+')
+        || (o is string && o.matches('cmdd_.+'));
+    }
+
     match /wallet/{rowId} {
       allow get: if signedIn() && (
         resource == null
@@ -1258,11 +1293,13 @@ service cloud.firestore {
       // TODO: tie a row for someone else to an order the writer is part of.
       allow create: if signedIn() && request.resource.data.get('id', rowId) == rowId
         && (!cpWalletLine(request.resource.data, rowId) || isAdmin())
-        && (!crWalletLine(request.resource.data, rowId) || isAdmin());
+        && (!crWalletLine(request.resource.data, rowId) || isAdmin())
+        && (!comWalletLine(request.resource.data, rowId) || isAdmin());
       allow update: if signedIn() && (isBusinessActor() || isAdmin())
         && val(request.resource.data, 'user_id') == val(resource.data, 'user_id')
         && (isAdmin() || !(cpWalletLine(resource.data, rowId) || cpWalletLine(request.resource.data, rowId)))
-        && (isAdmin() || !(crWalletLine(resource.data, rowId) || crWalletLine(request.resource.data, rowId)));
+        && (isAdmin() || !(crWalletLine(resource.data, rowId) || crWalletLine(request.resource.data, rowId)))
+        && (isAdmin() || !(comWalletLine(resource.data, rowId) || comWalletLine(request.resource.data, rowId)));
       allow delete: if isAdmin();
     }
 
@@ -1641,7 +1678,7 @@ service cloud.firestore {
     match /brands/{id} { allow read: if true; allow write: if signedIn(); }
     match /coupons/{id} { allow read: if true; allow write: if signedIn(); }
     match /story/{id} { allow read: if true; allow write: if signedIn(); }
-    match /advertisements/{id} { allow read: if true; allow write: if signedIn(); }
+    // advertisements: client point #113, below the event checkouts.
     match /items_review/{id} { allow read: if true; allow write: if signedIn(); }
     match /foods_review/{id} { allow read: if true; allow write: if signedIn(); }
     match /menu_items/{id} { allow read: if true; allow write: if signedIn(); }
@@ -1741,9 +1778,36 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Store product subscriptions (website / customer app buy, store reads).
-    match /vendor_subscriptions/{id} { allow read, write: if signedIn(); }
-    match /vendor_subscription_payments/{id} { allow read, write: if signedIn(); }
+    // Store product subscriptions (APP-SPEC-STORE-PLANS-STORE-PAID, 23 Dec
+    // 2026): a purchase is recorded by the website's server only, which also
+    // credits the store and its owner (spec 2, 5); the Customer app no longer
+    // writes one (it will pay through the server's API). Reads unchanged
+    // (the customer's own, the Store app's vendorID query). The customer
+    // changes only their own subscription's pause, skipped days and cancel
+    // (StoreSubscriptionService.pause / resume / skipDay / unskipDay / cancel
+    // with the cancel reason fields); a cancelled one stays cancelled. The
+    // Store app only reads. Payments: the server's (and the admin's).
+    function storeSubCustomerUpdateOk() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
+      return txt(before, 'customerId') == uid() && txt(after, 'customerId') == uid()
+        && changed.hasOnly(['status', 'pausedFrom', 'pausedUntil', 'skippedDates', 'cancelledAt', 'autoRenew',
+          'cancelReason', 'cancelReasonCode', 'cancelledBy', 'cancelledByName', 'cancelAction'])
+        && (!changed.hasAny(['status']) || after.status in ['active', 'paused', 'cancelled'])
+        && (before.get('status', '') != 'cancelled' || after.get('status', '') == 'cancelled')
+        && (!changed.hasAny(['autoRenew']) || after.autoRenew == false)
+        && (!changed.hasAny(['skippedDates']) || after.skippedDates is list);
+    }
+    match /vendor_subscriptions/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if signedIn() && (isAdmin() || storeSubCustomerUpdateOk());
+    }
+    match /vendor_subscription_payments/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
 
     // -------------------------------------------------------------------------
     // Subscriptions a provider sells to its clients (client point 114,
@@ -1823,39 +1887,14 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // provider_subscription_checkouts/{psc_<autoId>}: the Customer app's
-    // purchase request (spec 3.5 / question 2, the F14 pattern), carried out
-    // by the website's server. The app creates exactly {id, planId,
-    // providerId, customerId, method, regionId, sectionId, source 'app',
-    // status 'created', createdAt = request.time} for itself, for an
-    // existing ENABLED plan of that provider, region and section ('' when
-    // the plan has none), never its own plan, and never an amount (the
-    // server prices it). Get: its customer (a missing request reads as
-    // missing: the app's server read after a lost create) and the admin;
-    // lists: the admin. No client update or delete (the server moves the
-    // status).
-    function provCheckoutOk(id) {
-      let d = request.resource.data;
-      let keys = ['id', 'planId', 'providerId', 'customerId', 'method', 'regionId', 'sectionId', 'source', 'status', 'createdAt'];
-      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
-        && d.id == id && id.matches('psc_[A-Za-z0-9]{1,64}')
-        && d.customerId == uid() && d.providerId is string && d.providerId != uid()
-        && d.method in ['wallet', 'mycoolpay', 'mypvit', 'sebpay_cm', 'sebpay_gn', 'pispi']
-        && d.source == 'app' && d.status == 'created' && d.createdAt == request.time
-        && d.planId is string && d.planId.matches('[^/]{1,128}') && exists(provPlanDoc(d.planId))
-        && provCheckoutPlanOk(d, get(provPlanDoc(d.planId)).data);
-    }
-    function provCheckoutPlanOk(d, plan) {
-      return plan.get('isEnable', false) == true && txt(plan, 'providerId') == d.providerId
-        && d.regionId is string && d.regionId == txt(plan, 'regionId')
-        && d.sectionId is string && d.sectionId == txt(plan, 'sectionId');
-    }
-
+    // provider_subscription_checkouts/{psc_<autoId>}: written by the website's
+    // server only (spec 3.5; 23 Dec 2026, the client: the app pays through
+    // the server's API, never by writing a request). Get: its customer (a
+    // missing one reads as missing) and the admin; lists and writes: the admin.
     match /provider_subscription_checkouts/{checkoutId} {
       allow get: if signedIn() && (resource == null || resource.data.customerId == uid() || isAdmin());
       allow list: if isAdmin();
-      allow create: if signedIn() && (provCheckoutOk(checkoutId) || isAdmin());
-      allow update, delete: if isAdmin();
+      allow write: if isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -1943,6 +1982,60 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if signedIn() && (eventCheckoutOk(checkoutId) || isAdmin());
       allow update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Store adverts and their payment (client point #113,
+    // .qa/specs/APP-SPEC-113-ADVERT-PAYMENT.md sections 3 and 4). Adverts stay
+    // public to read (the apps and the website show them). A store user (the
+    // owner, vendors.author, or one of its employees: managesStore) writes
+    // only its own stores' adverts, and never paymentStatus, payment or
+    // priority: the admin ranks and may mark paid, the website's server
+    // (Admin SDK, no rules) marks paid once paid. A new advert waits for the
+    // admin: status 'pending', priority 'N/A' (or none), unpaid. An edit
+    // sends it back to the admin ('updated'; a waiting one stays 'pending');
+    // pause / resume change only isPaused, pauseNote and updatedAt; a paid
+    // advert keeps its store. The admin writes anything.
+    // -------------------------------------------------------------------------
+    function advertDoc(id) { return /databases/$(database)/documents/advertisements/$(id); }
+    function advertCreateOk(id) {
+      let d = request.resource.data;
+      return d.vendorId is string && managesStore(d.vendorId) && d.get('id', id) == id
+        && d.status == 'pending' && d.get('priority', 'N/A') == 'N/A'
+        && d.get('paymentStatus', false) == false && !('payment' in d);
+    }
+    function advertUpdateOk() {
+      let d = request.resource.data;
+      let k = changedKeys();
+      return managesStore(txt(resource.data, 'vendorId')) && d.vendorId is string && managesStore(d.vendorId)
+        && !k.hasAny(['paymentStatus', 'payment', 'priority', 'id', 'createdAt', 'canceledNote'])
+        && (resource.data.get('paymentStatus', false) != true || !k.hasAny(['vendorId']))
+        && (d.status == 'updated' || (d.status == 'pending' && resource.data.status == 'pending')
+          || (!k.hasAny(['status']) && k.hasOnly(['isPaused', 'pauseNote', 'updatedAt'])));
+    }
+    match /advertisements/{id} {
+      allow read: if true;
+      allow create: if signedIn() && (advertCreateOk(id) || isAdmin());
+      allow update: if signedIn() && (advertUpdateOk() || isAdmin());
+      allow delete: if signedIn() && (managesStore(txt(resource.data, 'vendorId')) || isAdmin());
+    }
+
+    // advertisement_prices/{zoneId}: {zoneId, zoneName, prices {regionId:
+    // price of a day}, updatedAt}; the admin's.
+    match /advertisement_prices/{zoneId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // advertisement_checkouts/{adc_...}: written by the website's server only
+    // (spec 3.4; 23 Dec 2026, the client: the app pays through the server's
+    // API, .qa/specs/APP-PAYMENT-API-PROPOSAL.md, never by writing a request).
+    // Get: its payer and the store's users (a missing one reads as missing)
+    // and the admin; lists and writes: the admin.
+    match /advertisement_checkouts/{checkoutId} {
+      allow get: if signedIn() && (resource == null || resource.data.paidBy == uid() || managesStore(txt(resource.data, 'storeId')) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -2946,6 +3039,84 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // =========================================================================
+    // Spideli Commodities (APP-SPEC-CO-COMMODITIES section 4;
+    // .claude/FIRESTORE-RULES-DRAFT.md section 1.16). The admin panel writes
+    // the catalogue (com_categories, com_products) and the region settings
+    // (com_settings), checks and publishes the posts, makes, settles and
+    // cancels the deals; the website's server (Admin SDK, no rules) creates,
+    // edits, extends and withdraws the posts (the code from
+    // counters/com_items), records "I'm interested" (with the post's
+    // interestCount and the poster's notice) and takes the payments
+    // (com_checkouts, the wallet lines: comWalletLine). The apps only read: no
+    // client writes a com_* document. counters/{id} and com_checkouts/{id}
+    // have no match (the admin's wildcard at the end). The customer's
+    // documents are documents_verify/{uid} (below, as carpool's) with
+    // users.commoditiesDocumentVerify (privilegedKeys: the account writes
+    // only false; the admin's review sets true).
+    // KNOWN GAP (C6 / C7, section 1.16): a published post is read by every
+    // signed-in user and carries ownerId and photo links under
+    // commodities_items/{uid}/; users/{uid} is read by every signed-in user
+    // (section 4, item 2), so the poster can be named by anyone who reads
+    // Firestore directly. A deal names both sides to both sides. Rules cannot
+    // hide one field: closing it needs the server (spec question 3).
+    // -------------------------------------------------------------------------
+    match /com_categories/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /com_products/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /com_settings/{regionId} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    // A published post (status 'open') is read by every signed-in user (the
+    // home lists filter on sectionId and status == 'open'); any status by its
+    // poster (My posts filter on ownerId == me). A get of a missing post reads
+    // as missing (a notice's post the admin deleted). validUntil is not
+    // checked: the admin's hourly job expires the posts; the app hides a past
+    // one. Once a post leaves 'open', only its poster reads it (an interested
+    // customer or the other side of a deal no longer does).
+    match /com_items/{itemId} {
+      allow get: if signedIn() && (resource == null || resource.data.status == 'open' || resource.data.ownerId == uid() || isAdmin());
+      allow list: if signedIn() && (resource.data.status == 'open' || resource.data.ownerId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // "I'm interested": its author only (lists filter on userId == me), never
+    // the poster (C6). A missing one is refused, not read as missing: its id
+    // is sha1(itemId|uid), so "missing" would tell anyone who is interested.
+    match /com_interests/{interestId} {
+      allow read: if signedIn() && (resource.data.userId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // A deal: its buyer and its seller (lists filter on buyerId or sellerId);
+    // a missing one is refused.
+    match /com_deals/{dealId} {
+      allow read: if signedIn() && (resource.data.buyerId == uid() || resource.data.sellerId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // =========================================================================
+    // Spideli Travel (APP-SPEC-TR-TRAVEL section 4; .claude/FIRESTORE-RULES-DRAFT.md
+    // section 1.18). The admin panel and the Store panel (transport companies)
+    // keep the companies, routes, settings and withdrawals; the server's hourly
+    // job makes the departures; the website's server (Admin SDK, no rules)
+    // books, cancels, moves and boards the tickets and takes the payments
+    // (tr_checkouts, the wallet lines). The apps only read: no client writes
+    // a tr_* document. tr_companies (documents' links, commission),
+    // tr_checkouts, tr_settings and tr_withdrawals have no match: closed to
+    // every app, the admin's wildcard at the end.
+    // -------------------------------------------------------------------------
+    // Routes and departures: no private data; the search reads
+    // `sectionId == S` (+ `date == D` for the departures), a departure's page
+    // a get by id (a missing one reads as missing).
+    match /tr_routes/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /tr_departures/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    // A ticket: its customer only (My bus tickets lists `customerId == me`);
+    // a counter ticket (no customerId) and a missing one are refused.
+    match /tr_bookings/{code} {
+      allow read: if signedIn() && (resource.data.customerId == uid() || isAdmin());
+      allow write: if isAdmin();
+    }
+
     // People and money around them.
     // -------------------------------------------------------------------------
     // documents_verify/{id} - an account's uploaded documents (client point
@@ -2957,6 +3128,12 @@ service cloud.firestore {
     // provider reviews its workers (type 'worker') and the fleet owner its
     // company drivers (type 'driver'). The account flag (users /
     // providers_workers.isDocumentVerify) is guarded above.
+    // A customer's record (type 'customer', the Customer app) holds its
+    // Carpool and Commodities entries side by side (the module is the
+    // documents/{documentId}.type); their flags, users.carpoolDocumentVerify
+    // and users.commoditiesDocumentVerify, are guarded above. The app keeps
+    // the other entries as stored (CpRules.docUploadsWith, a transaction):
+    // the rules do not force it, and the 12 entries are for all modules.
     //
     // The reviewer link (providers_workers.providerId, users.ownerId) could be
     // forged before F30: a provider created providers_workers/{X} for a driver,
@@ -3325,8 +3502,11 @@ service cloud.firestore {
     // F35 added the borrower paying their guarantor back (guarantor_reimbursement:
     // the borrower's wallet -> the guarantor's wallet), with its loan_guarantor_debts
     // record; the guarantor's payment itself is the admin's (Admin SDK).
+    // F22 (client point 74) added a month of older history bought for the
+    // statement (statement_fee: the customer's wallet -> platform_{CUR}),
+    // with its statement_unlocks record (fStatementUnlockOk).
     function fClientTxTypes() {
-      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion|main_wallet_in|main_wallet_out|pocket_in|pocket_out|tontine_penalty|guarantor_reimbursement)$';
+      return '^(deposit|withdrawal|transfer|transfer_out|bill_payment|card_funding|card_fee|savings_contribution|savings_withdrawal|tontine_contribution|tontine_payout|loan_funding|loan_disbursement|loan_repayment|loan_lender_payout|loan_origination_fee|loan_insurance_premium|loan_insurance_brokerage|loan_interest_commission|loan_late_fee_share|investment_subscription|investment_commission|insurance_premium|insurance_insurer_share|conversion|main_wallet_in|main_wallet_out|pocket_in|pocket_out|tontine_penalty|guarantor_reimbursement|statement_fee)$';
     }
 
     // Postings paid by the user (from their wallet, or a gateway payment):
@@ -3336,14 +3516,15 @@ service cloud.firestore {
               'transfer_out': 'platform', 'bill_payment': 'platform', 'card_funding': 'platform', 'card_fee': 'platform',
               'savings_contribution': 'savings_goal', 'tontine_contribution': 'tontine_pot', 'loan_funding': 'loan',
               'loan_repayment': 'loan', 'investment_subscription': 'platform', 'investment_commission': 'platform',
-              'insurance_premium': 'platform', 'main_wallet_out': 'platform', 'tontine_penalty': 'wallet'};
+              'insurance_premium': 'platform', 'main_wallet_out': 'platform', 'tontine_penalty': 'wallet', 'statement_fee': 'platform'};
     }
     function fRecordOf() {
       return {'deposit': 'wallet_operations', 'withdrawal': 'wallet_operations', 'conversion': 'wallet_operations',
               'transfer': 'money_transfers', 'transfer_out': 'money_transfers', 'bill_payment': 'utility_payment_requests',
               'card_funding': 'card_funding_requests', 'card_fee': 'virtual_cards', 'savings_contribution': 'savings_contributions',
               'tontine_contribution': 'tontine_contributions', 'loan_funding': 'loan_fundings', 'loan_repayment': 'loan_repayments',
-              'investment_subscription': 'investment_subscriptions', 'insurance_premium': 'insurance_premiums'};
+              'investment_subscription': 'investment_subscriptions', 'insurance_premium': 'insurance_premiums',
+              'statement_fee': 'statement_unlocks'};
     }
     // A gateway payment may fund these directly (platform -> credit): the
     // deposit into the payer's wallet, and the group payments the app posts
@@ -4035,6 +4216,53 @@ service cloud.firestore {
       // No client update or delete: a move is reversed by the admin.
     }
 
+    // ---- Finance: paid statements (F22, client point 74, 22 Dec 2026) -------
+    // finance_settings/{regionId}_wallet.statements {enabled, freeDays,
+    // pricePerMonth}: history older than freeDays is paid, per calendar month
+    // and currency, and a month bought stays open for good. The customer buys
+    // a month in ONE batch: its statement_fee posting (their wallet ->
+    // platform_{CUR}, fWalletDebitOk -> fRecordOk) and
+    // statement_unlocks/{uid}_{CUR}_{YYYY-MM}, at exactly the region's price,
+    // in the shapes the app reads (StatementsConfig: enabled the boolean
+    // true, freeDays a whole number, the price a whole number from a {CUR: n}
+    // map or a plain number for the region's currency). F36: the wallet's
+    // switch; 'wallet' restriction. Create only (one per month: the id is
+    // fixed); a refund is the admin's reversal.
+    function fStatementUnlockOk(id) {
+      let d = request.resource.data;
+      let s = fRegionSettings(d.get('regionId', ''), 'wallet');
+      let st = s.get('statements', null);
+      let p = st is map ? st.get('pricePerMonth', null) : null;
+      return d.keys().hasOnly(['id', 'userId', 'regionId', 'currency', 'month', 'amount', 'txId', 'reference', 'createdAt'])
+        && d.keys().hasAll(['id', 'userId', 'regionId', 'currency', 'month', 'amount', 'txId', 'reference', 'createdAt'])
+        && d.id == id && d.userId == uid() && fCurOk(d.currency)
+        && d.month is string && d.month.matches('^20[0-9]{2}-(0[1-9]|1[0-2])$')
+        && id == uid() + '_' + d.currency + '_' + d.month
+        && d.createdAt == request.time && fStr(d.reference, 1, 40)
+        && fFinanceRegion(d.regionId) && fOn(s) && !fRestricted('wallet')
+        && st is map && st.get('enabled', false) == true && st.get('freeDays', null) is int
+        && fPos(d.amount)
+        && (p is map ? p.get(d.currency, 0) == d.amount
+            : (p is int && p == d.amount && fGet('currencies', fGet('regions', d.regionId).get('currencyId', '-')).get('code', '') == d.currency))
+        && fStatementPostingOk(id, d, fTx(d.txId));
+    }
+
+    // Its posting, created by this request: exactly the amount, from the
+    // caller's wallet (fWalletDebitOk) to platform_{CUR}.
+    function fStatementPostingOk(id, d, t) {
+      return fTxNow(d.txId) && t.type == 'statement_fee' && t.funding == 'wallet'
+        && t.source == {'kind': 'statement_unlocks', 'id': id} && t.currency == d.currency && t.reference == d.reference
+        && t.userIds == [uid()] && t.lines.size() == 2 && t.lines[0].amount == d.amount
+        && t.lines[1].accountId == 'platform_' + d.currency;
+    }
+
+    match /statement_unlocks/{unlockId} {
+      allow get: if signedIn() && (resource == null || resource.data.userId == uid());
+      allow list: if signedIn() && resource.data.userId == uid();
+      allow create: if signedIn() && fStatementUnlockOk(unlockId);
+      // No client update or delete: a refund is the admin's reversal.
+    }
+
     // ---- Finance: transfers and bills (design 3.3, 3.4) ---------------------
 
     function fTransferCreateOk(id) {
@@ -4293,11 +4521,15 @@ service cloud.firestore {
     function fGoalCreateOk(id) {
       let d = request.resource.data;
       let cfg = fRegionSettings(d.regionId, 'savings');
-      return d.keys().hasOnly(['id', 'ownerId', 'memberIds', 'invitedIds', 'name', 'purpose', 'description', 'currency', 'targetAmount', 'savedAmount', 'deadline', 'schedule', 'status', 'accountId', 'commissionPercent', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'ownerId', 'memberIds', 'invitedIds', 'name', 'purpose', 'description', 'currency', 'targetAmount', 'savedAmount', 'deadline', 'schedule', 'status', 'accountId', 'commissionPercent', 'commissionBeforeDeadlinePercent', 'commissionAfterDeadlinePercent', 'regionId', 'createdAt', 'updatedAt'])
         && fFinanceRegion(d.get('regionId', null))
         // F8: the region's commission on each payout, fixed at creation
         // (every new goal carries it; 0 when the region has none).
         && d.commissionPercent == fComPct(cfg.get('commissionPercent', 0))
+        // F84: the region's deadline rates, copied onto a goal with a
+        // deadline (each one the region has set; a blank one left out), never
+        // onto a goal without one.
+        && fGoalDeadlineRatesOk(d, cfg)
         && d.get('id', id) == id && d.ownerId == uid() && d.memberIds == [uid()]
         && d.get('invitedIds', []) is list && !(uid() in d.get('invitedIds', []))
         && (d.get('invitedIds', []).size() == 0 || cfg.get('groupGoals', false) == true)
@@ -4312,8 +4544,28 @@ service cloud.firestore {
         && fOn(cfg) && !fRestricted('savings');
     }
 
-    function fGoalInviteOk(o, n) {
-      let cfg = fRegionSettings(fRegionOf(o), 'savings');
+    // F84: a new goal [d] carries each deadline rate the region has set (a
+    // number; a blank one is left out) when it has a deadline (a timestamp),
+    // and none without one. (Written for cost: a refused goal is evaluated
+    // to the end, near the 1000-expression limit with its account.)
+    function fGoalDeadlineRatesOk(d, cfg) {
+      return d.get('deadline', null) is timestamp
+        ? d.get('commissionBeforeDeadlinePercent', null) == (cfg.get('commissionBeforeDeadlinePercent', null) is number ? fComPct(cfg.commissionBeforeDeadlinePercent) : null)
+          && d.get('commissionAfterDeadlinePercent', null) == (cfg.get('commissionAfterDeadlinePercent', null) is number ? fComPct(cfg.commissionAfterDeadlinePercent) : null)
+        : !d.keys().hasAny(['commissionBeforeDeadlinePercent', 'commissionAfterDeadlinePercent']);
+    }
+
+    // F84 (APP-SPEC-F84-SAVINGS-DEADLINE-COMMISSION): the commission rate a
+    // payout of goal [g] takes now: before its deadline its "before" rate,
+    // on or after it its "on or after" rate, either missing (every goal
+    // without deadline rates, or a blank side): the single commissionPercent
+    // (F8). A deadline that is not a timestamp (older goals may hold text)
+    // counts as passed, never an error.
+    function fGoalRateNow(g) {
+      return g.get((g.get('deadline', null) is timestamp && request.time < g.deadline) ? 'commissionBeforeDeadlinePercent' : 'commissionAfterDeadlinePercent', g.get('commissionPercent', 0));
+    }
+
+    function fGoalInviteOk(o, n, cfg) {
       return n.invitedIds is list && n.invitedIds.toSet().hasAll(o.get('invitedIds', [])) && n.invitedIds.size() == n.invitedIds.toSet().size()
         && !n.invitedIds.toSet().hasAny(o.memberIds) && cfg.get('groupGoals', false) == true
         && o.memberIds.size() + n.invitedIds.size() <= cfg.get('maxMembers', 10);
@@ -4322,12 +4574,12 @@ service cloud.firestore {
     // The invitee leaves invitedIds, and joins memberIds when accepting (an
     // active goal with room; F36: not while savings are off in the goal's
     // region). Declining stays open.
-    function fGoalRespondOk(o, n) {
+    function fGoalRespondOk(o, n, cfg) {
       return uid() in o.get('invitedIds', []) && !(uid() in n.invitedIds)
         && n.invitedIds.toSet() == o.invitedIds.toSet().difference([uid()].toSet())
         && (n.memberIds == o.memberIds
-            || (n.memberIds == o.memberIds.concat([uid()]) && o.status == 'active' && o.memberIds.size() < fRegionSettings(fRegionOf(o), 'savings').get('maxMembers', 10)
-                && fOn(fRegionSettings(fRegionOf(o), 'savings')) && !fRestricted('savings')));
+            || (n.memberIds == o.memberIds.concat([uid()]) && o.status == 'active' && o.memberIds.size() < cfg.get('maxMembers', 10)
+                && fOn(cfg) && !fRestricted('savings')));
     }
 
     // savedAmount moves only with a posting of this request on the goal's
@@ -4344,23 +4596,28 @@ service cloud.firestore {
               && n.savedAmount == o.savedAmount + t.lines[1].amount && n.status == o.status)
           || (t.type == 'savings_withdrawal' && t.lines[0].accountId == 'goal_' + id && o.ownerId == uid()
               && n.savedAmount == o.savedAmount - t.lines[0].amount && n.savedAmount >= 0
-              && t.lines[1].amount == t.lines[0].amount - fComOn(t.lines[0].amount, fComPct(o.get('commissionPercent', 0)))
+              && t.lines[1].amount == t.lines[0].amount - fComOn(t.lines[0].amount, fComPct(fGoalRateNow(o)))
               && (n.status == o.status
                   || (n.status == 'cancelled' && n.savedAmount == 0 && t.source == {'kind': 'savings_goals', 'id': id}))));
     }
 
+    // (The region's savings settings read once, cfg: a refused update is
+    // evaluated to the end, near the 1000-expression limit; F84.)
     function fGoalUpdateOk(id) {
       let o = resource.data;
       let n = request.resource.data;
       let ch = fChanged();
+      let cfg = fRegionSettings(fRegionOf(o), 'savings');
       return fStampCh(ch, n, 'updatedAt') && (
         // the owner's edits
         (ch.hasOnly(['name', 'description', 'deadline', 'schedule', 'updatedAt']) && o.ownerId == uid() && o.status == 'active'
-          && fStr(n.name, 1, 80) && fOptStr(n, 'description', 1000) && fDate(n.get('deadline', null)) && fScheduleOk(n.get('schedule', null), fRegionSettings(fRegionOf(o), 'savings')))
+          // F84: the deadline of a goal with deadline rates is fixed.
+          && (!ch.hasAny(['deadline']) || !o.keys().hasAny(['commissionBeforeDeadlinePercent', 'commissionAfterDeadlinePercent']))
+          && fStr(n.name, 1, 80) && fOptStr(n, 'description', 1000) && fDate(n.get('deadline', null)) && fScheduleOk(n.get('schedule', null), cfg))
         // the owner invites (arrayUnion)
-        || (ch.hasOnly(['invitedIds', 'updatedAt']) && o.ownerId == uid() && o.status == 'active' && fGoalInviteOk(o, n))
+        || (ch.hasOnly(['invitedIds', 'updatedAt']) && o.ownerId == uid() && o.status == 'active' && fGoalInviteOk(o, n, cfg))
         // the invitee answers
-        || (ch.hasOnly(['invitedIds', 'memberIds', 'updatedAt']) && fGoalRespondOk(o, n))
+        || (ch.hasOnly(['invitedIds', 'memberIds', 'updatedAt']) && fGoalRespondOk(o, n, cfg))
         // savedAmount with its posting
         || (ch.hasOnly(['savedAmount', 'lastTxId', 'status', 'cancelledAt', 'updatedAt']) && ch.hasAll(['savedAmount', 'lastTxId'])
             && fStampCh(ch, n, 'cancelledAt') && fGoalCounterOk(id, o, n))
@@ -4390,10 +4647,10 @@ service cloud.firestore {
     function fWithdrawalOk(id) {
       let d = request.resource.data;
       let g = fGet('savings_goals', d.goalId);
-      return d.keys().hasOnly(['id', 'goalId', 'userId', 'amount', 'paidAmount', 'commission', 'currency', 'destination', 'reason', 'status', 'reference', 'txId', 'createdAt', 'completedAt'])
+      return d.keys().hasOnly(['id', 'goalId', 'userId', 'amount', 'paidAmount', 'commission', 'commissionPercent', 'commissionRule', 'currency', 'destination', 'reason', 'status', 'reference', 'txId', 'createdAt', 'completedAt'])
         && d.get('id', id) == id && d.userId == uid() && fIdOk(d.goalId) && uid() in g.memberIds && g.status == 'active' && d.currency == g.currency
         && fPos(d.amount) && d.amount <= g.savedAmount && d.createdAt == request.time && fOptStr(d, 'reason', 500)
-        && ((d.status == 'requested' && !d.keys().hasAny(['txId', 'completedAt', 'paidAmount', 'commission']) && g.memberIds.size() > 1)
+        && ((d.status == 'requested' && !d.keys().hasAny(['txId', 'completedAt', 'paidAmount', 'commission', 'commissionPercent', 'commissionRule']) && g.memberIds.size() > 1)
           || (d.status == 'completed' && g.ownerId == uid() && g.memberIds.size() == 1 && fSoloWithdrawalOk(id, d, g)));
     }
 
@@ -4407,6 +4664,12 @@ service cloud.firestore {
         && fTxNow(d.txId) && t.type == 'savings_withdrawal' && t.source == {'kind': 'savings_withdrawals', 'id': id}
         && t.lines[0].accountId == 'goal_' + d.goalId && t.lines[0].amount == d.amount
         && d.paidAmount == t.lines[1].amount && d.commission == d.amount - d.paidAmount
+        // F84: the rate used, on a goal with deadline rates only: it gives
+        // the commission recorded, which the goal rule ties to the rate of
+        // the day (fGoalRateNow).
+        && (!d.keys().hasAny(['commissionPercent', 'commissionRule'])
+            || (d.commissionRule in ['before_deadline', 'after_deadline', 'flat'] && d.commission == fComOn(d.amount, fComPct(d.commissionPercent))
+                && g.keys().hasAny(['commissionBeforeDeadlinePercent', 'commissionAfterDeadlinePercent'])))
         && fAfter('savings_goals', d.goalId).get('lastTxId', '') == d.txId;
     }
 
@@ -4493,7 +4756,8 @@ service cloud.firestore {
     // both whole and > 0 or both absent (a tontine as before), only when the
     // region offers it (pot.enabled), at most pot.maxCycles (absent = no
     // limit); the contribution is exactly pot / duration and the tontine
-    // holds at least one member per cycle. A restart names the completed
+    // holds at least one member per cycle, or (client point 69) fewer places
+    // than cycles share the pot in whole rounds (fPotShareOk). A restart names the completed
     // tontine its creator continues (same region, currency, type and
     // sponsor), round = its round (absent = 1) + 1, when restart.enabled.
     // Nobody changes them afterwards (no update branch lists them; F32 will
@@ -4508,8 +4772,19 @@ service cloud.firestore {
     function fPotTermsOk(d, pot) {
       return fPos(d.get('potAmount', null)) && d.get('durationCycles', null) is int && d.durationCycles > 0
         && pot is map && pot.get('enabled', false) == true
-        && d.contributionAmount * d.durationCycles == d.potAmount && d.membersLimit >= d.durationCycles
+        && fPotShareOk(d)
         && (!(pot.get('maxCycles', null) is number) || d.durationCycles <= pot.maxCycles);
+    }
+    // How the pot is shared ([d]: durationCycles an int > 0). At least one
+    // place per cycle (F31): contribution = pot / durationCycles. Client
+    // point 69, fewer places than cycles: the cycles are whole rounds of the
+    // places and contribution = pot / membersLimit (each member receives the
+    // pot durationCycles / membersLimit times; every place is taken at the
+    // start, one beneficiary a cycle: fPlanOk).
+    function fPotShareOk(d) {
+      return d.membersLimit >= d.durationCycles
+        ? d.contributionAmount * d.durationCycles == d.potAmount
+        : d.durationCycles % d.membersLimit == 0 && d.contributionAmount * d.membersLimit == d.potAmount;
     }
     function fRestartOk(d, re, id) {
       return fIdOk(d.get('previousTontineId', null)) && d.get('round', null) is int
@@ -4565,11 +4840,13 @@ service cloud.firestore {
           && fGet('tontine_members', id + '_' + uid()).status == 'invited' && fAfter('tontine_members', id + '_' + uid()).status == 'active'
           && !fRestricted('tontines'))
         // an admin starts it: active, cycle 1, one cycle per member (created in this batch);
-        // F31: with a pot, durationCycles cycles, at least one member per cycle
+        // F31: with a pot, durationCycles cycles, at least one member per cycle;
+        // client point 69: fewer places than cycles (whole rounds, fPotShareOk), every place taken
         || (ch.hasOnly(['status', 'currentCycle', 'nextDueAt', 'startDate', 'startedAt', 'updatedAt']) && uid() in o.adminIds
           && o.status == 'forming' && n.status == 'active' && n.currentCycle == 1 && fStampCh(ch, n, 'startedAt')
           && o.memberIds.size() >= fRegionSettings(fRegionOf(o), 'tontines').get('minMembers', 2)
-          && o.memberIds.size() >= fCycles(o)
+          && (o.memberIds.size() >= fCycles(o)
+              || ('potAmount' in o && o.membersLimit < o.durationCycles && o.memberIds.size() == o.membersLimit))
           && fAfter('tontine_cycles', id + '_1').status == 'collecting'
           && fAfter('tontine_cycles', id + '_' + string(fCycles(o))).number == fCycles(o))
         // an admin moves on after paying the current cycle (same batch)
@@ -4619,7 +4896,7 @@ service cloud.firestore {
         && (!('membersLimit' in ch) || (d.membersLimit is int && d.membersLimit >= cfg.get('minMembers', 2) && d.membersLimit <= cfg.get('maxMembers', 30) && d.membersLimit >= members))
         && fOptStr(d, 'rules', 5000) && fDate(d.get('startDate', null))
         && (!('potAmount' in d) || (fPos(d.potAmount) && d.durationCycles is int && d.durationCycles > 0
-              && d.contributionAmount * d.durationCycles == d.potAmount && d.membersLimit >= d.durationCycles
+              && fPotShareOk(d)
               && (!ch.hasAny(['potAmount', 'durationCycles']) || fPotTermsOk(d, cfg.get('pot', {})))));
     }
     // A new penalty: offered and within the region's max; the grace days
@@ -4774,6 +5051,10 @@ service cloud.firestore {
     // branch lists them). Not checked (one write per cycle, no loop): that
     // a member is in one cycle only; the sizes add up to m, so a member twice
     // means another never paid (the admin's audit shows it).
+    // Client point 69: fewer members than cycles (every place taken at the
+    // start): one beneficiary a cycle. Not provable here either: that cycle
+    // k pays order[(k - 1) mod m], so each member durationCycles / m times
+    // (the admin's audit shows it).
     function fCycleCreateOk(cycleId) {
       let d = request.resource.data;
       let t = fGet('tontines', d.tontineId);
@@ -4790,7 +5071,7 @@ service cloud.firestore {
     function fPlanOk(d, m, dc) {
       let b = d.get('beneficiaryUserIds', null);
       return b is list && b.size() >= 1 && b.size() <= 6 && b.toSet().size() == b.size() && m.hasAll(b) && b[0] == d.beneficiaryUserId
-        && b.size() == math.floor(m.size() * d.number / dc) - math.floor(m.size() * (d.number - 1) / dc);
+        && b.size() == (m.size() < dc ? 1 : math.floor(m.size() * d.number / dc) - math.floor(m.size() * (d.number - 1) / dc));
     }
 
     function fCycleUpdateOk(cycleId) {
@@ -5255,15 +5536,52 @@ service cloud.firestore {
     // of the wrong type refuse: a number compared with anything else, or
     // toMillis() of anything but a timestamp, fails (a missing
     // maxInterestPercent too). Days in ms: 86400000; 31 days: 2678400000.
+    // F73 (APP-SPEC-F73-LOAN-DURATION-AND-INTEREST-TYPE section 4, 23 Dec
+    // 2026; it replaces the interestMode of client point 73's 22 Dec draft):
+    // interestType, how the rate is charged: 'per_duration' (a year over
+    // the loan's days, F38; missing, or anything but 'one_time', means it)
+    // or 'one_time' (once on the amount, only where bt.interestTypes lists
+    // it), the rate within that type's limits (one_time: minOneTimePercent,
+    // missing 0, to maxOneTimePercent; a missing highest rate refuses).
+    // durationChoice [dc]: the months of one of bt.durationMonths (the last
+    // date then at most dc x 31 days + 1 day ahead, durationMonths dc), or
+    // 'custom' (missing means it: a day on the calendar, F38's bounds).
+    // Neither changes after the request (no update branch of
+    // loan_applications lists them). A yearly rate where bt.interestTypes
+    // leaves it out, a day on the calendar with bt.durationsOnly and a
+    // listed duration beyond maxMonths (the admin's own list) are the app's
+    // checks only: the heaviest request (a group's, a guarantor, a credit
+    // score, a restriction for another scope) is near the 1000-expression
+    // limit.
+    // (Written for cost: any interestType but 'one_time' is a yearly rate,
+    // here, in fRateType and in the app; a durationChoice that is not a
+    // number is never in the list; a listed one's durationMonths is dc, so
+    // F38's range check is the calendar's only.)
     function fLoanTermsOk(d, bt) {
       let n = d.installmentCount;
       let months = bt.get('maxMonths', 12);
       let ahead = d.finalRepaymentDate.toMillis() - request.time.toMillis();
+      let dc = d.get('durationChoice', 'custom');
       return bt.get('enabled', false) == true && d.repaymentFrequency == 'custom'
-        && d.interestPercent >= bt.get('minInterestPercent', 0) && d.interestPercent <= bt.maxInterestPercent
+        && (d.get('interestType', '') == 'one_time'
+            ? 'one_time' in bt.get('interestTypes', []) && d.interestPercent >= bt.get('minOneTimePercent', 0) && d.interestPercent <= bt.maxOneTimePercent
+            : d.interestPercent >= bt.get('minInterestPercent', 0) && d.interestPercent <= bt.maxInterestPercent)
         && n is int && n >= 1 && n <= bt.get('maxInstallments', 12)
-        && ahead <= months * 2678400000 + 86400000 && ahead >= n * bt.get('minDaysBetween', 7) * 86400000 - 86400000
-        && d.durationMonths is int && d.durationMonths >= 1 && d.durationMonths <= months + 1;
+        && ahead >= n * bt.get('minDaysBetween', 7) * 86400000 - 86400000
+        // A day on the calendar: within the region's months; a listed
+        // duration: one of the region's, its last day within that many
+        // months, durationMonths that many.
+        && (dc == 'custom'
+            ? ahead <= months * 2678400000 + 86400000
+              && d.durationMonths is int && d.durationMonths >= 1 && d.durationMonths <= months + 1
+            : dc in bt.get('durationMonths', []) && d.durationMonths == dc && ahead <= dc * 2678400000 + 86400000);
+    }
+
+    // F73: how the rate of loan [l] is charged: 'one_time' when its
+    // interestType says so (without one, the interestMode of the 22 Dec 2026
+    // test builds), else 'per_duration' (as the app reads it).
+    function fRateType(l) {
+      return l.get('interestType', l.get('interestMode', '')) == 'one_time' ? 'one_time' : 'per_duration';
     }
 
     function fLoanApplyOk(id) {
@@ -5276,7 +5594,7 @@ service cloud.firestore {
       let vis = d.get('visibility', 'group');
       let ip = d.get('interestPercent', 0);
       let ps = cfg.get('purposes', []);
-      return d.keys().hasOnly(['id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'visibility', 'anonymous', 'interestPercent', 'salaryCap', 'guarantor', 'liablePartyId', 'scoreBand', 'fees', 'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['id', 'borrowerId', 'borrowerName', 'groupId', 'groupName', 'visibility', 'anonymous', 'interestPercent', 'salaryCap', 'guarantor', 'liablePartyId', 'scoreBand', 'fees', 'status', 'currency', 'amount', 'fundedAmount', 'outstandingAmount', 'repaidAmount', 'durationMonths', 'repaymentFrequency', 'termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'purpose', 'description', 'eligibleVoterIds', 'lenderIds', 'votes', 'documents', 'regionId', 'createdAt', 'updatedAt', 'interestType', 'durationChoice'])
         && fFinanceRegionOf(me, d.get('regionId', null))
         // F36: no new loan request while lending is off in its region (checked
         // first: a refusal stays cheap).
@@ -5297,7 +5615,7 @@ service cloud.firestore {
         // range); any other request without the three fields, a rate of 0 or
         // more (absent: 0) and the region's durations and frequencies.
         && (d.get('termsChosenByBorrower', false) == true ? fLoanTermsOk(d, cfg.get('borrowerTerms', {}))
-            : !d.keys().hasAny(['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate']) && ip is number && ip >= 0
+            : !d.keys().hasAny(['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestType', 'durationChoice']) && ip is number && ip >= 0
               && d.durationMonths in cfg.get('durationsMonths', []) && d.repaymentFrequency in cfg.get('repaymentFrequencies', []))
         && (ps.size() == 0 || d.purpose in ps)
         && d.votes == {'yes': 0, 'no': 0} && d.fundedAmount == 0 && d.outstandingAmount == 0 && d.get('repaidAmount', 0) == 0
@@ -5311,7 +5629,8 @@ service cloud.firestore {
     // F35: guarantorPaidAmount (what the guarantor paid) is the admin's: it
     // is in no key list below, nor in fLoanApplyOk's. F38: nor are the
     // terms (termsChosenByBorrower, installmentCount, finalRepaymentDate,
-    // interestPercent): set by the request, never changed by a client.
+    // interestPercent; F73: interestType, durationChoice): set by the
+    // request, never changed by a client, the borrower included.
     function fLoanUpdateOk(id) {
       let o = resource.data;
       let n = request.resource.data;
@@ -5443,13 +5762,14 @@ service cloud.firestore {
     // total is bounded by flat interest over the duration (+ rounding), and
     // the borrower accepts it explicitly. F38: a loan with the borrower's
     // terms has its own rate (interestPercent) and fAgreementTermsOk; the
-    // region's interest method either way.
+    // region's interest method either way. F73: interestType only on the
+    // agreement of such a loan.
     function fAgreementOk(loanId) {
       let d = request.resource.data;
       let l = fGet('loan_applications', loanId);
       let cfg = fRegionSettings(fRegionOf(l), 'lending');
       let own = l.get('termsChosenByBorrower', false) == true;
-      return d.keys().hasOnly(['loanId', 'borrowerId', 'version', 'principal', 'currency', 'interestMethod', 'annualInterestPercent', 'fee', 'totalRepayable', 'latePenaltyPercent', 'durationMonths', 'repaymentFrequency', 'terms', 'installments', 'createdAt', 'acceptedAt'])
+      return d.keys().hasOnly(['loanId', 'borrowerId', 'version', 'principal', 'currency', 'interestMethod', 'annualInterestPercent', 'fee', 'totalRepayable', 'latePenaltyPercent', 'durationMonths', 'repaymentFrequency', 'terms', 'installments', 'createdAt', 'acceptedAt', 'interestType'])
         && d.loanId == loanId && d.version == 1 && d.get('borrowerId', l.borrowerId) == l.borrowerId
         && l.status == 'funding' && fAfter('loan_applications', loanId).status == 'agreement_pending' && fLoanLender(l)
         && d.principal == l.amount && d.currency == l.currency
@@ -5463,7 +5783,7 @@ service cloud.firestore {
         && d.installments is list && d.installments.size() >= 1 && d.installments.size() <= 600
         && fPos(d.totalRepayable) && d.totalRepayable >= d.principal
         && (own ? fAgreementTermsOk(d, l, cfg)
-            : d.totalRepayable <= d.principal + math.ceil(float(d.principal) * d.annualInterestPercent * (l.durationMonths + 1) / 1200) + d.installments.size())
+            : !('interestType' in d) && d.totalRepayable <= d.principal + math.ceil(float(d.principal) * d.annualInterestPercent * (l.durationMonths + 1) / 1200) + d.installments.size())
         && d.get('acceptedAt', null) == null && fStamp(d, 'createdAt') && fOptStr(d, 'terms', 20000);
     }
 
@@ -5475,13 +5795,22 @@ service cloud.firestore {
     // + 1 day, + 1 minor unit per installment (rounding). Declining-balance
     // interest is less than flat. 3153600000000 = 36500 x 86400000 (a
     // percentage a year, in milliseconds). The region's minDaysBetween now
-    // (missing, or no borrowerTerms map any more: 7).
+    // (missing, or no borrowerTerms map any more: 7). F73: the agreement
+    // states the loan's interestType (fRateType; missing on the agreement:
+    // 'per_duration'; an older app that leaves it out of a 'one_time' loan's
+    // agreement is refused), and a rate charged once is bounded by the rate
+    // of the principal, whatever the days: principal + ceil(principal x
+    // rate / 100) + 1 an installment.
     function fAgreementTermsOk(d, l, cfg) {
       let bt = cfg.get('borrowerTerms', {});
       let ahead = l.finalRepaymentDate.toMillis() - request.time.toMillis();
       let least = l.installmentCount * (bt is map ? bt.get('minDaysBetween', 7) : 7) * 86400000;
+      let mode = fRateType(l);
       return d.repaymentFrequency == 'custom' && d.installments.size() == l.installmentCount
-        && d.totalRepayable <= d.principal + math.ceil(float(d.principal) * d.annualInterestPercent * ((ahead > least ? ahead : least) + 86400000) / 3153600000000.0) + d.installments.size();
+        && d.get('interestType', 'per_duration') == mode
+        && d.totalRepayable <= d.principal + (mode == 'one_time'
+              ? math.ceil(float(d.principal) * d.annualInterestPercent / 100)
+              : math.ceil(float(d.principal) * d.annualInterestPercent * ((ahead > least ? ahead : least) + 86400000) / 3153600000000.0)) + d.installments.size();
     }
 
     function fDisbursementOk(loanId) {
@@ -5624,7 +5953,8 @@ service cloud.firestore {
     // regionId when written, are the loan's. A Loan Centre copy (F25) takes its
     // loan's status, never 'funding' (the panel publishes it); from then on its
     // terms are the panel's, and it is not made again. F38: a copy that writes
-    // the borrower's terms or the rate states the loan's (fOfferTermsOk).
+    // the borrower's terms or the rate states the loan's (fOfferTermsOk);
+    // F73: interestType and durationChoice too.
     function fOfferWriteOk(loanId, ch) {
       let d = request.resource.data;
       let l = fGet('loan_applications', loanId);
@@ -5632,18 +5962,21 @@ service cloud.firestore {
         && (!('regionId' in ch) || d.get('regionId', null) == l.get('regionId', ''))
         && (fLoanCentre(l) && !(l.status in ['guarantor_pending', 'submitted', 'under_review', 'voting', 'rejected', 'cancelled'])
           ? fOfferPublishedOk(ch, d, l)
-          : ch.hasOnly(['loanId', 'groupId', 'visibility', 'amount', 'currency', 'durationMonths', 'repaymentFrequency', 'interestPercent', 'termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'purpose', 'scoreBand', 'status', 'fundedAmount', 'votes', 'votingEndsAt', 'regionId', 'createdAt', 'updatedAt'])
+          : ch.hasOnly(['loanId', 'groupId', 'visibility', 'amount', 'currency', 'durationMonths', 'repaymentFrequency', 'interestPercent', 'termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'purpose', 'scoreBand', 'status', 'fundedAmount', 'votes', 'votingEndsAt', 'regionId', 'createdAt', 'updatedAt', 'interestType', 'durationChoice'])
             && (!fLoanCentre(l) || (d.status == l.status && d.status != 'funding'))
-            && (!ch.hasAny(['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestPercent']) || fOfferTermsOk(d, l)));
+            && (!ch.hasAny(['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestPercent', 'interestType', 'durationChoice']) || fOfferTermsOk(d, l)));
     }
     // F38: termsChosenByBorrower, installmentCount and finalRepaymentDate are
     // the loan's (none on any other loan: absent, or false / null), and so is
     // the rate of a loan with the borrower's terms (lenders and voters see
-    // them before they fund or vote).
+    // them before they fund or vote). F73: interestType too (missing on
+    // the copy: 'per_duration'; the loan's: fRateType) and durationChoice
+    // (missing on either: none).
     function fOfferTermsOk(d, l) {
       return d.get('termsChosenByBorrower', false) == l.get('termsChosenByBorrower', false)
         && d.get('installmentCount', null) == l.get('installmentCount', null) && d.get('finalRepaymentDate', null) == l.get('finalRepaymentDate', null)
-        && (l.get('termsChosenByBorrower', false) != true || d.get('interestPercent', null) == l.interestPercent);
+        && (l.get('termsChosenByBorrower', false) != true || d.get('interestPercent', null) == l.interestPercent)
+        && d.get('interestType', 'per_duration') == fRateType(l) && d.get('durationChoice', null) == l.get('durationChoice', null);
     }
     function fOfferPublishedOk(ch, d, l) {
       return resource != null && ch.hasOnly(['status', 'fundedAmount', 'regionId', 'updatedAt'])

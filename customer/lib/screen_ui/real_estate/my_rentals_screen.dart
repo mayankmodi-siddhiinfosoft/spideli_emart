@@ -7,6 +7,7 @@ import 'package:customer/service/re_rentals_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/real_estate_records_rules.dart';
+import 'package:customer/utils/receipt_signature.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -472,6 +473,8 @@ class _RentalRentScreenState extends State<RentalRentScreen> {
                   const DsGap(DsSpace.sm),
                   DsButton.secondary(key: const Key('re_rent_declare'), label: "I already paid it".tr, icon: Icons.fact_check_outlined, expand: true, onPressed: () => openRentPage(r, action: 'declare')),
                 ],
+                // F65: a paid rent is a receipt: Spideli's signature at its end.
+                if (r.isPaid) const ReceiptSignatureBlock(),
               ],
             ),
           );

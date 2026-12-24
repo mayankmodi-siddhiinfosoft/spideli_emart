@@ -1,6 +1,7 @@
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:driver/app/auth_screen/login_screen.dart';
 import 'package:driver/app/auth_screen/phone_number_screen.dart';
+import 'package:driver/app/auth_screen/widgets/auth_language_button.dart';
 import 'package:driver/app/auth_screen/widgets/auth_shell.dart';
 import 'package:driver/app/terms_and_condition/terms_and_condition_screen.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -66,7 +67,7 @@ class SignupScreen extends StatelessWidget {
               : <SectionModel>[];
 
           return DsScaffold(
-            appBar: const DsAppBar(),
+            appBar: const DsAppBar(actions: [AuthLanguageButton()]),
             body: AuthShell(
               icon: Icons.person_add_alt_1_rounded,
               title: "Create an Account".tr,
@@ -687,7 +688,7 @@ class _ChoiceTile extends StatelessWidget {
           Icon(
             selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
             size: 20,
-            color: selected ? c.brand : c.textMuted,
+            color: selected ? c.brandStrong : c.textMuted,
           ),
         ],
       ),
@@ -773,7 +774,7 @@ class _CompanyFileRow extends StatelessWidget {
             ),
           ),
           PopupMenuButton<ImageSource>(
-            icon: Icon(Icons.add_a_photo_outlined, color: c.brand),
+            icon: Icon(Icons.add_a_photo_outlined, color: c.brandStrong),
             tooltip: "Camera".tr,
             onSelected: onPick,
             itemBuilder: (_) => [

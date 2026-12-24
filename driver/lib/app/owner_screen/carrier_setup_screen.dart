@@ -144,7 +144,7 @@ class CarrierSetupScreen extends StatelessWidget {
                                     children: [
                                       Row(
                                         children: [
-                                          Icon(Icons.place_outlined, size: 18, color: context.dsColors.brand),
+                                          Icon(Icons.place_outlined, size: 18, color: context.dsColors.brandStrong),
                                           const DsGap(DsSpace.xs),
                                           Expanded(
                                             child: Text(
@@ -155,10 +155,10 @@ class CarrierSetupScreen extends StatelessWidget {
                                         ],
                                       ),
                                       const DsGap(DsSpace.md),
-                                      _priceField(controller, errors, regionId, 'baseCharge', 'Base Charge'.tr, 'e.g. 500', required: true),
-                                      _priceField(controller, errors, regionId, 'perKmCharge', 'Distance price (per km)'.tr, 'e.g. 75', required: true),
-                                      _priceField(controller, errors, regionId, 'perKgCharge', 'Weight price (per kg)'.tr, 'e.g. 200', required: true),
-                                      _priceField(controller, errors, regionId, 'minimumCharge', 'Minimum Charge'.tr, 'e.g. 1000', required: true),
+                                      _priceField(controller, errors, regionId, 'baseCharge', 'Base Charge'.tr, 'e.g. @value'.trParams({'value': '500'}), required: true),
+                                      _priceField(controller, errors, regionId, 'perKmCharge', 'Distance price (per km)'.tr, 'e.g. @value'.trParams({'value': '75'}), required: true),
+                                      _priceField(controller, errors, regionId, 'perKgCharge', 'Weight price (per kg)'.tr, 'e.g. @value'.trParams({'value': '200'}), required: true),
+                                      _priceField(controller, errors, regionId, 'minimumCharge', 'Minimum Charge'.tr, 'e.g. @value'.trParams({'value': '1000'}), required: true),
                                       _priceField(controller, errors, regionId, 'volumetricDivisor', 'Volumetric Divisor'.tr, controller.regionHint(regionId, 'volumetricDivisor')),
                                       _priceField(controller, errors, regionId, 'homePickupCharge', 'Home Pickup Charge'.tr, controller.regionHint(regionId, 'homePickupCharge')),
                                       _priceField(controller, errors, regionId, 'pointDropoffCharge', 'Point Drop-off Charge'.tr, controller.regionHint(regionId, 'pointDropoffCharge')),
@@ -213,13 +213,13 @@ class CarrierSetupScreen extends StatelessWidget {
                           title: "Service Parameters".tr,
                           icon: Icons.tune_rounded,
                           children: [
-                            _numberField(controller, errors, 'maxWeight', 'Maximum Weight (kg)'.tr, 'e.g. 30'),
+                            _numberField(controller, errors, 'maxWeight', 'Maximum Weight (kg)'.tr, 'e.g. @value'.trParams({'value': '30'})),
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(child: _numberField(controller, errors, 'minDeliveryTime', 'Minimum Delivery Time'.tr, 'e.g. 1')),
+                                Expanded(child: _numberField(controller, errors, 'minDeliveryTime', 'Minimum Delivery Time'.tr, 'e.g. @value'.trParams({'value': '1'}))),
                                 const DsGap(DsSpace.md),
-                                Expanded(child: _numberField(controller, errors, 'maxDeliveryTime', 'Maximum Delivery Time'.tr, 'e.g. 3')),
+                                Expanded(child: _numberField(controller, errors, 'maxDeliveryTime', 'Maximum Delivery Time'.tr, 'e.g. @value'.trParams({'value': '3'}))),
                               ],
                             ),
                             DsDropdown<String>(

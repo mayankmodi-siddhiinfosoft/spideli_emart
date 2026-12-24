@@ -252,11 +252,16 @@ abstract final class FinanceGroupService {
             scheduleAmount: scheduleAmount,
             invitedIds: [for (final p in invitees) p.uid],
             commissionPercent: cfg.commissionPercent,
+            // F84: copied only onto a goal with a deadline (SavingsWrites.create).
+            commissionBeforeDeadlinePercent: cfg.commissionBeforeDeadlinePercent,
+            commissionAfterDeadlinePercent: cfg.commissionAfterDeadlinePercent,
           ), regionId));
           FinancePeople.push('savings_invite', [for (final p in invitees) p.uid], {'goalId': goalId}, {'goalName': name, 'inviterName': _myName});
           return goalId;
         }, checks: (key) => [GuardCheck('savings_goals/$key')], label: 'Request');
       });
+
+  static bool _sameInstant(DateTime a, DateTime? b) => b != null && a.millisecondsSinceEpoch == b.millisecondsSinceEpoch;
 
   /// The owner's changes (name, description, deadline, schedule).
   static Future<void> updateGoal(String goalId, {String? name, String? description, DateTime? deadline, String? frequency, int? scheduleAmount, bool clearSchedule = false}) =>
@@ -265,6 +270,8 @@ abstract final class FinanceGroupService {
         final g = await _goalNow(goalId);
         if (g.ownerId != uid) throw const FinanceException('permission_denied');
         if (!g.isActive) throw const FinanceException('invalid_state');
+        // F84: Spideli's commission depends on the deadline of such a goal.
+        if (deadline != null && g.hasDeadlineRates && !_sameInstant(deadline, g.deadline)) throw const FinanceException('deadline_fixed');
         await _commit(SavingsWrites.update(goalId,
             name: name, description: description, deadline: deadline, frequency: frequency, scheduleAmount: scheduleAmount, clearSchedule: clearSchedule));
       });
@@ -462,12 +469,13 @@ abstract final class FinanceGroupService {
 
   /// The user's own late contribution penalties (F23), those still owed
   /// first; [tontineId]: of one tontine. Filtered on userId only: no extra
-  /// index, and the rules can prove the user may read them.
+  /// index, and the rules can prove the user may read them. Client point 69:
+  /// never one the member would owe to themself ([TontinePenalty.payableTo]).
   static Stream<List<TontinePenalty>> myPenalties([String? tontineId]) =>
-      _db.collection('tontine_penalties').where('userId', isEqualTo: _uid).snapshots().map((s) => TontinePenalty.sorted([
+      _db.collection('tontine_penalties').where('userId', isEqualTo: _uid).snapshots().map((s) => TontinePenalty.sorted(TontinePenalty.payableTo([
             for (final d in s.docs)
               if (tontineId == null || d.data()['tontineId'] == tontineId) TontinePenalty.fromMap({...d.data(), 'id': d.id}, toDate),
-          ]));
+          ])));
 
   static Stream<List<Map<String, dynamic>>> payouts(String tontineId) => _db
       .collection('tontine_payouts')
@@ -546,6 +554,8 @@ abstract final class FinanceGroupService {
   ///
   /// F31: with [potAmount] and [durationCycles] (where the region offers
   /// them), [contributionAmount] must be exactly the pot / the duration.
+  /// Client point 69: with fewer places ([membersLimit]) than cycles, the
+  /// pot / the places, the cycles a multiple of the places.
   static Future<String> createTontine({
     required String name,
     required String description,
@@ -691,13 +701,14 @@ abstract final class FinanceGroupService {
       throw const FinanceException('invalid_state');
     }
     if (contributionAmount < cfg.minFor(currency)) throw const FinanceException('below_minimum');
-    // F31: both or neither, offered by the region, and a whole contribution.
+    // F31: both or neither, offered by the region, and a whole contribution
+    // (client point 69: of the places, when they are fewer than the cycles).
     if (potAmount > 0 || durationCycles > 0) {
       if (!cfg.potEnabled) throw const FinanceException('invalid_state');
       final String? problem = TontinePlan.problem(pot: potAmount, duration: durationCycles, membersLimit: membersLimit, cfg: cfg, currency: currency);
       if (problem == 'pot_below_minimum') throw const FinanceException('below_minimum');
-      if (problem != null || TontinePlan.contribution(potAmount, durationCycles) != contributionAmount) {
-        throw FinanceException('invalid_state', {'message': TontinePlan.message(problem ?? 'pot_not_whole').trParams(_potParams(cfg, currency, durationCycles))});
+      if (problem != null || TontinePlan.contribution(potAmount, durationCycles, members: membersLimit) != contributionAmount) {
+        throw FinanceException('invalid_state', {'message': TontinePlan.message(problem ?? 'pot_not_whole').trParams(_potParams(cfg, currency, durationCycles, members: membersLimit))});
       }
     }
     // F23: the penalty as the region offers it now.
@@ -705,13 +716,23 @@ abstract final class FinanceGroupService {
     if (penaltyProblem != null) throw FinanceException(penaltyProblem);
   }
 
-  /// The placeholders of [TontinePlan.message].
-  static Map<String, String> _potParams(TontineConfig cfg, String currency, int duration) => {
+  /// The placeholders of [TontinePlan.message] ([members]: the places, for
+  /// [TontinePlan.cyclesNotMultiple]).
+  static Map<String, String> _potParams(TontineConfig cfg, String currency, int duration, {int members = 0}) => {
         'max': '${cfg.potMaxCycles ?? ''}',
         'most': '${TontinePlan.maxPerCycle}',
         'min': FinanceMoney.format(cfg.minFor(currency), currency),
         'n': '$duration',
+        ...multipleParams(members, maxCycles: cfg.potMaxCycles),
       };
+
+  /// F69 §4.3: the placeholders of [TontinePlan.cyclesNotMultiple] for
+  /// [members] places: @m "3" and @list "3, 6, 9 or 12" (up to [maxCycles]).
+  static Map<String, String> multipleParams(int members, {int? maxCycles}) {
+    final List<String> d = [for (final n in TontinePlan.exampleDurations(members, maxCycles: maxCycles)) '$n'];
+    final String list = d.length < 2 ? d.join() : "@list or @last".trParams({'list': d.sublist(0, d.length - 1).join(', '), 'last': d.last});
+    return {'m': '$members', 'list': list};
+  }
 
   /// F31: the creator restarts the finished tontine [previousId] as a new one
   /// (`forming`, its own pot account, `previousTontineId` and `round`), with
@@ -976,7 +997,7 @@ abstract final class FinanceGroupService {
         final cfg = await tontineConfig(regionId: _regionOf(t0.regionId));
         final String? problem = TontineWrites.changeProblem(cfg, t0, next);
         if (problem != null && problem.startsWith('pot_')) {
-          throw FinanceException('invalid_state', {'message': TontinePlan.message(problem).trParams(_potParams(cfg!, t0.currency, durationCycles))});
+          throw FinanceException('invalid_state', {'message': TontinePlan.message(problem).trParams(_potParams(cfg!, t0.currency, durationCycles, members: membersLimit))});
         }
         if (problem != null) throw FinanceException(problem);
         final members0 = await _membersNow(tontineId);
@@ -1149,6 +1170,8 @@ abstract final class FinanceGroupService {
   /// random one), `active`, and every cycle. Members, amount and order are
   /// then fixed. F31, with a pot: the cycles of its duration, planned over
   /// the active members; refused with fewer active members than cycles.
+  /// Client point 69: with fewer places than cycles, refused until every
+  /// place is taken; the order is then repeated every round.
   static Future<void> start(String tontineId) => _write(() async {
         final String uid = _signedIn();
         final t = await _tontineNow(tontineId);
@@ -1166,10 +1189,14 @@ abstract final class FinanceGroupService {
         }
         final List<String> order = random ? TontineWrites.draw(t.memberIds) : [for (final m in positioned) m['userId'].toString()];
         final String? blocker = TontineActions.startBlocker(t, uid, cfg, order) ??
-            (t.hasPot && order.length < t.durationCycles ? TontinePlan.tooFewMembers : null) ??
+            (t.repeatsTurns && order.length != t.membersLimit ? TontinePlan.allMembersNeeded : null) ??
+            (t.hasPot && !t.repeatsTurns && order.length < t.durationCycles ? TontinePlan.tooFewMembers : null) ??
             (t.hasPot && TontinePlan.tooMany(order.length, t.durationCycles) ? TontinePlan.tooManyPerCycle : null);
-        if (blocker == TontinePlan.tooFewMembers || blocker == TontinePlan.tooManyPerCycle) {
-          throw FinanceException('invalid_state', {'message': blocker!.trParams({'n': '${t.durationCycles}', 'most': '${TontinePlan.maxPerCycle}'})});
+        if (blocker == TontinePlan.tooFewMembers || blocker == TontinePlan.tooManyPerCycle || blocker == TontinePlan.allMembersNeeded || blocker == TontinePlan.cyclesNotMultiple) {
+          final int n = blocker == TontinePlan.allMembersNeeded ? t.membersLimit : t.durationCycles;
+          throw FinanceException('invalid_state', {
+            'message': blocker!.trParams({'n': '$n', 'most': '${TontinePlan.maxPerCycle}', ...multipleParams(t.membersLimit, maxCycles: cfg.potMaxCycles)}),
+          });
         }
         if (blocker != null) throw const FinanceException('invalid_state');
         // Positions 1..n in the order the cycles follow (drawn, or a saved order with gaps).

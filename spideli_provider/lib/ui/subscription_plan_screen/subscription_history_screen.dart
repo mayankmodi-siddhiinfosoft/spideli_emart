@@ -82,15 +82,16 @@ class _HistoryCard extends StatelessWidget {
             ],
           ),
           const DsDivider(spacing: DsSpace.md),
-          _Fact(label: 'Validity'.tr, value: model.subscriptionPlan?.expiryDay == '-1' ? "Unlimited" : '${model.subscriptionPlan?.expiryDay ?? '0'}  Days'),
+          _Fact(label: 'Validity'.tr, value: model.subscriptionPlan?.expiryDay == '-1' ? "Unlimited".tr : '@count days'.trParams({'count': model.subscriptionPlan?.expiryDay ?? '0'})),
           _Fact(
             label: 'Price'.tr,
             value: amountShow(amount: model.subscriptionPlan?.price ?? '0'),
             emphasise: true,
           ),
-          _Fact(label: 'Payment Type'.tr, value: PaymentMethodLabel.of(model.paymentType ?? '')),
+          // The wallet is a word of the app; the gateways are brands.
+          _Fact(label: 'Payment Type'.tr, value: (model.paymentType ?? '').toLowerCase() == 'wallet' ? 'Wallet'.tr : PaymentMethodLabel.of(model.paymentType ?? '')),
           _Fact(label: 'Purchase Date'.tr, value: timestampToDateTime(model.subscriptionPlan!.createdAt!)),
-          _Fact(label: 'Expiry Date'.tr, value: model.expiryDate == null ? "Unlimited" : timestampToDateTime(model.expiryDate!), last: true),
+          _Fact(label: 'Expiry Date'.tr, value: model.expiryDate == null ? "Unlimited".tr : timestampToDateTime(model.expiryDate!), last: true),
         ],
       ),
     );

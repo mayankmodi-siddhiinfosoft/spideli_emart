@@ -888,6 +888,8 @@ void main() {
         repaymentFrequency: 'monthly',
         description: 'Stock',
         visibility: 'public',
+        // F41: the Loan Centre always asks for a guarantor.
+        guarantorUserId: 'g',
       ),
       made: () => exists('loan_applications/n1'),
     ),

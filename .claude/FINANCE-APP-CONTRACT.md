@@ -134,7 +134,9 @@ The dashboard's totals. The brief forbids client-side totals, so **the server ma
 
 ### 4.4 Statements (app only)
 
-"Download statement" builds a PDF in the app from the user's `ledger_transactions` in the chosen date range: totals in and out per currency, then one row per transaction. It is shared through the system share sheet. Nothing is written to the server.
+"Download statement" builds a PDF in the app from the user's `ledger_transactions` in the chosen date range: totals in and out per currency, then one row per transaction. It is shared through the system share sheet. Nothing is written to the server, except a month of older history bought (F22 below).
+
+**F22, paid statements (client point 74, 22 Dec 2026).** The admin's `finance_settings/{regionId}_wallet.statements` `{enabled, freeDays, pricePerMonth}` makes older history paid. It is on only for exactly these shapes (anything else is free, as before, so history that cannot be bought is never hidden; so is a customer whose read of `statement_unlocks` is refused, i.e. before the F22 rules are published): `enabled` the boolean `true`, `freeDays` a whole number (below 1 counts as 1), the currency's price a whole number above 0 from a `{CUR: n}` map (minor units) or a plain number for the region's currency. Free window: the last `freeDays` calendar days in the phone's local time, today included (1 = today since midnight). A posting older than that is shown, and put in the statement, only when its currency has no price or its local calendar month (`YYYY-MM`) is bought for that currency; the customer's own `statement_fee` postings and the admin's reversals of them (`type: reversal`, `source.kind: statement_unlocks`) always are. The statement opens its period picker on the free window; when the period holds older postings in months not bought, a sheet lists those months (a month without postings is never charged) with the total, Pay, "Free period only" (the statement then starts on the free window) and Cancel. Paying buys the months one after the other, each its own guarded request (F27) from the Finance wallet: ONE batch per month with the `statement_fee` posting (wallet → `platform_{CUR}`, `funding: wallet`, `source {kind: statement_unlocks, id}`, description `Account statement: YYYY-MM`, stored in English) and `statement_unlocks/{uid}_{CUR}_{YYYY-MM}` `{id, userId, regionId, currency, month, amount, txId, reference, createdAt}` (create only; a month stays open for good; the fixed id and the read-back make a retry after a lost answer free). Before paying: the `wallet` restriction, the region, the price read again (changed: `state_changed`) and the F36 wallet switch. The history lists (Wallet tab, Transactions, Home's recent activity, a pocket's history) hide the older postings and show one "Unlock {month}" row per month loaded, which opens the same payment. Dashboard totals and charts, and the transfers and bills lists, are unchanged. Field names to confirm against APP-SPEC-F22-PAID-STATEMENTS (never received) and the admin's Statement payments page (admin commit e05b41f).
 
 ---
 
@@ -332,6 +334,12 @@ Required: the app shows "Tontines are not available yet" when it is missing or i
 - Each cycle's status for EVERY member (group transparency). A member with no contribution record is shown pending, then overdue after `dueDate`; a `paid` record wins over an older `failed` one.
 - The pot = `contributionAmount × memberIds.length`.
 - The schedule: one cycle per member from `startDate`. Monthly keeps the day, clamped to the month's end.
+
+**Pot tontines with fewer places than cycles (client point 69, 16 Dec 2026).** Since F31 a tontine may carry `potAmount` (what a beneficiary receives at a turn) and `durationCycles` (the number of cycles), both set at creation (F32: changed before the start only as a change of terms). With `membersLimit >= durationCycles` nothing changed: contribution = `potAmount / durationCycles`, cycle k pays `floor(m k / d) - floor(m (k - 1) / d)` members (18 members, 12 cycles, pot 100,000). With fewer places than cycles:
+- `durationCycles` is a whole multiple of `membersLimit` ("The number of cycles must be a multiple of the number of members.") and the contribution is `potAmount / membersLimit` ("The pot must be divisible by the number of members.", with the nearest pots that divide);
+- every place is taken before the start ("All @n members must have joined before the tontine starts.");
+- each cycle pays one member: cycle k pays `order[(k - 1) mod membersLimit]` of the payout order (a random order is drawn once, at the start), the same order every round, so each member receives the pot `durationCycles / membersLimit` times ("Each member receives the pot @k times.") and the pot account is back to 0 after every cycle. Example: 3 members, 1,000 FCFA a month, pot 3,000, 12 cycles: each receives 3,000 four times (6 cycles: twice);
+- Spideli's commission is taken on every payout; the payouts of a member who is the only administrator wait for Spideli at each of their turns (the app suggests naming a co-administrator); a member late in their own turn is never charged a penalty owed to themself (the app hides such a record; the rules refuse paying it).
 
 App queries and indexes:
 
@@ -963,7 +971,7 @@ App code: `customer/lib/screen_ui/finance/transfer_screens.dart`, `customer/lib/
   "senderId": "<uid>", "senderName": "...", "recipientId": "<uid, internal only>",
   "participantIds": ["<senderId>", "<recipientId if internal>"],    // the app lists where participantIds contains the user
   "channel": "internal | mobile_money | wave | bank",
-  "recipient": { "email" | "phone" | "operator" + "number" | "bankCode" + "bankName" + "accountMasked" + "holderName" },
+  "recipient": { "email" | "phone" | "userId" | "operator" + "number" | "bankCode" + "bankName" + "accountMasked" + "holderName" },  // userId: a Spideli user found by their QR code (client point 63)
   "recipientName": "...", "recipientVerified": true,               // the name the server / provider verified
   "currency": "XAF", "amount": 10000, "fee": 150, "total": 10150, "receiveAmount": 10000,
   "note": "...", "status": "...", "reason": "...", "reference": "SPT-...", "providerReference": "...",
@@ -976,11 +984,13 @@ App code: `customer/lib/screen_ui/finance/transfer_screens.dart`, `customer/lib/
 
 **`transfer_beneficiaries/{id}`**: `{ userId, channel, displayName, detail (masked), recipient (as sent by the app, for re-use), lastUsedAt }`. Saved by the server when `saveBeneficiary` is true.
 
+**Internal recipient by QR code (client point 63, 16 Dec 2026):** every user's "My QR code" holds only the text `SPDPAY:{uid}` (no name, phone, e-mail or amount; `uid` matches `^[A-Za-z0-9_-]{1,128}$`, prefix case-sensitive). The app scans it and sends `recipient: { "userId": "<uid>" }`; it is checked like an e-mail or phone (`users/{uid}`: missing, `isDeleted`, `active: false` or not a customer → `recipient_not_found`; the sender → `self_transfer`), and the name shown is always the account's. A beneficiary saved from it keeps `recipient { userId }` with `detail: ""`. "From contacts" fills the Phone field: `+…` as is (`00` = `+`), a national number with the sender's `countryCode` in front unless it starts with 0; a `phoneNumber` stored with its `+code` is found by the whole or the national number. The website can show the same code and accept `{ userId }` rows.
+
 ### 15.3 Transfer callables
 
 | Function | Request | Server checks |
 |---|---|---|
-| `transferCreate` | `{ channel, amount, currency, recipient, note?, saveBeneficiary }` -> `{ transferId }` | KYC-verified; channel enabled; min / max / daily limits (`daily_limit_exceeded`); **recipient validation**: an existing active Spideli user for `internal` (`recipient_not_found`), never the sender (`self_transfer`), and a name lookup at the operator / bank where available (`recipient_invalid`); compute the fee; `awaiting_confirmation` |
+| `transferCreate` | `{ channel, amount, currency, recipient, note?, saveBeneficiary }` -> `{ transferId }` | KYC-verified; channel enabled; min / max / daily limits (`daily_limit_exceeded`); **recipient validation**: an existing active Spideli user for `internal`, by `email`, `phone` or `userId` (`recipient_not_found`), never the sender (`self_transfer`), and a name lookup at the operator / bank where available (`recipient_invalid`); compute the fee; `awaiting_confirmation` |
 | `transferConfirm` | `{ transferId, payment, idempotencyKey }` -> payment reply (section 8.4) | the sender; `awaiting_confirmation` and before `expiresAt` (`request_expired`); `auth_time` when ≥ `reauthAbove`; balance check for `wallet`; then `pending` → `processing` |
 | `transferCancel` | `{ transferId }` | the sender; `awaiting_confirmation` / `pending` only |
 | `transferDeleteBeneficiary` | `{ beneficiaryId }` | the owner |

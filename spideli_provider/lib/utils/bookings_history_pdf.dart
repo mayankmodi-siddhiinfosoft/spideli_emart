@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/utils/booking_receipt_pdf.dart';
 import 'package:spideliprovider/utils/bookings_export.dart';
+import 'package:spideliprovider/utils/print_language.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:spideliprovider/utils/pdf_latin1.dart';
 
@@ -51,7 +52,8 @@ class BookingsHistoryPdf {
   }
 
   static String periodLabel(ExportRange range) {
-    final DateFormat f = DateFormat('dd MMM yyyy');
+    // English dates, as before the app's dates followed its language (23 Dec 2026).
+    final DateFormat f = DateFormat('dd MMM yyyy', 'en_US');
     return '${f.format(range.from)} - ${f.format(range.to)}';
   }
 
@@ -61,10 +63,24 @@ class BookingsHistoryPdf {
   }
 
   /// The PDF bytes.
+  ///
+  /// In English when the app is in Arabic: the PDF fonts cannot write Arabic
+  /// letters ([PrintLanguage]). Every text of the document is worked out in
+  /// here, the rows' statuses too: [BookingExportRow.statusLabel] was
+  /// translated when the rows were made, in the app's language.
   static List<int> build({
     required ExportRange range,
     required List<BookingExportRow> rows,
     BookingStatusFilter status = BookingStatusFilter.all,
+    User? provider,
+    required DateTime generatedAt,
+  }) =>
+      PrintLanguage.run(() => _build(range: range, rows: rows, status: status, provider: provider, generatedAt: generatedAt));
+
+  static List<int> _build({
+    required ExportRange range,
+    required List<BookingExportRow> rows,
+    required BookingStatusFilter status,
     User? provider,
     required DateTime generatedAt,
   }) {
@@ -119,7 +135,7 @@ class BookingsHistoryPdf {
     if (name.isNotEmpty) pair('Provider'.tr, name);
     pair('Period'.tr, periodLabel(range));
     pair('Status'.tr, pdfLabel(status.labelKey));
-    pair('Generated on'.tr, DateFormat('dd MMM yyyy, HH:mm').format(generatedAt));
+    pair('Generated on'.tr, DateFormat('dd MMM yyyy, HH:mm', 'en_US').format(generatedAt));
     y += 6;
     page.graphics.drawLine(rulePen, Offset(0, y), Offset(width, y));
     y += 8;
@@ -163,7 +179,7 @@ class BookingsHistoryPdf {
       );
     }
 
-    final DateFormat dateFormat = DateFormat('dd MMM yyyy HH:mm');
+    final DateFormat dateFormat = DateFormat('dd MMM yyyy HH:mm', 'en_US');
     for (int r = 0; r < rows.length; r++) {
       final BookingExportRow row = rows[r];
       final PdfGridRow gridRow = grid.rows.add();
@@ -171,7 +187,7 @@ class BookingsHistoryPdf {
         dateFormat.format(row.createdAt),
         row.shortId,
         row.hourly ? '${row.service} (${'Hourly'.tr})' : row.service,
-        row.statusLabel,
+        bookingStatusLabel(row.status),
         BookingReceiptPdf.pdfMoney(row.amount, row.currency),
       ];
       for (int i = 0; i < cells.length; i++) {

@@ -76,11 +76,13 @@ class DsToneColors {
 /// palette follows light / dark mode and any [DsAccentScope] above you.
 ///
 /// **Brand = active service section.** [brand] is read at call time from
-/// `AppThemeData.primary300`, which the app sets from Firestore
-/// (`globalSettings.app_customer_color` at start-up, then the tapped
-/// section's `color` in `ServiceListController.onServiceTap`). So inside a
-/// service (food, e-commerce, cab, parcel, rental, on-demand) `c.brand` is that
-/// service's color, exactly like the legacy `AppThemeData.primary300` usages.
+/// `AppThemeData.primary300`: the app's own brand, the logo's black (near-white
+/// in dark mode, `AppThemeData.brandFor`), until a service is opened, then the
+/// tapped section's Firestore `color` (`ServiceListController.onServiceTap`).
+/// So inside a service (food, e-commerce, cab, parcel, rental, on-demand)
+/// `c.brand` is that service's color, exactly like the legacy
+/// `AppThemeData.primary300` usages. The admin's `app_customer_color` is no
+/// longer applied.
 /// Use [sectionAccent] for an explicit section palette (e.g. service tiles).
 ///
 /// ```dart
@@ -115,8 +117,9 @@ class DsColors {
 
   // ---------------------------------------------------------------- brand
   /// Brand color: the active service section's color (runtime value of
-  /// `AppThemeData.primary300`), or the [DsAccentScope] override.
-  Color get brand => _brandOverride ?? AppThemeData.primary300;
+  /// `AppThemeData.primary300`), or the [DsAccentScope] override. With no
+  /// section it is the logo's black, near-white in dark mode.
+  Color get brand => _brandOverride ?? AppThemeData.brandFor(isDark);
   Color get primary => brand;
 
   /// Darker (light mode) / lighter (dark mode) brand used for pressed states

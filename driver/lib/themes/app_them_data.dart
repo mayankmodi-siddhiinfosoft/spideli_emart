@@ -219,7 +219,14 @@ class AppThemeData {
   static const Color primary50 = Color(0xFFEAFBF3);
   static const Color primary100 = Color(0xFFAAEFCF);
   static const Color primary200 = Color(0xFF6AE2AB);
-  static Color primary300 = Color(0xFF1E955E);
+
+  /// The brand: the green of the Drivers logo (Dec 2026 logos). The client
+  /// wants the app to match its logo, so the admin's colour setting
+  /// (`globalSettings.app_driver_color`) is no longer applied.
+  static const Color logoBrand = Color(0xFF55D400);
+
+  /// The brand every screen reads (`context.dsColors.brand`).
+  static Color primary300 = logoBrand;
   static const Color primary400 = Color(0xFF1E955E);
   static const Color primary500 = Color(0xFF115536);
   static const Color primary600 = Color(0xFF04150E);

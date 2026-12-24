@@ -112,7 +112,7 @@ class _DriverCashSettlementScreenState extends State<DriverCashSettlementScreen>
                 }
               } catch (e) {
                 ShowToastDialog.closeLoader();
-                TransactionGuard.show(e, refused: 'Error: $e');
+                TransactionGuard.show(e, refused: 'Error: @error'.trParams({'error': '$e'}));
               }
             },
             child: Text('Submit'.tr),
@@ -160,7 +160,7 @@ class _DriverCashSettlementScreenState extends State<DriverCashSettlementScreen>
                             const DsGap(DsSpace.xs),
                             Text(
                               Constant.amountShow(amount: summary.outstandingBalance.toString()),
-                              style: t.metric.withColor(summary.outstandingBalance > 0 ? c.danger : c.brand),
+                              style: t.metric.withColor(summary.outstandingBalance > 0 ? c.danger : c.brandStrong),
                             ),
                             const DsGap(DsSpace.xs),
                             Text(
@@ -345,7 +345,7 @@ class _DriverCashSettlementScreenState extends State<DriverCashSettlementScreen>
                     child: Padding(
                       padding: const EdgeInsets.only(left: DsSpace.sm),
                       child: Text(
-                        'Reason: ${tx.rejectionReason}',
+                        'Reason: @reason'.trParams({'reason': tx.rejectionReason!}),
                         style: t.caption.withColor(c.danger),
                         textAlign: TextAlign.end,
                       ),

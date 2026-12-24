@@ -292,7 +292,7 @@ class CrRouteCard extends StatelessWidget {
                     Text(
                       priceLine!,
                       key: Key('cr_route_price_${r.id}'),
-                      style: t.title.copyWith(color: c.brand),
+                      style: t.title.copyWith(color: c.brandStrong),
                     )
                   else
                     DsBadge(label: CrRules.routeStatusLabel(r.status).tr, tone: crRouteTone(r.status), small: true),

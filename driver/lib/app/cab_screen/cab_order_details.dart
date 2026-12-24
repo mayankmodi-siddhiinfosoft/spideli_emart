@@ -95,7 +95,7 @@ class CabOrderDetails extends StatelessWidget {
               label: 'Order Id:'.tr,
               id: order.id.toString(),
               copiedMessage: "Order ID copied to clipboard".tr,
-              trailing: DsStatusChip(label: order.status.toString(), status: order.status),
+              trailing: DsStatusChip(label: order.status.toString().tr, status: order.status),
             ),
           ),
         ],

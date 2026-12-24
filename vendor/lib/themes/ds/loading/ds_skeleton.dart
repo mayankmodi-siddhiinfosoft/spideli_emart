@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' show Trans;
 import 'package:shimmer/shimmer.dart';
 
 import '../foundation/ds_responsive.dart';
@@ -16,7 +17,7 @@ class DsShimmer extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = DsColors.of(context);
     return Semantics(
-      label: 'Loading',
+      label: 'Loading'.tr,
       liveRegion: true,
       child: ExcludeSemantics(
         child: Shimmer.fromColors(

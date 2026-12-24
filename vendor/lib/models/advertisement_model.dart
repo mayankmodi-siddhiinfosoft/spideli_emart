@@ -22,6 +22,12 @@ class AdvertisementModel {
   String? canceledNote;
   String? pauseNote;
 
+  /// Client point #113 (spec 3.3): what the website's server wrote once the
+  /// advert was paid online ({amount, currency, days, pricePerDay, zoneId,
+  /// regionId, method, methodLabel, reference, paidAt}). Read only: never in
+  /// [toJson], the app never writes it.
+  Map<String, dynamic>? payment;
+
   AdvertisementModel({
     this.coverImage,
     this.createdAt,
@@ -43,6 +49,7 @@ class AdvertisementModel {
     this.updatedAt,
     this.canceledNote,
     this.pauseNote,
+    this.payment,
   });
 
   factory AdvertisementModel.fromJson(Map<String, dynamic> json) {
@@ -67,6 +74,7 @@ class AdvertisementModel {
       updatedAt: json['updatedAt'],
       canceledNote: json['canceledNote'],
       pauseNote: json['pauseNote'],
+      payment: json['payment'] is Map ? Map<String, dynamic>.from(json['payment'] as Map) : null,
     );
   }
 

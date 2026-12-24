@@ -19,11 +19,18 @@ import 'package:intl/intl.dart';
 class RideReceiptPdf {
   RideReceiptPdf._();
 
-  static final DateFormat _dateFormat = DateFormat('MMM dd, yyyy hh:mm aa');
+  /// Made each time, in the language of the receipt being made (a DateFormat
+  /// keeps the one it was made in): see [OrderReceiptPdf.showOptions].
+  static DateFormat get _dateFormat => DateFormat('MMM dd, yyyy hh:mm aa');
 
-  /// Cab ride or intercity ride (`rides`).
-  static Future<ReceiptData> fromCabOrder(CabOrderDetailsController c) async {
+  /// Cab ride or intercity ride (`rides`). Like every `from...`: loads what
+  /// the receipt needs, then gives what makes it ([OrderReceiptPdf.showOptions]).
+  static Future<ReceiptData Function()> fromCabOrder(CabOrderDetailsController c) async {
     await RegionService.ensureLoaded();
+    return () => _cabOrder(c);
+  }
+
+  static ReceiptData _cabOrder(CabOrderDetailsController c) {
     final CabOrderModel order = c.cabOrder.value;
     final bool intercity = order.rideType == 'intercity';
     // No driver while the dispatch is still looking for one: a driver who was
@@ -82,8 +89,12 @@ class RideReceiptPdf {
   }
 
   /// Car rental booking (`rental_orders`).
-  static Future<ReceiptData> fromRentalOrder(RentalOrderDetailsController c) async {
+  static Future<ReceiptData Function()> fromRentalOrder(RentalOrderDetailsController c) async {
     await RegionService.ensureLoaded();
+    return () => _rentalOrder(c);
+  }
+
+  static ReceiptData _rentalOrder(RentalOrderDetailsController c) {
     final RentalOrderModel order = c.order.value;
     final UserModel? driver = !BookingStatusTabs.driverAccepted(order.status, order.driverId, order.driver?.id) ? null : order.driver ?? c.driverUser.value;
     final double platformFee = double.tryParse(order.platformFee ?? '') ?? 0;

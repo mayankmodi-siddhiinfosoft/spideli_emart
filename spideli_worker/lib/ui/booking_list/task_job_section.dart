@@ -13,12 +13,18 @@ import 'package:spideliworker/utils/task_job_rules.dart';
 /// The tasks of a job over several days, on the booking: its progress and the
 /// list, live.
 class TaskJobSection extends StatelessWidget {
-  const TaskJobSection({super.key, required this.order});
+  const TaskJobSection({super.key, required this.order, this.focus = false});
 
   final OnProviderOrderModel order;
 
+  /// The job was opened from a push about one of its tasks (client point 71):
+  /// the section scrolls into view once.
+  final bool focus;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => focus ? ScrollIntoViewOnce(key: ValueKey('tasks-${order.id}'), child: _section(context)) : _section(context);
+
+  Widget _section(BuildContext context) {
     final t = context.dsText;
     final int done = order.tasksDone;
     final int count = order.tasksCount;
@@ -109,4 +115,31 @@ class TaskStatusBadge extends StatelessWidget {
     if (task.isInProgress) return DsBadge(label: "In progress".tr, tone: DsTone.info, small: true);
     return DsBadge(label: "Pending".tr, small: true);
   }
+}
+
+/// Scrolls [child] to the top of the screen once, after the cards above it
+/// have their size: a tapped task push opens the job at its Tasks section.
+class ScrollIntoViewOnce extends StatefulWidget {
+  const ScrollIntoViewOnce({super.key, required this.child});
+
+  final Widget child;
+
+  /// How long the screen is given to settle (entrance animation, cards).
+  static const Duration settle = Duration(milliseconds: 400);
+
+  @override
+  State<ScrollIntoViewOnce> createState() => _ScrollIntoViewOnceState();
+}
+
+class _ScrollIntoViewOnceState extends State<ScrollIntoViewOnce> {
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(ScrollIntoViewOnce.settle, () {
+      if (mounted) Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

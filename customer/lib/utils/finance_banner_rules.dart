@@ -31,11 +31,16 @@ class FinanceBanner {
   final String id;
   final String photo;
   final String title;
-  final String position;
+
+  /// Every place the banner shows (client point 82, [bannerPositionsOf]).
+  final List<String> positions;
   final num order;
   final List<String> regionIds;
 
-  const FinanceBanner({required this.id, required this.photo, this.title = '', this.position = 'top', this.order = double.infinity, this.regionIds = const []});
+  const FinanceBanner({required this.id, required this.photo, this.title = '', this.positions = const ['top'], this.order = double.infinity, this.regionIds = const []});
+
+  /// The same banner at [places] only.
+  FinanceBanner onlyAt(List<String> places) => FinanceBanner(id: id, photo: photo, title: title, positions: places, order: order, regionIds: regionIds);
 
   /// Null for a banner that cannot be shown (no picture, not published).
   static FinanceBanner? fromMap(String id, Map<String, dynamic> m) {
@@ -45,7 +50,7 @@ class FinanceBanner {
       id: id,
       photo: photo,
       title: (m['title'] ?? '').toString(),
-      position: (m['position'] ?? '').toString().trim().toLowerCase(),
+      positions: bannerPositionsOf(m),
       // Also saved as text by the panel; a banner without one comes last.
       order: bannerOrder(m['set_order']),
       regionIds: RegionService.toIdList(m['regionIds']),
@@ -115,9 +120,13 @@ abstract final class FinanceBanners {
   static List<String> regionsFor(String? financeRegionId, {required List<String> Function(List<String> ids) sameCountry, required List<String> Function() fallback}) =>
       financeRegionId == null || financeRegionId.isEmpty ? fallback() : sameCountry([financeRegionId]);
 
+  /// The places of a screen besides the top: any other goes at the top.
+  static const Set<String> _belowTop = {'middle', ...BottomBannerPosition.all};
+
   /// The banners this customer sees: those of [customerRegions], or with no
   /// `regionIds` (client point 82), in `set_order`; a picture only once per
-  /// position (the same picture may sit at two positions).
+  /// position (the same picture may sit at two positions). A banner at
+  /// several places (F82) keeps those where its picture is not shown yet.
   static List<FinanceBanner> visible(Iterable<FinanceBanner> banners, List<String> customerRegions) {
     final list = banners.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)).toList()
       ..sort((a, b) {
@@ -125,16 +134,23 @@ abstract final class FinanceBanners {
         return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
       });
     final Set<String> pictures = {};
-    return [for (final b in list) if (pictures.add('${b.position}|${b.photo}')) b];
+    final List<FinanceBanner> out = [];
+    for (final b in list) {
+      final List<String> kept = [
+        for (final p in b.positions)
+          if (pictures.add('${_belowTop.contains(p) ? p : 'top'}|${b.photo}')) p,
+      ];
+      if (kept.isNotEmpty) out.add(kept.length == b.positions.length ? b : b.onlyAt(kept));
+    }
+    return out;
   }
 
-  /// Each banner at its `position`; a position the screen does not have goes
-  /// at the top.
+  /// Each banner at each of its `positions`; a position the screen does not
+  /// have goes at the top.
   static FinanceBannerLayout layout(List<FinanceBanner> banners) {
-    List<FinanceBanner> at(String p) => [for (final b in banners) if (b.position == p) b];
-    const known = {'middle', ...BottomBannerPosition.all};
+    List<FinanceBanner> at(String p) => [for (final b in banners) if (b.positions.contains(p)) b];
     return FinanceBannerLayout(
-      top: [for (final b in banners) if (!known.contains(b.position)) b],
+      top: [for (final b in banners) if (b.positions.any((p) => !_belowTop.contains(p))) b],
       middle: at('middle'),
       bottomUp: at(BottomBannerPosition.up),
       bottomLeft: at(BottomBannerPosition.left),

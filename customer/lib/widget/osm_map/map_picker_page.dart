@@ -8,10 +8,13 @@ import 'package:latlong2/latlong.dart';
 import '../../controllers/theme_controller.dart';
 
 class MapPickerPage extends StatelessWidget {
-  final OSMMapController controller = Get.put(OSMMapController());
+  /// False: the map opens without asking for the location permission (a
+  /// guest's "Set from map"); see [OSMMapController.askLocation].
+  final bool askLocation;
+  final OSMMapController controller;
   final TextEditingController searchController = TextEditingController();
 
-  MapPickerPage({super.key});
+  MapPickerPage({super.key, this.askLocation = true}) : controller = Get.put(OSMMapController(askLocation: askLocation));
 
   @override
   Widget build(BuildContext context) {

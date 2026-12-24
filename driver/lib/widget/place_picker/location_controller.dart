@@ -11,6 +11,13 @@ class LocationController extends GetxController {
   var selectedLocation = Rxn<LatLng>();
   var selectedPlaceAddress = Rxn<Placemark>();
   var address = "Move the map to select a location".obs;
+
+  /// The messages [address] holds instead of an address: translated where
+  /// they are drawn ([shownAddress]), a real address is shown as it is.
+  static const Set<String> _messages = {"Move the map to select a location", "Address not found", "Error getting address"};
+
+  /// [address] as the screen shows it.
+  String get shownAddress => _messages.contains(address.value) ? address.value.tr : address.value;
   TextEditingController searchController = TextEditingController();
 
   RxString zipCode = ''.obs;

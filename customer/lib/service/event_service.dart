@@ -85,7 +85,8 @@ abstract final class EventService {
   /// The section's banners (spec 2.4): `banner_items` with `sectionId == X`
   /// and `is_publish == true`, in the customer's regions as the other
   /// banners (RegionService.isBannerShown), by `set_order`; by position:
-  /// "top", "middle", and the bottom ones (BottomBannerPosition.all).
+  /// "top", "middle", and the bottom ones (BottomBannerPosition.all). A banner
+  /// ticked for several places (client point 82, `positions`) is in each.
   static Future<({List<BannerModel> top, List<BannerModel> middle, List<BannerModel> bottom})> banners(String sectionId) async {
     if (sectionId.isEmpty) return (top: <BannerModel>[], middle: <BannerModel>[], bottom: <BannerModel>[]);
     final snap = await _db.collection(CollectionName.bannerItems).where('sectionId', isEqualTo: sectionId).where('is_publish', isEqualTo: true).get();
@@ -101,9 +102,9 @@ abstract final class EventService {
     ].where((b) => RegionService.isBannerShown(b.regionIds, regions)).toList();
     final String top = 'top', middle = 'middle';
     return (
-      top: all.where((b) => (b.position ?? top) == top).toList(),
-      middle: all.where((b) => b.position == middle).toList(),
-      bottom: all.where((b) => BottomBannerPosition.all.contains(b.position)).toList(),
+      top: all.where((b) => b.positions.contains(top)).toList(),
+      middle: all.where((b) => b.positions.contains(middle)).toList(),
+      bottom: all.where((b) => b.positions.any(BottomBannerPosition.all.contains)).toList(),
     );
   }
 

@@ -309,11 +309,11 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                             child: DropdownButton<String?>(
                               isExpanded: true,
                               value: _selectedDriverId,
-                              hint: Text('All Fleet Drivers (${_companyDrivers.length})'.tr),
+                              hint: Text('All Fleet Drivers (@count)'.trParams({'count': '${_companyDrivers.length}'})),
                               items: [
                                 DropdownMenuItem<String?>(
                                   value: null,
-                                  child: Text('All Fleet Drivers (${_companyDrivers.length})'.tr),
+                                  child: Text('All Fleet Drivers (@count)'.trParams({'count': '${_companyDrivers.length}'})),
                                 ),
                                 ..._companyDrivers.map((d) {
                                   return DropdownMenuItem<String?>(
@@ -341,7 +341,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                           const DsGap(DsSpace.xs),
                           Text(
                             Constant.amountShow(amount: netCompanyRevenue.toString()),
-                            style: t.metric.withColor(c.brand),
+                            style: t.metric.withColor(c.brandStrong),
                           ),
                           const DsGap(DsSpace.xs),
                           Text(
@@ -394,7 +394,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                     const DsGap(DsSpace.sm),
                     TabBar(
                       controller: _tabController,
-                      labelColor: c.brand,
+                      labelColor: c.brandStrong,
                       unselectedLabelColor: c.textSecondary,
                       indicatorColor: c.brand,
                       tabs: [
@@ -490,7 +490,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                           mark: mark,
                           size: 14,
                           child: Text(
-                            'Driver: ${o.driver?.fullName() ?? o.driverId ?? "Unassigned"}',
+                            'Driver: @name'.trParams({'name': o.driver?.fullName() ?? o.driverId ?? "Unassigned".tr}),
                             style: context.dsText.bodySm,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -499,7 +499,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                       ),
                     ),
                     DsStatusChip(
-                      label: PaymentMethodLabel.of(o.paymentMethod ?? 'online').toUpperCase(),
+                      label: PaymentMethodLabel.of(o.paymentMethod ?? 'online').toUpperCase().tr,
                       status: isCod ? Constant.orderShipped : Constant.orderCompleted,
                     ),
                   ],
@@ -535,7 +535,7 @@ class _CompanyReportsScreenState extends State<CompanyReportsScreen> with Single
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text('Net Company Revenue:'.tr, style: context.dsText.bodySm.w700),
-                    Text(Constant.amountShow(amount: net.toString()), style: context.dsText.titleSm.w700.withColor(context.dsColors.brand)),
+                    Text(Constant.amountShow(amount: net.toString()), style: context.dsText.titleSm.w700.withColor(context.dsColors.brandStrong)),
                   ],
                 ),
               ],

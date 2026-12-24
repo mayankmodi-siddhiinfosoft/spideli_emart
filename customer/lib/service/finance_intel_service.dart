@@ -8,7 +8,7 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/utils/finance_intel_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 /// Economic intelligence, markets, investor matching and the AI coach for
 /// the customer app (.claude/FINANCE-APP-CONTRACT.md section 17,
@@ -229,14 +229,50 @@ abstract final class FinanceIntelService {
       .map((s) => s.docs.map((d) => StockCollection.fromMap({...d.data(), 'id': d.id})).whereType<StockCollection>().toList()
         ..sort((a, b) => a.order != b.order ? a.order.compareTo(b.order) : a.title.compareTo(b.title)));
 
-  /// The latest published news and analyses, newest first.
-  static Stream<List<FinanceNews>> news() => _db
-      .collection('finance_news')
-      .where('published', isEqualTo: true)
-      .orderBy('publishedAt', descending: true)
-      .limit(60)
-      .snapshots()
-      .map((s) => s.docs.map((d) => FinanceNews.fromMap({...d.data(), 'id': d.id}, _toDate)).whereType<FinanceNews>().toList());
+  /// The published news the index-free read of [news] looks through for the
+  /// newest (as many as [securities] reads).
+  static const int newsReadLimit = 500;
+
+  /// The latest published news and analyses, newest first
+  /// ([FinanceNews.shown] of them), kept current.
+  ///
+  /// Read newest first by Firestore, which needs the composite index
+  /// `finance_news (published ASC, publishedAt DESC)`. Point 75: where that
+  /// index is missing (it was never deployed on live), Firestore refuses the
+  /// read (`failed-precondition`); the published news are then read without
+  /// an order ([newsReadLimit] at most), sorted here and kept current too.
+  /// Every failure goes to the device log with its code and message; any
+  /// other one (a refusal of the rules, say) is the stream's error, which the
+  /// screen shows with Try again.
+  static Stream<List<FinanceNews>> news() {
+    final Query<Map<String, dynamic>> published = _db.collection('finance_news').where('published', isEqualTo: true);
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? reading;
+    late final StreamController<List<FinanceNews>> out;
+    // A StreamController, not an async* function: cancelling one of those
+    // while it waits in `await for` leaves the listener open.
+    void read(Query<Map<String, dynamic>> query, {required bool ordered}) {
+      reading = query.snapshots().listen(
+        (s) => out.add(FinanceNews.latest([for (final d in s.docs) {...d.data(), 'id': d.id}], _toDate)),
+        onError: (Object e, StackTrace st) {
+          _logFailed(ordered ? 'finance_news (newest first)' : 'finance_news (without the index)', e);
+          // Closed meanwhile (this may run once the failed listener is gone).
+          if (!out.hasListener) return;
+          if (ordered && e is FirebaseException && e.code == 'failed-precondition') {
+            read(published.limit(newsReadLimit), ordered: false);
+          } else {
+            out.addError(e, st);
+          }
+        },
+        cancelOnError: true,
+      );
+    }
+
+    out = StreamController<List<FinanceNews>>(
+      onListen: () => read(published.orderBy('publishedAt', descending: true).limit(FinanceNews.shown), ordered: true),
+      onCancel: () => reading?.cancel(),
+    );
+    return out.stream;
+  }
 
   /// The ids of the user's watchlist (`investor_watchlists/{uid}`).
   static Stream<List<String>> watchlist() => _db.collection('investor_watchlists').doc(_uid).snapshots().map((s) => MarketPlans.watchlist(s.data()));
@@ -317,6 +353,15 @@ Future<T> _guard<T>(Future<T> Function() action) async {
     if (e.code == 'permission-denied') Error.throwWithStackTrace(const FinanceException('permission_denied'), st);
     rethrow;
   }
+}
+
+/// Why [what] could not be read ([e]), in the device log (logcat, release
+/// builds too): the Firestore code and message, so a missing index
+/// (`failed-precondition`, whose message carries the console link that
+/// creates it) is told apart from a refusal of the rules (`permission-denied`).
+void _logFailed(String what, Object e) {
+  final String why = e is FirebaseException ? '${e.code}: ${e.message ?? ''}' : '${e.runtimeType}: $e';
+  debugPrint('finance markets: $what not read ($why)');
 }
 
 /// A published document read by its id: one the admin unpublished (the

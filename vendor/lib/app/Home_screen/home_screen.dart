@@ -51,6 +51,7 @@ import 'package:vendor/widget/order_line_addons.dart';
 import 'package:vendor/widget/wholesale_tag.dart';
 import 'package:vendor/utils/store_chat_session.dart';
 import 'package:vendor/utils/section_words.dart';
+import 'package:vendor/utils/search_text.dart';
 
 /// The chat entries (inbox button, order chat) are shown: the signed-in user
 /// may use the store's chats (an employee needs the role's "Chat"
@@ -1735,6 +1736,8 @@ class HomeScreen extends StatelessWidget {
                     items: (String s, LoadProps? data) => controller.driverUserList,
                     selectedItem: controller.selectDriverUser.value,
                     compareFn: (UserModel a, UserModel b) => a.id == b.id,
+                    // F87: the search ignores case and accents.
+                    filterFn: (UserModel user, String filter) => SearchText.contains("${user.firstName} ${user.lastName}", filter),
                     itemAsString: (UserModel? user) => user == null || user.id == null ? "Select Delivery Man".tr : "${user.firstName} ${user.lastName}",
                     popupProps: PopupProps.menu(
                       showSearchBox: true,

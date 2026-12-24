@@ -1,18 +1,22 @@
 /// Client point 114 (APP-SPEC-114-PROVIDER-SUBSCRIPTIONS sections 3.5 and
-/// 4.2; question 2 answered yes): a customer buys a provider's plan on the
-/// website, the F14 way. The app writes `provider_subscription_checkouts/
-/// {id}` as a request (the plan, the customer and the payment method, never
-/// an amount), opens the website's page for it in the in-app browser F14's
-/// top-ups use, and follows the request's status. The website's server
+/// 4.2): how a customer pays for a provider's plan. The website's server
 /// prices it, takes the payment (the main wallet at once, or a #92 gateway)
 /// and writes the subscription, the payment, the provider's credit and the
 /// wallet lines in one transaction: the app never writes
 /// `provider_subscriptions`, `provider_subscription_payments`, `wallet` or
-/// `wallet_amount`. Unit tested in test/provider_subscriptions_test.dart.
+/// `wallet_amount`.
+///
+/// 23 Dec 2026 (the client): the app does not open a spideli.com page to pay
+/// (the F14 way of question 2, built here on 20 Nov, is gone): it will call
+/// the website's server API, which the web team builds once we confirm it
+/// (.qa/specs/APP-PAYMENT-API-PROPOSAL.md). Until it is wired,
+/// [ProviderSubscriptionPay.available] is false: Subscribe shows the plan
+/// and says paying in the app is coming soon; nothing is written or charged.
+/// Unit tested in test/provider_subscriptions_test.dart.
 library;
 
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/models/provider_subscription_model.dart';
+import 'package:customer/models/wallet_transaction_model.dart';
 import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 
@@ -29,12 +33,17 @@ enum CheckoutNext {
   stay,
 }
 
-/// The checkout request and its status. The website writes the statuses of
-/// F14's top-ups (spec 3.5: created, paying, completed, failed,
-/// paid_not_credited), so [TopupStatus] reads them.
+/// The payment methods of a plan and what a purchase's status means. The
+/// website's server writes a purchase's statuses on its checkout (spec 3.5:
+/// created, paying, completed, failed, paid_not_credited), the statuses of
+/// F14's top-ups, so [TopupStatus] reads them.
 abstract final class ProviderSubscriptionCheckouts {
   /// The main wallet (`users.wallet_amount`), which the website's server debits.
   static const String wallet = 'wallet';
+
+  /// The ids of the server's checkouts start with it (spec 3.5), and so do
+  /// the wallet lines it writes with them (`psc_…_c`, `psc_…_p`).
+  static const String checkoutPrefix = 'psc_';
 
   /// Every method a request may name (spec 3.3 and 3.5), in the order the
   /// screen lists them: the wallet, then the #92 gateways the website runs
@@ -49,41 +58,6 @@ abstract final class ProviderSubscriptionCheckouts {
   ];
 
   static bool isMethod(String? method) => methods.contains(method);
-
-  /// A request's id: `psc_` and a Firestore auto id (spec 3.5).
-  static const String idPrefix = 'psc_';
-
-  static String newId(String autoId) => '$idPrefix$autoId';
-
-  /// The request's `source`: made in the app.
-  static const String source = 'app';
-
-  /// The request the app creates: exactly these fields. The plan, the
-  /// provider, the customer and the method; `regionId` and `sectionId` from
-  /// the plan. Never an amount, a currency or a commission: the server works
-  /// them out from the plan.
-  static Map<String, dynamic> request({required String id, required ProviderSubscriptionPlan plan, required String customerId, required String method}) {
-    assert(id.startsWith(idPrefix), 'a psc_ id');
-    assert(isMethod(method), 'the wallet or a website gateway');
-    return {
-      'id': id,
-      'planId': plan.id,
-      'providerId': plan.providerId,
-      'customerId': customerId,
-      'method': method,
-      'regionId': plan.regionId,
-      'sectionId': plan.sectionId,
-      'source': source,
-      'status': TopupStatus.created.key,
-      'createdAt': FieldValue.serverTimestamp(),
-    };
-  }
-
-  /// The website's page of the request [id] (spec question 2): no website
-  /// sign-in, the server checks the request as it checks F14's top-ups.
-  static const String pageBase = 'https://spideli.com/provider-subscription/app/';
-
-  static Uri page(String id) => Uri.parse('$pageBase${Uri.encodeComponent(id)}');
 
   /// Whether the website takes a plan's payment by the #92 gateway [method]
   /// in the plan's region [regionId] and currency [currency] (spec section 2:
@@ -124,10 +98,7 @@ abstract final class ProviderSubscriptionCheckouts {
   /// The logo a method is shown with, as the app's other checkouts show it.
   static String logo(String method) => method == wallet ? 'assets/images/ic_wallet.png' : (FinanceGateways.of(method)?.logo ?? 'assets/images/ic_wallet.png');
 
-  /// What "Leave the payment?" says in the browser (a translation key).
-  static const String leaveMessage = 'If you already paid, your subscription starts once the payment is confirmed, even if you leave.';
-
-  /// The result's title once the browser closed (translation keys).
+  /// The result's title once the purchase is over (translation keys).
   static String title(TopupStatus? status) => switch (status) {
         TopupStatus.completed => 'Subscribed successfully',
         TopupStatus.failed || TopupStatus.created => 'Payment not completed',
@@ -154,4 +125,45 @@ abstract final class ProviderSubscriptionCheckouts {
         TopupStatus.failed || TopupStatus.created => CheckoutNext.stay,
         _ => CheckoutNext.close,
       };
+}
+
+/// Paying for a provider's plan in the app (spec 4.2.2), through the
+/// website's server API (.qa/specs/APP-PAYMENT-API-PROPOSAL.md). One switch
+/// and one call, so wiring the API is a small change: set [available] and
+/// [start]. While [available] is false (23 Dec 2026: the API is not built
+/// yet) Subscribe shows the plan and "coming soon", and nothing is written
+/// or charged.
+abstract final class ProviderSubscriptionPay {
+  /// Whether the customer can pay for a plan in the app.
+  static bool available = false;
+
+  /// Pays [plan] by [method] (a [ProviderSubscriptionCheckouts.methods] key)
+  /// through the server API, and returns the purchase's data once it is over
+  /// or the customer left it: at least its `status` (spec 3.5), and its
+  /// `failureReason` when the server gives one; null when not known yet.
+  /// Throws only when the purchase could not be started: nothing was charged.
+  /// The API is not wired yet: this throws [UnsupportedError].
+  static Future<Map<String, dynamic>?> Function({required ProviderSubscriptionPlan plan, required String method}) start = notWired;
+
+  /// [start] until the API is wired.
+  static Future<Map<String, dynamic>?> notWired({required ProviderSubscriptionPlan plan, required String method}) async =>
+      throw UnsupportedError('provider_subscription_pay_not_available');
+
+  /// The line the "coming soon" sheet shows (a translation key).
+  static const String comingSoon = 'Paying for this subscription in the app is coming soon. Nothing has been charged.';
+}
+
+/// The customer's wallet line of a plan paid from the main wallet (spec 3.4):
+/// `wallet/psc_…_c`, note "Provider subscription", no `order_id`. It reads
+/// "Provider subscription" in the app's language and opens My provider
+/// subscriptions, never an order.
+abstract final class ProviderSubscriptionWalletLine {
+  /// The note the website's server writes, and the line's translation key.
+  static const String note = 'Provider subscription';
+
+  static bool isSubscription(WalletTransactionModel line) {
+    if ((line.note ?? '').trim() == note) return true;
+    final String id = (line.id ?? '').trim();
+    return id.startsWith(ProviderSubscriptionCheckouts.checkoutPrefix) && id.endsWith('_c');
+  }
 }

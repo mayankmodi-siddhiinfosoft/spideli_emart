@@ -160,7 +160,7 @@ class VehicleInformationController extends GetxController {
 
   Future<void> saveVehicleInformation() async {
     if (userModel.value.isOwner == true) {
-      ShowToastDialog.showToast("Update not allowed for Owner type users.");
+      ShowToastDialog.showToast("Update not allowed for Owner type users.".tr);
       return;
     }
     // Validate at least one section has a vehicle selected
@@ -191,7 +191,7 @@ class VehicleInformationController extends GetxController {
       }
     }
 
-    ShowToastDialog.showLoader("Updating vehicle information...");
+    ShowToastDialog.showLoader("Updating vehicle information...".tr);
     try {
       // Merge vehicleDetails: only update sections for this service, keep others intact
       final existing = Map<String, dynamic>.from(userModel.value.vehicleDetails ?? {});
@@ -218,10 +218,10 @@ class VehicleInformationController extends GetxController {
       bool success = await FireStoreUtils.updateUser(userModel.value);
       ShowToastDialog.closeLoader();
       ShowToastDialog.showToast(
-          success ? "Vehicle information updated successfully." : "Failed to update. Please try again.");
+          success ? "Vehicle information updated successfully.".tr : "Failed to update. Please try again.".tr);
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Error updating vehicle info: $e");
+      ShowToastDialog.showToast("Error updating vehicle info: @error".trParams({'error': '$e'}));
       log("Error: $e");
     }
   }

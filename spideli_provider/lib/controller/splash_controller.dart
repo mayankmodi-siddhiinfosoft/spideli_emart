@@ -10,6 +10,8 @@ import 'package:spideliprovider/services/preferences.dart';
 import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
 import 'package:spideliprovider/utils/email_verification.dart';
 import 'package:spideliprovider/utils/maintenance_mode.dart';
+import 'package:spideliprovider/utils/app_update.dart';
+import 'package:spideliprovider/ui/update_required/update_required_screen.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/ui/on_boarding_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
@@ -65,6 +67,15 @@ class SplashController extends GetxController {
     // Closed by the admin: the maintenance screen covers this one until it is
     // over (spec F28).
     await MaintenanceMode.passed();
+    // Client point 81: a newer version in the store is installed first (on
+    // Android, Play's update has just been offered); also asked again when
+    // the app comes back to the front hours later.
+    if (appVersion.isEmpty) appVersion = await AppUpdate.installedLabel();
+    if (await AppUpdate.atStart() == UpdateNeed.required) {
+      Get.offAll(const UpdateRequiredScreen());
+      return;
+    }
+    AppUpdate.watch(() => Get.offAll(const UpdateRequiredScreen()));
     if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
       Get.offAll(const OnBoardingScreen());
     } else {

@@ -209,7 +209,14 @@ class AppThemeData {
   static const Color primary50 = Color(0xFF001319);
   static const Color primary100 = Color(0xFF004C65);
   static const Color primary200 = Color(0xFF0885B1);
-  static Color primary300 = Color(0xFF00A1F1);
+
+  /// The brand: the red of the Vendors logo (Dec 2026 logos). The client
+  /// wants the app to match its logo, so the admin's colour setting
+  /// (`globalSettings.app_store_color`) is no longer applied.
+  static const Color logoBrand = Color(0xFFE51E23);
+
+  /// The brand every screen reads (`context.dsColors.brand`).
+  static Color primary300 = logoBrand;
   static const Color primary400 = Color(0xFF55D1FE);
   static const Color primary500 = Color(0xFF00A1F1);
   static const Color primary600 = Color(0xFFE6F8FF);

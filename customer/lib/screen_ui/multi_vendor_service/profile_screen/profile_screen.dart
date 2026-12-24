@@ -290,7 +290,8 @@ class ProfileScreen extends StatelessWidget {
                             children: [
                               if (Constant.userModel != null)
                                 _tile(context, null, icon: Icons.group_add_outlined, "Refer a Friend".tr, () {
-                                  Get.to(const ReferFriendScreen());
+                                  // The open service's reward; none open (the home menu bar): every service's.
+                                  Get.to(ReferFriendScreen(section: Constant.sectionConstantModel));
                                 }),
                               _tile(context, null, icon: Icons.ios_share_rounded, "Share app".tr, ProfileActions.shareApp),
                               _tile(context, null, icon: Icons.star_outline_rounded, "Rate the app".tr, ProfileActions.rateApp),

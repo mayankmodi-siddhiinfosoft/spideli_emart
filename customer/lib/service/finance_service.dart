@@ -382,6 +382,18 @@ abstract final class FinanceService {
   /// The statement of [from]..[to] (inclusive days): the user's transactions,
   /// paged from Firestore. `truncated` when the period has more than [statementMax].
   static Future<({List<StatementRow> rows, bool truncated})> statementRows(DateTime from, DateTime to) async {
+    final r = await statementTransactions(from, to);
+    return (rows: statementRowsOf(r.transactions, r.sides), truncated: r.truncated);
+  }
+
+  /// The statement rows of [transactions] (`ledger_transactions` documents)
+  /// for the user's accounts [sides].
+  static List<StatementRow> statementRowsOf(List<Map<String, dynamic>> transactions, Map<String, String> sides) =>
+      FinanceStatement.rows(transactions, sides, (v) => v is Timestamp ? v.toDate() : null);
+
+  /// [statementRows] as documents, with the sides of the user's accounts
+  /// (F22: the months still to buy are worked out from them).
+  static Future<({List<Map<String, dynamic>> transactions, Map<String, String> sides, bool truncated})> statementTransactions(DateTime from, DateTime to) async {
     final accounts = await myAccounts().first;
     final sides = {for (final a in accounts) a['id'].toString(): a['normalSide'].toString()};
     final DateTime end = DateTime(to.year, to.month, to.day + 1);
@@ -398,11 +410,16 @@ abstract final class FinanceService {
       }
       after = page.docs.last;
     }
-    return (rows: FinanceStatement.rows(all, sides, (v) => v is Timestamp ? v.toDate() : null), truncated: truncated);
+    return (transactions: all, sides: sides, truncated: truncated);
   }
+
+  /// Tests: receives the statement instead of the PDF and the share sheet.
+  @visibleForTesting
+  static Future<void> Function(DateTime from, DateTime to, List<StatementRow> rows)? debugShare;
 
   /// Writes the statement PDF of [rows] and opens the share sheet.
   static Future<void> shareStatement(DateTime from, DateTime to, List<StatementRow> rows) async {
+    if (debugShare != null) return debugShare!(from, to, rows);
     final bytes = FinanceStatementPdf.build(
       customerName: Constant.userModel?.fullName() ?? '',
       from: from,

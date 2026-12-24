@@ -52,6 +52,8 @@ class LendingConfig {
   final String agreementTerms;
 
   /// Loan Centre settings (`loanCentre`: enabled, guarantorRequired, maxAmount).
+  /// [loanCentreGuarantorRequired] is read but no longer followed: the Loan
+  /// Centre always asks for a guarantor (F41, [LoanChecks.guarantorRequired]).
   final bool loanCentreEnabled;
   final bool loanCentreGuarantorRequired;
   final Map<String, int> loanCentreMaxAmount;
@@ -234,6 +236,26 @@ class BorrowerTerms {
   /// first one.
   final int minDaysBetween;
 
+  /// F73 (APP-SPEC-F73 section 2.1, `durationMonths`): the durations the
+  /// request form offers, in months, sorted (e.g. 1, 3, 6, 12). Empty: none,
+  /// only a day on the calendar (F38 as before).
+  final List<int> durationMonths;
+
+  /// F73 (`durationsOnly`): only [durationMonths], no day on the calendar.
+  final bool durationsOnly;
+
+  /// F73 (`interestTypes`): how the borrower's rate may be charged, in the
+  /// order [allInterestTypes]: [interestPerDuration] (a year over the loan's
+  /// days, F38) and / or [interestOneTime] (once on the amount). Missing or
+  /// empty: [interestPerDuration] only. Never empty.
+  final List<String> interestTypes;
+
+  /// F73 (`minOneTimePercent`, `maxOneTimePercent`): the limits of a rate
+  /// charged once, in % of the amount ([minInterestPercent] and
+  /// [maxInterestPercent] stay the yearly ones).
+  final double minOneTimePercent;
+  final double maxOneTimePercent;
+
   const BorrowerTerms({
     this.enabled = false,
     this.minInterestPercent = 0,
@@ -241,6 +263,11 @@ class BorrowerTerms {
     this.maxInstallments = defaultMaxInstallments,
     this.maxMonths = defaultMaxMonths,
     this.minDaysBetween = defaultMinDaysBetween,
+    this.durationMonths = const [],
+    this.durationsOnly = false,
+    this.interestTypes = const [interestPerDuration],
+    this.minOneTimePercent = 0,
+    this.maxOneTimePercent = 0,
   });
 
   /// A region that does not let the borrower choose.
@@ -255,6 +282,38 @@ class BorrowerTerms {
   /// own dates, never a period ([Frequency]).
   static const String frequency = 'custom';
 
+  /// How the borrower's rate is charged (F73, APP-SPEC-F73 section 2.2),
+  /// stored as `interestType` on the request, its Loan Centre copy and its
+  /// agreement (in English, never translated): [interestPerDuration], the
+  /// rate a year counted over the loan's days (F38; a loan without the
+  /// field), or [interestOneTime], the rate charged once on the amount,
+  /// whatever the duration. (The test builds of 22 Dec 2026 stored it as
+  /// `interestMode`, 'duration' or 'one_time': still read, [interestTypeOf].)
+  static const String interestPerDuration = 'per_duration';
+  static const String interestOneTime = 'one_time';
+  static const List<String> allInterestTypes = [interestPerDuration, interestOneTime];
+
+  /// `durationChoice` of a request whose last day was picked on the
+  /// calendar (F73); a listed duration is its months, a whole number.
+  static const String durationCustom = 'custom';
+
+  /// `interestType` of the stored map [m]: [interestOneTime] or
+  /// [interestPerDuration] (missing, unknown, an older loan). Without
+  /// `interestType`, the `interestMode` of the 22 Dec 2026 test builds.
+  static String interestTypeOf(Map<String, dynamic> m) {
+    final Object? v = m['interestType'] ?? m['interestMode'];
+    return v == interestOneTime ? interestOneTime : interestPerDuration;
+  }
+
+  /// `durationChoice` of the stored map [m] (F73): the months of a listed
+  /// duration (a whole number from 1), [durationCustom], or null (none
+  /// stored: an older loan, or anything else).
+  static Object? durationChoiceOf(Map<String, dynamic> m) {
+    final Object? v = m['durationChoice'];
+    if (v == durationCustom) return durationCustom;
+    return v is num && v.isFinite && v >= 1 && v == v.roundToDouble() ? v.toInt() : null;
+  }
+
   /// From the region's `borrowerTerms` map. A limit left out takes its
   /// default (no lowest rate: 0); one outside its range is brought into it
   /// when that only makes the app stricter (a lowest rate below 0: 0; a
@@ -267,6 +326,13 @@ class BorrowerTerms {
   /// stored, and the app never asks for what they would refuse. The limits
   /// are read even when it is off: a loan requested with the borrower's
   /// terms keeps them, and is still worked out with [minDaysBetween].
+  ///
+  /// F73: the rate limits are needed only for the [interestTypes] offered:
+  /// a type whose highest rate is missing or unusable is not offered, and
+  /// with none left (or only types the app does not know listed) the choice
+  /// is off. [durationMonths] keeps the whole numbers from 1 to 120; with
+  /// [durationsOnly] and none of them within [maxMonths] the choice is off
+  /// too (no duration would do).
   static BorrowerTerms parse(Object? raw) {
     if (raw is! Map) return off;
     // A limit as stored: null when left out, NaN when it is not a number.
@@ -277,30 +343,66 @@ class BorrowerTerms {
     }
 
     final double? lo = stored('minInterestPercent'), hi = stored('maxInterestPercent');
+    final double? loOnce = stored('minOneTimePercent'), hiOnce = stored('maxOneTimePercent');
     final double? count = stored('maxInstallments'), months = stored('maxMonths'), gap = stored('minDaysBetween');
     // What a limit is used as; an unusable one as if it were left out.
     double used(double? v, double fallback) => v == null || v.isNaN ? fallback : v;
+    // A lowest and a highest rate the rules can use: a highest one of 0 or
+    // more, a lowest one (missing: 0) not above it.
+    bool ratesUsable(double? low, double? high) => high != null && high >= 0 && (low == null || low <= 100) && used(low, 0) <= math.min(high, 100);
     final double minRate = used(lo, 0).clamp(0, 100).toDouble();
     final double maxRate = math.max(minRate, used(hi, 0).clamp(0, 100).toDouble());
+    final double minOnce = used(loOnce, 0).clamp(0, 100).toDouble();
+    final double maxOnce = math.max(minOnce, used(hiOnce, 0).clamp(0, 100).toDouble());
     final int maxMonths = used(months, defaultMaxMonths.toDouble()).clamp(1, 120).floor();
     final int minDays = used(gap, defaultMinDaysBetween.toDouble()).clamp(1, 90).floor();
-    final bool usable = hi != null &&
-        hi >= 0 &&
-        (lo == null || lo <= 100) &&
-        used(lo, 0) <= math.min(hi, 100) &&
-        (count == null || count >= 1) &&
+    final bool usable = (count == null || count >= 1) &&
         (months == null || months >= 1) &&
         (gap == null || (gap >= 1 && gap <= 90 && gap == gap.roundToDouble())) &&
         minDays <= maxMonths * 31;
+    // F73: the types listed (missing or empty: a rate a year only), those
+    // whose limits can be used.
+    final List<String> listed = raw['interestTypes'] is List ? _strings(raw['interestTypes']) : const [];
+    final List<String> types = [
+      for (final String t in allInterestTypes)
+        if ((listed.isEmpty ? t == interestPerDuration : listed.contains(t)) && (t == interestOneTime ? ratesUsable(loOnce, hiOnce) : ratesUsable(lo, hi))) t,
+    ];
+    final List<int> durations = raw['durationMonths'] is List
+        ? ((raw['durationMonths'] as List).whereType<num>().where((v) => v.isFinite && v >= 1 && v <= 120 && v == v.roundToDouble()).map((v) => v.toInt()).toSet().toList()..sort())
+        : <int>[];
+    final bool durationsOnly = raw['durationsOnly'] == true;
+    final bool durationsUsable = !durationsOnly || durations.any((m) => m <= maxMonths);
     return BorrowerTerms(
-      enabled: raw['enabled'] == true && usable,
+      enabled: raw['enabled'] == true && usable && types.isNotEmpty && durationsUsable,
       minInterestPercent: minRate,
       maxInterestPercent: maxRate,
       maxInstallments: used(count, defaultMaxInstallments.toDouble()).clamp(1, 120).floor(),
       maxMonths: maxMonths,
       minDaysBetween: minDays,
+      durationMonths: List.unmodifiable(durations),
+      durationsOnly: durationsOnly,
+      interestTypes: types.isEmpty ? const [interestPerDuration] : List.unmodifiable(types),
+      minOneTimePercent: minOnce,
+      maxOneTimePercent: maxOnce,
     );
   }
+
+  /// F73: the lowest and the highest rate of [type] (a year, or once on the
+  /// amount).
+  double minPercentOf(String type) => type == interestOneTime ? minOneTimePercent : minInterestPercent;
+  double maxPercentOf(String type) => type == interestOneTime ? maxOneTimePercent : maxInterestPercent;
+
+  /// F73: a day may be picked on the calendar ("Custom"): unless only the
+  /// listed durations are allowed.
+  bool get customAllowed => !durationsOnly;
+
+  /// F73: the region offers more than F38 did: a listed duration, or a rate
+  /// that is not only a rate a year. Only then does a request keep
+  /// `durationChoice` and `interestType` (F73-6, emulator 23 Dec 2026, spec
+  /// section 5.5 "the F38 form as today"): without them it is F38's request
+  /// as before, a day on the calendar and a rate a year being what their
+  /// absence means, and security rules from before F73 still take it.
+  bool get f73Choices => durationMonths.isNotEmpty || interestTypes.any((t) => t != interestPerDuration);
 
   /// The earliest day of the last installment of a request made on [now]
   /// in [count] installments: [count] x [minDaysBetween] days later.
@@ -322,21 +424,54 @@ class BorrowerTerms {
   /// The most installments a request made on [now] may ask for:
   /// [maxInstallments], or fewer when that many, [minDaysBetween] days
   /// apart, do not fit before [latestFinalDay]. At least 1.
-  int mostInstallments(DateTime now) =>
-      math.max(1, math.min(maxInstallments, LoanCalculator.daysBetween(now, latestFinalDay(now)) ~/ minDaysBetween));
+  int mostInstallments(DateTime now) => mostInstallmentsUntil(now, latestFinalDay(now));
+
+  /// The most installments a request made on [now] whose last one is on
+  /// [finalDay] may ask for (client point 73): [maxInstallments], or fewer
+  /// when that many, [minDaysBetween] days apart, do not fit before that
+  /// day. At least 1.
+  int mostInstallmentsUntil(DateTime now, DateTime finalDay) =>
+      math.max(1, math.min(maxInstallments, LoanCalculator.daysBetween(now, finalDay) ~/ minDaysBetween));
+
+  /// The day of the last installment of a request made on [now] for
+  /// [months] months (client point 73): [months] months later, never past
+  /// [latestFinalDay] (a 1-month request on 31 January with [maxMonths] 1).
+  DateTime monthsDay(DateTime now, int months) {
+    final DateTime day = LoanCalculator.monthsAfter(now, months), latest = latestFinalDay(now);
+    return day.isAfter(latest) ? latest : day;
+  }
+
+  /// F73: the region's [durationMonths] a request made on [now] may use: at
+  /// most [maxMonths] months, and long enough for one installment
+  /// ([minDaysBetween] days). None listed: none (only the calendar).
+  List<int> durationsOn(DateTime now) => [
+        for (final int m in durationMonths)
+          if (m <= maxMonths && !monthsDay(now, m).isBefore(earliestFinalDay(now, 1))) m,
+      ];
 
   /// Why a request made on [now] cannot ask for [terms], as a
   /// `FinanceException` reason; null when they are within the limits.
   /// [sending]: the request is being sent, so the earliest day is the one of
   /// the day before (the form may have checked it just before midnight; the
   /// rules allow the same day).
+  ///
+  /// F73: the type must be one the region offers ([interestTypes]) and the
+  /// rate within that type's limits; a listed duration must be one of
+  /// [durationMonths] within [maxMonths], its last day at most that many
+  /// months after [now] ([BorrowerLoanTerms.on] sets it); a day on the
+  /// calendar is refused with [durationsOnly].
   String? problem(BorrowerLoanTerms terms, DateTime now, {bool sending = false}) {
     if (!enabled) return 'loan_terms_unavailable';
+    if (!allInterestTypes.contains(terms.interestType)) return 'loan_terms_unavailable';
+    if (!interestTypes.contains(terms.interestType)) return 'loan_interest_type_unavailable';
     final double rate = terms.interestPercent;
-    if (!rate.isFinite || rate < minInterestPercent || rate > maxInterestPercent) return 'loan_rate_out_of_range';
+    if (!rate.isFinite || rate < minPercentOf(terms.interestType) || rate > maxPercentOf(terms.interestType)) return 'loan_rate_out_of_range';
     final int count = terms.installmentCount;
     if (count < 1 || count > maxInstallments) return 'loan_installments_out_of_range';
+    final int? listed = terms.listedMonths;
+    if (listed == null ? durationsOnly : (!durationMonths.contains(listed) || listed > maxMonths)) return 'loan_duration_unavailable';
     final DateTime day = LoanCalculator.dayOf(terms.finalDate);
+    if (listed != null && day.isAfter(LoanCalculator.monthsAfter(now, listed))) return 'loan_date_too_late';
     if (day.isBefore(earliestFinalDay(sending ? now.subtract(const Duration(days: 1)) : now, count))) return 'loan_date_too_early';
     if (day.isAfter(latestFinalDay(now))) return 'loan_date_too_late';
     return null;
@@ -344,16 +479,67 @@ class BorrowerTerms {
 }
 
 /// The terms a borrower chose for a request (F38): the rate they propose,
-/// in % a year, in how many installments they repay, and the day of the
-/// last one.
+/// in how many installments they repay, the day of the last one, and (F73)
+/// how the rate is charged, a rate a year counted over the loan's days
+/// ([BorrowerTerms.interestPerDuration], as before) or once on the amount
+/// ([BorrowerTerms.interestOneTime]), and the duration picked: one of the
+/// region's listed durations ([listedMonths]) or a day on the calendar.
 class BorrowerLoanTerms {
   final double interestPercent;
   final int installmentCount;
 
-  /// The day of the last installment, as picked on the borrower's phone.
+  /// The day of the last installment, as picked on the borrower's phone
+  /// (a listed duration: that many months after the request, [on]).
   final DateTime finalDate;
 
-  const BorrowerLoanTerms({required this.interestPercent, required this.installmentCount, required this.finalDate});
+  /// [BorrowerTerms.interestPerDuration] or [BorrowerTerms.interestOneTime].
+  final String interestType;
+
+  /// F73: the months of the listed duration picked; null for a day picked
+  /// on the calendar ("Custom").
+  final int? listedMonths;
+
+  /// F73-6: the request keeps `durationChoice` and `interestType`: the
+  /// region offers F73's choices ([BorrowerTerms.f73Choices], set by [on]
+  /// from its settings). False: neither, F38's request as before.
+  final bool f73Fields;
+
+  const BorrowerLoanTerms({
+    required this.interestPercent,
+    required this.installmentCount,
+    required this.finalDate,
+    this.interestType = BorrowerTerms.interestPerDuration,
+    this.listedMonths,
+    this.f73Fields = true,
+  });
+
+  /// The rate is charged once on the amount.
+  bool get isOneTime => interestType == BorrowerTerms.interestOneTime;
+
+  /// F73: `durationChoice` of the request: [listedMonths], or
+  /// [BorrowerTerms.durationCustom]; null without [f73Fields] (none kept,
+  /// none shown).
+  Object? get durationChoice => f73Fields ? (listedMonths ?? BorrowerTerms.durationCustom) : null;
+
+  /// F73: `interestType` of the request; null without [f73Fields] (a rate a
+  /// year, as F38).
+  String? get storedInterestType => f73Fields ? interestType : null;
+
+  /// F73: these terms for a request made on [now]: a listed duration ends
+  /// [listedMonths] months after [now] ([BorrowerTerms.monthsDay] of
+  /// [limits]), whatever day the form was opened on; a day on the calendar
+  /// stays the one picked. F73-6: whether the request keeps F73's fields
+  /// follows [limits] ([BorrowerTerms.f73Choices]).
+  BorrowerLoanTerms on(DateTime now, BorrowerTerms limits) => listedMonths == null && f73Fields == limits.f73Choices
+      ? this
+      : BorrowerLoanTerms(
+          interestPercent: interestPercent,
+          installmentCount: installmentCount,
+          finalDate: listedMonths == null ? finalDate : limits.monthsDay(now, listedMonths!),
+          interestType: interestType,
+          listedMonths: listedMonths,
+          f73Fields: limits.f73Choices,
+        );
 
   /// `finalRepaymentDate` of the request: the end of that day, in the
   /// phone's local time.
@@ -534,6 +720,14 @@ abstract final class LoanCalculator {
   /// installment takes the rounding rest, so the principal parts add up to
   /// exactly [principal]. One installment: the principal and its interest in
   /// one payment, the same with both methods.
+  ///
+  /// [oneTime] (F73 section 2.3, `interestType` 'one_time'): [annualPercent]
+  /// is charged once on the amount, whatever the days and the [method]:
+  /// `principal x rate / 100` in whole minor units, spread evenly over the
+  /// installments (the last takes the rounding rest), the principal too.
+  /// 100 000 at 8 % in 3 installments: 8 000 of interest, 35 999, 35 999
+  /// and 36 002, so 108 000 in all; 250 000 at 20 % in 3: 50 000, so
+  /// 300 000. The dates are the same as without it.
   static LoanEstimate custom({
     required int principal,
     required int count,
@@ -543,13 +737,14 @@ abstract final class LoanCalculator {
     required String method,
     required double annualPercent,
     double feePercent = 0,
+    bool oneTime = false,
   }) {
     final plan = customDates(start: start, finalDate: finalDate, count: count, minDaysBetween: minDaysBetween);
     final int n = plan.dates.length;
     final double rate = annualPercent.isFinite && annualPercent > 0 ? annualPercent : 0;
     final List<Installment> out = [];
-    if (method == 'flat') {
-      final int totalInterest = (principal * rate / 100 * plan.days / 365).round();
+    if (oneTime || method == 'flat') {
+      final int totalInterest = oneTime ? (principal * rate / 100).round() : (principal * rate / 100 * plan.days / 365).round();
       final int p = principal ~/ n;
       final int i = totalInterest ~/ n;
       for (int k = 1; k <= n; k++) {
@@ -641,6 +836,19 @@ class Loan {
   final int installmentCount;
   final DateTime? finalRepaymentDate;
 
+  /// F73: how [interestPercent] is charged on a loan with the borrower's
+  /// terms (`interestType`; without it, the `interestMode` of the 22 Dec
+  /// 2026 test builds): [BorrowerTerms.interestPerDuration], a year over the
+  /// loan's days (also an older loan without the field, or one with a value
+  /// the app does not know), or [BorrowerTerms.interestOneTime], once on the
+  /// amount ([oneTimeInterest]).
+  final String interestType;
+
+  /// F73: the duration the borrower picked (`durationChoice`): the months of
+  /// a listed one (an int), [BorrowerTerms.durationCustom] for a day on the
+  /// calendar, or null when the loan has none (an older one).
+  final Object? durationChoice;
+
   /// F49: the borrower's credit assessment as the members who vote see it
   /// (`voterAssessment`, the panel's, only while the vote is open); null
   /// without one. Shown only to them: [VoterAssessment.shownTo].
@@ -682,6 +890,8 @@ class Loan {
     this.termsChosenByBorrower = false,
     this.installmentCount = 0,
     this.finalRepaymentDate,
+    this.interestType = BorrowerTerms.interestPerDuration,
+    this.durationChoice,
     this.voterAssessment,
   });
 
@@ -726,6 +936,8 @@ class Loan {
       termsChosenByBorrower: m['termsChosenByBorrower'] == true,
       installmentCount: math.max(0, _int(m['installmentCount'])),
       finalRepaymentDate: toDate(m['finalRepaymentDate']),
+      interestType: BorrowerTerms.interestTypeOf(m),
+      durationChoice: BorrowerTerms.durationChoiceOf(m),
       voterAssessment: VoterAssessment.fromMap(m['voterAssessment'], toDate),
     );
   }
@@ -763,6 +975,9 @@ class Loan {
   /// F38: the installments of a loan with the borrower's terms (at least 1,
   /// whatever is stored).
   int get borrowerInstallments => math.max(1, installmentCount);
+
+  /// F73: the borrower's rate is charged once on the amount.
+  bool get oneTimeInterest => termsChosenByBorrower && interestType == BorrowerTerms.interestOneTime;
 }
 
 /// The yearly interest of [cfg], the lending settings of [regionId], for a loan
@@ -1368,10 +1583,14 @@ class LoanOffer {
   final DateTime? createdAt;
 
   /// F38: the terms are the borrower's own, as on the loan ([Loan]):
-  /// [interestPercent] is the rate they proposed, a year.
+  /// [interestPercent] is the rate they proposed, a year or, F73, once on
+  /// the amount ([interestType], as [Loan.interestType]); [durationChoice]
+  /// as [Loan.durationChoice].
   final bool termsChosenByBorrower;
   final int installmentCount;
   final DateTime? finalRepaymentDate;
+  final String interestType;
+  final Object? durationChoice;
 
   const LoanOffer({
     required this.id,
@@ -1391,6 +1610,8 @@ class LoanOffer {
     this.termsChosenByBorrower = false,
     this.installmentCount = 0,
     this.finalRepaymentDate,
+    this.interestType = BorrowerTerms.interestPerDuration,
+    this.durationChoice,
   });
 
   static LoanOffer fromMap(Map<String, dynamic> m, DateTime? Function(dynamic) toDate) => LoanOffer(
@@ -1411,6 +1632,8 @@ class LoanOffer {
         termsChosenByBorrower: m['termsChosenByBorrower'] == true,
         installmentCount: math.max(0, _int(m['installmentCount'])),
         finalRepaymentDate: toDate(m['finalRepaymentDate']),
+        interestType: BorrowerTerms.interestTypeOf(m),
+        durationChoice: BorrowerTerms.durationChoiceOf(m),
       );
 
   bool get isPublished => visibility == 'public' && status == 'funding';
@@ -1432,6 +1655,9 @@ class LoanOffer {
   /// F38: the installments of an offer with the borrower's terms (at least 1,
   /// whatever is stored).
   int get borrowerInstallments => math.max(1, installmentCount);
+
+  /// F73: the borrower's rate is charged once on the amount.
+  bool get oneTimeInterest => termsChosenByBorrower && interestType == BorrowerTerms.interestOneTime;
 
   /// The Loan Centre's list: the published ones only, the last published
   /// first (a copy without `publishedAt` by its `createdAt`, one without
@@ -1760,15 +1986,17 @@ abstract final class LoanCoverage {
 /// it can). Mirrors the security rules so the user hears why.
 abstract final class LoanChecks {
   /// Whether a new request must name a guarantor (client point 41, F41). In
-  /// the Loan Centre ([isPublic]): the region's setting. In a Professional or
-  /// an Association tontine: never ([sponsorAnswers]). In a Group tontine
-  /// (any other type, or none on an older tontine): [groupSetting], the
-  /// tontine's region's `finance_settings/{region}_tontines`
-  /// `group.guarantorRequired` (missing = true) once read, else required.
-  /// The form and the request both ask here, so the form never hides a
-  /// field the request then misses.
+  /// the Loan Centre ([isPublic]): always (F41 §1, re-sent 23 Dec 2026: the
+  /// admin approves a Loan Centre loan only once its guarantor has accepted,
+  /// so a request without one could never be approved), whatever the
+  /// region's `loanCentre.guarantorRequired` says. In a Professional or an
+  /// Association tontine: never ([sponsorAnswers]). In a Group tontine (any
+  /// other type, or none on an older tontine): [groupSetting], the tontine's
+  /// region's `finance_settings/{region}_tontines` `group.guarantorRequired`
+  /// (missing = true) once read, else required. The form and the request
+  /// both ask here, so the form never hides a field the request then misses.
   static bool guarantorRequired(LendingConfig config, {required bool isPublic, String? tontineType, bool? groupSetting}) {
-    if (isPublic) return config.loanCentreGuarantorRequired;
+    if (isPublic) return true;
     if (sponsorAnswers(tontineType)) return false;
     // A type this app does not know asks for one, as a Group tontine does.
     return groupSetting ?? config.groupGuarantorRequired;
@@ -1931,7 +2159,10 @@ abstract final class LoanPlans {
   /// `finalRepaymentDate` (the end of the chosen day on the phone), its
   /// `interestPercent` is the rate they proposed, its `repaymentFrequency`
   /// is [BorrowerTerms.frequency] and its `durationMonths` the months from
-  /// [now] to that day, a month begun counting as one. Without [terms],
+  /// [now] to that day, a month begun counting as one; F73: its
+  /// `interestType` and `durationChoice` are the terms'
+  /// ([BorrowerLoanTerms.interestType], [BorrowerLoanTerms.durationChoice];
+  /// a listed duration ends that many months after [now]). Without [terms],
   /// nothing of this is written: [durationMonths] and [repaymentFrequency]
   /// are the region's, as before.
   static List<FinanceWrite> apply({
@@ -1991,6 +2222,11 @@ abstract final class LoanPlans {
           'termsChosenByBorrower': true,
           'installmentCount': terms.installmentCount,
           'finalRepaymentDate': Timestamp.fromDate(terms.finalRepaymentDate),
+          // F73: how the rate is charged and the duration picked, in
+          // English (the months of a listed one, or 'custom'); F73-6:
+          // neither where the region offers only F38's terms.
+          'interestType': ?terms.storedInterestType,
+          'durationChoice': ?terms.durationChoice,
         },
         'purpose': purpose,
         'description': description,
@@ -2025,6 +2261,11 @@ abstract final class LoanPlans {
           'termsChosenByBorrower': true,
           'installmentCount': l.installmentCount,
           if (l.finalRepaymentDate != null) 'finalRepaymentDate': Timestamp.fromDate(l.finalRepaymentDate!),
+          // F73: as on the loan (a loan of the 22 Dec 2026 test builds:
+          // its interestMode, as interestType; no duration picked). F73-6:
+          // a request that keeps neither (F38 alone) gets neither here.
+          if (l.durationChoice != null || l.oneTimeInterest) 'interestType': l.interestType,
+          'durationChoice': ?l.durationChoice,
         },
         'purpose': l.purpose,
         // A Loan Centre lender is shown the band the request was made with (F18).
@@ -2181,7 +2422,10 @@ abstract final class LoanPlans {
   /// region's. Its `installmentCount` installments are worked out from [now]
   /// to its `finalRepaymentDate` ([LoanCalculator.custom], with the region's
   /// `minDaysBetween`: a funding that ends late counts the days the schedule
-  /// will really take).
+  /// will really take). Client point 73: a loan whose rate is charged once
+  /// ([Loan.oneTimeInterest]) has that interest whatever the days, and the
+  /// agreement keeps its `interestType` (F73); `annualInterestPercent` stays the
+  /// loan's rate (the rules compare them).
   static Map<String, dynamic> agreement(Loan l, LendingConfig cfg, DateTime now) {
     final bool own = l.termsChosenByBorrower;
     final LoanEstimate e = own
@@ -2194,6 +2438,7 @@ abstract final class LoanPlans {
             method: cfg.interestMethod,
             annualPercent: l.interestPercent,
             feePercent: cfg.feePercent,
+            oneTime: l.oneTimeInterest,
           )
         : LoanCalculator.estimate(
             principal: l.amount,
@@ -2215,6 +2460,11 @@ abstract final class LoanPlans {
       'currency': l.currency,
       'interestMethod': cfg.interestMethod,
       'annualInterestPercent': own ? l.interestPercent : cfg.annualInterestPercent,
+      // F73: only on a loan that carries F73's fields, as its Loan Centre
+      // copy: a loan of F38 alone keeps the agreement of before F73 (rules
+      // without F73 refuse the field; the draft reads it missing as
+      // 'per_duration'). 24 Dec 2026, after the emulator's F73-6.
+      if (own && (l.durationChoice != null || l.oneTimeInterest)) 'interestType': l.interestType,
       'fee': fee,
       'totalRepayable': e.totalRepaid,
       'latePenaltyPercent': cfg.latePenaltyPercent,
@@ -2327,6 +2577,8 @@ abstract final class LoanPlans {
               minDaysBetween: minDaysBetween,
               method: method,
               annualPercent: _num(agreement['annualInterestPercent']),
+              // F73: the agreement's type (a 22 Dec 2026 test build's: its interestMode), else the loan's.
+              oneTime: (agreement['interestType'] ?? agreement['interestMode'] ?? own.interestType) == BorrowerTerms.interestOneTime,
             )
           : LoanCalculator.estimate(
               principal: _int(agreement['principal']),
@@ -2761,6 +3013,9 @@ abstract final class LoanErrors {
     'loan_installments_out_of_range': 'This number of installments is outside the limits of your region.',
     'loan_date_too_early': 'The last repayment date is too early for this number of installments.',
     'loan_date_too_late': 'The last repayment date is too far away for your region.',
+    // F73: a type of interest or a duration the region does not offer.
+    'loan_interest_type_unavailable': 'Your region does not offer this way of charging interest. Choose another one.',
+    'loan_duration_unavailable': 'Your region does not offer this duration. Choose another one.',
   };
 
   static String? message(String? reason) => messages[reason];

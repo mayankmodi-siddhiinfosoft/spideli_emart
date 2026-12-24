@@ -338,13 +338,15 @@ void main() {
   });
 
   group('the app', () {
-    test('only the language screen saves a choice', () {
+    // The language screen and the sign-in screens' language button both
+    // save through LanguageChoice.apply, nothing else.
+    test('only LanguageChoice (the language screen, the sign-in language button) saves a choice', () {
       final RegExp saves = RegExp(r'set\w*\(\s*Preferences\.languageKey\b');
       final List<String> found = [
         for (final File file in Directory('lib').listSync(recursive: true).whereType<File>())
           if (file.path.endsWith('.dart') && saves.hasMatch(file.readAsStringSync())) file.path,
       ];
-      expect(found, ['lib/ui/language_screen.dart']);
+      expect(found, ['lib/utils/language_choice.dart']);
     });
 
     test('the language is settled before the first screen', () {

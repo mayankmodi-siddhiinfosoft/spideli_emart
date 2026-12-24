@@ -212,7 +212,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
                     await getPaymentMethod();
                     ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast("Payment Method remove successfully");
+                    ShowToastDialog.showToast("Payment Method remove successfully".tr);
                   });
                 },
               ),
@@ -237,7 +237,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
                     await getPaymentMethod();
                     ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast("Payment Method remove successfully");
+                    ShowToastDialog.showToast("Payment Method remove successfully".tr);
                   });
                 },
               ),
@@ -262,7 +262,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
                     await getPaymentMethod();
                     ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast("Payment Method remove successfully");
+                    ShowToastDialog.showToast("Payment Method remove successfully".tr);
                   });
                 },
               ),
@@ -290,7 +290,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
                     await getPaymentMethod();
                     ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast("Payment Method remove successfully");
+                    ShowToastDialog.showToast("Payment Method remove successfully".tr);
                   });
                 },
               ),
@@ -315,7 +315,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
                     await getPaymentMethod();
                     ShowToastDialog.closeLoader();
-                    ShowToastDialog.showToast("Payment Method remove successfully");
+                    ShowToastDialog.showToast("Payment Method remove successfully".tr);
                   });
                 },
               ),
@@ -394,9 +394,9 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       primaryLabel: 'Save'.tr,
       onPrimary: () async {
         if (accountNumberFlutterWave.text.isEmpty) {
-          ShowToastDialog.showToast("Enter your Account number");
+          ShowToastDialog.showToast("Enter your Account number".tr);
         } else if (bankCodeFlutterWave.text.isEmpty) {
-          ShowToastDialog.showToast("Enter your bank code");
+          ShowToastDialog.showToast("Enter your bank code".tr);
         } else {
           FlutterWave? flutterWave = withdrawMethodModel!.flutterWave;
           if (flutterWave != null) {
@@ -411,7 +411,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
             await getPaymentMethod();
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Payment Method save successfully");
+            ShowToastDialog.showToast("Payment Method save successfully".tr);
             Navigator.pop(context);
           });
         }
@@ -439,7 +439,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       primaryLabel: 'Save'.tr,
       onPrimary: () async {
         if (emailPaypal.text.isEmpty) {
-          ShowToastDialog.showToast("Enter your paypal email id");
+          ShowToastDialog.showToast("Enter your paypal email id".tr);
         } else {
           Paypal? payPal = withdrawMethodModel!.paypal;
           if (payPal != null) {
@@ -453,7 +453,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
             await getPaymentMethod();
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Payment Method save successfully");
+            ShowToastDialog.showToast("Payment Method save successfully".tr);
             Navigator.pop(context);
           });
         }
@@ -481,7 +481,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       primaryLabel: 'Save'.tr,
       onPrimary: () async {
         if (accountIdRazorPay.text.isEmpty) {
-          ShowToastDialog.showToast("Enter your Razorpay id");
+          ShowToastDialog.showToast("Enter your Razorpay id".tr);
         } else {
           RazorpayModel? razorPay = withdrawMethodModel!.razorpay;
           if (razorPay != null) {
@@ -495,7 +495,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
             await getPaymentMethod();
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Payment Method save successfully");
+            ShowToastDialog.showToast("Payment Method save successfully".tr);
             Navigator.pop(context);
           });
         }
@@ -523,7 +523,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       primaryLabel: 'Save'.tr,
       onPrimary: () async {
         if (accountIdStripe.text.isEmpty) {
-          ShowToastDialog.showToast("Enter your Stripe Account id");
+          ShowToastDialog.showToast("Enter your Stripe Account id".tr);
         } else {
           Stripe? stripe = withdrawMethodModel!.stripe;
           if (stripe != null) {
@@ -537,7 +537,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
             await getPaymentMethod();
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Payment Method save successfully");
+            ShowToastDialog.showToast("Payment Method save successfully".tr);
             Navigator.pop(context);
           });
         }
@@ -586,7 +586,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
           // 9 digits starting with 6 (+237 / 00237 and spaces accepted), as MyCoolPay takes it.
           final String? phone = DirectHostedPaymentBackend.cameroonPhone(phoneMyCoolPay.text);
           if (phone == null) {
-            ShowToastDialog.showToast("Enter a Cameroon mobile number (9 digits, starting with 6).");
+            ShowToastDialog.showToast("Enter a Cameroon mobile number (9 digits, starting with 6).".tr);
             return;
           }
           myCoolPayOperator = operator;
@@ -596,7 +596,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
             await getPaymentMethod();
             ShowToastDialog.closeLoader();
-            ShowToastDialog.showToast("Payment Method save successfully");
+            ShowToastDialog.showToast("Payment Method save successfully".tr);
             if (context.mounted) Navigator.pop(context);
           });
         },

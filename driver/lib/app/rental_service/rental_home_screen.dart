@@ -186,7 +186,7 @@ class RentalHomeScreen extends StatelessWidget {
           child: DsInlineAlert(
             tone: DsTone.danger,
             icon: Icons.account_balance_wallet_outlined,
-            message: "${'You must have at least'.tr} ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} ${'in your wallet to receive orders'.tr}",
+            message: "You must have at least @amount in your wallet to receive orders".trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
           ),
         );
       } else if (ownerId != null && ownerId.isNotEmpty && ownerWallet < ownerMinDeposit) {
@@ -278,7 +278,7 @@ class RentalHomeScreen extends StatelessWidget {
                               "chatType": Constant.userRoleDriver,
                             });
                           } else {
-                            ShowToastDialog.showToast("User not found");
+                            ShowToastDialog.showToast("User not found".tr);
                           }
                         },
                       ),
@@ -311,7 +311,7 @@ class RentalHomeScreen extends StatelessWidget {
                 ),
                 DsInfoRow(
                   label: "Including Duration:".tr,
-                  value: "${rentalBookingData.rentalPackageModel?.includedHours ?? '-'} Hr".tr,
+                  value: "@hours Hr".trParams({'hours': rentalBookingData.rentalPackageModel?.includedHours ?? '-'}),
                   valueTone: DsTone.brand,
                 ),
                 RentalByDayInfo(info: rentalBookingData.byDay, valueTone: DsTone.brand),
@@ -399,7 +399,7 @@ class RentalHomeScreen extends StatelessWidget {
       if (rentalBookingData.paymentMethod == PaymentGateway.cod.name) {
         conformCashPayment(context, controller, rentalBookingData);
       } else {
-        ShowToastDialog.showToast("Please collect the payment from the customer through the app.");
+        ShowToastDialog.showToast("Please collect the payment from the customer through the app.".tr);
       }
     }
 
@@ -423,7 +423,7 @@ class RentalHomeScreen extends StatelessWidget {
 
     Get.dialog(
       DsDialog(
-        title: Constant.enableOTPTripStartForRental == false ? "Trip Start" : "Verify Passenger".tr,
+        title: Constant.enableOTPTripStartForRental == false ? "Trip Start".tr : "Verify Passenger".tr,
         message: Constant.enableOTPTripStartForRental == false ? null : "Enter the OTP shared by the customer to begin the trip".tr,
         icon: Icons.play_circle_outline_rounded,
         content: Column(

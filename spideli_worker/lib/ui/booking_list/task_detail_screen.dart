@@ -36,8 +36,9 @@ class TaskDetailScreen extends StatefulWidget {
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final TextEditingController _comment = TextEditingController();
 
-  /// The task's title as last shown, for the comment push.
+  /// The task's title and worker as last shown, for the comment push.
   String _taskTitle = '';
+  String _taskWorkerId = '';
   final ImagePicker _picker = ImagePicker();
   bool _busy = false;
 
@@ -64,7 +65,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     }
   }
 
-  Future<void> _start() => _run(() => TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.inProgress, by: _uid));
+  /// In progress, then (client point 71) the customer and the provider are
+  /// told: the worker who started it is not.
+  Future<void> _start(BookingTask task) => _run(() async {
+        void started() => JobActions.notifyTask(_order, OnDemandEvent.taskStarted, toProvider: true, taskTitle: task.title, taskPrice: task.price);
+
+        await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.inProgress, by: _uid, onLate: started);
+        started();
+      });
 
   Future<void> _finish(BookingTask task) async {
     final bool? sure = await showDialog<bool>(
@@ -82,8 +90,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (sure != true) return;
     await _run(() async {
       void done() {
-        JobActions.notifyTask(_order, OnDemandEvent.taskDone, toProvider: true, taskTitle: task.title);
-        if (TaskJob.isPerTask(_order.stored) && !task.paid) JobActions.notifyTask(_order, OnDemandEvent.taskPaymentDue, taskTitle: task.title);
+        JobActions.notifyTask(_order, OnDemandEvent.taskDone, toProvider: true, taskTitle: task.title, taskPrice: task.price);
+        if (TaskJob.isPerTask(_order.stored) && !task.paid) JobActions.notifyTask(_order, OnDemandEvent.taskPaymentDue, taskTitle: task.title, taskPrice: task.price);
       }
 
       await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid, onLate: done);
@@ -97,7 +105,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     await _run(() async {
       await TaskJobService.addComment(bookingId: _order.id, taskId: widget.taskId, userId: _uid, text: text);
       _comment.clear();
-      JobActions.notifyTask(_order, OnDemandEvent.taskComment, toProvider: true, taskTitle: _taskTitle);
+      JobActions.notifyTask(_order, OnDemandEvent.taskComment, toProvider: true, taskTitle: _taskTitle, taskWorkerId: _taskWorkerId);
     });
   }
 
@@ -172,6 +180,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           final BookingTask? task = snapshot.data;
           if (task == null) return DsEmptyState(icon: Icons.event_busy_outlined, title: "This task is no longer available.".tr);
           _taskTitle = task.title;
+          _taskWorkerId = task.workerId ?? '';
           return Column(
             children: [
               Expanded(
@@ -244,7 +253,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       Row(
         children: [
           if (!task.isInProgress) ...[
-            Expanded(child: DsButton.secondary(label: "Start task".tr, icon: Icons.play_arrow_rounded, expand: true, onPressed: _busy ? null : _start)),
+            Expanded(child: DsButton.secondary(label: "Start task".tr, icon: Icons.play_arrow_rounded, expand: true, onPressed: _busy ? null : () => _start(task))),
             const DsGap(DsSpace.md),
           ],
           Expanded(child: DsButton.primary(label: "Mark as done".tr, icon: Icons.task_alt_rounded, expand: true, onPressed: _busy ? null : () => _finish(task))),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 
+import 'package:vendor/utils/app_update.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -375,6 +376,8 @@ class NotificationService {
   /// data does nothing; it never throws (the old handler read the uid with
   /// `currentUser!` and crashed on a tap while signed out).
   static Future<void> _openFromData(Map<String, dynamic> data, {required bool coldStart}) async {
+    // Client point 81: nothing opens over the "Update required" screen.
+    if (AppUpdate.blocking) return;
     try {
       final NotificationTarget target = NotificationRouting.targetFor(type: data['type']?.toString(), chatType: data['chatType']?.toString());
       if (target == NotificationTarget.none) return;

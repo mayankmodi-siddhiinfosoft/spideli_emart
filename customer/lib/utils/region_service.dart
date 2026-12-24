@@ -15,6 +15,7 @@ import 'package:customer/models/zone_model.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/preferences.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:geocoding/geocoding.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
@@ -60,6 +61,22 @@ class RegionService {
   static final Map<String, ZoneModel> _zones = {};
   static Future<void>? _loading;
   static bool _loaded = false;
+
+  // A region added while the app runs (23 Dec 2026: it was unknown until the
+  // app restarted). No listener (no read while the app stays open): the app
+  // coming back to the front [staleAfter] after the last read reads the
+  // three collections again ([refreshIfStale], main.dart), and so does a
+  // lookup of a region id not held, at most every [missRetry].
+  static const Duration staleAfter = Duration(minutes: 30);
+  static const Duration missRetry = Duration(minutes: 5);
+  static DateTime? _loadedAt;
+  static DateTime? _refreshStartedAt;
+  static bool _refreshing = false;
+  static AppLifecycleListener? _resume;
+
+  /// Tests: the clock of [staleAfter] and [missRetry].
+  @visibleForTesting
+  static DateTime Function() now = DateTime.now;
 
   /// `settings/RegionDefaults.defaultRegionId` (admin spec §5): the LAST rung
   /// of the ladder - used only when location and country match no region, and
@@ -128,6 +145,7 @@ class RegionService {
         _loading = null;
       } else {
         _loaded = true;
+        _loadedAt = now();
       }
     } catch (e, s) {
       log("RegionService load failed: $e", stackTrace: s);
@@ -146,6 +164,33 @@ class RegionService {
     unawaited(ensureCustomerCountry());
   }
 
+  /// main(): [refreshIfStale] each time the app comes back to the front.
+  static void refreshOnResume() => _resume ??= AppLifecycleListener(onResume: refreshIfStale);
+
+  /// Reads the collections again, in the background, when the last read is
+  /// older than [staleAfter]. Nothing before a first read (the next
+  /// [ensureLoaded] reads anyway).
+  static void refreshIfStale() {
+    final DateTime? at = _loadedAt;
+    if (!_loaded || at == null || now().difference(at) < staleAfter) return;
+    _refreshInBackground();
+  }
+
+  /// A region id not held: perhaps added since the last read.
+  static void _refreshOnMiss() {
+    if (!_loaded || _loadedAt == null) return;
+    final DateTime? last = _refreshStartedAt;
+    if (last != null && now().difference(last) < missRetry) return;
+    _refreshInBackground();
+  }
+
+  static void _refreshInBackground() {
+    if (_refreshing) return;
+    _refreshing = true;
+    _refreshStartedAt = now();
+    unawaited(ensureLoaded(force: true).whenComplete(() => _refreshing = false));
+  }
+
   /// Whether a read replaces what is held: always from the server; from the
   /// device cache only when it holds something (an empty cache never wipes
   /// regions read earlier).
@@ -160,6 +205,8 @@ class RegionService {
   /// Tests only: the loaded `regions` / `currencies` without Firestore.
   @visibleForTesting
   static void seedForTest({List<RegionModel> regions = const [], Map<String, CurrencyModel> currencies = const {}}) {
+    // Seeded, not read: a lookup miss never replaces them with a read.
+    _loadedAt = null;
     _regions
       ..clear()
       ..addEntries(regions.where((r) => r.id != null).map((r) => MapEntry(r.id!, r)));
@@ -168,7 +215,12 @@ class RegionService {
       ..addAll(currencies);
   }
 
-  static RegionModel? regionById(String? regionId) => _isEmpty(regionId) ? null : _regions[regionId];
+  static RegionModel? regionById(String? regionId) {
+    if (_isEmpty(regionId)) return null;
+    final RegionModel? region = _regions[regionId];
+    if (region == null) _refreshOnMiss();
+    return region;
+  }
 
   /// Every region the admin publishes, sorted by name. Unpublished regions
   /// stay readable through [regionById] so an old record keeps its currency,
@@ -416,6 +468,16 @@ class RegionService {
   static Iterable<ZoneModel> get _publishedZones =>
       (_zones.isNotEmpty ? _zones.values : Constant.zoneList).where((zone) => zone.publish != false && zone.area != null && zone.area!.isNotEmpty);
 
+  // F68 (23 Dec 2026): the carpool rule (`CarpoolService.regionOf`) reads
+  // every zone and region as read, published or not, and applies its own
+  // conditions.
+
+  /// Every delivery zone read (published or not).
+  static Iterable<ZoneModel> get allZones => _zones.isNotEmpty ? _zones.values : Constant.zoneList;
+
+  /// Every region read (published or not).
+  static Iterable<RegionModel> get allRegions => _regions.values;
+
   /// The regions of each published delivery zone containing a point, one
   /// list per zone (a zone may serve a country region and a city region).
   static List<List<String>> zoneRegionListsAt(double? latitude, double? longitude) {
@@ -520,7 +582,12 @@ class RegionService {
 
   /// Live: on-demand service price = the service's region (`regionId`, else
   /// its zone), else global.
-  static CurrencyModel? currencyForService({String? regionId, String? zoneId}) => currencyForRegion(regionOf(regionId: regionId, zoneId: zoneId)) ?? globalCurrency;
+  /// A service with no region of its own (`providers_services` often has
+  /// none; its booking takes the provider's region): the customer's region's
+  /// currency, the one the services around them are priced in, before the
+  /// global one (23 Dec 2026: the On Demand home showed "$ 10000.00" in
+  /// Douala while the booking showed FCFA).
+  static CurrencyModel? currencyForService({String? regionId, String? zoneId}) => currencyForRegion(regionOf(regionId: regionId, zoneId: zoneId)) ?? customerCurrency;
 
   /// Account-level amounts not tied to one store (wallet balance, top-up,
   /// gift cards, referral rewards): the customer's current region when it

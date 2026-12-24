@@ -2,6 +2,7 @@ import 'package:spideliprovider/constant/constants.dart';
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
 import 'package:spideliprovider/controller/subscription_controller.dart';
 import 'package:spideliprovider/main.dart';
+import 'package:spideliprovider/model/admin_commission_model.dart';
 import 'package:spideliprovider/model/sectionModel.dart';
 import 'package:spideliprovider/model/subscription_plan_model.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
@@ -185,11 +186,11 @@ class FeatureItem extends StatelessWidget {
           Expanded(
             child: Text(
               title == 'chat'
-                  ? 'Chat'
+                  ? 'Chat'.tr
                   : title == 'dineIn'
-                  ? "DineIn"
+                  ? "DineIn".tr
                   : title == 'ownerMobileApp'
-                  ? 'Service Provider Mobile App'
+                  ? 'Service Provider Mobile App'.tr
                   : '',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -256,9 +257,9 @@ class SubscriptionPlanWidget extends StatelessWidget {
               ],
             ),
             const DsGap(DsSpace.lg),
-            Text(subscriptionPlanModel.type == "free" ? "Free" : amountShow(amount: double.parse(subscriptionPlanModel.price ?? '0.0').toString()), style: t.metric.tabular.withColor(onCard)),
+            Text(subscriptionPlanModel.type == "free" ? "Free".tr : amountShow(amount: double.parse(subscriptionPlanModel.price ?? '0.0').toString()), style: t.metric.tabular.withColor(onCard)),
             const DsGap(DsSpace.xxs),
-            Text(subscriptionPlanModel.expiryDay == "-1" ? "Lifetime" : "${subscriptionPlanModel.expiryDay} Days", style: t.caption.withColor(onCardMuted)),
+            Text(subscriptionPlanModel.expiryDay == "-1" ? "Lifetime".tr : '@count days'.trParams({'count': '${subscriptionPlanModel.expiryDay}'}), style: t.caption.withColor(onCardMuted)),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: DsSpace.lg),
               child: Divider(height: 1, thickness: 1, color: rule),
@@ -276,10 +277,7 @@ class SubscriptionPlanWidget extends StatelessWidget {
             if (subscriptionPlanModel.isCommissionPlan == true)
               _Bullet(
                 color: onCard,
-                text: MyAppState.currentUser?.adminCommission != null
-                    ? "Pay a commission of ${MyAppState.currentUser?.adminCommission?.type == 'percentage' ? "${MyAppState.currentUser?.adminCommission?.commission ?? 0}%" : "${amountShow(amount: "${MyAppState.currentUser?.adminCommission?.commission ?? 0}")} Flat"} on each booking."
-                    : "Pay a commission of ${controller.selectedSectionModeldata.value.adminCommision?.type == 'percentage' ? "${controller.selectedSectionModeldata.value.adminCommision?.commission ?? 0}%" : "${amountShow(amount: "${controller.selectedSectionModeldata.value.adminCommision?.commission ?? 0}")} Flat"} on each booking."
-                          .tr,
+                text: _commissionSentence(MyAppState.currentUser?.adminCommission ?? controller.selectedSectionModeldata.value.adminCommision),
               ),
             for (int index = 0; index < (subscriptionPlanModel.planPoints?.length ?? 0); index++) _Bullet(color: onCard, text: subscriptionPlanModel.planPoints?[index] ?? ''),
             Padding(
@@ -290,14 +288,14 @@ class SubscriptionPlanWidget extends StatelessWidget {
               spacing: DsSpace.sm,
               runSpacing: DsSpace.sm,
               children: [
-                _LimitChip(selected: selected, label: 'Add service limits : ${subscriptionPlanModel.itemLimit == '-1' ? 'Unlimited' : subscriptionPlanModel.itemLimit ?? '0'}'),
-                _LimitChip(selected: selected, label: 'Accept booking limits : ${subscriptionPlanModel.orderLimit == '-1' ? 'Unlimited' : subscriptionPlanModel.orderLimit ?? '0'}'),
+                _LimitChip(selected: selected, label: 'Add service limits : @count'.trParams({'count': subscriptionPlanModel.itemLimit == '-1' ? 'Unlimited'.tr : subscriptionPlanModel.itemLimit ?? '0'})),
+                _LimitChip(selected: selected, label: 'Accept booking limits : @count'.trParams({'count': subscriptionPlanModel.orderLimit == '-1' ? 'Unlimited'.tr : subscriptionPlanModel.orderLimit ?? '0'})),
               ],
             ),
             const DsGap(DsSpace.xl),
             selected
-                ? DsButton.primary(label: isCurrent ? "Renew" : "Active".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.check_rounded, color: Colors.white, expand: true, loading: controller.paying.value, onPressed: onClick)
-                : DsButton.secondary(label: isCurrent ? "Renew" : "Select Plan".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.arrow_forward_rounded, expand: true, onPressed: onClick),
+                ? DsButton.primary(label: isCurrent ? "Renew".tr : "Active".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.check_rounded, color: Colors.white, expand: true, loading: controller.paying.value, onPressed: onClick)
+                : DsButton.secondary(label: isCurrent ? "Renew".tr : "Select Plan".tr, icon: isCurrent ? Icons.autorenew_rounded : Icons.arrow_forward_rounded, expand: true, onPressed: onClick),
           ],
         );
 
@@ -308,6 +306,12 @@ class SubscriptionPlanWidget extends StatelessWidget {
     );
   }
 }
+
+/// The commission plan's bullet, one whole sentence per kind of commission
+/// (a percentage, or a flat amount): it was English in every language.
+String _commissionSentence(AdminCommissionModel? commission) => commission?.type == 'percentage'
+    ? 'Pay a commission of @percent% on each booking.'.trParams({'percent': '${commission?.commission ?? 0}'})
+    : 'Pay a commission of @amount Flat on each booking.'.trParams({'amount': amountShow(amount: '${commission?.commission ?? 0}')});
 
 /// Bullet line inside a plan card.
 class _Bullet extends StatelessWidget {

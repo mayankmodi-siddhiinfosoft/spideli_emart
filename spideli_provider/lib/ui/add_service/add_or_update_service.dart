@@ -157,7 +157,7 @@ class AddOrUpdateServiceScreen extends StatelessWidget {
           await FireStoreUtils.updateCurrentUser(MyAppState.currentUser!);
           await FireStoreUtils.firebaseAddOrUpdateProvider(providerModel);
           await ShowToastDialog.closeLoader();
-          ShowToastDialog.showToast(controller.serviceModel.value.title.toString() != '' ? "Service successfully updated" : "Service successfully added");
+          ShowToastDialog.showToast(controller.serviceModel.value.title.toString() != '' ? "Service successfully updated".tr : "Service successfully added".tr);
           if ((MyAppState.currentUser?.adminCommission?.enable == true || isSubscriptionModelApplied == true) &&
               (MyAppState.currentUser?.subscriptionPlanId == null || MyAppState.currentUser?.subscriptionPlanId == '')) {
             Get.offAll(const SubscriptionPlanScreen(), arguments: {"isShowAppBar": false, "isDropdownDisable": true});
@@ -428,12 +428,12 @@ class _ServiceForm extends StatelessWidget {
                               int.parse(controller.endTime!.toString().split(":").last.toString()),
                             ))) {
                               controller.startTime!.value = "";
-                              ShowToastDialog.showToast("Please enter valid time");
+                              ShowToastDialog.showToast("Please enter valid time".tr);
                             } else {
-                              controller.startTime!.value = DateFormat('HH:mm').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, from.hour, from.minute));
+                              controller.startTime!.value = DateFormat('HH:mm', 'en_US').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, from.hour, from.minute));
                             }
                           } else {
-                            controller.startTime!.value = DateFormat('HH:mm').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, from!.hour, from.minute));
+                            controller.startTime!.value = DateFormat('HH:mm', 'en_US').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, from!.hour, from.minute));
                           }
 
                           controller.update();
@@ -450,12 +450,16 @@ class _ServiceForm extends StatelessWidget {
                         onTap: () async {
                           TimeOfDay? to = await _selectTime(context);
                           if (controller.startTime!.isNotEmpty) {
+                            // Midnight ends the day (saved as 23:59 below), so it is
+                            // compared as 23:59: a service open from 09:00 until
+                            // midnight is not refused as ending before it starts.
+                            final bool midnight = to!.hour == 0 && to.minute == 0;
                             if (DateTime(
                               DateTime.now().year,
                               DateTime.now().month,
                               DateTime.now().day,
-                              to!.hour,
-                              to.minute,
+                              midnight ? 23 : to.hour,
+                              midnight ? 59 : to.minute,
                             ).isBefore(DateTime(
                               DateTime.now().year,
                               DateTime.now().month,
@@ -464,20 +468,25 @@ class _ServiceForm extends StatelessWidget {
                               int.parse(controller.startTime!.toString().split(":").last.toString()),
                             ))) {
                               controller.endTime!.value = "";
-                              ShowToastDialog.showToast("Please enter valid time");
+                              ShowToastDialog.showToast("Please enter valid time".tr);
                             } else {
-                              if (to.format(context).toString() == "12:00 AM") {
-                                controller.endTime!.value = DateFormat('HH:mm').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, 23, 59));
+                              // Midnight by the picked hour and minute, never by
+                              // the shown text: it is "12:00 AM" only in English on a
+                              // 12-hour phone ("00:00" in French or 24-hour time,
+                              // Arabic's own words), and "00:00" was saved instead.
+                              if (to.hour == 0 && to.minute == 0) {
+                                controller.endTime!.value = DateFormat('HH:mm', 'en_US').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, 23, 59));
                               } else {
-                                controller.endTime!.value = DateFormat('HH:mm').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, to.hour, to.minute));
+                                controller.endTime!.value = DateFormat('HH:mm', 'en_US').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, to.hour, to.minute));
                                 controller.update();
                               }
                             }
                           } else {
-                            if (to!.format(context).toString() == "12:00 AM") {
-                              controller.endTime!.value = DateFormat('HH:mm').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, 23, 59));
+                            // Midnight by the picked time, as above.
+                            if (to!.hour == 0 && to.minute == 0) {
+                              controller.endTime!.value = DateFormat('HH:mm', 'en_US').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, 23, 59));
                             } else {
-                              controller.endTime!.value = DateFormat('HH:mm').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, to.hour, to.minute));
+                              controller.endTime!.value = DateFormat('HH:mm', 'en_US').format(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day, to.hour, to.minute));
                               controller.update();
                             }
                           }
@@ -495,7 +504,7 @@ class _ServiceForm extends StatelessWidget {
                       .map((item) {
                         return FilterChip(
                           showCheckmark: false,
-                          label: Text(item.toString()),
+                          label: Text(item.toString().tr),
                           selected: controller.selectedDays!.contains(item.toString()),
                           onSelected: (bool selected) {
                             if (selected) {
@@ -608,7 +617,7 @@ class _ServiceForm extends StatelessWidget {
                   items: controller.priceUnitList.map((item) {
                     return DropdownMenuItem(
                       value: item,
-                      child: Text(item.toString()),
+                      child: Text(item.toString().tr),
                     );
                   }).toList(),
                   bottomSpacing: DsSpace.sm,

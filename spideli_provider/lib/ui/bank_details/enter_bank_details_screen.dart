@@ -38,21 +38,22 @@ class EnterBankDetailScreen extends StatelessWidget {
                     title: "Bank details".tr,
                     icon: Icons.account_balance_outlined,
                     children: [
-                      buildTextFiled(validator: validateName, title: "Bank Name".tr, controller: controller.bankNameController.value, context: context),
-                      buildTextFiled(validator: validateOthers, title: "Branch Name".tr, controller: controller.branchNameController.value, context: context),
+                      buildTextFiled(validator: validateName, title: "Bank Name".tr, hint: "Enter Bank Name".tr, controller: controller.bankNameController.value, context: context),
+                      buildTextFiled(validator: validateOthers, title: "Branch Name".tr, hint: "Enter Branch Name".tr, controller: controller.branchNameController.value, context: context),
                     ],
                   ),
                   DsFormSection(
                     title: "Account holder".tr,
                     icon: Icons.badge_outlined,
                     children: [
-                      buildTextFiled(validator: validateOthers, title: "Holder Name".tr, controller: controller.holderNameController.value, context: context),
-                      buildTextFiled(validator: validateOthers, title: "Account Number".tr, controller: controller.accountNoController.value, context: context),
+                      buildTextFiled(validator: validateOthers, title: "Holder Name".tr, hint: "Enter Holder Name".tr, controller: controller.holderNameController.value, context: context),
+                      buildTextFiled(validator: validateOthers, title: "Account Number".tr, hint: "Enter Account Number".tr, controller: controller.accountNoController.value, context: context),
                       buildTextFiled(
                         validator: (String? value) {
                           return null;
                         },
                         title: "Other Information".tr,
+                        hint: "Enter Other Information".tr,
                         controller: controller.otherInfoController.value,
                         context: context,
                         last: true,
@@ -95,7 +96,8 @@ class EnterBankDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget buildTextFiled({required String title, required String? Function(String?)? validator, required TextEditingController controller, required BuildContext context, bool last = false}) {
-    return DsTextField(label: title, hint: "Enter $title", validator: validator, controller: controller, textInputAction: TextInputAction.next, bottomSpacing: last ? 0 : DsSpace.lg);
+  /// [hint]: a whole sentence ("Enter Bank Name"), not "Enter" and the label.
+  Widget buildTextFiled({required String title, required String hint, required String? Function(String?)? validator, required TextEditingController controller, required BuildContext context, bool last = false}) {
+    return DsTextField(label: title, hint: hint, validator: validator, controller: controller, textInputAction: TextInputAction.next, bottomSpacing: last ? 0 : DsSpace.lg);
   }
 }

@@ -17,7 +17,6 @@ import 'package:spideliprovider/services/localization_service.dart';
 import 'package:spideliprovider/services/notification_service.dart';
 import 'package:spideliprovider/services/preferences.dart';
 import 'package:spideliprovider/services/send_notification.dart';
-import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/themes/easy_loading_config.dart';
 import 'package:spideliprovider/ui/splash_screen.dart';
@@ -62,7 +61,7 @@ void main() async {
     androidProvider: AndroidProvider.playIntegrity,
     appleProvider: AppleProvider.appAttest,
   );
-  initializeDateFormatting();
+  await initializeDateFormatting();
   // The one background handler (top-level, entry-point; it starts Firebase in
   // its own isolate). Registered before runApp, as firebase_messaging requires.
   FirebaseMessaging.onBackgroundMessage(firebaseMessageBackgroundHandle);
@@ -84,6 +83,8 @@ void main() async {
   // The language of this start: the user's choice, else the admin's default
   // (spec F26). Read before the first screen.
   await AppLanguage.prepare();
+  // Dates in the app's language: "14 déc. 2026", not "14 Dec 2026".
+  LocalizationService.followInIntl(AppLanguage.startLocale);
 
   // The notification permission is NOT requested here: awaiting it before
   // runApp left the first screen blank behind the system dialog. It is asked
@@ -150,18 +151,16 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
         adminEmail = value.data()!['Email'].toString();
       });
       await FireStoreUtils.firestore.collection(Setting).doc("Version").get().then((value) {
-        appVersion = value.data()!['app_version'].toString();
+        // Client point 81: the app shows the installed version (AppUpdate.installedLabel, set at start), no longer the admin's "app_version".
         providerUrl = value.data()!['providerUrl'].toString();
       });
       await FireStoreUtils.firestore.collection(Setting).doc("googleMapKey").get().then((value) {
         GOOGLE_API_KEY = value.data()!['key'].toString();
       });
 
-      await FireStoreUtils.firestore.collection(Setting).doc("globalSettings").get().then((value) {
-        AppColors.colorPrimary = Color(int.parse(value.data()!['provider_app_color'].toString().replaceFirst("#", "0xff")));
-        // Re-theme Material widgets with the runtime brand color.
-        DsBrandTheme.refresh();
-      });
+      // The brand stays the Providers logo blue (AppColors.logoBrand): the
+      // admin's `globalSettings.provider_app_color` is no longer applied, and
+      // nothing else here needed that document.
 
       await FireStoreUtils.firestore.collection(Setting).doc("DriverNearBy").get().then((value) {
         selectedMapType = value.data()!['selectedMapType'].toString();
@@ -207,11 +206,12 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
                   : themeChangeProvider.getSystemThem();
           return GetMaterialApp(
               navigatorKey: navigatorKey,
-              title: 'spideli Provider',
+              title: 'Spideli Provider',
               debugShowCheckedModeBanner: false,
               // Design-system theme (lib/themes/ds). Brightness follows
               // DarkThemeProvider; the brand color is read from
-              // AppColors.colorPrimary and refreshed by DsBrandTheme below.
+              // AppColors.colorPrimary (the Providers logo blue) and refreshed
+              // by DsBrandTheme below.
               theme: DsTheme.build(isDark),
               // App-wide page transition (shared-axis on Android, native swipe on iOS).
               customTransition: DsPageTransition(),

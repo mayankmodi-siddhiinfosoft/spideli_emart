@@ -1,6 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
 import 'package:customer/screen_ui/finance/finance_security.dart';
+import 'package:customer/service/travel_service.dart';
 import 'package:customer/service/verified_self.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
 import 'package:customer/utils/account_removal.dart';
@@ -46,6 +47,9 @@ abstract final class ProfileActions {
     // (field-level). A whole-user save with '' wiped the token of a phone the
     // customer had signed in on since.
     await PushTokenSync.clearOnSignOut();
+    // Spideli Travel's ticket copies (passengers' names) do not stay for the
+    // next account on this phone.
+    await TrService.clearCopies();
     Constant.userModel = null;
     VerifiedSelf.stop();
     await FirebaseAuth.instance.signOut();
@@ -65,6 +69,7 @@ abstract final class ProfileActions {
   /// [PushTokenSync.clearOnSignOut] either).
   static Future<void> _accountDeleted() async {
     PushTokenSync.stop();
+    await TrService.clearCopies();
     Constant.userModel = null;
     VerifiedSelf.stop();
     await FirebaseAuth.instance.signOut();

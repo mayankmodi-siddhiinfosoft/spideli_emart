@@ -530,7 +530,7 @@ class _DetailsFormState extends State<_DetailsForm> with AutomaticKeepAliveClien
     final initial = DateTime.tryParse(_p['dateOfBirth']!.text) ?? DateTime(now.year - 25);
     final picked = await showDatePicker(context: context, initialDate: initial, firstDate: DateTime(1900), lastDate: DateTime(now.year - 16, now.month, now.day));
     if (picked == null) return;
-    _p['dateOfBirth']!.text = DateFormat('yyyy-MM-dd').format(picked);
+    _p['dateOfBirth']!.text = DateFormat('yyyy-MM-dd', 'en_US').format(picked);
     _birthShown.text = _readable(_p['dateOfBirth']!.text);
     _changed('dateOfBirth');
   }

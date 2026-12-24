@@ -32,6 +32,18 @@ String _statusLabel(String s) =>
 String _commissionText(double percent) =>
     percent > 0 ? "@percent % of each payout".trParams({'percent': ltr(TontineCommission.label(percent))}) : "No commission".tr;
 
+/// F84: "5 % if money is taken out before 11 Apr 2027, 0.5 % from that date".
+String _deadlineRatesText(double before, double after, DateTime deadline) =>
+    "@before % if money is taken out before @date, @after % from that date".trParams({
+      'before': ltr(TontineCommission.label(before)),
+      'after': ltr(TontineCommission.label(after)),
+      'date': _date(deadline),
+    });
+
+/// A goal's commission: its rates around its deadline (F84), else its single rate (F8).
+String _goalCommissionText(SavingsGoal g) =>
+    g.hasDeadlineRates ? _deadlineRatesText(g.rateBeforeDeadline, g.rateFromDeadline, g.deadline!) : _commissionText(g.commissionPercent);
+
 /// "Spideli commission (2 %)", the label of a commission amount.
 String _commissionLabel(double percent) => '${"Spideli commission".tr} (${ltr(TontineCommission.label(percent))} %)';
 
@@ -217,9 +229,9 @@ class _GoalInvitations extends StatelessWidget {
         ("Target amount".tr, FinanceMoney.format(g.targetAmount, cur)),
         ("Saved so far".tr, FinanceMoney.format(g.savedAmount, cur)),
         if (g.deadline != null) ("Deadline".tr, _date(g.deadline)),
-        if (g.frequency != null) ("Schedule".tr, '${FinanceMoney.format(g.scheduleAmount, cur)} · ${Frequency.label(g.frequency).tr}'),
+        if (g.frequency != null) ("fin_schedule".tr, '${FinanceMoney.format(g.scheduleAmount, cur)} · ${Frequency.label(g.frequency).tr}'),
         ("Members".tr, '${g.memberIds.length}'),
-        ("Spideli commission".tr, _commissionText(g.commissionPercent)),
+        ("Spideli commission".tr, _goalCommissionText(g)),
       ],
       confirmLabel: "Join".tr,
       cancelLabel: "Not now".tr,
@@ -478,8 +490,30 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
     final bool canClearDeadline = _deadline != null && _goal?.deadline == null;
     final String? invitesError = _invitesProblem(typing: _invitesFocus.hasFocus);
     final frequencies = [...cfg.frequencies, if (_frequency != null && !cfg.frequencies.contains(_frequency)) _frequency!];
-    // Known before the goal is created (F8); a goal keeps the rate it was created with.
-    final double commissionPercent = _goal?.commissionPercent ?? cfg.commissionPercent;
+    // Known before the goal is created (F8); a goal keeps the rate it was
+    // created with. F84: with a deadline, the region's rates before it and
+    // from it (a blank one: the single rate); without one, the single rate.
+    final SavingsGoal? goal = _goal;
+    final bool deadlineRates = goal == null ? cfg.hasDeadlineRates && _deadline != null : goal.hasDeadlineRates;
+    final String commissionText = goal != null
+        ? _goalCommissionText(goal)
+        : (deadlineRates
+            ? _deadlineRatesText(cfg.commissionBeforeDeadlinePercent ?? cfg.commissionPercent, cfg.commissionAfterDeadlinePercent ?? cfg.commissionPercent, _deadline!)
+            : _commissionText(cfg.commissionPercent));
+    final bool anyCommission = goal != null
+        ? goal.commissionPercent > 0 || (goal.hasDeadlineRates && (goal.rateBeforeDeadline > 0 || goal.rateFromDeadline > 0))
+        : cfg.commissionPercent > 0 || (cfg.commissionBeforeDeadlinePercent ?? 0) > 0 || (cfg.commissionAfterDeadlinePercent ?? 0) > 0;
+    // F84: the deadline of a goal with deadline rates is fixed.
+    final bool deadlineFixed = goal != null && goal.hasDeadlineRates;
+    final String commissionNote = [
+      if (anyCommission) "Spideli takes it from each withdrawal or payout of the goal, never from the contributions.".tr,
+      // F84: what a deadline would change, before one is chosen.
+      if (goal == null && !deadlineRates && cfg.hasDeadlineRates)
+        "With a deadline: @before % if money is taken out before it, @after % from it.".trParams({
+          'before': ltr(TontineCommission.label(cfg.commissionBeforeDeadlinePercent ?? cfg.commissionPercent)),
+          'after': ltr(TontineCommission.label(cfg.commissionAfterDeadlinePercent ?? cfg.commissionPercent)),
+        }),
+    ].join(' ');
     return FinScaffold(
       title: (_editing ? "Edit the goal" : "New savings goal").tr,
       bottomBar: DsStickyBar(
@@ -526,7 +560,9 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
                 label: "Deadline (optional)".tr,
                 controller: _deadlineText,
                 readOnly: true,
-                helper: _goal?.deadline != null ? "A saved deadline can be moved, not removed.".tr : null,
+                helper: deadlineFixed
+                    ? "Fixed: Spideli's commission depends on this date.".tr
+                    : (_goal?.deadline != null ? "A saved deadline can be moved, not removed.".tr : null),
                 suffix: canClearDeadline
                     ? IconButton(
                         tooltip: "Clear".tr,
@@ -536,8 +572,8 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
                           _deadlineText.clear();
                         }),
                       )
-                    : const Icon(Icons.event_outlined, size: 18),
-                onTap: _pickDeadline,
+                    : Icon(deadlineFixed ? Icons.lock_outline_rounded : Icons.event_outlined, size: 18),
+                onTap: deadlineFixed ? null : _pickDeadline,
               ),
             ],
           ),
@@ -585,8 +621,8 @@ class _SavingsGoalFormScreenState extends State<SavingsGoalFormScreen> {
             ),
           FinSection(
             divided: true,
-            footnote: commissionPercent > 0 ? "Spideli takes it from each withdrawal or payout of the goal, never from the contributions.".tr : null,
-            children: [FinRow("Spideli commission".tr, _commissionText(commissionPercent))],
+            footnote: commissionNote.isEmpty ? null : commissionNote,
+            children: [FinRow("Spideli commission".tr, commissionText)],
           ),
         ],
       ),
@@ -737,9 +773,12 @@ class _GoalBody extends StatelessWidget {
               ),
             FinRow("Purpose".tr, GroupLabels.purpose(goal.purpose).tr),
             if (goal.deadline != null) FinRow("Deadline".tr, _date(goal.deadline)),
-            FinRow("Schedule".tr, goal.frequency == null ? Frequency.label(null).tr : '${FinanceMoney.format(goal.scheduleAmount, cur)} · ${Frequency.label(goal.frequency).tr}'),
+            FinRow("fin_schedule".tr, goal.frequency == null ? Frequency.label(null).tr : '${FinanceMoney.format(goal.scheduleAmount, cur)} · ${Frequency.label(goal.frequency).tr}'),
             if (goal.isGroup) FinRow("Members".tr, '${goal.memberIds.length}'),
-            FinRow("Spideli commission".tr, _commissionText(goal.commissionPercent)),
+            FinRow("Spideli commission".tr, _goalCommissionText(goal)),
+            // F84: which of the two a payout takes today.
+            if (goal.hasDeadlineRates && goal.isActive)
+              FinRow("Commission on a payout today".tr, '${ltr(TontineCommission.label(goal.rateAt(now).percent))} %'),
           ],
         ),
         if (canProject || showNeeded)
@@ -804,9 +843,11 @@ class _GoalBody extends StatelessWidget {
   Future<void> _cancel() async {
     final g = goal;
     final String saved = FinanceMoney.format(g.savedAmount, g.currency);
-    // Spideli's commission at the goal's rate comes off what goes back (F8):
-    // at once for a solo goal, by Spideli's payout for a group goal.
-    final split = TontineCommission.split(g.savedAmount, g.commissionPercent);
+    // Spideli's commission at the goal's rate comes off what goes back (F8;
+    // F84: the rate of the day): at once for a solo goal, by Spideli's payout
+    // for a group goal.
+    final double pct = g.rateAt(DateTime.now()).percent;
+    final split = TontineCommission.split(g.savedAmount, pct);
     final bool soloCommission = g.isSolo && split.commission > 0;
     final String message = (g.isSolo
             ? (soloCommission
@@ -825,8 +866,8 @@ class _GoalBody extends StatelessWidget {
         ("Saved so far".tr, saved),
         ("Target amount".tr, FinanceMoney.format(g.targetAmount, g.currency)),
         if (g.isGroup) ("Members".tr, '${g.memberIds.length}'),
-        if (g.isGroup && g.commissionPercent > 0) ("Spideli commission".tr, _commissionText(g.commissionPercent)),
-        if (soloCommission) (_commissionLabel(g.commissionPercent), FinanceMoney.format(split.commission, g.currency)),
+        if (g.isGroup && (g.commissionPercent > 0 || g.hasDeadlineRates)) ("Spideli commission".tr, _goalCommissionText(g)),
+        if (soloCommission) (_commissionLabel(pct), FinanceMoney.format(split.commission, g.currency)),
       ],
       total: soloCommission ? ("You receive".tr, FinanceMoney.format(split.paid, g.currency)) : null,
       confirmLabel: (g.isSolo ? "Cancel goal" : "Ask to cancel").tr,
@@ -891,25 +932,30 @@ class _GoalBody extends StatelessWidget {
       hint: g.isGroup ? '${"At most".tr} ${FinanceMoney.format(g.savedAmount, cur)}. ${"Group rules decide how much each member may withdraw.".tr}' : null,
     );
     if (amount == null || !context.mounted) return;
-    // Spideli's commission at the goal's rate (F8): taken at once from a solo
-    // goal's withdrawal; from a group goal's, when Spideli pays it.
-    final split = TontineCommission.split(amount, g.commissionPercent);
-    final bool soloCommission = g.isSolo && split.commission > 0;
+    // Spideli's commission at the goal's rate (F8; F84: the rate of today, on
+    // a goal with deadline rates): taken at once from a solo goal's
+    // withdrawal; from a group goal's when Spideli pays it, at the rate of
+    // that day (the preview is today's).
+    final double pct = g.rateAt(DateTime.now()).percent;
+    final split = TontineCommission.split(amount, pct);
+    final bool showSplit = split.commission > 0;
     final bool confirmed = await finConfirm(
       title: (g.isSolo ? "Withdraw to your wallet?" : "Ask to withdraw?").tr,
-      message: (g.isSolo
-              ? "The money goes to your Spideli Finance wallet at once."
-              : "Spideli checks your request against the group's rules, then sends the money to your Spideli Finance wallet. You can follow it here.")
-          .tr,
+      message: g.isSolo
+          ? "The money goes to your Spideli Finance wallet at once.".tr
+          : [
+              "Spideli checks your request against the group's rules, then sends the money to your Spideli Finance wallet. You can follow it here.".tr,
+              if (g.hasDeadlineRates) "Spideli applies the commission of the day it pays.".tr,
+            ].join(' '),
       lines: [
         ("To".tr, GroupLabels.method('wallet').tr),
-        if (soloCommission) ...[
+        if (showSplit) ...[
           ("Amount withdrawn".tr, FinanceMoney.format(amount, cur)),
-          (_commissionLabel(g.commissionPercent), FinanceMoney.format(split.commission, cur)),
+          (_commissionLabel(pct), FinanceMoney.format(split.commission, cur)),
         ],
-        if (g.isGroup && g.commissionPercent > 0) ("Spideli commission".tr, _commissionText(g.commissionPercent)),
+        if (g.isGroup && g.hasDeadlineRates) ("Spideli commission".tr, _goalCommissionText(g)),
       ],
-      total: soloCommission ? ("You receive".tr, FinanceMoney.format(split.paid, cur)) : ("Amount".tr, FinanceMoney.format(amount, cur)),
+      total: showSplit ? ("You receive".tr, FinanceMoney.format(split.paid, cur)) : ("Amount".tr, FinanceMoney.format(amount, cur)),
       confirmLabel: (g.isSolo ? "Withdraw" : "Send the request").tr,
     );
     if (!confirmed) return;

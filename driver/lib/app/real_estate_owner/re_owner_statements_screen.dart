@@ -9,6 +9,7 @@ import 'package:driver/models/real_estate_records.dart';
 import 'package:driver/services/real_estate_owner_records_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/utils/order_history_export.dart';
+import 'package:driver/utils/print_language.dart';
 import 'package:driver/utils/re_statement_pdf.dart';
 import 'package:driver/utils/real_estate_records_rules.dart';
 import 'package:driver/utils/real_estate_rules.dart';
@@ -38,6 +39,68 @@ class ReOwnerStatementsScreen extends StatefulWidget {
 
   const ReOwnerStatementsScreen({super.key, this.standalone = false});
 
+  static String _label(String key) => pdfLabel(key, (k) => k.tr, enUS);
+
+  /// An amount for the PDF: the app's way, with the currency's code when the
+  /// font cannot draw its symbol.
+  static String _pdfMoney(num amount, String currency, String regionId) {
+    final String shown = reRecordMoney(amount, regionId: regionId, currency: currency);
+    if (isLatin1(shown)) return shown;
+    final NumberFormat number = NumberFormat.decimalPattern('en');
+    number
+      ..minimumFractionDigits = ReMoney.isWhole(currency) ? 0 : 2
+      ..maximumFractionDigits = ReMoney.isWhole(currency) ? 0 : 2;
+    return '${number.format(amount)} $currency';
+  }
+
+  /// The PDF of [s] (RE9 3), made in a language the PDF fonts can print
+  /// ([PrintLanguage]): its texts, month, dates and amounts are all written
+  /// inside, without waiting. [signature] is read beforehand.
+  static List<int> pdf(ReStatement s, {required DateTime generatedAt, ReceiptSignature signature = ReceiptSignature.none}) => PrintLanguage.run(
+        () => ReStatementPdf.build(
+          statement: s,
+          monthLabel: reMonthLabel(s.month),
+          ownerName: Constant.userModel?.fullName() ?? '',
+          generatedOn: DateFormat('dd MMM yyyy, HH:mm').format(generatedAt),
+          money: _pdfMoney,
+          dayText: (d) => DateFormat('dd MMM yyyy').format(d),
+          signature: signature,
+          labels: ReStatementPdfLabels(
+            title: _label("Monthly statement"),
+            month: _label("Month"),
+            owner: _label("Owner"),
+            generatedOn: _label("Generated on"),
+            period: _label("Month"),
+            paidOn: _label("Paid on"),
+            how: _label("How"),
+            rent: _label("Rent"),
+            commission: _label("Spideli's commission"),
+            agencyFee: _label("The agency's fee"),
+            repairs: _label("Repairs"),
+            net: _label("Your net"),
+            total: _label("Total"),
+            allProperties: _label("All your properties"),
+            unpaid: _label("Rents not paid yet"),
+            property: _label("Property"),
+            state: _label("State"),
+            amount: _label("Amount"),
+            ownerRepairs: _label("Repairs you paid"),
+            day: _label("Day"),
+            what: _label("What"),
+            cost: _label("Cost"),
+            nothing: _label("Nothing this month: no rent paid, no rent unpaid and no repair you paid."),
+            note: _label(reStatementNote),
+            page: _label("Page"),
+            viaLabel: (via) => _label(via == ReRentVia.spideli ? "Through Spideli" : "Outside Spideli"),
+            stateLabel: (r) => _label(switch (r.status) {
+              ReRentStatus.late => "re_rent_late",
+              ReRentStatus.declared => "Waiting for confirmation",
+              _ => "To pay",
+            }),
+          ),
+        ),
+      );
+
   @override
   State<ReOwnerStatementsScreen> createState() => _ReOwnerStatementsScreenState();
 }
@@ -57,69 +120,16 @@ class _ReOwnerStatementsScreenState extends State<ReOwnerStatementsScreen> {
         _statement = ReOwnerRecordsService.statement(_month);
       });
 
-  static String _label(String key) => pdfLabel(key, (k) => k.tr, enUS);
-
-  /// An amount for the PDF: the app's way, with the currency's code when the
-  /// font cannot draw its symbol.
-  static String _pdfMoney(num amount, String currency, String regionId) {
-    final String shown = reRecordMoney(amount, regionId: regionId, currency: currency);
-    if (isLatin1(shown)) return shown;
-    final NumberFormat number = NumberFormat.decimalPattern('en');
-    number
-      ..minimumFractionDigits = ReMoney.isWhole(currency) ? 0 : 2
-      ..maximumFractionDigits = ReMoney.isWhole(currency) ? 0 : 2;
-    return '${number.format(amount)} $currency';
-  }
-
   Future<void> _print(ReStatement s) async {
     if (_printing) return;
     setState(() => _printing = true);
     ShowToastDialog.showLoader("Please wait".tr);
     File? file;
     try {
-      final List<int> bytes = ReStatementPdf.build(
-        statement: s,
-        monthLabel: reMonthLabel(s.month),
-        ownerName: Constant.userModel?.fullName() ?? '',
-        generatedOn: DateFormat('dd MMM yyyy, HH:mm').format(ReOwnerRecordsService.now()),
-        money: _pdfMoney,
-        dayText: (d) => DateFormat('dd MMM yyyy').format(d),
-        // Read when the PDF is made: an old one keeps what it had (F65).
-        signature: await ReceiptSignature.fetch(),
-        labels: ReStatementPdfLabels(
-          title: _label("Monthly statement"),
-          month: _label("Month"),
-          owner: _label("Owner"),
-          generatedOn: _label("Generated on"),
-          period: _label("Month"),
-          paidOn: _label("Paid on"),
-          how: _label("How"),
-          rent: _label("Rent"),
-          commission: _label("Spideli's commission"),
-          agencyFee: _label("The agency's fee"),
-          repairs: _label("Repairs"),
-          net: _label("Your net"),
-          total: _label("Total"),
-          allProperties: _label("All your properties"),
-          unpaid: _label("Rents not paid yet"),
-          property: _label("Property"),
-          state: _label("State"),
-          amount: _label("Amount"),
-          ownerRepairs: _label("Repairs you paid"),
-          day: _label("Day"),
-          what: _label("What"),
-          cost: _label("Cost"),
-          nothing: _label("Nothing this month: no rent paid, no rent unpaid and no repair you paid."),
-          note: _label(reStatementNote),
-          page: _label("Page"),
-          viaLabel: (via) => _label(via == ReRentVia.spideli ? "Through Spideli" : "Outside Spideli"),
-          stateLabel: (r) => _label(switch (r.status) {
-            ReRentStatus.late => "re_rent_late",
-            ReRentStatus.declared => "Waiting for confirmation",
-            _ => "To pay",
-          }),
-        ),
-      );
+      // Read when the PDF is made: an old one keeps what it had (F65). Read
+      // first: the PDF is then written without waiting.
+      final ReceiptSignature signature = await ReceiptSignature.fetch();
+      final List<int> bytes = ReOwnerStatementsScreen.pdf(s, generatedAt: ReOwnerRecordsService.now(), signature: signature);
       final Directory dir = await getTemporaryDirectory();
       file = File('${dir.path}/${ReStatementPdf.fileName(s.month)}');
       await file.writeAsBytes(bytes, flush: true);

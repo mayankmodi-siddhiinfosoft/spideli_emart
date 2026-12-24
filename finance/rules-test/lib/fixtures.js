@@ -12,7 +12,8 @@ export { Batch, Client, SERVER_TIME, inc, clear, admin, seedRaw };
 export { union, DELETE, ts, dbl, ref } from './firestore-rest.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const RULES_FILE = resolve(here, '../../../firestore.rules.draft');
+// RULES_FILE in the environment: another rules file (e.g. a copy without a change, to compare).
+export const RULES_FILE = process.env.RULES_FILE || resolve(here, '../../../firestore.rules.draft');
 
 let loaded = false;
 /** Loads firestore.rules.draft into the emulator (once per test file) and clears the data. */

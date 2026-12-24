@@ -21,6 +21,9 @@ class InsufficientBalanceException implements Exception {
 /// All of it goes in ONE transaction, the services included: a commit is limited
 /// by its size (10 MiB, some 5 000 services), far from what a provider has.
 class PlanPurchase {
+  /// The note of the wallet line a plan bought from the wallet writes.
+  static const String walletNote = 'Subscription amount debit';
+
   PlanPurchase({required this.plan, required this.section, required this.user, required this.method, required this.amount, required this.serviceIds})
       : id = AttemptIds.of(scopeOf(plan, method, amount), getUuid),
         walletRowId = AttemptIds.of('${scopeOf(plan, method, amount)}#wallet', getUuid);
@@ -87,7 +90,7 @@ class PlanPurchase {
         paymentMethod: "wallet",
         paymentStatus: "success",
         transactionUser: "provider",
-        note: 'Subscription amount debit',
+        note: walletNote,
       ).toJson();
 
   /// What a payment a gateway already took writes ([TransactionGuard.record]).

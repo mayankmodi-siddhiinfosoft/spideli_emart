@@ -414,7 +414,7 @@ class _OwnerDriverVerificationScreenState extends State<OwnerDriverVerificationS
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(reqDoc.title ?? 'Document', style: t.titleSm.w600),
+                      Text(reqDoc.title ?? 'Document'.tr, style: t.titleSm.w600),
                       const DsGap(DsSpace.xxs),
                       DocumentTypeBadge(type: reqDoc.type),
                       if (submission?.expiryDate != null)

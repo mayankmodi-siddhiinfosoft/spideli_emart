@@ -271,7 +271,7 @@ const Map<String, String> enUS = {
   "Woker Inbox": "Worker Inbox",
   "sent a message": "sent a message",
   "setup notification": "setup notification",
-  "spideli": "spideli",
+  "spideli": "Spideli",
   "updated Amount": "Updated amount",
 
   // Client points 87-88 (2 Nov 2026).
@@ -348,4 +348,14 @@ const Map<String, String> enUS = {
   "Badge: not verified": "Not verified",
   "Badge: deleted account": "Deleted account",
   "This account was deleted": "This account was deleted",
+  // 22 Dec 2026: the language button of the sign-in screens.
+  "App language": "App language",
+  // Client point 81 (22 Dec 2026): a newer version in the store must be installed first.
+  "Update required": "Update required",
+  "A new version of the app is available. Update it to keep using the app.": "A new version of the app is available. Update it to keep using the app.",
+  "Your version: @version": "Your version: @version",
+  "Update now": "Update now",
+  "Could not open the store. Try again.": "Could not open the store. Try again.",
+  // 23 Dec 2026: an hourly price.
+  "@amount/hr": "@amount/hr",
 };

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The curve between the app icon's two colours, as in the logo, made by
+     .qa/logos_22dec/make_icons.py. launch_background.xml lays it across the
+     middle of the launch screen, as wide as the screen but always 48dp
+     high, so the curve leaves the edges at half height and sags 24dp in the
+     middle on every screen: "Spideli" stays on the white and the app's word on
+     the colour. The Flutter splash screen draws the same curve
+     (CurvedSplitPainter), and the iOS storyboard the same band (LaunchCurve). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="400dp"
+    android:height="48dp"
+    android:viewportWidth="400"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0h400v48h-400z" />
+    <path
+        android:fillColor="#FFBC00"
+        android:pathData="M0,24 A845.333,845.333 0 0 0 400,24 V48 H0 Z" />
+</vector>

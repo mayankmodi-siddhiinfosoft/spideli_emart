@@ -271,7 +271,7 @@ const Map<String, String> frFR = {
   "Woker Inbox": "Boîte de réception de l’intervenant",
   "sent a message": "a envoyé un message",
   "setup notification": "configurer les notifications",
-  "spideli": "spideli",
+  "spideli": "Spideli",
   "updated Amount": "Montant mis à jour",
 
   // Words added to the app after the translated file was made (5 Nov 2026):
@@ -347,4 +347,14 @@ const Map<String, String> frFR = {
   "Badge: not verified": "Non vérifié",
   "Badge: deleted account": "Compte supprimé",
   "This account was deleted": "Ce compte a été supprimé",
+  // 22 Dec 2026: the language button of the sign-in screens.
+  "App language": "Langue de l’application",
+  // Client point 81 (22 Dec 2026): a newer version in the store must be installed first.
+  "Update required": "Mise à jour requise",
+  "A new version of the app is available. Update it to keep using the app.": "Une nouvelle version de l'application est disponible. Mettez-la à jour pour continuer à l'utiliser.",
+  "Your version: @version": "Votre version : @version",
+  "Update now": "Mettre à jour",
+  "Could not open the store. Try again.": "Impossible d'ouvrir la boutique. Réessayez.",
+  // 23 Dec 2026: an hourly price.
+  "@amount/hr": "@amount/h",
 };

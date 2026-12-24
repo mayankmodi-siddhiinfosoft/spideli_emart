@@ -6,6 +6,7 @@ import 'package:vendor/models/product_model.dart';
 import 'package:vendor/models/tax_model.dart';
 import 'package:vendor/models/vendor_model.dart';
 import 'package:vendor/utils/fire_store_utils.dart';
+import 'package:vendor/utils/search_text.dart';
 
 class AdminProductController extends GetxController {
   RxBool isLoading = true.obs;
@@ -74,7 +75,8 @@ class AdminProductController extends GetxController {
     }
     productList.clear();
     for (var element in allProductList) {
-      if (element.name!.toLowerCase().contains(text.toLowerCase())) {
+      // F87: case and accents ignored.
+      if (SearchText.contains(element.name, text)) {
         productList.add(element);
       }
     }

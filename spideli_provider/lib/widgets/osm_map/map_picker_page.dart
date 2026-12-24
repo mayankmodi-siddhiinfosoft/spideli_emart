@@ -1,4 +1,6 @@
+import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/themes/app_them_data.dart';
+import 'package:spideliprovider/themes/ds/ds.dart';
 import 'package:spideliprovider/themes/round_button_fill.dart';
 import 'package:spideliprovider/utils/dark_theme_provider.dart';
 import 'package:spideliprovider/widgets/osm_map/map_controller.dart';
@@ -123,7 +125,8 @@ class MapPickerPage extends StatelessWidget {
               Text(
                 controller.pickedPlace.value != null ? "Picked Location:".tr : "No Location Picked".tr,
                 style: TextStyle(
-                  color: themeChange.getTheme() ? AppThemeData.primary300 : AppThemeData.primary300,
+                  // The panel is white in both themes.
+                  color: DsColors.light.brandStrong,
                   fontFamily: AppThemeData.semiBold,
                   fontWeight: FontWeight.w600,
                 ),
@@ -146,7 +149,7 @@ class MapPickerPage extends StatelessWidget {
                   Expanded(
                     child: RoundedButtonFill(
                       title: "Confirm Location".tr,
-                      color: AppThemeData.primary300,
+                      color: AppColors.colorPrimary,
                       textColor: AppThemeData.grey50,
                       height: 5,
                       onPress: () async {

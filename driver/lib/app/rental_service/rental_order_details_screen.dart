@@ -73,7 +73,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
                       child: DsInlineAlert(
                         tone: DsTone.danger,
                         icon: Icons.info_outline_rounded,
-                        message: "Note : Admin commission will be debited from your wallet balance. \n \nAdmin commission will apply on your booking Amount minus Discount(if applicable).".tr,
+                        message: "Note: Admin commission will be debited from your wallet balance.\n\nAdmin commission will apply on the rental price minus Discount (if applicable).".tr,
                       ),
                     ),
                   // The admin's signature (F65) at the bottom; last, so the
@@ -102,7 +102,7 @@ class RentalOrderDetailsScreen extends StatelessWidget {
             id: controller.order.value.id.toString(),
             copiedMessage: "Booking ID copied to clipboard".tr,
             copySemanticLabel: "Copy booking ID".tr,
-            trailing: status.isEmpty ? null : DsStatusChip(label: status, status: status),
+            trailing: status.isEmpty ? null : DsStatusChip(label: status.tr, status: status),
           ),
           const DsGap(DsSpace.md),
           DsRouteStops(
@@ -303,11 +303,12 @@ class RentalOrderDetailsScreen extends StatelessWidget {
             value: Constant.amountShow(currency: RegionService.currencyForRecord(order.regionId), amount: order.rentalPackageModel!.baseFare.toString()).tr,
           ),
           OrderMoneyRow(
-            label: 'Including ${Constant.distanceType.tr}',
+            // `{{distanceType}}` in the key: trParams only replaces `@names`.
+            label: 'Including {{distanceType}}'.tr.replaceAll('{{distanceType}}', Constant.distanceType.tr),
             value: "${order.rentalPackageModel!.includedDistance.toString()} ${Constant.distanceType.tr}".tr,
           ),
-          OrderMoneyRow(label: 'Including Hours'.tr, value: "${order.rentalPackageModel!.includedHours.toString()} Hr".tr),
-          OrderMoneyRow(label: 'Extra ${Constant.distanceType}', value: controller.getExtraKm()),
+          OrderMoneyRow(label: 'Including Hours'.tr, value: "@hours Hr".trParams({'hours': order.rentalPackageModel!.includedHours.toString()})),
+          OrderMoneyRow(label: 'Extra Distance'.tr.replaceAll('{{distanceType}}', Constant.distanceType.tr), value: controller.getExtraKm()),
 
           // Padding(
           //   padding: const EdgeInsets.symmetric(vertical: 10),
@@ -331,8 +332,11 @@ class RentalOrderDetailsScreen extends StatelessWidget {
           if (order.endTime != null)
             OrderMoneyRow(
               label: 'Extra Minutes'.tr,
-              value:
-                  "${order.endTime == null ? "0" : (((order.endTime!.toDate().difference(order.startTime!.toDate()).inMinutes) - (int.parse(order.rentalPackageModel!.includedHours.toString()) * 60)).clamp(0, double.infinity).toInt().toString())} Min",
+              value: "@minutes Min".trParams({
+                'minutes': order.endTime == null
+                    ? "0"
+                    : (((order.endTime!.toDate().difference(order.startTime!.toDate()).inMinutes) - (int.parse(order.rentalPackageModel!.includedHours.toString()) * 60)).clamp(0, double.infinity).toInt().toString()),
+              }),
             ),
         ],
       ),

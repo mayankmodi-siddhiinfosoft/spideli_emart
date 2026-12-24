@@ -21,6 +21,7 @@ import 'package:spideliworker/ui/booking_list/verify_otp_screen.dart';
 import 'package:spideliworker/ui/documents/verification_gate.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:spideliworker/utils/booking_settlement.dart';
+import 'package:spideliworker/utils/region_service.dart';
 import 'package:spideliworker/utils/task_job_rules.dart';
 import 'package:spideliworker/utils/transaction_guard.dart';
 
@@ -67,15 +68,26 @@ class JobActions {
 
   /// The `{placeholders}` of a push about [order] ([onDemandPushValues]):
   /// the booking, its service, customer and provider, and with [taskTitle]
-  /// the task's title.
-  static Map<String, String> pushValues(OnProviderOrderModel order, {String? taskTitle}) {
+  /// the task's title, with [taskPrice] its price ([priceText]).
+  static Map<String, String> pushValues(OnProviderOrderModel order, {String? taskTitle, double? taskPrice}) {
     return onDemandPushValues(
       bookingId: order.id,
       serviceName: order.provider.title,
       customerName: order.author.fullName(),
       providerName: order.provider.authorName,
       taskTitle: taskTitle,
+      taskPrice: taskPrice == null ? null : priceText(order, taskPrice),
     );
+  }
+
+  /// [price] in the booking's money, as the job screens show it
+  /// ([amountShow]); the amount alone while no currency has been read.
+  static String priceText(OnProviderOrderModel order, double price) {
+    try {
+      return amountShow(amount: price.toString(), currency: RegionService.currencyForRegion(order.regionId));
+    } catch (_) {
+      return price == price.roundToDouble() ? price.toStringAsFixed(0) : price.toStringAsFixed(2);
+    }
   }
 
   /// The job-status push to the customer (contract events 8-11), sent once,
@@ -104,30 +116,56 @@ class JobActions {
     }
   }
 
-  /// A push about the task [taskTitle] of the job, after its write and
-  /// without holding it up: to the customer and, with [toProvider], the
-  /// provider. The template's name is the event's, its `{placeholders}` are
-  /// [pushValues]; with no template set up, nothing is sent.
-  static void notifyTask(OnProviderOrderModel order, String event, {bool toProvider = false, String taskTitle = ''}) {
-    unawaited(_notifyTask(order, event, toProvider: toProvider, taskTitle: taskTitle));
+  /// A push about the task [taskTitle] (price [taskPrice]) of the job, after
+  /// its write and without holding it up: to the customer and, with
+  /// [toProvider], the provider; a comment also to the task's worker
+  /// ([taskWorkerId], else the job's) when another worker wrote it. Never to
+  /// the worker who acted (client point 71). The template's name is the
+  /// event's, its `{placeholders}` are [pushValues]; with no template set up,
+  /// nothing is sent.
+  static void notifyTask(OnProviderOrderModel order, String event, {bool toProvider = false, String taskTitle = '', double? taskPrice, String taskWorkerId = ''}) {
+    unawaited(_notifyTask(order, event, toProvider: toProvider, taskTitle: taskTitle, taskPrice: taskPrice, taskWorkerId: taskWorkerId));
   }
 
-  static Future<void> _notifyTask(OnProviderOrderModel order, String event, {required bool toProvider, required String taskTitle}) async {
-    final Map<String, String> data = pushData(order, event, currentWorkerId: signedInWorkerId());
-    final Map<String, String> values = pushValues(order, taskTitle: taskTitle);
+  static Future<void> _notifyTask(OnProviderOrderModel order, String event, {required bool toProvider, required String taskTitle, double? taskPrice, String taskWorkerId = ''}) async {
+    final String me = signedInWorkerId()?.trim() ?? '';
+    final Map<String, String> data = pushData(order, event, currentWorkerId: me);
+    final Map<String, String> values = pushValues(order, taskTitle: taskTitle, taskPrice: taskPrice);
     try {
       final String token = await SendNotification.tokenForUser(order.authorID, fallback: order.author.fcmToken);
       await sendPush(event, token, data, recipient: PushRecipient.customer, customerId: order.authorID, values: values);
     } catch (e) {
       debugPrint('push "$event" to the customer not sent: $e');
     }
-    if (!toProvider) return;
-    try {
-      final String token = await SendNotification.tokenForUser(order.provider.author);
-      await sendPush(event, token, data, recipient: PushRecipient.provider, values: values);
-    } catch (e) {
-      debugPrint('push "$event" to the provider not sent: $e');
+    if (toProvider) {
+      try {
+        final String token = await SendNotification.tokenForUser(order.provider.author);
+        await sendPush(event, token, data, recipient: PushRecipient.provider, values: values);
+      } catch (e) {
+        debugPrint('push "$event" to the provider not sent: $e');
+      }
     }
+    if (event != OnDemandEvent.taskComment) return;
+    final String taskWorker = taskWorkerId.trim().isNotEmpty ? taskWorkerId.trim() : (order.workerId?.trim() ?? '');
+    if (taskWorker.isEmpty || taskWorker == me) return;
+    try {
+      await sendPush(event, await _workerToken(taskWorker), data, recipient: PushRecipient.worker, values: values);
+    } catch (e) {
+      debugPrint('push "$event" to the task\'s worker not sent: $e');
+    }
+  }
+
+  /// A worker's current token (`providers_workers/{id}.fcmToken`), '' when
+  /// they have none.
+  static Future<String> _workerToken(String id) async {
+    String? fresh;
+    try {
+      final snapshot = await FireStoreUtils.firestore.collection(WORKERS).doc(id).get();
+      fresh = snapshot.exists ? (snapshot.data()?['fcmToken']?.toString() ?? '') : null;
+    } catch (e) {
+      debugPrint('push: worker profile not read: $e');
+    }
+    return pickRecipientToken(fresh: fresh);
   }
 
   /// The jobs an action is under way on.

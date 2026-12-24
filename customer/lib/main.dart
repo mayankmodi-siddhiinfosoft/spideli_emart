@@ -1,5 +1,6 @@
 import 'package:customer/controllers/splash_controller.dart';
 import 'package:customer/constant/collection_name.dart';
+import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/maintenance_mode.dart';
 import 'package:customer/screen_ui/maintenance_mode_screen/maintenance_mode_screen.dart';
 import 'package:customer/service/finance_payment_service.dart';
@@ -115,6 +116,9 @@ void main() async {
       if (!Get.isRegistered<SplashController>()) Get.offAll(() => const SplashScreen());
     },
   );
+  // Regions and currencies added while the app runs (read again on return
+  // after 30 min).
+  RegionService.refreshOnResume();
   runApp(MyApp());
 }
 
@@ -171,8 +175,9 @@ class MyApp extends StatelessWidget {
         supportedLocales: LocalizationService.supportedLocales,
         themeMode: themeController.themeMode,
         // Design-system themes (lib/themes/ds). The brand color is read from
-        // AppThemeData.primary300 (app color, then the active service
-        // section's color) and refreshed by DsBrandTheme on navigation.
+        // AppThemeData.primary300 (the logo black, near-white in dark mode, then
+        // the active service section's color) and refreshed by DsBrandTheme on
+        // navigation.
         theme: DsTheme.light(),
         darkTheme: DsTheme.dark(),
         // App-wide page transition (shared-axis on Android, native swipe on iOS).

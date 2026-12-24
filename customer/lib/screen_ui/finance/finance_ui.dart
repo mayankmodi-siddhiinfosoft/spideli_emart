@@ -1,3 +1,4 @@
+import 'package:customer/utils/ago_words.dart';
 import 'dart:async';
 import 'dart:developer' show log;
 import 'dart:ui' as ui show TextDirection;
@@ -7,6 +8,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
+import 'package:customer/utils/count_words.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:flutter/material.dart';
@@ -45,8 +47,8 @@ abstract final class FinanceUi {
     if (at == null) return '-';
     final Duration age = (now ?? DateTime.now()).difference(at);
     if (age.inMinutes < 1) return 'Just now'.tr;
-    if (age.inMinutes < 60) return '@n min ago'.trParams({'n': '${age.inMinutes}'});
-    if (age.inHours < 48) return '@n h ago'.trParams({'n': '${age.inHours}'});
+    if (age.inMinutes < 60) return agoKey(age.inMinutes, '@n min ago', '@n mins ago').trParams({'n': '${age.inMinutes}'});
+    if (age.inHours < 48) return agoKey(age.inHours, '@n h ago', '@n hrs ago').trParams({'n': '${age.inHours}'});
     return date(at);
   }
 
@@ -63,8 +65,10 @@ abstract final class FinanceUi {
     return ltr(DateFormat('dd MMM yyyy').format(d));
   }
 
-  /// "1 day", "3 days": [n] with the singular or plural key.
-  static String count(num n, String one, String many) => '$n ${(n == 1 ? one : many).tr}';
+  /// "1 day", "3 days": [n] with the singular or plural key, as the
+  /// language counts: Arabic takes the singular after 11 to 99 ("12 دورة",
+  /// not "12 دورات"), French after 0 and 1 ([CountWords]).
+  static String count(num n, String one, String many) => '$n ${CountWords.pick(n, one, many)}';
 
   /// How long a step with files to send may take (each has its own limit).
   static const Duration uploadLimit = Duration(minutes: 3);

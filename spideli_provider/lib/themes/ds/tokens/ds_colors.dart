@@ -65,8 +65,9 @@ class DsToneColors {
 ///
 /// Always obtain through `DsColors.of(context)` or `context.dsColors` so the
 /// palette follows light / dark mode. Brand colors are read from
-/// [DsPalette.brand] (= `AppColors.colorPrimary`) at call time because the
-/// provider brand color is loaded from Firestore at runtime.
+/// [DsPalette.brand] (= `AppColors.colorPrimary`) at call time. That is the
+/// Providers logo's blue ([AppColors.logoBrand]); the admin's
+/// `provider_app_color` setting is no longer applied.
 ///
 /// ```dart
 /// final c = context.dsColors;
@@ -93,8 +94,16 @@ class DsColors {
   Color get brand => DsPalette.brand;
 
   /// Darker (light mode) / lighter (dark mode) brand used for pressed states
-  /// and for brand-colored text on surfaces (better contrast than [brand]).
-  Color get brandStrong => isDark ? Color.lerp(brand, Colors.white, 0.22)! : Color.lerp(brand, Colors.black, 0.28)!;
+  /// and for brand-colored text and icons on surfaces. Guaranteed >= 4.5:1 on
+  /// [surface], [background] and [brandSoft] (the blue itself is 3.9:1 on the
+  /// dark surface).
+  Color get brandStrong {
+    var strong = isDark ? Color.lerp(brand, Colors.white, 0.22)! : Color.lerp(brand, Colors.black, 0.28)!;
+    for (final page in [surface, background, brandSoft]) {
+      strong = readableOn(strong, page);
+    }
+    return strong;
+  }
 
   /// Very soft brand tint (opaque) for selected rows, tonal buttons, chips.
   Color get brandSoft => Color.alphaBlend(brand.withValues(alpha: isDark ? 0.18 : 0.10), surface);
@@ -102,8 +111,34 @@ class DsColors {
   /// Slightly stronger tint, for borders of tinted elements.
   Color get brandMuted => Color.alphaBlend(brand.withValues(alpha: isDark ? 0.34 : 0.24), surface);
 
-  /// Text / icon color placed on a solid [brand] fill.
-  Color get onBrand => brand.computeLuminance() > 0.62 ? DsPalette.grey900 : Colors.white;
+  /// Text / icon color placed on a solid [brand] fill: white on the
+  /// Providers blue (4.8:1).
+  Color get onBrand => onColor(brand);
+
+  /// White on [fill] when it reads (>= 4.5:1), else whichever of white and
+  /// dark ink reads better.
+  static Color onColor(Color fill) {
+    if (contrast(Colors.white, fill) >= 4.5) return Colors.white;
+    return contrast(DsPalette.grey900, fill) > contrast(Colors.white, fill) ? DsPalette.grey900 : Colors.white;
+  }
+
+  /// WCAG contrast ratio between two opaque colors.
+  static double contrast(Color a, Color b) {
+    final la = a.computeLuminance(), lb = b.computeLuminance();
+    final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  /// Darkens (light background) or lightens (dark background) [color] until
+  /// it reaches [minRatio] contrast on [background].
+  static Color readableOn(Color color, Color background, {double minRatio = 4.5}) {
+    final towards = background.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+    var c = color;
+    for (var i = 0; i < 40 && contrast(c, background) < minRatio; i++) {
+      c = Color.lerp(c, towards, 0.08)!;
+    }
+    return c;
+  }
 
   // -------------------------------------------------------------- surfaces
   /// Page background (scaffold). Slightly tinted so white cards float.

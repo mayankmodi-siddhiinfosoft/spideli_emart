@@ -80,14 +80,21 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     return sure == true;
   }
 
-  Future<void> _start() => _run(() => TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.inProgress, by: _uid));
+  /// In progress, then (client point 71) the customer is told: the provider
+  /// who started it is not.
+  Future<void> _start(BookingTask task) => _run(() async {
+        void started() => unawaited(BookingNotifier.notifyTask(BookingEvent.taskStarted, _order, taskTitle: task.title, taskPrice: task.price));
+
+        await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.inProgress, by: _uid, onLate: started);
+        started();
+      });
 
   Future<void> _finish(BookingTask task) async {
     if (!await _confirm(title: "Mark this task as done?".tr, message: "The customer sees it straight away, and it cannot be undone.".tr, action: "Mark as done".tr, icon: Icons.task_alt_rounded)) return;
     await _run(() async {
       void done() {
-        unawaited(BookingNotifier.notifyTask(BookingEvent.taskDone, _order, taskTitle: task.title));
-        if (TaskJob.isPerTask(_order.stored) && !task.paid) unawaited(BookingNotifier.notifyTask(BookingEvent.taskPaymentDue, _order, taskTitle: task.title));
+        unawaited(BookingNotifier.notifyTask(BookingEvent.taskDone, _order, taskTitle: task.title, taskPrice: task.price));
+        if (TaskJob.isPerTask(_order.stored) && !task.paid) unawaited(BookingNotifier.notifyTask(BookingEvent.taskPaymentDue, _order, taskTitle: task.title, taskPrice: task.price));
       }
 
       await TaskJobService.setStatus(bookingId: _order.id, taskId: widget.taskId, status: BookingTask.done, by: _uid, onLate: done);
@@ -208,7 +215,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         Row(
           children: [
             if (!task.isInProgress) ...[
-              Expanded(child: DsButton.secondary(label: "Start task".tr, icon: Icons.play_arrow_rounded, expand: true, onPressed: _busy ? null : _start)),
+              Expanded(child: DsButton.secondary(label: "Start task".tr, icon: Icons.play_arrow_rounded, expand: true, onPressed: _busy ? null : () => _start(task))),
               const DsGap(DsSpace.md),
             ],
             Expanded(child: DsButton.primary(label: "Mark as done".tr, icon: Icons.task_alt_rounded, expand: true, onPressed: _busy ? null : () => _finish(task))),

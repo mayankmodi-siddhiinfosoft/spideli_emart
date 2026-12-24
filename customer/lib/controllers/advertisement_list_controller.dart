@@ -24,7 +24,9 @@ class AdvertisementListController extends GetxController {
       allNearestRestaurant.addAll(event);
       await FireStoreUtils.getAllAdvertisement().then((value) {
         List<AdvertisementModel> adsList = value;
-        advertisementList.addAll(
+        // Each update of the nearby stores lists the adverts again (it added
+        // them to the earlier list, so they showed twice).
+        advertisementList.assignAll(
           adsList.where(
             (ads) => allNearestRestaurant.any(
               (restaurant) => restaurant.id == ads.vendorId,

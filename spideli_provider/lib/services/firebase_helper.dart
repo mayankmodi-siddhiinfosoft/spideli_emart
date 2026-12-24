@@ -1033,7 +1033,7 @@ class FireStoreUtils {
       return ChatVideoContainer(videoUrl: Url(url: videoUrl.toString(), mime: metaData.contentType ?? 'video'), thumbnailUrl: thumbnailUrl);
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Error: ${e.toString()}");
+      ShowToastDialog.showToast("${'Error: '.tr}${e.toString()}");
       return null;
     }
   }
@@ -1399,7 +1399,7 @@ class FireStoreUtils {
     newString = newString.replaceAll("{username}", MyAppState.currentUser!.firstName + " " + MyAppState.currentUser!.lastName);
     newString = newString.replaceAll("{userid}", MyAppState.currentUser!.id);
     newString = newString.replaceAll("{amount}", amountShow(amount: amount));
-    newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(Timestamp.now().toDate()));
+    newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy', 'en_US').format(Timestamp.now().toDate()));
     newString = newString.replaceAll("{payoutrequestid}", payoutrequestid.toString());
     newString = newString.replaceAll("{usercontactinfo}", "${MyAppState.currentUser!.email}\n${MyAppState.currentUser!.phoneNumber}");
     await sendMail(subject: body, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [MyAppState.currentUser!.email]);
@@ -1513,7 +1513,12 @@ class FireStoreUtils {
     QuerySnapshot<Map<String, dynamic>> productsQuery = await firestore.collection(SECTION).where("isActive", isEqualTo: true).get();
     await Future.forEach(productsQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
       try {
-        if (document.data()['name'] != "Banner") {
+        // A section's kind is its serviceTypeFlag (the caller keeps the
+        // on-demand ones), never its name, which the admin can change: an
+        // on-demand section named "Banner" was left out. Only a section
+        // saved without a flag keeps the old name test.
+        final bool flagged = (document.data()['serviceTypeFlag'] ?? '').toString().trim().isNotEmpty;
+        if (flagged || document.data()['name'] != "Banner") {
           sections.add(SectionModel.fromJson(document.data()));
         }
       } catch (e) {

@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static Color colorPrimary = Color(0xFF00B761);
+  /// The brand: the blue of the Providers logo (Dec 2026 logos). The client
+  /// wants the app to match its logo, so the admin's colour setting
+  /// (`globalSettings.provider_app_color`) is no longer applied.
+  static const Color logoBrand = Color(0xFF0066FF);
+
+  /// The brand every screen reads (`context.dsColors.brand`).
+  static Color colorPrimary = logoBrand;
   static const Color colorDark = Color(0xFF191A1C);
   static const Color colorWhite = Color(0xFFFFFFFF);
   static const Color facebookButtonColor = Color(0xFF415893);

@@ -69,4 +69,10 @@ void main() {
     final List<int> bytes = receiptSignatureTicket(generator, const ReceiptSignature(name: 'Spideli – سبيدلي'));
     expect(has(bytes, latin1.encode('Spideli - ')), isTrue);
   });
+
+  test('written as the ticket writes it: a bullet as ".", a character that is not seen left out', () {
+    final List<int> bytes = receiptSignatureTicket(generator, const ReceiptSignature(name: 'Spideli \u2022 SA', title: 'Direction\u200B g\u00E9n\u00E9rale\u200F'));
+    expect(has(bytes, latin1.encode('Spideli . SA')), isTrue);
+    expect(has(bytes, latin1.encode('Direction g\u00E9n\u00E9rale\n')), isTrue);
+  });
 }

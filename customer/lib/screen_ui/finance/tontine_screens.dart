@@ -309,10 +309,14 @@ class _TontineInvitations extends StatelessWidget {
     ];
     final String rules = (i['rules'] ?? '').toString().trim();
     final String commitment = "By joining, you commit to paying the contribution every cycle until every member has received the pot.".tr;
+    // Client point 69: fewer places than cycles: each member receives the pot several times.
+    final int duration = FinanceSummary.intOf(i['durationCycles']);
+    final int turns = FinanceSummary.intOf(i['potAmount']) > 0 ? TontinePlan.turns(FinanceSummary.intOf(i['membersLimit']), duration) : 1;
     final ok = await finConfirm(
       title: "Join this tontine?".tr,
       message: [
         commitment,
+        if (turns > 1) TontinePlan.turnsText.trParams({'k': '$turns'}),
         if (i['reinvitedAt'] != null) "The creator changed the terms: accept them again to take part.".tr,
         if (before != null) (changes.isEmpty ? "The settings are the same as in the finished tontine." : "What changed since the finished tontine is shown with an arrow.").tr,
         if (penalty != null) _penaltyNotice(penalty),
@@ -576,19 +580,32 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
 
   /// F31: what is wrong with the pot and the duration ([TontinePlan.problem]
   /// codes; the number of members is checked on its own field), or null.
+  /// Client point 69: the pot is shared by the members when they are fewer
+  /// than the cycles, so it is checked once the number of members is valid
+  /// ('pot_members_needed' until then: no contribution shown yet).
   String? get _potProblem {
     final int? pot = _potValue, duration = _durationValue;
     if (pot == null || duration == null) return 'pot_missing';
-    // F32: settings kept as they were are not checked again.
+    final cfg = widget.config;
     final e = _edit;
-    if (e != null && pot == e.potAmount && duration == e.durationCycles) return null;
-    return TontinePlan.problem(pot: pot, duration: duration, membersLimit: duration, cfg: widget.config, currency: _currency);
+    final bool kept = e != null && pot == e.potAmount && duration == e.durationCycles;
+    final int? max = cfg.potMaxCycles;
+    if (!kept && max != null && duration > max) return 'pot_too_long';
+    final int? places = _validLimit;
+    if (places == null) return 'pot_members_needed';
+    // F32: settings kept as they were are not checked again (nor the places, while they share the pot as before).
+    if (kept) {
+      if (TontinePlan.divisor(places, duration) == TontinePlan.divisor(e.membersLimit, e.durationCycles)) return null;
+      return TontinePlan.shareProblem(pot: pot, duration: duration, membersLimit: places, cfg: cfg, currency: _currency);
+    }
+    return TontinePlan.problem(pot: pot, duration: duration, membersLimit: places, cfg: cfg, currency: _currency);
   }
 
-  /// The contribution: typed, or (F31) the pot / the duration; when a valid
+  /// The contribution: typed, or (F31) the pot / the duration (client point
+  /// 69: / the members when they are fewer than the cycles); when a valid
   /// amount of at least the minimum.
   int? get _validAmount {
-    if (_potMode) return _potProblem == null ? TontinePlan.contribution(_potValue!, _durationValue!) : null;
+    if (_potMode) return _potProblem == null ? TontinePlan.contribution(_potValue!, _durationValue!, members: _validLimit) : null;
     final int? v = FinanceAmount.parse(_amount.text, _currency);
     if (v != null && v == _edit?.contributionAmount) return v;
     return v == null || v < widget.config.minFor(_currency) ? null : v;
@@ -612,8 +629,11 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
       return "Between @min and @max members.".trParams({'min': '${cfg.minMembers}', 'max': '${cfg.maxMembers}'});
     }
     final bool planSame = e != null && v == e.membersLimit && duration == e.durationCycles;
-    // F31: every cycle pays somebody.
-    if (_potMode && !planSame && duration != null && v < duration) return TontinePlan.tooFewMembers.trParams({'n': '$duration'});
+    // F31: every cycle pays somebody; client point 69: fewer members than
+    // cycles receive in turn, the same number of times each.
+    if (_potMode && !planSame && duration != null && TontinePlan.repeats(v, duration) && duration % v != 0) {
+      return TontinePlan.cyclesNotMultiple.trParams(FinanceGroupService.multipleParams(v, maxCycles: cfg.potMaxCycles));
+    }
     // At most 6 beneficiaries in one cycle (the security rules).
     if (_potMode && !planSame && duration != null && TontinePlan.tooMany(v, duration)) {
       return TontinePlan.tooManyPerCycle.trParams({'most': '${TontinePlan.maxPerCycle}'});
@@ -646,7 +666,7 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
     return [
       if (_name.text.trim().isEmpty) "Name".tr,
       if (_potMode) ...[
-        if (_potValue == null || pot == 'pot_not_whole' || pot == 'pot_below_minimum') "Pot".tr,
+        if (_potValue == null || pot == 'pot_not_whole' || pot == 'pot_below_minimum' || pot == 'pot_not_divisible_by_members') "Pot".tr,
         if (_durationValue == null || pot == 'pot_too_long') "Duration".tr,
       ] else if (_validAmount == null)
         "Amount per member, per cycle".tr,
@@ -970,7 +990,16 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
           ),
           if (o != null) _restartMembers(context),
           // F31: who is paid in each cycle, and what the pot holds after it.
-          if (_potMode && amount != null && limit != null) _TontinePlanPreview(members: limit, duration: _durationValue!, contribution: amount, pot: _potValue!, currency: _currency),
+          // Client point 69: the creator receives (not a company's HR administrator) and is the
+          // only administrator (F32: a tontine being modified may already have others).
+          if (_potMode && amount != null && limit != null)
+            _TontinePlanPreview(
+                members: limit,
+                duration: _durationValue!,
+                contribution: amount,
+                pot: _potValue!,
+                currency: _currency,
+                creatorReceives: _type != 'professional' && (e?.adminIds.length ?? 1) <= 1),
           // What the members commit to, once the figures are valid.
           if (amount != null && limit != null)
             FinSection(
@@ -1008,9 +1037,20 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
     final cfg = widget.config;
     final String? problem = _potProblem;
     final int? pot = _potValue, duration = _durationValue;
-    final List<int> nearest = pot == null || duration == null ? const [] : TontinePlan.nearestPots(pot, duration, min: cfg.minFor(_currency));
-    final params = {'max': '${cfg.potMaxCycles ?? ''}', 'min': FinanceMoney.format(cfg.minFor(_currency), _currency), 'n': '${duration ?? ''}', 'most': '${TontinePlan.maxPerCycle}'};
-    final int? each = problem == null ? TontinePlan.contribution(pot!, duration!) : null;
+    // Client point 69: the pot is shared by the members when they are fewer than the cycles.
+    final int? places = _validLimit;
+    final List<int> nearest =
+        pot == null || duration == null || places == null ? const [] : TontinePlan.nearestPots(pot, TontinePlan.divisor(places, duration), min: cfg.minFor(_currency));
+    final params = {
+      'max': '${cfg.potMaxCycles ?? ''}',
+      'min': FinanceMoney.format(cfg.minFor(_currency), _currency),
+      'n': '${duration ?? ''}',
+      'most': '${TontinePlan.maxPerCycle}',
+      if (places != null) ...FinanceGroupService.multipleParams(places, maxCycles: cfg.potMaxCycles),
+    };
+    // '-' until the number of members is valid: the contribution depends on it.
+    final int? each = problem == null ? TontinePlan.contribution(pot!, duration!, members: places) : null;
+    final int turns = each == null ? 1 : TontinePlan.turns(places!, duration!);
     return [
       FinAmountField(
         label: "Pot".tr,
@@ -1019,10 +1059,12 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
         currencies: currencies,
         onCurrencyChanged: (v) => setState(() => _currency = v),
         helper: "What each member receives".tr,
-        errorText: pot != null && (problem == 'pot_not_whole' || problem == 'pot_below_minimum') ? TontinePlan.message(problem!).trParams(params) : null,
+        errorText: pot != null && (problem == 'pot_not_whole' || problem == 'pot_below_minimum' || problem == 'pot_not_divisible_by_members')
+            ? TontinePlan.message(problem!).trParams(params)
+            : null,
         onChanged: (_) => setState(() {}),
       ),
-      if (problem == 'pot_not_whole' && nearest.isNotEmpty)
+      if ((problem == 'pot_not_whole' || problem == 'pot_not_divisible_by_members') && nearest.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: DsSpace.md),
           child: Wrap(
@@ -1050,6 +1092,11 @@ class _TontineFormScreenState extends State<TontineFormScreen> {
         onChanged: (_) => setState(() {}),
       ),
       FinRow("Amount per member, per cycle".tr, each == null ? '-' : FinanceMoney.format(each, _currency), strong: each != null),
+      // Client point 69: fewer members than cycles receive in turn; the plan
+      // in the spec's words (F69 §4.4): "3 members · 12 cycles · 4 rounds:
+      // each member receives 3,000 XAF 4 times".
+      if (turns > 1)
+        _quiet(context, TontinePlan.roundsPlan.trParams({'m': '$places', 'd': '$duration', 'r': '$turns', 'amount': FinanceMoney.format(pot!, _currency)})),
       const DsGap(DsSpace.md),
     ];
   }
@@ -1131,14 +1178,19 @@ class _DeleteSheetState extends State<_DeleteSheet> {
 /// F31: the plan of a tontine with a pot, before it starts: the contribution,
 /// how many members are paid in each cycle and the fund after it, for
 /// [members] members (the plan is made again at the start with those present).
+/// Client point 69: fewer members than cycles receive one a cycle, in turn,
+/// every place taken; [creatorReceives]: the creator, the only administrator
+/// for now, is told that Spideli approves each of their payouts.
 class _TontinePlanPreview extends StatelessWidget {
   final int members;
   final int duration;
   final int contribution;
   final int pot;
   final String currency;
+  final bool creatorReceives;
 
-  const _TontinePlanPreview({required this.members, required this.duration, required this.contribution, required this.pot, required this.currency});
+  const _TontinePlanPreview(
+      {required this.members, required this.duration, required this.contribution, required this.pot, required this.currency, this.creatorReceives = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1164,7 +1216,14 @@ class _TontinePlanPreview extends StatelessWidget {
       children: [
         FinRow("Amount per member, per cycle".tr, FinanceMoney.format(contribution, currency), strong: true),
         FinRow("Number of cycles".tr, '$duration'),
-        _quiet(context, "With @n members. The plan is made again with the members present at the start.".trParams({'n': '$members'})),
+        if (TontinePlan.repeats(members, duration)) ...[
+          _quiet(context, TontinePlan.allMembersNeeded.trParams({'n': '$members'})),
+          if (creatorReceives) ...[
+            FinNotice(TontinePlan.soleAdminTurns.trParams({'k': '${TontinePlan.turns(members, duration)}'})),
+            const DsGap(DsSpace.md),
+          ],
+        ] else
+          _quiet(context, "With @n members. The plan is made again with the members present at the start.".trParams({'n': '$members'})),
         row("Cycle".tr, "Members paid".tr, "Fund after".tr, head: true),
         for (int k = 0; k < counts.length; k++) row('${k + 1}', '${counts[k]}', FinanceMoney.format(fund[k], currency)),
         const DsGap(DsSpace.md),
@@ -1347,7 +1406,7 @@ class _TontineHero extends StatelessWidget {
           caption: '${"Amount per member, per cycle".tr}: ${FinanceMoney.format(t.contributionAmount, t.currency)}',
           trailing: chips,
           stats: [
-            FinHeroStat("Cycle".tr, t.isForming ? FinanceUi.count(t.durationCycles, "cycle", "cycles") : '${t.currentCycle} / ${t.durationCycles}'),
+            FinHeroStat("Cycle".tr, t.isForming ? FinanceUi.count(t.durationCycles, "cycle", "cycles") : ltr('${t.currentCycle} / ${t.durationCycles}')),
             if (!t.isForming && snap.data != null) FinHeroStat("Fund".tr, FinanceMoney.format(snap.data!, t.currency)),
             FinHeroStat("Members".tr, '${t.memberIds.length}/${t.membersLimit}'),
             if (t.nextDueAt != null) FinHeroStat("Next payment".tr, _date(t.nextDueAt)),
@@ -1581,7 +1640,8 @@ class _Overview extends StatelessWidget {
     }
 
     return FinSection(
-      title: "Schedule".tr,
+      // The noun ("Échéancier"), not the verb "Schedule" (Planifier).
+      title: "fin_schedule".tr,
       divided: true,
       children: [
         if (started)
@@ -1632,7 +1692,15 @@ class _Overview extends StatelessWidget {
           if (cfg == null && configFailed)
             FinNotice("Could not load the tontine settings.".tr, tone: DsTone.danger, actionLabel: "Try again".tr, onAction: onRetryConfig)
           else if (blocker != null)
-            FinNotice(blocker.trParams({'n': '${t.durationCycles}', 'most': '${TontinePlan.maxPerCycle}'}), tone: DsTone.warning),
+            FinNotice(
+                blocker.trParams({
+                  'n': '${blocker == TontinePlan.allMembersNeeded ? t.membersLimit : t.durationCycles}',
+                  'most': '${TontinePlan.maxPerCycle}',
+                  ...FinanceGroupService.multipleParams(t.membersLimit, maxCycles: cfg?.potMaxCycles),
+                }),
+                tone: DsTone.warning),
+          // Client point 69: the only administrator receives several times; Spideli approves each.
+          if (t.repeatsTurns && t.adminIds.length <= 1 && t.memberIds.contains(uid)) FinNotice(TontinePlan.soleAdminTurns.trParams({'k': '${t.turnsEach}'})),
           const DsGap(DsSpace.md),
           DsButton.primary(
             label: "Start the tontine".tr,
@@ -1647,6 +1715,8 @@ class _Overview extends StatelessWidget {
                         "Members, amount and payout order are then fixed for every cycle.".tr,
                         // F31 (spec 8.2): the amounts were agreed for these members.
                         if (t.hasPot) "Nobody can leave or be removed once it has started.".tr,
+                        // Client point 69: the same payout order every round.
+                        if (t.repeatsTurns) TontinePlan.turnsText.trParams({'k': '${t.turnsEach}'}),
                       ].join('\n\n'),
                       lines: [
                         if (t.hasPot) ("Duration".tr, FinanceUi.count(t.durationCycles, "cycle", "cycles")),
@@ -1826,7 +1896,7 @@ class _CurrentCycle extends StatelessWidget {
                         const DsGap(DsSpace.lg),
                         FinProgress(
                           value: collected,
-                          label: '${"Collected".tr} ${FinanceMoney.format(summary.collected, t.currency)} / ${FinanceMoney.format(summary.expected, t.currency)}',
+                          label: '${"Collected".tr} ${ltr('${FinanceMoney.format(summary.collected, t.currency)} / ${FinanceMoney.format(summary.expected, t.currency)}')}',
                         ),
                         const DsGap(DsSpace.xs),
                         Text(counts.join(' · '), style: DsTypography.caption.copyWith(color: c.textSecondary)),
@@ -1892,7 +1962,11 @@ class _PotSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = tontine;
     final String me = FinanceService.uid;
-    final int? mine = cycles.where((c) => TontineWrites.beneficiariesOf(c).contains(me)).map((c) => FinanceSummary.intOf(c['number'])).firstOrNull;
+    // Client point 69: every cycle that pays the member (several when fewer members than cycles).
+    final List<int> mine = [
+      for (final c in cycles)
+        if (TontineWrites.beneficiariesOf(c).contains(me)) FinanceSummary.intOf(c['number']),
+    ]..sort();
     return StreamBuilder<int?>(
       stream: fund,
       builder: (context, snap) => FinSection(
@@ -1900,13 +1974,15 @@ class _PotSummary extends StatelessWidget {
         divided: true,
         children: [
           FinRow("Pot".tr, FinanceMoney.format(t.potAmount, t.currency), strong: true),
-          FinRow("Duration".tr, FinanceUi.count(t.durationCycles, "cycle", "cycles")),
+          FinRow("Duration".tr, FinanceUi.count(t.durationCycles, "cycle", "cycles"),
+              sub: t.repeatsTurns ? TontinePlan.turnsText.trParams({'k': '${t.turnsEach}'}) : null),
           FinRow("Amount per member, per cycle".tr, FinanceMoney.format(t.contributionAmount, t.currency)),
           if (!t.isForming) ...[
             FinRow("Cycle".tr, "@k of @n".trParams({'k': '${t.currentCycle}', 'n': '${t.durationCycles}'})),
             FinRow("Fund".tr, snap.data == null ? '-' : FinanceMoney.format(snap.data!, t.currency), sub: "What the pot holds now".tr),
           ],
-          if (mine != null) FinRow("You receive in cycle @k".trParams({'k': '$mine'}), FinanceMoney.format(t.potAmount, t.currency), strong: true),
+          if (mine.length == 1) FinRow("You receive in cycle @k".trParams({'k': '${mine.single}'}), FinanceMoney.format(t.potAmount, t.currency), strong: true),
+          if (mine.length > 1) FinRow("You receive in cycles @list".trParams({'list': mine.join(', ')}), FinanceMoney.format(t.potAmount, t.currency), strong: true),
         ],
       ),
     );

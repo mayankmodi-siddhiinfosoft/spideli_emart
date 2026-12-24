@@ -15,6 +15,7 @@ import 'package:driver/services/company_cash_service.dart';
 import 'package:driver/services/parcel_flow_rules.dart';
 import 'package:driver/services/wallet_once.dart';
 import 'package:flutter/foundation.dart';
+import 'package:get/get.dart' show Trans;
 
 /// Parcel tracking statuses (PARCEL-CONTRACT.md, spec 7.5) — `parcel_orders.parcelStatus`.
 class ParcelTrackingStatus {
@@ -207,7 +208,14 @@ class ParcelTrackingService {
     // Final step recorded but the completion (Order Completed + earnings) did not go through: allow a retry.
     if (awaitingCompletion(o)) return ParcelNextActions([driverFinalStatus(o)]);
     final current = currentStatus(o);
-    if (ParcelTrackingStatus.isTerminal(current)) return ParcelNextActions([], '${'Parcel is'} $current.');
+    if (ParcelTrackingStatus.isTerminal(current)) {
+      // Whole sentences (translation keys), one per terminal status.
+      return ParcelNextActions([], switch (current) {
+        ParcelTrackingStatus.delivered => 'Parcel is Delivered.',
+        ParcelTrackingStatus.returned => 'Parcel is Returned.',
+        _ => 'Parcel is Cancelled.',
+      });
+    }
     if (o.status == Constant.orderCompleted) return const ParcelNextActions([], 'Your part of this delivery is complete.');
 
     final rank = ParcelTrackingStatus.rank(current);
@@ -289,7 +297,8 @@ class ParcelTrackingService {
     final fresh = await getById(order.id ?? '');
     if (fresh == null) throw 'Parcel not found.';
     if (!nextActions(fresh).statuses.contains(status)) {
-      throw 'This parcel is already at "${currentStatus(fresh) ?? fresh.status}". Scan again to refresh.';
+      // Translated here: the message is shown as thrown (TransactionGuard.show).
+      throw 'This parcel is already at "@status". Scan again to refresh.'.trParams({'status': (currentStatus(fresh) ?? fresh.status ?? '').tr});
     }
     final bool sent = await _applyStatus(fresh, status, deliveryProof: deliveryProof, note: note);
     return (order: (await getById(fresh.id!)) ?? fresh, sent: sent);

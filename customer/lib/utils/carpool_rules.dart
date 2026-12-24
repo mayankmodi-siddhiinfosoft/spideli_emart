@@ -101,7 +101,13 @@ class CpProblem {
   /// An item type's name (phase 5), shown as it is.
   final String? name;
 
-  const CpProblem(this.key, {this.n, this.min, this.max, this.name});
+  /// When [min] and [max] are prices: their currency and region, so the
+  /// sentence shows amounts ("400 FCFA"), as the price hints do (23 Dec
+  /// 2026: "entre 400 et 2000"). How it is shown only: not part of ==.
+  final String? currency;
+  final String? regionId;
+
+  const CpProblem(this.key, {this.n, this.min, this.max, this.name, this.currency, this.regionId});
 
   @override
   bool operator ==(Object other) => other is CpProblem && other.key == key && other.n == n && other.min == min && other.max == max && other.name == name;
@@ -212,6 +218,32 @@ class CpRequestDraft {
     this.receiverName = '',
     this.receiverDigits = '',
   });
+}
+
+/// A delivery zone as the carpool rule reads it (`zone/{id}`, F68 2):
+/// [publish], its polygon [area] ((latitude, longitude) points in order),
+/// the legacy [regionId] and [regionIds].
+class CpZoneInfo {
+  final String id;
+  final bool publish;
+  final List<(double, double)> area;
+  final String regionId;
+  final List<String> regionIds;
+
+  const CpZoneInfo({required this.id, this.publish = true, this.area = const [], this.regionId = '', this.regionIds = const []});
+}
+
+/// A region as the carpool rule reads it (`regions/{id}`, F68 2):
+/// [publish], its [currency]'s code ('' when it has none), its ISO
+/// [countryCode] ('' when not set) and the zones it names ([zoneIds]).
+class CpRegionInfo {
+  final String id;
+  final bool publish;
+  final String currency;
+  final String countryCode;
+  final List<String> zoneIds;
+
+  const CpRegionInfo({required this.id, this.publish = true, this.currency = '', this.countryCode = '', this.zoneIds = const []});
 }
 
 abstract final class CpRules {
@@ -830,9 +862,10 @@ abstract final class CpRules {
     final ({num? min, num? max}) limits = type?.limitsFor(r.regionId) ?? (min: null, max: null);
     if (r.quantity > 0 && !priceWithin(price / r.quantity, limits)) {
       final ({num? min, num? max}) range = offerRange(r, type);
-      if (range.min != null && range.max != null) return CpProblem("For this parcel, your price must be between @min and @max.", min: range.min, max: range.max);
-      if (range.min != null) return CpProblem("For this parcel, your price must be at least @min.", min: range.min);
-      return CpProblem("For this parcel, your price must be at most @max.", max: range.max);
+      final String? cur = r.currency.trim().isEmpty ? null : r.currency;
+      if (range.min != null && range.max != null) return CpProblem("For this parcel, your price must be between @min and @max.", min: range.min, max: range.max, currency: cur, regionId: r.regionId);
+      if (range.min != null) return CpProblem("For this parcel, your price must be at least @min.", min: range.min, currency: cur, regionId: r.regionId);
+      return CpProblem("For this parcel, your price must be at most @max.", max: range.max, currency: cur, regionId: r.regionId);
     }
     if (note.trim().length > maxOfferNote) return const CpProblem("The note is too long.");
     return null;
@@ -881,6 +914,164 @@ abstract final class CpRules {
   /// Publishing needs approved documents when the section says so (Verify
   /// Publish, on by default).
   static bool mayPublish(CpSettings s, {required bool approved}) => !s.publishNeedsVerification || approved;
+
+  /// Why a ride cannot be published from its start ([servedRegion] found no
+  /// region): the form's message and the service's refusal.
+  static const String noStartRegionKey = "Spideli does not serve the place where the ride starts yet.";
+
+  /// The region and currency of a carpool place [start], null when Spideli
+  /// does not serve it for Carpool (APP-SPEC-F68-CARPOOL-DEPARTURE-SERVED 3,
+  /// 23 Dec 2026). The one rule the app applies to a carpool place: the
+  /// publish form, and the service before it writes the ride (its region and
+  /// currency, and the parcels' price limits of that region).
+  ///
+  /// The place is served when at least one region R qualifies:
+  /// 1. R exists in [regions] and is published;
+  /// 2. R is one of the Carpool section's regions ([sectionRegionIds]; empty:
+  ///    every region, as a section naming no region is offered everywhere in
+  ///    the app) and the section is active ([sectionActive]);
+  /// 3. the place is inside the polygon of a published zone Z of [zones]
+  ///    that belongs to R: R is in `Z.regionIds`, or `Z.regionId == R`, or
+  ///    Z is in `R.zoneIds`. Every zone containing the place is checked, not
+  ///    only the first, and a zone's regions that are deleted or unpublished
+  ///    are ignored.
+  ///
+  /// Of the regions that qualify: the customer's current region
+  /// ([customerRegion]) when it is one of them; else the region of the
+  /// smallest zone containing the place ([zoneAreaKm2]); between regions of
+  /// zones of the same size (or of the same zone), the one served by the
+  /// fewest published zones (Yaounde-Cameroun before Cameroun), then the
+  /// smaller id, so the answer never depends on the order the zones were
+  /// read in. The ride takes that region and its currency, which must be
+  /// set (none: refused, as before).
+  ///
+  /// Our guard, not in the spec: when the place's own country is known
+  /// ([CpPoint.countryCode]: Google's place details, the map's address, or
+  /// the position geocoded), a region of another country (its `countryCode`
+  /// set and different) does not qualify. On live the test zone "Worldwide"
+  /// (a deleted region + India) covers nearly the whole map, so without it
+  /// Edéa or Libreville would be filed under India in INR. Never the phone
+  /// number's or the locale's country: a +91 number in Yaoundé gets
+  /// Yaounde-Cameroun.
+  ///
+  /// Client point 68 before this: until 15 Dec 2026 the start needed exactly
+  /// one region among all the zones around it (Yaoundé has four on live:
+  /// refused), else the customer's region; from 16 Dec, the zones' regions
+  /// (`regionIds`, else `regionId`, never `R.zoneIds`) in the parcel flow's
+  /// order (`ParcelPricing.orderRegionCandidates`, the order the zones were
+  /// read in on a tie), outside every zone the customer's region or their
+  /// shipping requests' region, and only the regions of the country of the
+  /// start, else of the customer's location or phone number. The parcel
+  /// flow and traffic pricing keep that order and its fallbacks: they price
+  /// the customer's own orders, not a carpool place.
+  static ({String regionId, String currency})? servedRegion(
+    CpPoint start, {
+    required Iterable<CpZoneInfo> zones,
+    required Iterable<CpRegionInfo> regions,
+    List<String> sectionRegionIds = const [],
+    bool sectionActive = true,
+    String? customerRegion,
+  }) {
+    if (!sectionActive || !start.located) return null;
+    final Map<String, CpRegionInfo> byId = {
+      for (final CpRegionInfo r in regions)
+        if (r.id.trim().isNotEmpty) r.id.trim(): r,
+    };
+    final Set<String> section = {
+      for (final String id in sectionRegionIds)
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+    final String country = isoCountry(start.countryCode);
+    // The zones each region names (`R.zoneIds`).
+    final Map<String, Set<String>> named = {};
+    for (final CpRegionInfo r in byId.values) {
+      for (final String z in r.zoneIds) {
+        if (z.trim().isNotEmpty) (named[z.trim()] ??= {}).add(r.id.trim());
+      }
+    }
+    Set<String> regionsOf(CpZoneInfo z) => {
+      for (final String id in [...z.regionIds, z.regionId, ...?named[z.id.trim()]])
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+    bool qualifies(String id) {
+      final CpRegionInfo? r = byId[id];
+      if (r == null || !r.publish) return false;
+      if (section.isNotEmpty && !section.contains(id)) return false;
+      final String own = isoCountry(r.countryCode);
+      return country.isEmpty || own.isEmpty || own == country;
+    }
+
+    final List<(CpZoneInfo, Set<String>)> published = [
+      for (final CpZoneInfo z in zones)
+        if (z.publish && z.area.length >= 3) (z, regionsOf(z)),
+    ];
+    // Each region that qualifies, with the smallest zone containing the place
+    // that it belongs to (km²).
+    final Map<String, double> smallest = {};
+    for (final (CpZoneInfo z, Set<String> ids) in published) {
+      if (!inArea(start.latitude!, start.longitude!, z.area)) continue;
+      final double km2 = zoneAreaKm2(z.area);
+      for (final String id in ids) {
+        if (qualifies(id) && km2 < (smallest[id] ?? double.infinity)) smallest[id] = km2;
+      }
+    }
+    if (smallest.isEmpty) return null;
+    String chosen = (customerRegion ?? '').trim();
+    if (!smallest.containsKey(chosen)) {
+      int zonesServing(String id) => published.where((p) => p.$2.contains(id)).length;
+      final List<String> ids = smallest.keys.toList()
+        ..sort((a, b) {
+          final int byArea = smallest[a]!.compareTo(smallest[b]!);
+          if (byArea != 0) return byArea;
+          final int byZones = zonesServing(a).compareTo(zonesServing(b));
+          return byZones != 0 ? byZones : a.compareTo(b);
+        });
+      chosen = ids.first;
+    }
+    final String currency = byId[chosen]!.currency.trim().toUpperCase();
+    return currency.isEmpty ? null : (regionId: chosen, currency: currency);
+  }
+
+  /// The place ([latitude], [longitude]) is inside the polygon [area]
+  /// ((latitude, longitude) points), tested as `Constant.isPointInPolygon`
+  /// tests a delivery zone everywhere else in the app (the same crossings).
+  static bool inArea(double latitude, double longitude, List<(double, double)> area) {
+    int crossings = 0;
+    for (int i = 0; i < area.length; i++) {
+      final (double lat1, double lng1) = area[i];
+      final (double lat2, double lng2) = area[(i + 1) % area.length];
+      if (lat1 <= latitude && lat2 > latitude || lat1 > latitude && lat2 <= latitude) {
+        final double t = (latitude - lat1) / (lat2 - lat1);
+        if (longitude < lng1 + t * (lng2 - lng1)) crossings++;
+      }
+    }
+    return crossings.isOdd;
+  }
+
+  /// The area of the polygon [area] ((latitude, longitude) points) in km²:
+  /// the shape the app tests a place against ([inArea]: straight edges in
+  /// latitude and longitude) on a sphere of 6371 km; 0 under 3 points.
+  static double zoneAreaKm2(List<(double, double)> area) {
+    if (area.length < 3) return 0;
+    const double earthKm = 6371, rad = pi / 180;
+    // The area is the integral of cos(latitude) over the shape, so the sum
+    // along its edges of sin(latitude) d(longitude), the latitude changing
+    // evenly along each edge.
+    double sum = 0;
+    for (int i = 0; i < area.length; i++) {
+      final (double lat1, double lng1) = area[i];
+      final (double lat2, double lng2) = area[(i + 1) % area.length];
+      final double p1 = lat1 * rad, p2 = lat2 * rad, dl = (lng2 - lng1) * rad;
+      sum += (p2 - p1).abs() < 1e-12 ? dl * sin(p1) : dl * (cos(p1) - cos(p2)) / (p2 - p1);
+    }
+    return (sum * earthKm * earthKm).abs();
+  }
+
+  /// [value] as an ISO country code ("cm " -> "CM"); '' unless two letters.
+  static String isoCountry(String? value) {
+    final String iso = (value ?? '').trim().toUpperCase();
+    return RegExp(r'^[A-Z]{2}$').hasMatch(iso) ? iso : '';
+  }
 
   /// A ride has at most this many stop-overs.
   static const int maxStopOvers = 5;
@@ -995,7 +1186,9 @@ abstract final class CpRules {
       final num? suggested = suggestedPrice(d.legDistance(k), pricePerKm, currency);
       if (suggested != null) {
         final range = priceRange(suggested, settings.priceVariationPercent, currency);
-        if (price < range.min || price > range.max) return CpProblem("The price of part @n must be between @min and @max.", n: k + 1, min: range.min, max: range.max);
+        if (price < range.min || price > range.max) {
+          return CpProblem("The price of part @n must be between @min and @max.", n: k + 1, min: range.min, max: range.max, currency: currency.trim().isEmpty ? null : currency, regionId: regionId);
+        }
       }
     }
     if (d.luggage < 0 || d.luggage > maxLuggage) return const CpProblem("At most 5 bags per passenger.");
@@ -1031,9 +1224,10 @@ abstract final class CpRules {
       }
       final ({num? min, num? max}) limits = t.limitsFor(regionId);
       if (!priceWithin(l.price, limits)) {
-        if (limits.min != null && limits.max != null) return CpProblem("@name: the price must be between @min and @max.", name: name, min: limits.min, max: limits.max);
-        if (limits.min != null) return CpProblem("@name: the price must be at least @min.", name: name, min: limits.min);
-        return CpProblem("@name: the price must be at most @max.", name: name, max: limits.max);
+        final String? cur = currency.trim().isEmpty ? null : currency;
+        if (limits.min != null && limits.max != null) return CpProblem("@name: the price must be between @min and @max.", name: name, min: limits.min, max: limits.max, currency: cur, regionId: regionId);
+        if (limits.min != null) return CpProblem("@name: the price must be at least @min.", name: name, min: limits.min, currency: cur, regionId: regionId);
+        return CpProblem("@name: the price must be at most @max.", name: name, max: limits.max, currency: cur, regionId: regionId);
       }
     }
     return null;

@@ -35,7 +35,7 @@ class CabOrderListScreen extends StatelessWidget {
                     onTap: (index) {
                       controller.selectTab(controller.tabTitles[index]);
                     },
-                    tabs: controller.tabTitles.toList(),
+                    tabs: controller.tabTitles.map(OrderUi.tabLabel).toList(),
                   ),
 
                   // Body: loader or TabBarView
@@ -114,7 +114,7 @@ class _CabOrderTile extends StatelessWidget {
               copyable: false,
               copiedMessage: "Order ID copied to clipboard".tr,
             ),
-            trailing: DsStatusChip(label: order.status.toString(), status: order.status),
+            trailing: DsStatusChip(label: order.status.toString().tr, status: order.status),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

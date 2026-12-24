@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:customer/models/carpool_model.dart';
@@ -24,7 +25,13 @@ import 'package:get/get.dart';
 // distance × the price per km of the car's vehicle type) and refused
 // outside the section's range; luggage; women only (a woman driver);
 // notes. The distances come from Google's route, else are estimated. The
-// ride is priced in the currency of the region where it starts. Only when
+// ride is priced in the currency of the region where it starts, the one
+// rule for a carpool place (APP-SPEC-F68-CARPOOL-DEPARTURE-SERVED 3,
+// CpRules.servedRegion): a published region of the section whose published
+// zone contains the start, the customer's own first, else the smallest
+// zone's, never one of another country than the start's (its place's, else
+// its position geocoded); a start that no such region serves is refused.
+// The destination and the stop-overs need not be served. Only when
 // the section allows it: approved documents (Verify Publish) and the hours
 // between two departures; the service checks again against the server's
 // data. Publishing writes the ride only, never `bookedSeats` (phase 2 2.4).
@@ -155,9 +162,14 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
 
   num get _pricePerKm => _types[_car?.vehicleTypeId]?.pricePerKm ?? 0;
 
-  String get _currency => _from == null ? '' : (CarpoolService.regionOf(_from!)?.currency ?? '');
+  /// The ride's region and currency: its start's, among the section's
+  /// regions (F68, as the service decides it); null before a start is
+  /// chosen or when Spideli does not serve it.
+  ({String regionId, String currency})? get _where => _from == null ? null : CarpoolService.regionOf(_from!, sectionRegionIds: _settings.regionIds, sectionActive: _settings.active);
 
-  String get _regionId => _from == null ? '' : (CarpoolService.regionOf(_from!)?.regionId ?? '');
+  String get _currency => _where?.currency ?? '';
+
+  String get _regionId => _where?.regionId ?? '';
 
   /// The route, when measured for the places on the form now.
   CpRouteInfo? get _currentRoute => _routeKey == _keyOf(_points) ? _route : null;
@@ -229,6 +241,20 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
     if (p == null || !mounted) return;
     setState(() => set(p));
     _placesChanged();
+    unawaited(_findStartCountry());
+  }
+
+  /// The start's country when its place came without one (a published
+  /// ride's place, or the map's address not found): its position geocoded
+  /// (CarpoolService.withCountry, which the service uses too). The ride's
+  /// region is never one of another country (F68).
+  Future<void> _findStartCountry() async {
+    final CpPoint? start = _from;
+    if (start == null || !start.located || CpRules.isoCountry(start.countryCode).isNotEmpty) return;
+    final CpPoint found = await CarpoolService.withCountry(start);
+    if (!mounted || !identical(_from, start) || identical(found, start)) return;
+    setState(() => _from = found);
+    _prefillPrices();
   }
 
   Future<void> _pickDay() async {
@@ -293,10 +319,19 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
       ShowToastDialog.showToast("Measuring the route. Please wait a moment.".tr);
       return;
     }
+    if (_from != null && _from!.located && CpRules.isoCountry(_from!.countryCode).isEmpty) {
+      // The start's country is still being found, or was not found when the
+      // place was chosen: found (again) before the region is checked.
+      setState(() => _saving = true);
+      await _findStartCountry();
+      if (!mounted) return;
+      // The problem or the publishing below rebuilds the form.
+      _saving = false;
+    }
     final CpRideDraft draft = _draft;
-    final ({String regionId, String currency})? where = _from == null ? null : CarpoolService.regionOf(_from!);
+    final ({String regionId, String currency})? where = _where;
     final String? problem = _from != null && where == null
-        ? "Spideli does not serve the place where the ride starts yet.".tr
+        ? CpRules.noStartRegionKey.tr
         : _parcels && _settings.parcel.enabled && _ticked.isEmpty
         ? "Tick at least one item type, or turn off parcels.".tr
         : (() {
@@ -322,7 +357,8 @@ class _OfferRideScreenState extends State<OfferRideScreen> {
       _problem = null;
     });
     try {
-      final CpRide ride = await CarpoolService.publishRide(draft: draft, sectionId: _sectionId, regionId: where!.regionId, currency: where.currency);
+      // The service finds the region again, with the section as the server has it.
+      final CpRide ride = await CarpoolService.publishRide(draft: draft, sectionId: _sectionId);
       ShowToastDialog.showToast("Your ride is published.".tr);
       Get.off(() => CarpoolDriverRideScreen(rideId: ride.id, initial: ride));
     } catch (e) {

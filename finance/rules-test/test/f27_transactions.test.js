@@ -540,14 +540,16 @@ describe('F27 Customer app', () => {
     allowed(await as(CUST).commit(record()));
   });
 
-  it('store subscription by wallet', async () => {
+  // APP-SPEC-STORE-PLANS-STORE-PAID (23 Dec 2026): the server records a store
+  // plan's purchase (and credits the store); the app's wallet purchase is
+  // refused (store_plans.test.js).
+  it('store subscription by wallet: refused since 23 Dec 2026, the server records it', async () => {
     const buy = (uid, b) => tx(wallet(uid, b), row('w1', uid, 300, false),
       known('vendor_subscriptions/vs1', { id: 'vs1', planId: 'vp', vendorID: 's1', customerId: uid, plan: { id: 'vp' }, startDate: new Date(), expiryDate: null, status: 'active', regionId: REGION, deliveryAddress: { address: 'x' }, autoRenew: false, skippedDates: [], createdAt: new Date() }),
       known('vendor_subscription_payments/vp1', { id: 'vp1', subscriptionId: 'vs1', planId: 'vp', vendorID: 's1', customerId: uid, amount: 300, adminCommission: 30, adminCommissionType: 'percent', vendorEarning: 270, payment_method: 'Wallet', status: 'paid', regionId: REGION, createdAt: new Date() }));
     await reads(CUST, 'wallet/w1', `users/${CUST}`, 'vendor_subscriptions/vs1');
     denied(await as(MALLORY).commit(buy(CUST, 4700)), 'out of someone else\'s wallet');
-    allowed(await as(CUST).commit(buy(CUST, 4700)));
-    denied(await as(CUST).commit(buy(CUST, 4400)), 'sent twice (its row exists)');
+    denied(await as(CUST).commit(buy(CUST, 4700)), 'the customer\'s own purchase: the server records it');
   });
 });
 

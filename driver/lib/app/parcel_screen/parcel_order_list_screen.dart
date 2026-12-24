@@ -43,7 +43,7 @@ class ParcelOrderListScreen extends StatelessWidget {
                         onTap: (index) {
                           controller.selectTab(controller.tabTitles[index]);
                         },
-                        tabs: controller.tabTitles.toList(),
+                        tabs: controller.tabTitles.map((t) => t.tr).toList(),
                       ),
                     ),
                   ),

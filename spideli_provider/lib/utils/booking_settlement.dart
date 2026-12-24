@@ -44,6 +44,10 @@ typedef BookingMoneyPart = ({String step, Future<void> Function({required bool f
 /// once, whichever app, device or version gets there first. Mirrored in the
 /// Provider and Worker apps: keep the two copies identical but for the imports.
 class BookingSettlement {
+  /// The notes of the wallet lines a closed booking writes.
+  static const String amountNote = 'Booking Amount';
+  static const String extraChargesNote = 'Booking Extra charges';
+
   BookingSettlement(this.order, this.stored);
 
   final OnProviderOrderModel order;
@@ -106,7 +110,7 @@ class BookingSettlement {
     final double extras = _cash ? 0 : order.extraChargesTotal;
     final double credit = _cash ? 0 : base + taxAmount + extras;
     final double productService = ProductServiceCommission.dueOn(stored, base: base, items: ProductServiceCommission.bookingItems(stored));
-    if (credit > 0) _row(credit, topUp: true, note: 'Booking Amount');
+    if (credit > 0) _row(credit, topUp: true, note: amountNote);
     if (adminCommission > 0) _row(adminCommission, topUp: false, note: 'Admin commission Deducted');
     if (productService > 0) _commissionRow(productService);
     fields['providerCredited'] = true;
@@ -123,7 +127,7 @@ class BookingSettlement {
     final double paid = OnProviderOrderModel.fromJson(stored).extraChargeItems.where((e) => e.paid).fold(0.0, (total, e) => total + e.amount);
     final double due = paid - (double.tryParse('${stored['extraChargesCredited'] ?? 0}') ?? 0);
     if (due <= 0) return;
-    _row(due, topUp: true, note: 'Booking Extra charges');
+    _row(due, topUp: true, note: extraChargesNote);
     fields['extraChargesCredited'] = paid;
   }
 

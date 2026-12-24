@@ -1,7 +1,8 @@
 // F31 (APP-SPEC-F31-TONTINE-POT-DURATION-RESTART sections 3 and 6): a
 // tontine's pot and duration (cycles paying 1, 2, 2 ... members), its
 // restart, one payout per beneficiary, the cycle closed by its last payout,
-// shared penalties. Batches are built as the app builds them (TontineWrites,
+// shared penalties; client point 69: fewer places than cycles, each member
+// paid in turn, every place taken at the start. Batches are built as the app builds them (TontineWrites,
 // FinanceLedger.plan); each test breaks one thing. A tontine without
 // potAmount works as before (groups.test.js, and the last test here).
 
@@ -35,9 +36,13 @@ const people = () => {
   return seed(docs);
 };
 
-/** n(k) = floor(m k / d) - floor(m (k - 1) / d): the members paid in each cycle, in payout order. */
+/**
+ * n(k) = floor(m k / d) - floor(m (k - 1) / d): the members paid in each cycle, in payout order.
+ * Client point 69, fewer members than cycles (whole rounds): one a cycle, in turn (cycle k pays members[(k - 1) mod m]).
+ */
 function planOf(members, d) {
   const m = members.length;
+  if (m < d) return Array.from({ length: d }, (_, k) => [members[k % m]]);
   const out = [];
   let from = 0;
   for (let k = 1; k <= d; k++) {
@@ -99,7 +104,7 @@ function startBatch({ tid = T, members = FIVE, cycles, contribution = 3000 } = {
  * holds what the paid cycles left plus [collected].
  */
 function seedRunning({ members = FIVE, potAmount = 9000, durationCycles = 3, current = 1, collected = 0, status = 'collecting', pot, commissionPercent, admins = [ALICE, BOB] } = {}) {
-  const c = potAmount / durationCycles;
+  const c = potAmount / Math.min(members.length, durationCycles);
   const cycles = planOf(members, durationCycles);
   const paidBefore = cycles.slice(0, current - 1).reduce((s, b) => s + b.length, 0);
   const docs = {
@@ -211,9 +216,9 @@ describe('F31: creating a tontine with a pot and a duration', () => {
     allowed(await make('a14'), 'neither: a tontine as before');
   });
 
-  it('membersLimit at least the duration; pot.maxCycles when set', async () => {
+  it('membersLimit at least the duration, or whole rounds of it (client point 69); pot.maxCycles when set', async () => {
     const make = (n, terms) => as(ALICE).commit(batchOf(createTontine(ALICE, n, terms)));
-    refused(await make('b1', { ...POT, membersLimit: 2 }), 'fewer members than cycles');
+    refused(await make('b1', { ...POT, membersLimit: 2 }), 'fewer members than cycles, not whole rounds (3 cycles for 2)');
     allowed(await make('b2', { ...POT, membersLimit: 3 }), 'as many');
     await setTontines({ pot: { enabled: true, maxCycles: 4 }, restart: { enabled: true } });
     refused(await make('b3', { potAmount: 5000, durationCycles: 5, contributionAmount: 1000 }), '5 cycles, at most 4');
@@ -593,5 +598,117 @@ describe('F31: a tontine without a pot, as before', () => {
     assert.equal((await read(`tontine_payouts/${T}_1`)).amount, 15000);
     allowed(await as(ALICE).commit(batchOf(await approve(ALICE, 1, BOB, { id: `${T}_1`, close: true }))));
     assert.deepEqual([await bal(walletId(BOB)), (await read(`tontine_cycles/${T}_1`)).status, (await read(`tontines/${T}`)).currentCycle], [65000, 'paid', 2]);
+  });
+});
+
+describe('Client point 69: fewer places than cycles, each member paid in turn', () => {
+  const THREE = [ALICE, BOB, CAROL];
+  /** The client's tontine: 3 places of 1,000 a month, a pot of 3,000, 12 cycles (each member paid 4 times). */
+  const CLIENT = { potAmount: 3000, durationCycles: 12, contributionAmount: 1000, membersLimit: 3 };
+
+  beforeEach(async () => {
+    await setUp();
+    await setTontines({ ...OFFERED, minContribution: { XAF: 250 }, maxMembers: 30 });
+    await people();
+  });
+
+  it('creating: 3 places for 12 cycles at 1,000 (the pot / the places, never / the duration), whole rounds only; F31 unchanged', async () => {
+    const make = (n, terms) => as(ALICE).commit(batchOf(createTontine(ALICE, n, terms)));
+    allowed(await make('r1', CLIENT), '3,000 / 3 places = 1,000, each paid 4 times');
+    const t = await read('tontines/r1');
+    assert.deepEqual([t.potAmount, t.durationCycles, t.contributionAmount, t.membersLimit], [3000, 12, 1000, 3]);
+    allowed(await make('r2', { ...CLIENT, durationCycles: 6 }), '6 cycles: twice each');
+    allowed(await make('r3', { ...CLIENT, membersLimit: 4, contributionAmount: 750 }), '4 places: 750, 3 times each');
+    refused(await make('r4', { ...CLIENT, contributionAmount: 250 }), 'the pot / the duration with fewer places than cycles');
+    refused(await make('r5', { ...CLIENT, membersLimit: 5, contributionAmount: 600 }), '12 cycles for 5 places: not whole rounds');
+    refused(await make('r6', { ...CLIENT, durationCycles: 7 }), '7 cycles for 3 places');
+    refused(await make('r7', { ...CLIENT, potAmount: 3500, contributionAmount: 1166 }), '3,500 / 3 rounded down');
+    refused(await make('r8', { ...CLIENT, potAmount: 3500, contributionAmount: 1167 }), '3,500 / 3 rounded up');
+    allowed(await make('r9', { ...CLIENT, membersLimit: 12, contributionAmount: 250 }), '12 places, 12 cycles: F31, the pot / the duration');
+    refused(await make('r10', { ...CLIENT, membersLimit: 12 }), 'F31: not the pot / the places');
+    allowed(await make('r11', { potAmount: 1200000, durationCycles: 12, contributionAmount: 100000, membersLimit: 18 }), 'F31: 18 places, 12 cycles, 100,000');
+    refused(await make('r12', { potAmount: 1800000, durationCycles: 12, contributionAmount: 100000, membersLimit: 18 }), 'F31: the pot / the places with more places than cycles');
+    await setTontines({ pot: { enabled: true, maxCycles: 6 }, restart: { enabled: true }, minContribution: { XAF: 250 }, maxMembers: 30 });
+    refused(await make('r13', CLIENT), '12 cycles, at most 6');
+    allowed(await make('r14', { ...CLIENT, durationCycles: 6 }), '6 cycles');
+    await setTontines({ pot: { enabled: true }, restart: { enabled: true }, minContribution: { XAF: 1500 }, maxMembers: 30 });
+    refused(await make('r15', CLIENT), 'the region\'s minimum against the pot / the places (1,000 < 1,500)');
+  });
+
+  it('starting: every place taken, one beneficiary a cycle in turn, the 12 cycles', async () => {
+    await seedForming({ members: THREE, ...CLIENT });
+    const start = (cycles, fix = (w) => w) => as(ALICE).commit(batchOf(fix(startBatch({ members: THREE, cycles, contribution: 1000 }))));
+    const turns = planOf(THREE, 12);
+    assert.deepEqual(turns.map((b) => b.join()), [ALICE, BOB, CAROL, ALICE, BOB, CAROL, ALICE, BOB, CAROL, ALICE, BOB, CAROL]);
+    refused(await start([[ALICE, BOB], ...turns.slice(1)]), 'two beneficiaries in cycle 1');
+    refused(await start(turns.slice(0, 11)), 'cycle 12 missing');
+    refused(await start([...turns, [ALICE]]), 'a 13th cycle');
+    refused(await start([[MALLORY], ...turns.slice(1)]), 'not a member');
+    refused(await start(turns, (w) => patch(w, `tontine_cycles/${T}_4`, (d) => ({ ...d, expectedAmount: 750 }))), 'expectedAmount the pot / the duration x the members');
+    refused(await start(turns, (w) => patch(w, `tontine_cycles/${T}_4`, ({ beneficiaryUserIds, ...d }) => d)), 'no beneficiaryUserIds');
+    allowed(await start(turns), 'the turns');
+    const c4 = await read(`tontine_cycles/${T}_4`);
+    assert.deepEqual([c4.beneficiaryUserId, c4.beneficiaryUserIds, c4.expectedAmount, c4.status], [ALICE, [ALICE], 3000, 'upcoming']);
+    assert.deepEqual((await read(`tontine_cycles/${T}_12`)).beneficiaryUserIds, [CAROL]);
+  });
+
+  it('not provable here: that cycle k pays the order\'s (k - 1) mod 3 th (the admin\'s audit shows it)', async () => {
+    await seedForming({ members: THREE, ...CLIENT });
+    const alice = Array.from({ length: 12 }, () => [ALICE]);
+    allowed(await as(ALICE).commit(batchOf(startBatch({ members: THREE, cycles: alice, contribution: 1000 }))), 'Alice in every cycle (one write per cycle: not provable)');
+  });
+
+  it('refused: a place still empty at the start (2 of 3), whatever minMembers allows; 2 places of 2 start', async () => {
+    await seedForming({ members: [ALICE, BOB], ...CLIENT });
+    refused(await as(ALICE).commit(batchOf(startBatch({ members: [ALICE, BOB], cycles: planOf([ALICE, BOB], 12), contribution: 1000 }))), '2 of the 3 places');
+    await seedForming({ tid: 'two', members: [ALICE, BOB], ...CLIENT, contributionAmount: 1500, membersLimit: 2 });
+    allowed(await as(ALICE).commit(batchOf(startBatch({ tid: 'two', members: [ALICE, BOB], cycles: planOf([ALICE, BOB], 12), contribution: 1500 }))), '2 places of 2: 1,500, 6 times each');
+  });
+
+  it('each cycle pays the whole pot to its one beneficiary; the fund back to 0; never approved by its beneficiary', async () => {
+    await seedRunning({ members: THREE, potAmount: 3000, durationCycles: 12, current: 4, collected: 2000 });
+    assert.equal(await bal(`tontine_${T}`), 2000);
+    refused(await as(CAROL).commit(batchOf(await contribute(CAROL, 4, { payouts: [{ id: `${T}_4_${ALICE}`, b: ALICE, amount: 1000 }] }))), 'a payout of one contribution');
+    refused(await as(CAROL).commit(batchOf(await contribute(CAROL, 4, { payouts: [{ id: `${T}_4_${BOB}`, b: BOB, amount: 3000 }] }))), 'not the beneficiary of cycle 4');
+    allowed(await as(CAROL).commit(batchOf(await contribute(CAROL, 4))));
+    assert.deepEqual([(await read(`tontine_payouts/${T}_4_${ALICE}`)).amount, (await read(`tontine_cycles/${T}_4`)).status], [3000, 'payout_pending']);
+    refused(await as(ALICE).commit(batchOf(await approve(ALICE, 4, ALICE, { close: true }))), 'Alice approving her own payout');
+    const before = await bal(walletId(ALICE));
+    allowed(await as(BOB).commit(batchOf(await approve(BOB, 4, ALICE, { close: true }))), 'Bob, the other administrator');
+    assert.deepEqual([await bal(walletId(ALICE)) - before, await bal(`tontine_${T}`)], [3000, 0]);
+    const c5 = await read(`tontine_cycles/${T}_5`);
+    assert.deepEqual([c5.status, c5.beneficiaryUserIds, (await read(`tontines/${T}`)).currentCycle], ['collecting', [BOB], 5]);
+  });
+
+  it('the last cycle completes the tontine; a sole administrator never approves its own turns (Spideli does)', async () => {
+    await seedRunning({ members: THREE, potAmount: 3000, durationCycles: 12, current: 12, collected: 3000, status: 'payout_pending', admins: [CAROL] });
+    const id = `${T}_12_${CAROL}`;
+    await seed({ [`tontine_payouts/${id}`]: { id, tontineId: T, cycleId: `${T}_12`, cycleNumber: 12, beneficiaryUserId: CAROL, amount: 3000, currency: 'XAF', status: 'pending_approval', createdAt: new Date() } });
+    refused(await as(CAROL).commit(batchOf(await approve(CAROL, 12, CAROL, { close: true }))), 'Carol, the only administrator, approving her own 4th payout');
+    await seed({
+      [`tontines/${T}`]: { ...(await read(`tontines/${T}`)), adminIds: [CAROL, ALICE] },
+      [`tontine_members/${T}_${ALICE}`]: { ...(await read(`tontine_members/${T}_${ALICE}`)), role: 'admin' },
+    });
+    allowed(await as(ALICE).commit(batchOf(await approve(ALICE, 12, CAROL, { close: true }))), 'another administrator');
+    assert.deepEqual([(await read(`tontines/${T}`)).status, await bal(`tontine_${T}`)], ['completed', 0]);
+  });
+
+  it('a member late in their own turn owes themself nothing: such a penalty cannot be paid (a wallet never pays itself)', async () => {
+    await seedRunning({ members: THREE, potAmount: 3000, durationCycles: 12, current: 2, collected: 0 });
+    const docs = {};
+    for (const [who, b] of [[BOB, BOB], [CAROL, BOB]]) {
+      const id = `${T}_2_${who}_${b}`;
+      docs[`tontine_penalties/${id}`] = { id, tontineId: T, tontineName: 'Pot', cycleId: `${T}_2`, cycleNumber: 2, userId: who, beneficiaryUserId: b, regionId: REGION, currency: 'XAF', amount: 500, status: 'owed', dueDate: later(-3 * day), createdAt: new Date() };
+    }
+    await seed(docs);
+    /** TontineWrites.payPenalty (F23); one update per account when the payer is the beneficiary. */
+    const pay = (who, b) => {
+      const id = `${T}_2_${who}_${b}`;
+      const l = plan({ type: 'tontine_penalty', from: walletId(who), to: walletId(b), amount: 500, userIds: [who, b], sourceKind: 'tontine_penalties', sourceId: id, createdBy: who, description: 'Tontine penalty: Pot #2' });
+      const writes = patch(l.writes, `ledger_transactions/${l.txId}`, ({ funding, ...d }) => ({ ...d, regionId: REGION, createdBy: `user:${who}` }));
+      return [...writes.filter((w, i, all) => all.findIndex((x) => x.path === w.path) === i), update(`tontine_penalties/${id}`, { status: 'paid', txId: l.txId, reference: l.reference, paidAt: SERVER_TIME })];
+    };
+    refused(await as(BOB).commit(batchOf(pay(BOB, BOB))), 'Bob, the beneficiary of cycle 2, paying himself');
+    allowed(await as(CAROL).commit(batchOf(pay(CAROL, BOB))), 'Carol paying Bob');
   });
 });

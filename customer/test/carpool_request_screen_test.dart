@@ -1,5 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/lang/app_en.dart';
+import 'package:customer/lang/app_fr.dart';
+import 'package:customer/models/carpool_model.dart';
+import 'package:customer/models/currency_model.dart';
+import 'package:customer/models/region_model.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/screen_ui/carpool/carpool_request_form_screen.dart';
 import 'package:customer/screen_ui/carpool/carpool_request_screen.dart';
@@ -343,5 +347,32 @@ void main() {
     expect(cpProblemText(const CpProblem("@name: the price must be between @min and @max.", name: 'Phones', min: 1000, max: 5000)), 'Phones: the price must be between 1000 and 5000.');
     expect(cpProblemText(const CpProblem("@name: enter the room you offer.", name: 'Rice')), 'Rice: enter the room you offer.');
     Get.reset();
+  });
+
+  test('a price refusal shows the prices with the currency, as the hint does (23 Dec 2026: "entre 400 et 2000")', () {
+    Get.addTranslations(const {'en_US': enUS, 'fr_FR': frFR});
+    Get.locale = const Locale('fr', 'FR');
+    RegionService.seedForTest(
+      regions: [RegionModel(id: 'qa_douala', name: 'Douala', countryCode: 'CM', currencyId: 'xaf')],
+      currencies: {'xaf': CurrencyModel(id: 'xaf', code: 'XAF', symbol: 'FCFA', decimal: 0, symbolatright: true)},
+    );
+    addTearDown(() {
+      RegionService.seedForTest();
+      Get.reset();
+    });
+    const CpItemType documents = CpItemType(id: 'cpit_doc', title: 'Documents', publish: true, priceLimits: {'qa_douala': (min: 400, max: 2000)});
+    final CpProblem? p = CpRules.parcelOffersProblem(
+      [const CpParcelLine(categoryId: 'cpit_doc', price: 2500, quantity: 1)],
+      types: {'cpit_doc': documents},
+      settings: const CpParcelSettings(enabled: true),
+      regionId: 'qa_douala',
+      currency: 'XAF',
+    );
+    expect(p, const CpProblem("@name: the price must be between @min and @max.", name: 'Documents', min: 400, max: 2000));
+    final String hint = 'Allowed: from @min to @max'.trParams({'min': cpMoney(400, regionId: 'qa_douala', currency: 'XAF'), 'max': cpMoney(2000, regionId: 'qa_douala', currency: 'XAF')});
+    final String text = cpProblemText(p!);
+    expect(text, 'Documents : le prix doit être entre ${cpMoney(400, regionId: 'qa_douala', currency: 'XAF')} et ${cpMoney(2000, regionId: 'qa_douala', currency: 'XAF')}.');
+    expect(text, contains('FCFA'));
+    expect(hint, contains(cpMoney(2000, regionId: 'qa_douala', currency: 'XAF')));
   });
 }

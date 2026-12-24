@@ -4,18 +4,18 @@ import 'package:customer/models/vendor_model.dart';
 import 'package:customer/models/vendor_subscription_model.dart';
 import 'package:customer/screen_ui/location_enable_screens/address_list_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/verified_names.dart';
-import 'package:customer/screen_ui/subscriptions/gateway_checkout_screen.dart';
 import 'package:customer/screen_ui/subscriptions/my_store_subscriptions_screen.dart';
+import 'package:customer/screen_ui/subscriptions/one_plan_widgets.dart';
 import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
-import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
-import 'package:customer/utils/gateway_purchase.dart';
 import 'package:customer/utils/network_image_widget.dart';
+import 'package:customer/utils/one_plan_rule.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/store_subscription_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:intl/intl.dart';
 
 /// Human text for a plan's schedule ("Daily · Mon - Sat · 07:00 - 09:00").
 String storePlanScheduleText(VendorSubscriptionPlanModel plan) {
@@ -26,10 +26,20 @@ String storePlanScheduleText(VendorSubscriptionPlanModel plan) {
   if (days.length == 7) {
     parts.add("Every day".tr);
   } else if (days.isNotEmpty) {
-    parts.add(days.map((d) => d.substring(0, 3).tr).join(', '));
+    parts.add(days.map((d) => storePlanDayName(d, short: true)).join(', '));
   }
   if (plan.timeSlot?.isSet == true) parts.add(plan.timeSlot!.label);
   return parts.join('  ·  ');
+}
+
+/// A stored delivery day ("Monday") in the app's language: "Mon" / "lun." /
+/// "الاثنين" when [short], else "Monday" / "lundi". intl follows the app's
+/// language (LocalizationService.followInIntl). They were English, 23 Dec 2026.
+String storePlanDayName(String day, {bool short = false}) {
+  final int i = VendorSubscriptionPlanModel.weekdays.indexOf(day);
+  if (i < 0) return day.tr;
+  final DateTime date = DateTime(2024, 1, 1).add(Duration(days: i)); // 1 January 2024 was a Monday
+  return (short ? DateFormat.E() : DateFormat.EEEE()).format(date);
 }
 
 String storePlanItemsText(VendorSubscriptionPlanModel plan) => plan.items.map((i) => "${i.name} × ${i.quantity ?? '1'}").join(', ');
@@ -68,8 +78,68 @@ class StorePlanPoints extends StatelessWidget {
   }
 }
 
+/// A store's plan, tapped on the store's page or "Subscribe again" in My
+/// subscriptions: its details and "coming soon" while paying in the app waits
+/// for the server's API (StorePlanPay, 23 Dec 2026: the phone no longer
+/// records a purchase, APP-SPEC-STORE-PLANS-STORE-PAID 4.1); else the
+/// subscribe screen.
+void openStorePlan(VendorSubscriptionPlanModel plan, VendorModel vendor) {
+  if (!StorePlanPay.available) {
+    showStorePlanSheet(plan, vendor);
+    return;
+  }
+  Get.to(() => StoreSubscribeScreen(plan: plan, vendor: vendor));
+}
+
+/// The plan, with "coming soon" in place of paying. For anyone, guests too:
+/// nothing is bought. Nothing is written and nothing is charged.
+Future<void> showStorePlanSheet(VendorSubscriptionPlanModel plan, VendorModel vendor) => DsBottomSheet.show<void>(
+      title: (plan.title ?? '').isEmpty ? '-' : plan.title!,
+      child: StorePlanDetails(
+        plan: plan,
+        vendor: vendor,
+        footer: DsInlineAlert(tone: DsTone.info, icon: Icons.schedule_rounded, message: StorePlanPay.comingSoon.tr),
+      ),
+      actions: Builder(builder: (context) => DsButton.secondary(label: "Close".tr, expand: true, onPressed: () => Navigator.of(context).maybePop())),
+    );
+
+/// What the customer is offered: price and period, description, what it
+/// includes, the store, the validity and the deliveries, then [footer].
+class StorePlanDetails extends StatelessWidget {
+  final VendorSubscriptionPlanModel plan;
+  final VendorModel vendor;
+  final Widget? footer;
+
+  const StorePlanDetails({super.key, required this.plan, required this.vendor, this.footer});
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = RegionService.currencyForVendor(vendor);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SubUi.price(context, StoreSubscriptionService.priceWithPeriod(plan, currency)),
+        if ((plan.description ?? '').isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.sm), child: SubUi.body(context, plan.description!)),
+        if (plan.planPoints.isNotEmpty) ...[const DsGap(DsSpace.md), StorePlanPoints(points: plan.planPoints)],
+        const DsGap(DsSpace.md),
+        SubUi.row(context, "Store".tr, vendor.title ?? '-', valueTrailing: StoreVerifiedBadge(vendor: vendor)),
+        SubUi.row(context, "Validity".tr, StoreSubscriptionService.periodLabel(plan.expiryDay).tr),
+        if (plan.items.isNotEmpty) SubUi.row(context, "Each delivery".tr, storePlanItemsText(plan)),
+        if (plan.hasSchedule) SubUi.row(context, "Delivery days".tr, storePlanScheduleText(plan)),
+        if (footer != null) ...[const DsGap(DsSpace.md), footer!],
+      ],
+    );
+  }
+}
+
 /// Store page section (spec 4.7 / 7.9): the store's enabled subscription
-/// plans. Renders nothing when the store sells none.
+/// plans. Renders nothing when the store sells none (and the customer has
+/// no active plan there).
+///
+/// APP-SPEC-114-2 (23 Dec 2026): one active plan per store at a time: the
+/// box "Your plan with this store", "Your current plan" (disabled) on it, and
+/// no buy button on the store's other plans until it ends.
 ///
 /// Archetype **A — rail**: a horizontal card rail under a DS section header.
 class StorePlansSection extends StatefulWidget {
@@ -84,9 +154,10 @@ class StorePlansSection extends StatefulWidget {
 class _StorePlansSectionState extends State<StorePlansSection> {
   List<VendorSubscriptionPlanModel> _plans = [];
 
-  /// Plan ids the customer holds and has not used up: the card says so
-  /// instead of inviting the same purchase again.
-  Set<String> _held = {};
+  /// The signed-in customer's store subscriptions; none for a guest.
+  List<VendorSubscriptionModel> _mine = const [];
+
+  OnePlanRule get _rule => OnePlanRule.forStore(_mine, widget.vendor.id ?? '', now: DateTime.now());
 
   @override
   void initState() {
@@ -99,24 +170,32 @@ class _StorePlansSectionState extends State<StorePlansSection> {
       final plans = await StoreSubscriptionService.plansForStore(widget.vendor.id ?? '');
       if (mounted) setState(() => _plans = plans);
     } catch (_) {}
+    if (Constant.userModel == null) return;
     try {
-      final held = await StoreSubscriptionService.heldPlanIds();
-      if (mounted) setState(() => _held = held);
-    } catch (_) {}
+      final mine = await StoreSubscriptionService.mySubscriptions();
+      if (mounted) setState(() => _mine = mine);
+    } catch (_) {
+      // Not read: the cards offer the plans; the server refuses a second
+      // active plan of this store (APP-SPEC-114-2 section 5).
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_plans.isEmpty) return const SizedBox();
+    final OnePlanRule rule = _rule;
+    if (_plans.isEmpty && !rule.hasActive) return const SizedBox();
     final c = context.dsColors;
     final t = context.dsText;
     final currency = RegionService.currencyForVendor(widget.vendor);
+    String offeredTitle(String planId) => _plans.firstWhereOrNull((p) => p.id == planId)?.title ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DsSectionHeader(title: "Subscriptions".tr, icon: Icons.event_repeat_rounded, subtitle: "Get it delivered again and again.".tr),
+        OnePlanBox(rule: rule, title: "Your plan with this store", titleOf: offeredTitle),
+        if (_plans.isNotEmpty)
         SizedBox(
-          height: 210,
+          height: 248,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(bottom: DsSpace.xs),
@@ -124,7 +203,7 @@ class _StorePlansSectionState extends State<StorePlansSection> {
             separatorBuilder: (context, index) => const DsGap(DsSpace.md),
             itemBuilder: (context, index) {
               final plan = _plans[index];
-              final bool held = _held.contains(plan.id ?? '');
+              final OnePlanOffer offer = rule.offerFor(plan.id ?? '');
               return DsFadeSlideIn(
                 index: index,
                 offset: const Offset(16, 0),
@@ -132,7 +211,7 @@ class _StorePlansSectionState extends State<StorePlansSection> {
                   width: 254,
                   child: DsCard.outlined(
                     padding: const EdgeInsets.all(DsSpace.md),
-                    onTap: () => Get.to(() => StoreSubscribeScreen(plan: plan, vendor: widget.vendor)),
+                    onTap: offer == OnePlanOffer.buy ? () => openStorePlan(plan, widget.vendor) : null,
                     semanticLabel: plan.title ?? '-',
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -146,16 +225,12 @@ class _StorePlansSectionState extends State<StorePlansSection> {
                           ],
                         ),
                         const DsGap(DsSpace.sm),
-                        Row(
-                          children: [
-                            Expanded(child: SubUi.price(context, StoreSubscriptionService.priceWithPeriod(plan, currency))),
-                            if (held) ...[const DsGap(DsSpace.xs), DsStatusChip(label: "Current plan".tr, tone: DsTone.success)],
-                          ],
-                        ),
+                        SubUi.price(context, StoreSubscriptionService.priceWithPeriod(plan, currency)),
+                        if (offer == OnePlanOffer.current) ...[const DsGap(DsSpace.xs), DsStatusChip(label: "Current plan".tr, tone: DsTone.success)],
                         const DsGap(DsSpace.xs),
-                        if (plan.planPoints.isNotEmpty) StorePlanPoints(points: plan.planPoints.take(2).toList(), maxLines: 1),
-                        if (plan.planPoints.isEmpty && plan.items.isNotEmpty) Text(storePlanItemsText(plan), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySm),
-                        if (plan.hasSchedule)
+                        if (plan.planPoints.isNotEmpty) StorePlanPoints(points: plan.planPoints.take(offer == OnePlanOffer.buy ? 2 : 1).toList(), maxLines: 1),
+                        if (plan.planPoints.isEmpty && plan.items.isNotEmpty) Text(storePlanItemsText(plan), maxLines: offer == OnePlanOffer.buy ? 2 : 1, overflow: TextOverflow.ellipsis, style: t.bodySm),
+                        if (plan.hasSchedule && offer == OnePlanOffer.buy)
                           Padding(
                             padding: const EdgeInsets.only(top: DsSpace.xxs),
                             child: Row(
@@ -167,13 +242,17 @@ class _StorePlansSectionState extends State<StorePlansSection> {
                             ),
                           ),
                         const Spacer(),
-                        Row(
-                          children: [
-                            Text(held ? "Renew".tr : "Subscribe".tr, style: t.label.withColor(c.brandStrong)),
-                            const DsGap(DsSpace.xs),
-                            Icon(Icons.arrow_forward_rounded, size: 16, color: c.brandStrong),
-                          ],
-                        ),
+                        switch (offer) {
+                          OnePlanOffer.buy => Row(
+                              children: [
+                                Text("Subscribe".tr, style: t.label.withColor(c.brandStrong)),
+                                const DsGap(DsSpace.xs),
+                                Icon(Icons.arrow_forward_rounded, size: 16, color: c.brandStrong),
+                              ],
+                            ),
+                          OnePlanOffer.current => const CurrentPlanButton(),
+                          OnePlanOffer.wait => OnePlanWaitNote(rule: rule),
+                        },
                       ],
                     ),
                   ),
@@ -188,6 +267,12 @@ class _StorePlansSectionState extends State<StorePlansSection> {
 }
 
 /// Plan details, delivery address and start date, then payment.
+///
+/// Opened only once the server's API is wired (StorePlanPay.available): the
+/// server records the purchase and moves the money (APP-SPEC-STORE-PLANS-
+/// STORE-PAID 4.1, 5); the app never writes it. No early renewal any more
+/// (APP-SPEC-114-2 section 4): the server refuses a plan of a store while one
+/// of its plans is active.
 ///
 /// Archetype **E — booking wizard**: plan summary, then the two choices the
 /// customer makes (address, start date) as picker rows, with Continue in a
@@ -205,10 +290,7 @@ class StoreSubscribeScreen extends StatefulWidget {
 class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
   ShippingAddress? _address;
   late DateTime _start;
-  VendorSubscriptionModel? _current;
-
-  /// Until the running subscription is known, paying could overlap it.
-  bool _loadingCurrent = true;
+  bool _paying = false;
 
   @override
   void initState() {
@@ -217,37 +299,11 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
     _start = DateTime(now.year, now.month, now.day + 1);
     final selected = Constant.selectedLocation;
     if ((selected.address ?? '').isNotEmpty || selected.location != null) _address = selected;
-    _loadCurrent();
   }
 
-  /// A renewal starts when the running subscription ends (new document for
-  /// the same customer + plan).
-  Future<void> _loadCurrent() async {
-    try {
-      final current = await StoreSubscriptionService.currentFor(widget.plan.id ?? '');
-      if (!mounted) return;
-      setState(() {
-        _current = current;
-        _start = _clampStart(_start);
-      });
-    } catch (_) {}
-    if (mounted) setState(() => _loadingCurrent = false);
-  }
-
-  /// Earliest allowed start: today, or the running subscription's expiry day
-  /// (a renewal must not overlap it).
-  DateTime get _minStart {
+  DateTime get _today {
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final end = _current?.expiryDate?.toDate();
-    if (end == null) return today;
-    final endDay = DateTime(end.year, end.month, end.day);
-    return endDay.isAfter(today) ? endDay : today;
-  }
-
-  DateTime _clampStart(DateTime value) {
-    final min = _minStart;
-    return value.isBefore(min) ? min : value;
+    return DateTime(now.year, now.month, now.day);
   }
 
   Future<void> _pickAddress() async {
@@ -256,53 +312,18 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
   }
 
   Future<void> _pickDate() async {
-    final first = _minStart;
-    final initial = _clampStart(_start);
+    final first = _today;
+    final initial = _start.isBefore(first) ? first : _start;
     final picked = await showDatePicker(context: context, initialDate: initial, firstDate: first, lastDate: DateTime(initial.year + 1, initial.month, initial.day));
-    if (picked != null) setState(() => _start = _clampStart(picked));
+    if (picked != null) setState(() => _start = picked);
   }
 
-  /// The plan as re-read where the money moves, with the commission computed
-  /// from that reading. Both are what [StoreSubscriptionService.purchaseWrites]
-  /// then stores, so nothing is taken from the copy the screen loaded.
-  VendorSubscriptionPlanModel? _charged;
-  SubscriptionCommission? _chargedCommission;
-
-  /// Runs IMMEDIATELY BEFORE the charge (WEB spec §11, "Three things stop a
-  /// wrong charge"): the plan is re-read, and a switched-off or deleted plan,
-  /// a changed price, or a subscription bought in the meantime buys nothing
-  /// and says so. Returns null to let the charge go ahead.
-  Future<String?> _preCharge(double agreedPrice, DateTime startDate) async {
-    final String planId = widget.plan.id ?? '';
-    final fresh = await StoreSubscriptionService.planById(planId);
-    // Nor once the store's owner deleted their account (spec F30).
-    if (fresh == null || fresh.isEnable != true || (await FireStoreUtils.getVendorById(widget.vendor.id ?? ''))?.ownerDeleted == true) {
-      return "This subscription is no longer offered. Nothing was charged.".tr;
-    }
-    if (!StoreSubscriptionService.offeredInCustomerRegion(fresh)) {
-      return "This subscription is not available in your region. Nothing was charged.".tr;
-    }
-    if ((fresh.priceValue - agreedPrice).abs() > 0.009) {
-      return "The price of this subscription changed. Nothing was charged - please start again.".tr;
-    }
-    // Repeated here, not only on the card: entitlement is worked out from the
-    // date, so a renewal may not start before the running one ends.
-    final current = await StoreSubscriptionService.currentFor(planId);
-    if (current != null) {
-      final end = current.expiryDate?.toDate();
-      if (end == null) return "You already have this subscription. Nothing was charged.".tr;
-      final endDay = DateTime(end.year, end.month, end.day);
-      if (endDay.isAfter(startDate)) {
-        return "${"You already have this subscription until".tr} ${VendorSubscriptionModel.dayFormat.format(endDay)}. ${"Nothing was charged - please start again.".tr}";
-      }
-    }
-    _charged = fresh;
-    _chargedCommission = await StoreSubscriptionService.commissionFor(widget.vendor.id ?? '', fresh.priceValue);
-    return null;
-  }
-
+  /// Hands the plan, the address and the start date to the server's API
+  /// (StorePlanPay.start), which checks the plan (on, its price), the
+  /// one-plan rule, takes the payment and records it; the app shows its
+  /// answer and writes nothing.
   Future<void> _pay() async {
-    if (_loadingCurrent) return;
+    if (_paying) return;
     if (Constant.userModel == null) {
       ShowToastDialog.showToast("Please log in to subscribe".tr);
       return;
@@ -311,42 +332,23 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
       ShowToastDialog.showToast("Please select a delivery address".tr);
       return;
     }
-    final plan = widget.plan;
-    final vendor = widget.vendor;
-    final regionId = RegionService.regionOfVendor(vendor) ?? plan.regionId;
-    // Never overlap the running subscription, whatever was picked earlier.
-    final clamped = _clampStart(_start);
-    if (clamped != _start) setState(() => _start = clamped);
-    final DateTime startDate = _start;
-    final double agreedPrice = plan.priceValue;
-    _charged = null;
-    _chargedCommission = null;
-    final result = await Get.to(
-      () => GatewayCheckoutScreen(
-        title: "${vendor.title ?? ''} - ${plan.title ?? ''}",
-        amount: plan.price ?? '0',
-        // The STORE's region currency, not the browsing region's.
-        currency: RegionService.currencyForVendor(vendor),
-        regionId: regionId,
-        preCharge: () => _preCharge(agreedPrice, startDate),
-        purchase: GatewayPurchase(
-          scope: 'storeplan:${plan.id}',
-          writes: (method, idOf) async => StoreSubscriptionService.purchaseWrites(
-            plan: _charged ?? plan,
-            vendor: vendor,
-            address: _address!,
-            startDate: startDate,
-            paymentMethod: method,
-            commission: _chargedCommission ?? await StoreSubscriptionService.commissionFor(vendor.id ?? '', agreedPrice),
-            idOf: idOf,
-          ),
-        ),
-      ),
-    );
-    if (result == true) {
+    setState(() => _paying = true);
+    Map<String, dynamic>? answer;
+    try {
+      answer = await StorePlanPay.start(plan: widget.plan, vendor: widget.vendor, address: _address!, startDate: _start.isBefore(_today) ? _today : _start);
+    } catch (e) {
+      debugPrint('store plan: not paid: ${e.runtimeType}');
+      answer = null;
+    }
+    if (!mounted) return;
+    setState(() => _paying = false);
+    if (answer?['state'] == 'completed') {
       ShowToastDialog.showToast("Subscribed successfully".tr);
       Get.off(() => const MyStoreSubscriptionsScreen());
+      return;
     }
+    final String message = '${answer?['message'] ?? ''}'.trim();
+    ShowToastDialog.showToast(message.isNotEmpty ? message : "Payment not confirmed".tr);
   }
 
   @override
@@ -365,7 +367,8 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
           size: DsButtonSize.lg,
           expand: true,
           icon: Icons.arrow_forward_rounded,
-          onPressed: _loadingCurrent ? null : _pay,
+          loading: _paying,
+          onPressed: _paying ? null : _pay,
         ),
       ),
       body: ListView(
@@ -389,11 +392,6 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
                     SubUi.price(context, StoreSubscriptionService.priceWithPeriod(plan, currency)),
                   ],
                 ),
-                if (_current != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: DsSpace.xs),
-                    child: DsStatusChip(label: "Current plan".tr, tone: DsTone.success),
-                  ),
                 if ((plan.description ?? '').isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.xs), child: SubUi.body(context, plan.description!)),
                 if (plan.planPoints.isNotEmpty) ...[
                   const DsGap(DsSpace.md),
@@ -404,17 +402,11 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
                 SubUi.row(context, "Validity".tr, StoreSubscriptionService.periodLabel(plan.expiryDay).tr),
                 if (plan.items.isNotEmpty) SubUi.row(context, "Each delivery".tr, storePlanItemsText(plan)),
                 if (plan.frequency != null) SubUi.row(context, "Frequency".tr, plan.frequency == VendorSubscriptionPlanModel.frequencyDaily ? "Daily".tr : "Weekly".tr),
-                if (plan.effectiveDeliveryDays.isNotEmpty) SubUi.row(context, "Delivery days".tr, plan.effectiveDeliveryDays.map((d) => d.tr).join(', ')),
+                if (plan.effectiveDeliveryDays.isNotEmpty) SubUi.row(context, "Delivery days".tr, plan.effectiveDeliveryDays.map(storePlanDayName).join(', ')),
                 if (plan.timeSlot?.isSet == true) SubUi.row(context, "Time slot".tr, plan.timeSlot!.label),
               ],
             ),
           ),
-          if (_current != null)
-            DsInlineAlert(
-              tone: DsTone.info,
-              icon: Icons.event_available_outlined,
-              message: "${"You already have this plan until".tr} ${_current!.expiryDate == null ? '-' : Constant.timestampToDate(_current!.expiryDate!)}. ${"This purchase renews it from that date.".tr}",
-            ),
           SubUi.heading(context, "Delivery address".tr, icon: Icons.location_on_outlined),
           _PickerRow(
             icon: Icons.location_on_outlined,
@@ -425,7 +417,7 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
           SubUi.heading(context, "Start date".tr, icon: Icons.calendar_month_outlined),
           _PickerRow(
             icon: Icons.calendar_month_outlined,
-            text: "${VendorSubscriptionModel.dayFormat.format(_start)}${end == null ? '' : "  →  ${VendorSubscriptionModel.dayFormat.format(end)}"}",
+            text: "${onePlanDay(_start)}${end == null ? '' : "  →  ${onePlanDay(end)}"}",
             onTap: _pickDate,
           ),
           const DsGap(DsSpace.md),
@@ -436,7 +428,7 @@ class _StoreSubscribeScreenState extends State<StoreSubscribeScreen> {
               const DsGap(DsSpace.sm),
               Expanded(
                 child: Text(
-                  "Payment is for one period. Renewal is manual: buy again before it ends. You can pause, skip a day or cancel from Profile > My subscriptions.".tr,
+                  "Payment is for one period. You can buy a plan of this store again once it ends. You can pause, skip a day or cancel from Profile > My subscriptions.".tr,
                   style: t.caption,
                 ),
               ),

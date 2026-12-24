@@ -13,16 +13,23 @@
 #   plain (default)  no placeholders: right on EVERY build, old or new. It
 #                    also ends the placeholder push on phones not updated yet.
 #   --placeholders   names the service, the people and the task, e.g.
-#                    'Task "Paint the kitchen" of the Home painting booking is
-#                    done.' Only builds from 15 Dec 2026 on fill them: older
-#                    builds send the {braces} as written. Use it only once
-#                    every phone has the new Customer, Provider and Worker apps.
+#                    'Task completed: Paint the kitchen – booking #A1b2C3d4
+#                    (12000 FCFA)'. Only builds from 15 Dec 2026 on fill them:
+#                    older builds send the {braces} as written, and {taskPrice}
+#                    and the short {bookingId} need builds from 23 Dec 2026.
+#                    Use it only once every phone has the new Customer,
+#                    Provider and Worker apps.
 # Placeholders (filled by every app that sends the template):
 #   {serviceName}   the booked service's title
 #   {customerName}  the customer's name
 #   {providerName}  the provider's name
-#   {bookingId}     the booking id ({orderId}: the same)
+#   {bookingId}     the booking number the apps show after "#" (the last 8
+#                   characters of the booking id; builds of 15-22 Dec 2026:
+#                   the whole id)
+#   {orderId}       the whole booking id
 #   {taskTitle}     the task's title (task templates only)
+#   {taskPrice}     the task's price in the booking's money, as the app shows
+#                   it (task_added, task_started, task_done, task_payment_due)
 # The texts are English, like the other templates. The admin can reword any of
 # them (Admin > Dynamic Notifications) at any time: the apps read them at each
 # push.
@@ -121,19 +128,29 @@ TEMPLATES = [
     ('service_completed', 'customer', 'Service completed',
      'Your {serviceName} booking is completed.',
      'Your booking is completed.'),
+    # Tasks (client points 88 and 71): each names the task and the booking
+    # number, a completed or payable one its price. Never to the person who
+    # acted (a worker who completes a task is not told).
     ('task_added', 'customer, worker', 'New task',
-     'Task "{taskTitle}" was added to the {serviceName} booking.',
+     'New task: {taskTitle} – booking #{bookingId}',
      'A task was added to a booking.'),
-    ('task_done', 'customer, provider', 'Task done',
-     'Task "{taskTitle}" of the {serviceName} booking is done.',
+    ('task_started', 'customer, provider', 'Task started',
+     'Task started: {taskTitle} – booking #{bookingId}',
+     'A task of a booking has started.'),
+    ('task_done', 'customer, provider', 'Task completed',
+     'Task completed: {taskTitle} – booking #{bookingId} ({taskPrice})',
      'A task of a booking is done.'),
     ('task_comment', 'customer, provider, worker', 'New comment on a task',
-     'New comment on task "{taskTitle}" of the {serviceName} booking.',
+     'New comment on the task {taskTitle} – booking #{bookingId}',
      'There is a new comment on a task of a booking.'),
     ('task_payment_due', 'customer', 'Task to pay',
-     'Task "{taskTitle}" of your {serviceName} booking is done. Please pay for it.',
+     'Task to pay: {taskTitle} – booking #{bookingId} ({taskPrice})',
      'A task of your booking is done. Please pay for it.'),
 ]
+
+# Subjects this script used before for the same plain text: --upgrade still
+# knows such a template as its own.
+OLD_SUBJECTS = {'task_done': 'Task done'}
 
 
 def url(path, query=''):
@@ -211,7 +228,7 @@ for type_, to, subject, message, plain in TEMPLATES:
             print(f' - {type_}: no template yet (create it first){near_note}')
         elif len(mine) > 1:
             print(f' - {type_}: {len(mine)} templates of this type, left as they are')
-        elif used['subject'] == subject and used['message'] == plain:
+        elif used['subject'] in (subject, OLD_SUBJECTS.get(type_)) and used['message'] == plain:
             print(f' - {type_}:', set_message(used, message) if APPLY else f'would become: {message}')
         else:
             print(f' - {type_}: not the plain text of this script, left as it is')

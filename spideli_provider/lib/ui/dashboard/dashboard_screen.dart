@@ -368,7 +368,7 @@ class SubscriptionPlanWidget extends StatelessWidget {
                     ),
                     const DsGap(DsSpace.xxs),
                     Text(
-                      userModel.subscriptionPlan?.type == 'free' ? 'free' : amountShow(amount: userModel.subscriptionPlan?.price),
+                      userModel.subscriptionPlan?.type == 'free' ? 'Free'.tr : amountShow(amount: userModel.subscriptionPlan?.price),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: DsTypography.caption.copyWith(color: Colors.white.withValues(alpha: 0.78)),
@@ -387,7 +387,7 @@ class SubscriptionPlanWidget extends StatelessWidget {
                   ),
                   const DsGap(DsSpace.xxs),
                   Text(
-                    userModel.subscriptionPlan?.expiryDay == "-1" ? "LifeTime" : timestampToDateTime(userModel.subscriptionExpiryDate!),
+                    userModel.subscriptionPlan?.expiryDay == "-1" ? "Lifetime".tr : timestampToDateTime(userModel.subscriptionExpiryDate!),
                     textAlign: TextAlign.end,
                     style: DsTypography.caption.copyWith(color: Colors.white),
                   ),
@@ -410,7 +410,11 @@ class SubscriptionPlanWidget extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.only(top: DsSpace.md),
                 child: Text(
-                  "${MyAppState.currentUser?.adminCommission?.type == 'percentage' ? "${MyAppState.currentUser?.adminCommission?.commission}%" : "${amountShow(amount: MyAppState.currentUser?.adminCommission?.commission.toString())} Flat"} ${"admin commission will be charged from your account after the booking is accepted.".tr}",
+                  // One sentence per kind, with its value: "Flat" was English
+                  // in every language, and the word order is the language's.
+                  MyAppState.currentUser?.adminCommission?.type == 'percentage'
+                      ? '@percent% admin commission will be charged from your account after the booking is accepted.'.trParams({'percent': '${MyAppState.currentUser?.adminCommission?.commission}'})
+                      : '@amount Flat admin commission will be charged from your account after the booking is accepted.'.trParams({'amount': amountShow(amount: MyAppState.currentUser?.adminCommission?.commission.toString())}),
                   style: DsTypography.caption.copyWith(color: Colors.white.withValues(alpha: 0.78), fontSize: 11),
                 ),
               ),

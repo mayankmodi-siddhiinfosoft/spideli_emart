@@ -1,5 +1,6 @@
 import 'package:driver/app/auth_screen/phone_number_screen.dart';
 import 'package:driver/app/auth_screen/signup_screen.dart';
+import 'package:driver/app/auth_screen/widgets/auth_language_button.dart';
 import 'package:driver/app/auth_screen/widgets/auth_shell.dart';
 import 'package:driver/app/forgot_password_screen/forgot_password_screen.dart';
 import 'package:driver/controllers/login_controller.dart';
@@ -33,7 +34,7 @@ class LoginScreen extends StatelessWidget {
           final bool isIOS = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
           return DsScaffold(
-            appBar: const DsAppBar(),
+            appBar: const DsAppBar(actions: [AuthLanguageButton()]),
             body: AuthShell(
               icon: Icons.login_rounded,
               title: "Log In to Your Account".tr,

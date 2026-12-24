@@ -18,6 +18,7 @@ import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
 import 'package:customer/utils/deleted_account.dart';
+import 'package:customer/utils/print_language.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -80,19 +81,28 @@ abstract final class FinanceTransferService {
   }
 
   /// The Spideli user an internal transfer goes to, found by [email] or
-  /// [phone] in `users`. Refuses an unknown or inactive account
+  /// [phone] in `users`, or by [userId], the account a scanned QR code
+  /// names (`users/{userId}`, client point 63). Refuses an unknown,
+  /// deleted or inactive account and one that is not a customer
   /// (`recipient_not_found`), several matches (`recipient_ambiguous`) and
   /// the user themself (`self_transfer`).
-  static Future<TransferRecipient> findRecipient({String? email, String? phone}) async {
+  static Future<TransferRecipient> findRecipient({String? email, String? phone, String? userId}) async {
     final List<(String, Map<String, dynamic>)> found = [];
     try {
-      if ((email ?? '').trim().isNotEmpty) {
+      if ((userId ?? '').isNotEmpty) {
+        // Never read for a text that cannot be an account id.
+        if (!TransferQr.validId(userId)) throw const FinanceException('recipient_not_found');
+        final snap = await _db.collection('users').doc(userId).get().timeout(FinanceLedger.readLimit);
+        final data = snap.data();
+        // Never a profile the admin marked deleted (client point 84).
+        if (snap.exists && data != null && !DeletedAccount.isMarked(data)) found.add((snap.id, data));
+      } else if ((email ?? '').trim().isNotEmpty) {
         final typed = email!.trim();
         final snap = await _db.collection('users').where('email', whereIn: {typed, typed.toLowerCase()}.toList()).limit(5).get().timeout(FinanceLedger.readLimit);
         // Never a profile the admin marked deleted (client point 84).
         found.addAll(snap.docs.where((d) => !DeletedAccount.isMarked(d.data())).map((d) => (d.id, d.data())));
       } else if ((phone ?? '').trim().isNotEmpty) {
-        final candidates = RecipientMatch.phoneCandidates(phone!);
+        final candidates = RecipientMatch.phoneCandidates(phone!, countryCode: Constant.userModel?.countryCode);
         if (candidates.isEmpty) throw const FinanceException('recipient_not_found');
         final snap = await _db.collection('users').where('phoneNumber', whereIn: candidates).limit(10).get().timeout(FinanceLedger.readLimit);
         final live = snap.docs.where((d) => !DeletedAccount.isMarked(d.data()));
@@ -330,16 +340,24 @@ abstract final class FinanceTransferService {
 
   // ── Receipts ───────────────────────────────────────────────────────────
 
-  /// Writes a receipt PDF and opens the share sheet.
-  static Future<void> shareReceipt({required String title, required String reference, required List<(String, String)> lines, String? highlight}) async {
+  /// Writes a receipt PDF and opens the share sheet. [title] and [lines] are
+  /// made then: with the PDF ([receiptPdf]), and [title] again in the app's
+  /// language for the share sheet.
+  static Future<void> shareReceipt({required String Function() title, required String reference, required List<(String, String)> Function() lines, String? highlight}) async {
     // The admin's signature (F65), read when the receipt is made.
-    final bytes = FinanceReceiptPdf.build(title: title, lines: lines, highlight: highlight, label: (k) => k.tr, signature: await ReceiptSignature.fetch());
+    final bytes = receiptPdf(title: title, lines: lines, highlight: highlight, signature: await ReceiptSignature.fetch());
     final dir = await getTemporaryDirectory();
     final safe = reference.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
     final file = File('${dir.path}/spideli-receipt-${safe.isEmpty ? DateTime.now().millisecondsSinceEpoch : safe}.pdf');
     await file.writeAsBytes(bytes, flush: true);
-    await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')], subject: title));
+    await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')], subject: title()));
   }
+
+  /// The receipt PDF, its [title] and [lines] (translated texts, dates) made
+  /// with it in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic.
+  static List<int> receiptPdf({required String Function() title, required List<(String, String)> Function() lines, String? highlight, ReceiptSignature signature = ReceiptSignature.none}) =>
+      PrintLanguage.run(() => FinanceReceiptPdf.build(title: title(), lines: lines(), highlight: highlight, label: (k) => k.tr, signature: signature));
 }
 
 /// The admin's display order (`order`, lowest first; unset last).

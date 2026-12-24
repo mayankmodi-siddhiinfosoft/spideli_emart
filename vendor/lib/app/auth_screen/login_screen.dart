@@ -19,6 +19,7 @@ class LoginScreen extends StatelessWidget {
       init: LoginController(),
       builder: (controller) {
         return AuthLayout(
+          showLanguage: true,
           title: "Welcome Back! 👋".tr,
           subtitle: "Log in to continue managing your Store’s orders and reservations seamlessly.".tr,
           footer: AuthFooterPrompt(

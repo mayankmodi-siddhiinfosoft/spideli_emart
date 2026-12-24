@@ -1,3 +1,4 @@
+import 'package:driver/app/widgets/dashboard_back.dart';
 import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/widgets/export_orders_pdf_button.dart';
 import 'package:driver/app/widgets/delete_account_flow.dart';
@@ -99,29 +100,33 @@ class RentalDashboardScreen extends StatelessWidget {
               }),
             ),
             drawer: const DrawerView(),
-            body: controller.drawerIndex.value == 0
-                ? const RentalHomeScreen()
-                : controller.drawerIndex.value == 1
-                    ? RentalOrderListScreen()
-                    : controller.drawerIndex.value == 2
-                        ? const WalletScreen(
-                            isAppBarShow: false,
-                          )
-                        : controller.drawerIndex.value == 3
-                            ? const WithdrawMethodSetupScreen()
-                            : controller.drawerIndex.value == 4
-                                ? const VerificationScreen()
-                                : controller.drawerIndex.value == 5
-                                    ? const DriverInboxScreen()
-                                    : controller.drawerIndex.value == 6
-                                        ? VehicleInformationScreen(serviceType: 'rental-service')
-                                        : controller.drawerIndex.value == 7
-                                            ? const ChangeLanguageScreen()
-                                            : controller.drawerIndex.value == 8
-                                                ? const TermsAndConditionScreen(type: "temsandcondition")
-                                                : controller.drawerIndex.value == 9
-                                                    ? const TermsAndConditionScreen(type: "privacy")
-                                                    : ChangePasswordScreen(),
+            body: DashboardBack(
+              atHome: controller.drawerIndex.value == 0,
+              toHome: () => controller.drawerIndex.value = 0,
+              child: controller.drawerIndex.value == 0
+                  ? const RentalHomeScreen()
+                  : controller.drawerIndex.value == 1
+                      ? RentalOrderListScreen()
+                      : controller.drawerIndex.value == 2
+                          ? const WalletScreen(
+                              isAppBarShow: false,
+                            )
+                          : controller.drawerIndex.value == 3
+                              ? const WithdrawMethodSetupScreen()
+                              : controller.drawerIndex.value == 4
+                                  ? const VerificationScreen()
+                                  : controller.drawerIndex.value == 5
+                                      ? const DriverInboxScreen()
+                                      : controller.drawerIndex.value == 6
+                                          ? VehicleInformationScreen(serviceType: 'rental-service')
+                                          : controller.drawerIndex.value == 7
+                                              ? const ChangeLanguageScreen()
+                                              : controller.drawerIndex.value == 8
+                                                  ? const TermsAndConditionScreen(type: "temsandcondition")
+                                                  : controller.drawerIndex.value == 9
+                                                      ? const TermsAndConditionScreen(type: "privacy")
+                                                      : ChangePasswordScreen(),
+            ),
           );
         },
       );

@@ -5,6 +5,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:vendor/utils/order_history_export.dart';
 import 'package:vendor/utils/order_receipt_pdf.dart';
 import 'package:vendor/utils/pdf_latin1.dart';
+import 'package:vendor/utils/print_language.dart';
 
 /// The store's order history over a period, as a PDF (syncfusion_flutter_pdf,
 /// same look as [OrderReceiptPdf]): who and when, a summary with one total
@@ -53,9 +54,23 @@ class OrderHistoryPdf {
     return name == range.fileName() ? range.fileName(status: status.labelKey) : name;
   }
 
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic. The caller makes [appName] in the same way
+  /// (`OrderHistoryExportFlow.pdf`).
   static List<int> build({
     required OrderExportRange range,
     OrderExportStatus status = OrderExportStatus.all,
+    required List<OrderExportRow> rows,
+    required OrderExportSummary summary,
+    required String appName,
+    required String storeName,
+    required DateTime generatedAt,
+  }) =>
+      PrintLanguage.run(() => _build(range: range, status: status, rows: rows, summary: summary, appName: appName, storeName: storeName, generatedAt: generatedAt));
+
+  static List<int> _build({
+    required OrderExportRange range,
+    required OrderExportStatus status,
     required List<OrderExportRow> rows,
     required OrderExportSummary summary,
     required String appName,

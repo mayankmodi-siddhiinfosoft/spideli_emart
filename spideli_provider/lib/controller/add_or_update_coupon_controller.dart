@@ -17,7 +17,8 @@ class AddOrUpdateCouponController extends GetxController {
   RxBool isPublic = false.obs;
   RxString downloadUrl = "".obs;
   RxString couponType = "Fix Price".obs;
-  final format = DateFormat("yyyy-MM-dd");
+  // Read back with DateTime.parse: Western digits in every language.
+  final format = DateFormat("yyyy-MM-dd", 'en_US');
 
   final ImagePicker imagePicker = ImagePicker();
   Rx<GlobalKey<FormState>> formKey = GlobalKey<FormState>().obs;

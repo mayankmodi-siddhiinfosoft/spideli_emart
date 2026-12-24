@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:customer/utils/receipt_signature.dart';
+import 'package:customer/utils/search_text.dart';
 
 IconData _icon(String? category) => switch (category) {
       'electricity' => Icons.bolt_rounded,
@@ -292,8 +293,8 @@ class _BillerListScreenState extends State<BillerListScreen> {
           if (!snap.hasData) return FinBody(children: [FinState.loading()]);
           final list = snap.data!.where((b) => widget.config.currencies.contains(b.currency)).toList();
           if (list.isEmpty) return FinBody(children: [FinState.empty(_icon(widget.category), "No biller is available in this category yet.".tr)]);
-          final String q = _query.trim().toLowerCase();
-          final shown = q.isEmpty ? list : list.where((b) => b.name.toLowerCase().contains(q) || b.country.toLowerCase().contains(q)).toList();
+          // F87: case and accents ignored.
+          final shown = list.where((b) => SearchText.any([b.name, b.country], _query)).toList();
           return FinBody(
             children: [
               if (list.length >= _searchFrom) ...[
@@ -684,7 +685,8 @@ class _BillPaymentScreenState extends State<BillPaymentScreen> {
     String m(dynamic v) => FinanceMoney.format(FinanceSummary.intOf(v), cur);
     final int total = FinanceSummary.intOf(p['total'] ?? p['amount']);
     final String token = (p['token'] ?? '').toString();
-    final details = <(String, String)>[
+    // Made again for the receipt, in the language its PDF prints.
+    List<(String, String)> details() => [
       ("Biller".tr, p['billerName']?.toString() ?? '-'),
       ("Account".tr, p['account']?.toString() ?? '-'),
       if ((p['customerName'] ?? '').toString().isNotEmpty) ("Customer".tr, p['customerName'].toString()),
@@ -724,7 +726,7 @@ class _BillPaymentScreenState extends State<BillPaymentScreen> {
           title: "Details".tr,
           divided: true,
           children: [
-            for (final (l, v) in details) FinRow(l, v),
+            for (final (l, v) in details()) FinRow(l, v),
             FinRow(paymentTotalLabel(status), m(total), strong: true),
             FinRow("Date".tr, FinanceUi.date(p['createdAt'])),
             if (p['completedAt'] != null) FinRow("Completed on".tr, FinanceUi.date(p['completedAt'])),
@@ -737,14 +739,14 @@ class _BillPaymentScreenState extends State<BillPaymentScreen> {
         if (status == 'completed' || status == 'reversed') ...[
           const DsGap(FinSpace.section),
           PaymentReceiptButton(
-            title: "Bill payment receipt".tr,
+            title: () => "Bill payment receipt".tr,
             reference: p['reference']?.toString() ?? p['id'].toString(),
             highlight: token.isEmpty ? null : token,
-            lines: [
+            lines: () => [
               ("Reference".tr, p['reference']?.toString() ?? p['id'].toString()),
               ("Status".tr, PaymentFlow.label(status).tr),
               ("Date".tr, FinanceUi.date(p['completedAt'] ?? p['createdAt'])),
-              ...details,
+              ...details(),
               ("Total paid".tr, m(total)),
               if ((p['billerReference'] ?? '').toString().isNotEmpty) ("Biller reference".tr, p['billerReference'].toString()),
             ],

@@ -570,7 +570,7 @@ class HomeScreen extends StatelessWidget {
           const DsGap(DsSpace.lg),
           DsInfoRow(
             label: "Payment Type".tr,
-            value: isCod ? "Cash on delivery" : "Online",
+            value: isCod ? "Cash on delivery".tr : "payment_type_online".tr,
             icon: isCod ? Icons.payments_outlined : Icons.credit_card_rounded,
             divider: hasTip,
           ),

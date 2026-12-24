@@ -27,7 +27,7 @@ class RentalOrderDetailsController extends GetxController {
       fetchOrder(orderId);
     } else {
       isLoading.value = false;
-      ShowToastDialog.showToast("Invalid order details");
+      ShowToastDialog.showToast("Invalid order details".tr);
     }
   }
 
@@ -52,7 +52,7 @@ class RentalOrderDetailsController extends GetxController {
     try {
       computeTotalAmount();
     } catch (e) {
-      ShowToastDialog.showToast("Failed to calculate total: $e");
+      ShowToastDialog.showToast("Failed to calculate total: @error".trParams({'error': '$e'}));
     }
   }
 
@@ -120,7 +120,7 @@ class RentalOrderDetailsController extends GetxController {
       calculateTotalAmount();
       fetchCustomerDetails();
     } catch (e) {
-      ShowToastDialog.showToast("Failed to fetch order details: $e");
+      ShowToastDialog.showToast("Failed to fetch order details: @error".trParams({'error': '$e'}));
     } finally {
       isLoading.value = false;
     }

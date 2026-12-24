@@ -111,8 +111,10 @@ class DsToneColors {
 ///
 /// Always obtain through `DsColors.of(context)` or `context.dsColors` so the
 /// palette follows light / dark mode and high contrast. Brand colors are read
-/// from [AppThemeData.primary300] at call time because the driver brand color
-/// (`app_driver_color`) is loaded from Firestore at runtime.
+/// from [AppThemeData.primary300] at call time. That is the Drivers logo's
+/// green ([AppThemeData.logoBrand]); the admin's `app_driver_color` setting is
+/// no longer applied. A light brand like this green gets dark ink on fills
+/// ([onBrand]) and a darker shade for words on surfaces ([brandStrong]).
 ///
 /// ```dart
 /// final c = context.dsColors;
@@ -148,10 +150,18 @@ class DsColors {
   Color get brand => AppThemeData.primary300;
 
   /// Darker (light mode) / lighter (dark mode) brand used for pressed states
-  /// and for brand-colored text on surfaces (better contrast than [brand]).
-  Color get brandStrong => isDark
-      ? Color.lerp(brand, Colors.white, highContrast ? 0.40 : 0.22)!
-      : Color.lerp(brand, Colors.black, highContrast ? 0.45 : 0.28)!;
+  /// and for brand-colored text and icons on surfaces. Guaranteed >= 4.5:1
+  /// (7:1 in high contrast) on [surface], [background] and [brandSoft]: the
+  /// Drivers green itself is only 1.9:1 on white.
+  Color get brandStrong {
+    var strong = isDark
+        ? Color.lerp(brand, Colors.white, highContrast ? 0.40 : 0.22)!
+        : Color.lerp(brand, Colors.black, highContrast ? 0.45 : 0.28)!;
+    for (final page in [surface, background, brandSoft]) {
+      strong = readableOn(strong, page, minRatio: highContrast ? 7.0 : 4.5);
+    }
+    return strong;
+  }
 
   /// Very soft brand tint (opaque) for selected rows, tonal buttons, chips.
   Color get brandSoft => Color.alphaBlend(brand.withValues(alpha: isDark ? 0.18 : 0.10), surface);
@@ -159,8 +169,34 @@ class DsColors {
   /// Slightly stronger tint, for borders of tinted elements.
   Color get brandMuted => Color.alphaBlend(brand.withValues(alpha: isDark ? 0.34 : 0.24), surface);
 
-  /// Text / icon color placed on a solid [brand] fill.
-  Color get onBrand => brand.computeLuminance() > 0.5 ? AppThemeData.grey900 : Colors.white;
+  /// Text / icon color placed on a solid [brand] fill: dark ink on the
+  /// Drivers green (9:1; white would be 1.9:1).
+  Color get onBrand => onColor(brand);
+
+  /// White on [fill] when it reads (>= 4.5:1), else whichever of white and
+  /// dark ink reads better.
+  static Color onColor(Color fill) {
+    if (contrast(Colors.white, fill) >= 4.5) return Colors.white;
+    return contrast(AppThemeData.grey900, fill) > contrast(Colors.white, fill) ? AppThemeData.grey900 : Colors.white;
+  }
+
+  /// WCAG contrast ratio between two opaque colors.
+  static double contrast(Color a, Color b) {
+    final la = a.computeLuminance(), lb = b.computeLuminance();
+    final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  /// Darkens (light background) or lightens (dark background) [color] until
+  /// it reaches [minRatio] contrast on [background].
+  static Color readableOn(Color color, Color background, {double minRatio = 4.5}) {
+    final towards = background.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+    var c = color;
+    for (var i = 0; i < 40 && contrast(c, background) < minRatio; i++) {
+      c = Color.lerp(c, towards, 0.08)!;
+    }
+    return c;
+  }
 
   // -------------------------------------------------------------- surfaces
   /// Page background (scaffold). Slightly tinted so white cards float.

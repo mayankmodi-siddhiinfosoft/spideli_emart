@@ -293,8 +293,25 @@ class SubscriptionController extends GetxController {
     }
   }
 
+  /// The currency [createStripeIntent] asks Stripe for (the amount in its cents).
+  static const String stripeCurrency = 'USD';
+
+  /// Null when Stripe can charge a plan priced in [currency] (the store's
+  /// live currency), else why not. The intent is in [stripeCurrency]: since
+  /// the sheet charges (21 Dec 2026), a 15000 XAF plan would be charged
+  /// 15000 USD. Until this app charges its own currency, as the customer app
+  /// does (GatewayCharge), Stripe takes plans in [stripeCurrency] only.
+  static String? stripeRefusal(String? currency) => (currency ?? '').trim().toUpperCase() == stripeCurrency
+      ? null
+      : '@method cannot take payments in this currency. Choose another payment method.'.trParams({'method': 'Stripe'});
+
   // Strip
   Future<void> stripeMakePayment({required String amount, required StorePlanPurchase purchase}) async {
+    final String? refusal = stripeRefusal(RegionService.liveCurrency?.code);
+    if (refusal != null) {
+      ShowToastDialog.showToast(refusal);
+      return;
+    }
     final Map<String, dynamic> paymentIntentData = await _request(() => createStripeIntent(amount: amount));
     if (paymentIntentData.containsKey("error")) {
       Get.back();
@@ -306,7 +323,8 @@ class SubscriptionController extends GetxController {
         paymentIntentClientSecret: paymentIntentData['client_secret'],
         allowsDelayedPaymentMethods: false,
         googlePay: const PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: "USD"),
-        customFlow: true,
+        // Not custom flow: presentPaymentSheet() itself confirms (charges).
+        customFlow: false,
         style: ThemeMode.system,
         appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
         merchantDisplayName: 'GoRide',
@@ -334,7 +352,7 @@ class SubscriptionController extends GetxController {
   Future<Map<String, dynamic>> createStripeIntent({required String amount}) async {
     Map<String, dynamic> body = {
       'amount': ((double.parse(amount) * 100).round()).toString(),
-      'currency': "USD",
+      'currency': stripeCurrency,
       'payment_method_types[]': 'card',
       "description": "Strip Payment",
       "shipping[name]": userModel.value.fullName(),

@@ -51,7 +51,7 @@ class DeliverOrderScreen extends StatelessWidget {
                   ),
                   OrderConfirmCheck(
                     value: confirmed,
-                    label: "${'Give'.tr} ${controller.totalQuantity.value.toString()} ${'Items to the customer'.tr}".tr,
+                    label: "Give @count Items to the customer".trParams({'count': controller.totalQuantity.value.toString()}),
                     onChanged: (value) {
                       if (value != null) {
                         controller.conformPickup.value = value;

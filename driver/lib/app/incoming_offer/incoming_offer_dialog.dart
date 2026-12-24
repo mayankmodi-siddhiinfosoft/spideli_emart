@@ -251,7 +251,7 @@ class OfferRequestCard extends StatelessWidget {
       if (s.weight != null) DsTripMetric(icon: Icons.scale_outlined, value: s.weight!, label: "Weight".tr),
       if (s.packageName != null) DsTripMetric(icon: Icons.inventory_2_outlined, value: s.packageName!, label: "Package Details:".tr),
       if (s.includedDistance != null) DsTripMetric(icon: Icons.route_rounded, value: "${s.includedDistance} ${Constant.distanceType.tr}", label: "Including Distance:".tr),
-      if (s.includedHours != null) DsTripMetric(icon: Icons.schedule_rounded, value: "${s.includedHours} Hr", label: "Including Duration:".tr),
+      if (s.includedHours != null) DsTripMetric(icon: Icons.schedule_rounded, value: "@hours Hr".trParams({'hours': '${s.includedHours}'}), label: "Including Duration:".tr),
     ];
 
     final Duration left = offer.remaining(now);

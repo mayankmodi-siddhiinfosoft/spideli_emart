@@ -486,7 +486,8 @@ class GatewayCheckoutController extends GetxController {
       final lom = StripePayFailedModel.fromJson(jsonDecode(jsonEncode(e)));
       ShowToastDialog.showToast(lom.error.message);
     } catch (e) {
-      ShowToastDialog.showToast(e.toString());
+      log("GatewayCheckoutController stripe: $e");
+      TransactionGuard.show(e);
     }
   }
 

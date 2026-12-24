@@ -80,7 +80,7 @@ class SelectPaymentScreen extends StatelessWidget {
           ),
           bottomBar: DsStickyBar(
             child: DsButton.primary(
-              label: "Pay Now | ${amountShow(amount: controller.totalAmount.value.toString())}".tr,
+              label: 'Pay Now | @amount'.trParams({'amount': amountShow(amount: controller.totalAmount.value.toString())}),
               icon: Icons.lock_outline_rounded,
               size: DsButtonSize.lg,
               expand: true,
@@ -133,7 +133,7 @@ class SelectPaymentScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(PaymentMethodLabel.of(value.name), textAlign: TextAlign.start, style: t.bodyStrong),
+                          Text('Wallet'.tr, textAlign: TextAlign.start, style: t.bodyStrong),
                           const DsGap(DsSpace.xxs),
                           Text(
                             amountShow(amount: MyAppState.currentUser?.walletAmount == null || MyAppState.currentUser?.walletAmount == 0 ? '0.0' : MyAppState.currentUser?.walletAmount.toString()),

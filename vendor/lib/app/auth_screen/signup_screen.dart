@@ -24,6 +24,7 @@ class SignupScreen extends StatelessWidget {
         final plain = context.dsLayout.isWide;
         final isSocial = controller.type.value == "google" || controller.type.value == "apple" || controller.type.value == "mobileNumber";
         return AuthLayout(
+          showLanguage: true,
           title: "Create an Account".tr,
           subtitle: "Join spideli Store today and start managing your orders effortlessly.".tr,
           child: Column(

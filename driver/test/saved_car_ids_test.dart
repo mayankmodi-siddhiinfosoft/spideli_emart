@@ -323,6 +323,20 @@ void main() {
       await finish(tester);
     });
 
+    // The test above starts with the right ids already saved; these records
+    // have none, or an older app's stale ones, so only the save can put them.
+    testWidgets("the company's save gives a record saved before, or changed by an older app, the right ids", (tester) async {
+      await start(tester);
+      for (final Map<String, dynamic> saved in [savedBefore, changedByOlderApp]) {
+        final DriverCreateController c = await open(tester, saved);
+        await run(tester, c.updateDriver);
+        final Map<String, dynamic> car = await savedCar('d2');
+        expect([car['carBrand'], car['carMakeId'], car['carModel'], car['carModelId']], ['Honda', 'mk_honda', 'Civic', 'md_civic'],
+            reason: identical(saved, savedBefore) ? 'saved before the ids' : 'changed by an older app');
+      }
+      await finish(tester);
+    });
+
     testWidgets('a brand picked lists its models, though they carry its old name', (tester) async {
       await start(tester);
       final DriverCreateController c = await open(tester, savedBefore);

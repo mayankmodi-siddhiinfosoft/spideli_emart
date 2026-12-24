@@ -17,6 +17,8 @@ import 'package:spideliprovider/model/user.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/region_service.dart';
 import 'package:spideliprovider/utils/booking_tasks_receipt.dart';
+import 'package:spideliprovider/utils/bookings_export.dart';
+import 'package:spideliprovider/utils/print_language.dart';
 import 'package:spideliprovider/utils/receipt_signature.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:spideliprovider/utils/pdf_latin1.dart';
@@ -157,8 +159,17 @@ class BookingReceiptPdf {
 
   /// The PDF's bytes: the booking, then its tasks when it has some (F66), the
   /// totals, and the admin's signature at the bottom (F65).
+  ///
+  /// In English when the app is in Arabic: the PDF fonts cannot write Arabic
+  /// letters ([PrintLanguage]). Every text of the receipt is worked out in
+  /// here, after the logo, the signature and the tasks were read.
   @visibleForTesting
-  static List<int> build(OnProviderOrderModel order, User? provider, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none, BookingTasksReceipt tasks = BookingTasksReceipt.none}) {
+  static List<int> build(OnProviderOrderModel order, User? provider, List<int> logo, {ReceiptSignature signature = ReceiptSignature.none, BookingTasksReceipt tasks = BookingTasksReceipt.none}) =>
+      // English dates, as before the app's dates followed its language (23
+      // Dec 2026): the tasks' days (BookingTasksReceipt.dayOf) too.
+      PrintLanguage.run(() => Intl.withLocale('en_US', () => _build(order, provider, logo, signature: signature, tasks: tasks)) as List<int>);
+
+  static List<int> _build(OnProviderOrderModel order, User? provider, List<int> logo, {required ReceiptSignature signature, required BookingTasksReceipt tasks}) {
     final CurrencyModel? currency = RegionService.currencyForBooking(order.regionId);
     String money(double value) => pdfMoney(value, currency);
     final BookingTotals t = BookingTotals.of(order);
@@ -209,7 +220,9 @@ class BookingReceiptPdf {
     if (scheduled != null) w.pair('Scheduled for'.tr, fmt.format(scheduled.toDate()));
     if (order.startTime != null) w.pair('Started'.tr, fmt.format(order.startTime!.toDate()));
     if (order.endTime != null) w.pair('Completed'.tr, fmt.format(order.endTime!.toDate()));
-    w.pair('Status'.tr, order.status.tr);
+    // The same words as the booking list's chips: the raw status ("Order Ongoing")
+    // has no French or Arabic text.
+    w.pair('Status'.tr, bookingStatusLabel(order.status));
     w.pair('Payment method'.tr, _paymentLabel(order.payment_method));
     if (order.paymentStatus != null) w.pair('Payment status'.tr, order.paymentStatus == true ? 'Paid'.tr : 'Pending'.tr);
     w.gap(8);

@@ -131,13 +131,16 @@ abstract final class DsMotion {
 /// Brand gradients. They read the runtime brand color, so always build them
 /// inside `build`.
 abstract final class DsGradients {
-  /// Primary brand gradient for hero headers, balance cards, CTAs.
+  /// Primary brand gradient for hero headers, balance cards, CTAs. Its
+  /// content is white, so a light brand (the Workers yellow; its dark end turns towards orange, not olive) is deepened until white
+  /// reads: >= 3:1 at the light end, >= 4.5:1 at the dark end.
   static LinearGradient brand(BuildContext context) {
-    final c = DsColors.of(context);
-    final b = c.brand;
+    final b = DsColors.of(context).brand;
     final hsl = HSLColor.fromColor(b);
-    final shifted = hsl.withHue((hsl.hue + 18) % 360).withLightness((hsl.lightness * 0.72).clamp(0.0, 1.0)).toColor();
-    return LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color.lerp(b, Colors.white, 0.06)!, shifted]);
+    final shifted = hsl.withHue((hsl.hue + 342) % 360).withLightness((hsl.lightness * 0.72).clamp(0.0, 1.0)).toColor();
+    final start = DsColors.readableOn(Color.lerp(b, Colors.white, 0.06)!, Colors.white, minRatio: 3.0);
+    final end = DsColors.readableOn(shifted, Colors.white, minRatio: 4.5);
+    return LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [start, end]);
   }
 
   /// Deep, calm gradient (near-black tinted with brand) for premium /

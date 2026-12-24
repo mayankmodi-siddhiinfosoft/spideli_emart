@@ -30,8 +30,13 @@ class BookingDetailsController extends GetxController {
   RxDouble adminComm = 0.0.obs;
   RxString orderId = ''.obs;
 
+  /// Opened from a push about one of its tasks (client point 71): the
+  /// screen scrolls to the Tasks section.
+  bool focusTasks = false;
+
   getArgument() async {
     dynamic argumentData = Get.arguments;
+    focusTasks = argumentData is Map && argumentData['tasks'] == true;
     if (argumentData != null) {
       // The wallet screen opens this for a transaction row, and a top-up row
       // carries no `orderId` at all — assigning that null into this RxString
@@ -44,8 +49,9 @@ class BookingDetailsController extends GetxController {
 
   /// Shows another booking on the open screen (a tapped booking push while a
   /// details screen is already up).
-  Future<void> openOrder(String id) async {
+  Future<void> openOrder(String id, {bool tasks = false}) async {
     if (id.trim().isEmpty || id.trim() == orderId.value) return;
+    focusTasks = tasks;
     orderId.value = id.trim();
     ratingService.clear();
     update();

@@ -110,7 +110,7 @@ class ParcelHomeScreen extends StatelessWidget {
                           tone: DsTone.warning,
                           icon: Icons.account_balance_wallet_outlined,
                           message:
-                              "${'You must have at least'.tr} ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} ${'in your wallet to receive orders'.tr}",
+                              "You must have at least @amount in your wallet to receive orders".trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
                         ),
                       );
                     } else if (ownerId != null && ownerId.isNotEmpty && ownerWallet < ownerMinDeposit) {

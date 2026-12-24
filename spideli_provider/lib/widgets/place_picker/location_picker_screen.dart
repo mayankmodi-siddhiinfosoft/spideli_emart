@@ -1,6 +1,7 @@
 import 'dart:developer';
 
 import 'package:spideliprovider/constant/show_toast_dialog.dart';
+import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/themes/app_them_data.dart';
 import 'package:spideliprovider/themes/responsive.dart';
 import 'package:spideliprovider/themes/round_button_fill.dart';
@@ -96,6 +97,8 @@ class LocationPickerScreen extends StatelessWidget {
                             context: context,
                             apiKey: GOOGLE_API_KEY,
                             mode: Mode.overlay,
+                            // The package's own hint is English.
+                            hint: "Search".tr,
                             language: "en",
                           );
                           if (p == null) return;
@@ -159,7 +162,7 @@ class LocationPickerScreen extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Obx(() => Text(
-                              controller.address.value,
+                              controller.address.value.isEmpty ? "Move the map to select a location".tr : controller.address.value,
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: Colors.black),
                             )),
@@ -167,7 +170,7 @@ class LocationPickerScreen extends StatelessWidget {
                         RoundedButtonFill(
                           title: "Confirm Location".tr,
                           height: 5.5,
-                          color: AppThemeData.primary300,
+                          color: AppColors.colorPrimary,
                           textColor: AppThemeData.grey50,
                           onPress: () => controller.confirmLocation(),
                         )

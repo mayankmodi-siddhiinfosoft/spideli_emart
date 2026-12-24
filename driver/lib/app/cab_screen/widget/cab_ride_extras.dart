@@ -83,7 +83,7 @@ class CabRideExtras extends StatelessWidget {
     }
 
     if (order.hasPassengers) {
-      children.add(DsInfoRow(label: "Passengers".tr, value: "${order.adults} ${'adults'.tr}, ${order.children} ${'children'.tr}"));
+      children.add(DsInfoRow(label: "Passengers".tr, value: "@adults adults, @children children".trParams({'adults': '${order.adults}', 'children': '${order.children}'})));
     }
 
     if (order.instructions?.trim().isNotEmpty ?? false) {

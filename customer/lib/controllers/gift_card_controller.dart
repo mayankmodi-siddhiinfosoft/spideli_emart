@@ -459,14 +459,15 @@ class GiftCardController extends GetxController {
       if (paymentIntentData == null) return;
       if (paymentIntentData.containsKey("error")) {
         Get.back();
-        ShowToastDialog.showToast("Something went wrong, please contact admin.");
+        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       } else {
         await Stripe.instance.initPaymentSheet(
           paymentSheetParameters: SetupPaymentSheetParameters(
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
             googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
-            customFlow: true,
+            // Not custom flow: presentPaymentSheet() itself confirms (charges).
+            customFlow: false,
             style: ThemeMode.system,
             appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
             merchantDisplayName: 'GoRide',
@@ -475,7 +476,9 @@ class GiftCardController extends GetxController {
         await displayStripePaymentSheet(amount: amount);
       }
     } catch (e, s) {
-      ShowToastDialog.showToast("exception:$e \n$s");
+      debugPrint("stripe: $e \n$s");
+      // Never the raw exception and stack trace (17 Dec 2026).
+      TransactionGuard.show(e);
     }
   }
 
@@ -491,7 +494,8 @@ class GiftCardController extends GetxController {
       StripePayFailedModel lom = StripePayFailedModel.fromJson(lo2);
       ShowToastDialog.showToast(lom.error.message);
     } catch (e) {
-      ShowToastDialog.showToast(e.toString());
+      debugPrint("stripe sheet: $e");
+      TransactionGuard.show(e);
     }
   }
 

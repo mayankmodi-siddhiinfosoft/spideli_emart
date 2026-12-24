@@ -37,7 +37,7 @@ import 'package:spideliprovider/payment/xenditModel.dart';
 import 'package:spideliprovider/payment/xenditScreen.dart';
 import 'package:spideliprovider/services/firebase_helper.dart';
 import 'package:spideliprovider/services/region_service.dart';
-import 'package:spideliprovider/themes/app_them_data.dart';
+import 'package:spideliprovider/themes/app_colors.dart';
 import 'package:spideliprovider/ui/dashboard/dashboard_screen.dart';
 import 'package:spideliprovider/ui/subscription_plan_screen/app_not_access_screen.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
@@ -158,11 +158,11 @@ class SubscriptionController extends GetxController {
     final String method = selectedPaymentMethod.value;
     final String amount = totalAmount.value.toString();
     if (method == '') {
-      ShowToastDialog.showToast("Please Select Payment Method.");
+      ShowToastDialog.showToast("Please Select Payment Method.".tr);
       return;
     }
     if (method == PaymentGateway.wallet.name && userModel.value.walletAmount < totalAmount.value) {
-      ShowToastDialog.showToast("You don't have sufficient wallet balance to purchase the subscription plan");
+      ShowToastDialog.showToast("You don't have sufficient wallet balance to purchase the subscription plan".tr);
       return;
     }
     if (method != PaymentGateway.wallet.name) await TransactionGuard.requireOnline();
@@ -207,7 +207,7 @@ class SubscriptionController extends GetxController {
   /// user, null = not confirmed.
   Future<void> _pageClosed(Object? result, {String unsuccessful = "Payment UnSuccessful!!"}) async {
     if (result == true) {
-      ShowToastDialog.showToast("Payment Successful!!");
+      ShowToastDialog.showToast("Payment Successful!!".tr);
       await setOrder();
     } else if (result == false) {
       ShowToastDialog.showToast(unsuccessful);
@@ -246,7 +246,7 @@ class SubscriptionController extends GetxController {
       ShowToastDialog.closeLoader();
     }
     if (failure is InsufficientBalanceException) {
-      ShowToastDialog.showToast("You don't have sufficient wallet balance to purchase the subscription plan");
+      ShowToastDialog.showToast("You don't have sufficient wallet balance to purchase the subscription plan".tr);
     } else if (failure != null && purchase.byGateway) {
       // Refused or not, it was paid: it stays on the device to be saved.
       TransactionGuard.show(TransactionGuard.failureOf(failure) == TransactionFailure.busy ? failure : const UnconfirmedException(paid: true));
@@ -425,7 +425,7 @@ class SubscriptionController extends GetxController {
 
   void handlePaymentSuccess(PaymentSuccessResponse response) {
     Get.back();
-    ShowToastDialog.showToast("Payment Successful!!");
+    ShowToastDialog.showToast("Payment Successful!!".tr);
     setOrder();
   }
 
@@ -439,7 +439,7 @@ class SubscriptionController extends GetxController {
     if (response.code == Razorpay.NETWORK_ERROR) {
       TransactionGuard.show(const UnconfirmedException());
     } else {
-      ShowToastDialog.showToast("Payment Failed!!");
+      ShowToastDialog.showToast("Payment Failed!!".tr);
     }
   }
 
@@ -456,14 +456,31 @@ class SubscriptionController extends GetxController {
     }
   }
 
+  /// The currency [createStripeIntent] asks Stripe for (the amount in its cents).
+  static const String stripeCurrency = 'USD';
+
+  /// Null when Stripe can charge a plan priced in [currency] (the provider's
+  /// live currency), else why not. The intent is in [stripeCurrency]: since
+  /// the sheet charges (21 Dec 2026), a 5000 XAF plan would be charged 5000
+  /// USD. Until this app charges its own currency, as the customer app does
+  /// (GatewayCharge), Stripe takes plans in [stripeCurrency] only.
+  static String? stripeRefusal(String? currency) => (currency ?? '').trim().toUpperCase() == stripeCurrency
+      ? null
+      : '@method cannot take payments in this currency. Choose another payment method.'.trParams({'method': 'Stripe'});
+
   // Strip
   Future<void> stripeMakePayment({required String amount}) async {
+    final String? refusal = stripeRefusal(RegionService.liveCurrency?.code);
+    if (refusal != null) {
+      ShowToastDialog.showToast(refusal);
+      return;
+    }
     bool paid = false;
     try {
       Map<String, dynamic>? paymentIntentData = await createStripeIntent(amount: amount);
 
       if (paymentIntentData == null || paymentIntentData.containsKey("error")) {
-        ShowToastDialog.showToast("Something went wrong, please contact admin.");
+        ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
         return;
       }
       await Stripe.instance.initPaymentSheet(
@@ -475,21 +492,23 @@ class SubscriptionController extends GetxController {
                 testEnv: true,
                 currencyCode: "USD",
               ),
-              customFlow: true,
+              // Not custom flow: presentPaymentSheet() itself confirms (charges).
+              customFlow: false,
               style: ThemeMode.system,
-              appearance: const PaymentSheetAppearance(
+              appearance: PaymentSheetAppearance(
                 colors: PaymentSheetAppearanceColors(
-                  primary: AppThemeData.primary300,
+                  primary: AppColors.colorPrimary,
                 ),
               ),
               merchantDisplayName: 'spideli'));
       paid = await displayStripePaymentSheet();
     } catch (e, s) {
       log("stripe: $e", stackTrace: s);
-      TransactionGuard.show(e, refused: "exception:$e");
+      // Never the raw exception (17 Dec 2026).
+      TransactionGuard.show(e);
     }
     if (!paid) return;
-    ShowToastDialog.showToast("Payment successfully");
+    ShowToastDialog.showToast("Payment successfully".tr);
     await setOrder();
   }
 
@@ -505,7 +524,8 @@ class SubscriptionController extends GetxController {
       StripePayFailedModel lom = StripePayFailedModel.fromJson(lo2);
       ShowToastDialog.showToast(lom.error.message);
     } catch (e) {
-      TransactionGuard.show(e, refused: e.toString());
+      log("stripe sheet: $e");
+      TransactionGuard.show(e);
     }
     return false;
   }
@@ -514,7 +534,7 @@ class SubscriptionController extends GetxController {
     try {
       Map<String, dynamic> body = {
         'amount': ((double.parse(amount) * 100).round()).toString(),
-        'currency': "USD",
+        'currency': stripeCurrency,
         'payment_method_types[]': 'card',
         "description": "Strip Payment",
         "shipping[name]": userModel.value.fullName(),
@@ -573,7 +593,7 @@ class SubscriptionController extends GetxController {
       await _pageClosed(await Get.to(MercadoPagoScreen(initialURl: data['init_point'])));
     } else {
       print('Error creating preference: ${response.body}');
-      ShowToastDialog.showToast("Something went wrong, please contact admin.");
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
     }
   }
 
@@ -599,7 +619,7 @@ class SubscriptionController extends GetxController {
             ],
             note: "Contact us for any questions on your order.",
             onSuccess: (Map params) {
-              ShowToastDialog.showToast("Payment Successful!!");
+              ShowToastDialog.showToast("Payment Successful!!".tr);
               // PayPal's page closes itself right after this: the plan is saved
               // once it has, or its closing would count as leaving.
               Future<void>(setOrder);
@@ -610,12 +630,12 @@ class SubscriptionController extends GetxController {
               if (error is Map && error.length == 1 && error.containsKey('message')) {
                 TransactionGuard.show(const UnconfirmedException());
               } else {
-                ShowToastDialog.showToast("Payment UnSuccessful!!");
+                ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
               }
             },
             onCancel: (params) {
               Get.back();
-              ShowToastDialog.showToast("Payment UnSuccessful!!");
+              ShowToastDialog.showToast("Payment UnSuccessful!!".tr);
             }),
       ),
     );
@@ -635,7 +655,7 @@ class SubscriptionController extends GetxController {
         reference: payStackModel0.data.reference,
       )));
     } else {
-      ShowToastDialog.showToast("Something went wrong, please contact admin.");
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
     }
   }
 
@@ -671,7 +691,7 @@ class SubscriptionController extends GetxController {
       await _pageClosed(await Get.to(MercadoPagoScreen(initialURl: data['data']['link'])));
     } else {
       print('Payment initialization failed: ${response.body}');
-      ShowToastDialog.showToast("Something went wrong, please contact admin.");
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
     }
   }
 
@@ -784,7 +804,7 @@ class SubscriptionController extends GetxController {
 
     final data = jsonDecode(response.body);
     if (data["body"]["txnToken"] == null || data["body"]["txnToken"].toString().isEmpty) {
-      ShowToastDialog.showToast("something went wrong, please contact admin.");
+      ShowToastDialog.showToast("something went wrong, please contact admin.".tr);
       return null;
     }
     return GetPaymentTxtTokenModel.fromJson(data);
@@ -848,7 +868,7 @@ class SubscriptionController extends GetxController {
       final responseData = jsonDecode(response.body);
       return responseData['payment_url'];
     } else {
-      ShowToastDialog.showToast("something went wrong, please contact admin.");
+      ShowToastDialog.showToast("something went wrong, please contact admin.".tr);
       return '';
     }
   }
@@ -966,7 +986,7 @@ class SubscriptionController extends GetxController {
   Future<void> xenditPayment(amount) async {
     final XenditModel model = await createXenditInvoice(amount: amount);
     if (model.id == null) {
-      ShowToastDialog.showToast("Something went wrong, please contact admin.");
+      ShowToastDialog.showToast("Something went wrong, please contact admin.".tr);
       return;
     }
     await _pageClosed(
@@ -1034,7 +1054,7 @@ class SubscriptionController extends GetxController {
         email: userModel.value.email,
       );
       if (outcome.paid) {
-        ShowToastDialog.showToast("Payment Successful!!");
+        ShowToastDialog.showToast("Payment Successful!!".tr);
         await setOrder();
       }
     } finally {

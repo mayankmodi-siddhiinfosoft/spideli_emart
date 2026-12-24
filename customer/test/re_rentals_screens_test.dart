@@ -10,6 +10,7 @@ import 'package:customer/screen_ui/real_estate/re_records_widgets.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/re_rentals_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/receipt_signature.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -154,6 +155,27 @@ void main() {
 
     await open(tester, const RentalLeaseScreen(leaseId: 'l_end2'));
     expect(find.text('Lease ended on 11 Dec 2026'), findsOneWidget);
+  });
+
+  testWidgets('F65: the rent page ends with Spideli\'s signature once the rent is paid, not while it is to pay', (tester) async {
+    ReceiptSignature.db = () => db;
+    ReceiptSignature.last = ReceiptSignature.none;
+    addTearDown(() {
+      ReceiptSignature.db = () => FirebaseFirestore.instance;
+      ReceiptSignature.last = ReceiptSignature.none;
+    });
+    await db.doc(ReceiptSignature.path).set({'enabled': true, 'name': 'Spideli SA', 'title': 'Direction'});
+    await db.collection(ReCollections.leases).doc('l1').set(lease('active'));
+    await db.collection(ReCollections.rents).doc('l1_2026-12').set(rent('l1', '2026-12', 'due'));
+    await open(tester, const RentalRentScreen(rentId: 'l1_2026-12'));
+    expect(find.byKey(const Key('re_rent_pay_spideli')), findsOneWidget);
+    expect(find.text('Spideli SA'), findsNothing, reason: 'a rent to pay is no receipt');
+    // Paid on the website while the page is open: the page becomes its receipt.
+    await db.collection(ReCollections.rents).doc('l1_2026-12').update({'status': 'paid'});
+    await frames(tester);
+    expect(find.byKey(const Key('re_rent_pay_spideli')), findsNothing);
+    expect((find.text('Spideli SA').evaluate().length, find.text('Direction').evaluate().length), (1, 1));
+    expect(tester.getRect(find.text('Spideli SA')).top, greaterThan(tester.getRect(find.byKey(const Key('re_rent_amount'))).bottom));
   });
 
   testWidgets('a rent push opens the rent while it is to pay', (tester) async {

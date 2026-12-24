@@ -18,18 +18,24 @@ import 'package:spideliprovider/utils/account_status.dart';
 /// tasks: how the customer pays, its progress, the list (live) and "Add task"
 /// while the job is open. Nothing for any other booking.
 class TaskJobSection extends StatelessWidget {
-  const TaskJobSection({super.key, required this.order});
+  const TaskJobSection({super.key, required this.order, this.focus = false});
 
   final OnProviderOrderModel order;
 
+  /// The booking was opened from a push about one of its tasks (client point
+  /// 71): the section scrolls into view once.
+  final bool focus;
+
   @override
   Widget build(BuildContext context) {
-    if (order.hasTasks || order.provider.tasksEnabled) return _card(context);
+    if (order.hasTasks || order.provider.tasksEnabled) return _shown(context);
     return StreamBuilder<bool>(
       stream: TaskJobService.serviceUsesTasks(order.provider.id),
-      builder: (context, snapshot) => snapshot.data == true ? _card(context) : const SizedBox.shrink(),
+      builder: (context, snapshot) => snapshot.data == true ? _shown(context) : const SizedBox.shrink(),
     );
   }
+
+  Widget _shown(BuildContext context) => focus ? ScrollIntoViewOnce(key: ValueKey('tasks-${order.id}'), child: _card(context)) : _card(context);
 
   Widget _card(BuildContext context) {
     final bool canChange = TaskJob.canChangeTasks(order.stored);
@@ -185,4 +191,31 @@ class TaskStatusBadge extends StatelessWidget {
     if (task.isInProgress) return DsBadge(label: "In progress".tr, tone: DsTone.info, small: true);
     return DsBadge(label: "Pending".tr, small: true);
   }
+}
+
+/// Scrolls [child] to the top of the screen once, after the cards above it
+/// have their size: a tapped task push opens the booking at its Tasks section.
+class ScrollIntoViewOnce extends StatefulWidget {
+  const ScrollIntoViewOnce({super.key, required this.child});
+
+  final Widget child;
+
+  /// How long the screen is given to settle (entrance animation, cards).
+  static const Duration settle = Duration(milliseconds: 400);
+
+  @override
+  State<ScrollIntoViewOnce> createState() => _ScrollIntoViewOnceState();
+}
+
+class _ScrollIntoViewOnceState extends State<ScrollIntoViewOnce> {
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(ScrollIntoViewOnce.settle, () {
+      if (mounted) Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

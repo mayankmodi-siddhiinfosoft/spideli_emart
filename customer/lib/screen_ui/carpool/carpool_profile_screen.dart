@@ -21,6 +21,31 @@ import 'package:get/get.dart';
 //
 // Archetype **D - form**.
 
+/// The header's state of the carpool documents (a key and its tone):
+/// [verify] is `users.carpoolDocumentVerify`; [uploads] the customer's
+/// `documents_verify` entries (null until read); [carpoolTypeIds] carpool's
+/// own document types (null until read). Only those count: the same record
+/// holds the Commodities documents (and the other apps'), and a refused
+/// Commodities document must not say a carpool one was refused, nor a sent
+/// one that carpool's were sent (COMMODITIES-DESIGN D10). Until the uploads
+/// and the types are read, a pending customer is "Waiting for Spideli's
+/// review".
+@visibleForTesting
+(String, DsTone) cpProfileDocsState(bool? verify, Map<String, CpDocUpload>? uploads, Iterable<String>? carpoolTypeIds) {
+  final Set<String>? ids = carpoolTypeIds?.toSet();
+  final Iterable<CpDocUpload>? mine = uploads == null || ids == null ? null : uploads.entries.where((e) => ids.contains(e.key)).map((e) => e.value);
+  final bool refused = (mine ?? const <CpDocUpload>[]).any((u) => u.rejected);
+  final bool noneSent = mine != null && !mine.any((u) => CpRules.docState(u) != 'missing');
+  return switch (verify) {
+    true => ("Documents approved", DsTone.success),
+    false when refused => ("A document was refused", DsTone.danger),
+    // Pending with nothing sent: the admin asked for a new document.
+    false when noneSent => ("Documents not sent", DsTone.neutral),
+    false => ("Waiting for Spideli's review", DsTone.warning),
+    null => ("Documents not sent", DsTone.neutral),
+  };
+}
+
 class CarpoolProfileScreen extends StatefulWidget {
   /// The Carpool section (its vehicle types for the cars).
   final String sectionId;
@@ -148,18 +173,12 @@ class _CarpoolProfileScreenState extends State<CarpoolProfileScreen> {
                       const DsGap(DsSpace.xxs),
                       CpRatingLine(profile: me),
                       const DsGap(DsSpace.xs),
-                      Builder(
-                        builder: (context) {
-                          final bool refused = (uploads ?? const {}).values.any((u) => u.rejected);
-                          final bool noneSent = uploads != null && !uploads.values.any((u) => CpRules.docState(u) != 'missing');
-                          final (String label, DsTone tone) = switch (me.documentVerify) {
-                            true => ("Documents approved", DsTone.success),
-                            false when refused => ("A document was refused", DsTone.danger),
-                            // Pending with nothing sent: the admin asked for a new document.
-                            false when noneSent => ("Documents not sent", DsTone.neutral),
-                            false => ("Waiting for Spideli's review", DsTone.warning),
-                            null => ("Documents not sent", DsTone.neutral),
-                          };
+                      // Only carpool's own documents count (the record also
+                      // holds Commodities' and others': COMMODITIES-DESIGN D10).
+                      FutureBuilder<List<CpDocType>>(
+                        future: _docTypes,
+                        builder: (context, types) {
+                          final (String label, DsTone tone) = cpProfileDocsState(me.documentVerify, uploads, types.data?.map((x) => x.id));
                           return DsBadge(key: const Key('cp_profile_state'), label: label.tr, tone: tone, small: true, icon: Icons.verified_user_outlined);
                         },
                       ),

@@ -12,6 +12,7 @@ import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/finance_section.dart';
 import 'package:customer/utils/localized_name.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
 
@@ -49,8 +50,12 @@ class HomeBanner {
   final String imageUrl;
   final String? sectionId;
 
-  /// `banner_items.position` ([BottomBannerPosition]).
+  /// `banner_items.position` ([BottomBannerPosition]): the first of
+  /// [positions], kept for older apps.
   final String? position;
+
+  /// Every place the banner shows (client point 82, [bannerPositionsOf]).
+  final List<String> positions;
   final String? redirectType;
   final String? redirectId;
 
@@ -58,7 +63,8 @@ class HomeBanner {
   /// [RegionService.isBannerShown]).
   final List<String> regionIds;
 
-  HomeBanner({required this.imageUrl, this.sectionId, this.regionIds = const [], this.position, this.redirectType, this.redirectId});
+  HomeBanner({required this.imageUrl, this.sectionId, this.regionIds = const [], this.position, List<String>? positions, this.redirectType, this.redirectId})
+    : positions = positions ?? bannerPositionsOf({'position': position});
 
   /// What a tap opens in a section of [serviceTypeFlag]. On Demand has no stores:
   /// there the banner names one of its services.
@@ -91,6 +97,7 @@ class HomeBanner {
         sectionId: sectionId.isEmpty ? null : sectionId,
         regionIds: RegionService.toIdList(value['regionIds']),
         position: text(value['position']),
+        positions: bannerPositionsOf(value),
         redirectType: text(value['redirect_type']),
         redirectId: text(value['redirect_id']),
       );
@@ -172,16 +179,35 @@ class HomeServices {
   /// 107), of every service, for the foot of the home. Sorted here, not with
   /// orderBy: the panel may store `set_order` as text, and orderBy leaves out a
   /// banner without one. Empty on error.
+  ///
+  /// A banner may sit at several places (client point 82, `positions`): those
+  /// that list a Bottom one, and the older ones whose single `position` is
+  /// one, in two reads merged by id; one failing leaves the other's. Neither
+  /// needs a composite index (the first is a plain array query, so unpublished
+  /// ones are left out here).
   static Future<List<HomeBanner>> loadBottomBanners() async {
     try {
-      final snap = await _db.collection(CollectionName.bannerItems).where('is_publish', isEqualTo: true).where('position', whereIn: BottomBannerPosition.all).get();
+      final CollectionReference<Map<String, dynamic>> items = _db.collection(CollectionName.bannerItems);
+      Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> read(String what, Query<Map<String, dynamic>> query) => query.get().then(
+        (snap) => snap.docs,
+        onError: (Object e) {
+          log("Bottom banners ($what) not loaded: $e");
+          return <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+        },
+      );
+      final (listed, older) = await (
+        read('positions', items.where('positions', arrayContainsAny: BottomBannerPosition.all)),
+        read('position', items.where('is_publish', isEqualTo: true).where('position', whereIn: BottomBannerPosition.all)),
+      ).wait;
+      final Map<String, Map<String, dynamic>> byId = {for (final d in [...older, ...listed]) d.id: d.data()};
+      bool atBottom(Map<String, dynamic> data) => data['is_publish'] == true && bannerPositionsOf(data).any(BottomBannerPosition.all.contains);
       num setOrder(Map<String, dynamic> data) => bannerOrder(data['set_order']);
-      final docs = snap.docs.toList();
+      final docs = byId.entries.where((e) => atBottom(e.value)).toList();
       docs.sort((a, b) {
-        final int byOrder = setOrder(a.data()).compareTo(setOrder(b.data()));
-        return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
+        final int byOrder = setOrder(a.value).compareTo(setOrder(b.value));
+        return byOrder != 0 ? byOrder : a.key.compareTo(b.key);
       });
-      return HomeBanner.parseList(docs.map((d) => d.data()).toList());
+      return HomeBanner.parseList(docs.map((d) => d.value).toList());
     } catch (e) {
       log("Bottom banners not loaded: $e");
       return [];
@@ -206,19 +232,30 @@ class HomeServices {
   /// Down on its own row. Each position holds one banner, the first of [banners],
   /// so a second banner set to the same position stays out. Banners with no such
   /// position (older ones) take the places left free, in that order. A picture
-  /// already placed is not placed again.
+  /// already placed by another banner is not placed again.
+  ///
+  /// A banner ticked for several of these places (client point 82,
+  /// [HomeBanner.positions]) shows in each of them, with the same picture.
   static List<List<HomeBanner>> bottomBannerRows(List<HomeBanner> banners) {
     const List<String> places = [BottomBannerPosition.up, BottomBannerPosition.left, BottomBannerPosition.right, BottomBannerPosition.down];
     final Map<String, HomeBanner> placed = {};
-    final Set<String> pictures = {};
+    // Each picture and the banner showing it: two banners with one picture are
+    // a copy, but one banner may show its picture at each of its places.
+    final Map<String, HomeBanner> pictures = {};
     void place(String position, HomeBanner banner) {
-      if (!placed.containsKey(position) && pictures.add(banner.imageUrl)) placed[position] = banner;
+      if (placed.containsKey(position)) return;
+      final HomeBanner? owner = pictures[banner.imageUrl];
+      if (owner != null && !identical(owner, banner)) return;
+      pictures[banner.imageUrl] = banner;
+      placed[position] = banner;
     }
 
-    for (final HomeBanner b in banners.where((b) => places.contains(b.position))) {
-      place(b.position!, b);
+    for (final HomeBanner b in banners) {
+      for (final String p in b.positions) {
+        if (places.contains(p)) place(p, b);
+      }
     }
-    for (final HomeBanner b in banners.where((b) => !places.contains(b.position))) {
+    for (final HomeBanner b in banners.where((b) => !b.positions.any(places.contains))) {
       final String? free = places.firstWhereOrNull((p) => !placed.containsKey(p));
       if (free == null) break;
       place(free, b);
@@ -358,11 +395,9 @@ class HomeServices {
     return indexed.map((e) => e.value).toList();
   }
 
-  /// Case-insensitive name filter used by the panel search bar: the name as
-  /// shown, or the English or French one (F62), whatever the app's language.
-  static bool matches(SectionModel section, String query) {
-    final String q = query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return [FinanceSection.label(section), ...LocalizedName.all(section.names, section.name)].any((n) => n.toLowerCase().contains(q));
-  }
+  /// Name filter used by the panel search bar (case and accents ignored,
+  /// F87): the name as shown, or the English or French one (F62), whatever
+  /// the app's language.
+  static bool matches(SectionModel section, String query) =>
+      SearchText.any([FinanceSection.label(section), ...LocalizedName.all(section.names, section.name)], query);
 }

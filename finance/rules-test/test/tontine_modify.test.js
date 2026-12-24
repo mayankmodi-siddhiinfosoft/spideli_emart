@@ -166,7 +166,7 @@ describe('F32: modifying a forming tontine', () => {
     await tryIt({ potAmount: 9000 }, 'a pot without a duration');
     await tryIt({ membersLimit: 1 }, 'membersLimit 1');
     await tryIt({ membersLimit: 11 }, 'above maxMembers');
-    await tryIt({ contributionAmount: 3000, potAmount: 18000, durationCycles: 6 }, 'more cycles than membersLimit');
+    await tryIt({ contributionAmount: 3000, potAmount: 18000, durationCycles: 6 }, 'more cycles than membersLimit, not whole rounds (6 for 5)');
     await tryIt({ frequency: 'weekly' }, 'a frequency the region does not offer');
     await tryIt({ penaltyAmount: 2500 }, 'above the penalty max');
     await tryIt({ currency: 'EUR' }, 'the currency');
@@ -347,5 +347,44 @@ describe('F32 with F31: a cancelled restart is restarted again', () => {
     allowed(await restart('old1_r3', 3), 'the next round');
     assert.equal((await read('tontines/old1_r3')).round, 3);
     assert.equal((await read('tontines/old1')).status, 'completed');
+  });
+});
+
+describe('Client point 69 with F32: fewer places than cycles', () => {
+  beforeEach(async () => {
+    await setUp();
+    await setTontines({ pot: { enabled: true }, restart: { enabled: true }, minContribution: { XAF: 250 }, maxMembers: 30 });
+    await formingWithMembers('r1', { contributionAmount: 1000, potAmount: 3000, durationCycles: 12, membersLimit: 3 });
+  });
+
+  it('the places across the duration: the contribution recomputed, a change of terms (everyone invited again)', async () => {
+    const tryIt = async (changes) => as(ALICE).commit(batchOf((await modify(ALICE, 'r1', changes)).writes));
+    refused(await tryIt({ membersLimit: 4 }), '4 places keeping 1,000 (4 x 1,000 is not the pot)');
+    refused(await tryIt({ membersLimit: 5, contributionAmount: 600 }), '12 cycles for 5 places: not whole rounds');
+    refused(await tryIt({ durationCycles: 7 }), '7 cycles for 3 places');
+    refused(await tryIt({ membersLimit: 12 }), '12 places keeping 1,000: the pot / the duration again (250)');
+    allowed(await tryIt({ membersLimit: 4, contributionAmount: 750 }), '4 places: 750, 3 turns each');
+    const t = await read('tontines/r1');
+    assert.deepEqual([t.membersLimit, t.contributionAmount, t.termsVersion], [4, 750, 2]);
+    assert.deepEqual(t.memberIds, [ALICE]);
+    for (const uid of [BOB, CAROL]) {
+      const d = await member(uid, 'r1');
+      assert.deepEqual([d.status, d.termsVersion, d.membersLimit, d.contributionAmount], ['invited', 2, 4, 750]);
+    }
+    allowed(await tryIt({ durationCycles: 8 }), '8 cycles for 4 places: 750 still');
+    allowed(await tryIt({ membersLimit: 8, contributionAmount: 375 }), '8 places, 8 cycles: F31, the pot / the duration');
+    allowed(await tryIt({ membersLimit: 10 }), '10 places, 8 cycles: F31, 375 still');
+    refused(await tryIt({ membersLimit: 2 }), '2 places for 8 cycles keeping 375');
+    allowed(await tryIt({ membersLimit: 2, contributionAmount: 1500 }), '2 places: 1,500, 4 turns each');
+    assert.equal((await read('tontines/r1')).termsVersion, 6);
+  });
+
+  it('an F31 tontine (as many places as cycles) moved to fewer places: whole rounds, the pot / the places', async () => {
+    await formingWithMembers('r2', { contributionAmount: 1000, potAmount: 6000, durationCycles: 6, membersLimit: 6 });
+    const tryIt = async (changes) => as(ALICE).commit(batchOf((await modify(ALICE, 'r2', changes)).writes));
+    refused(await tryIt({ membersLimit: 3 }), '3 places keeping 1,000 (the pot / the duration)');
+    refused(await tryIt({ membersLimit: 4, contributionAmount: 1500 }), '6 cycles for 4 places');
+    allowed(await tryIt({ membersLimit: 3, contributionAmount: 2000 }), '3 places: 2,000, twice each');
+    assert.deepEqual([(await member(BOB, 'r2')).contributionAmount, (await member(BOB, 'r2')).membersLimit], [2000, 3]);
   });
 });

@@ -36,9 +36,18 @@ abstract final class OnDemandPush {
 
   // Task jobs (client point 88). The customer sends the comment push.
   static const String taskAdded = 'task_added';
+
+  /// A task moved to in progress by the worker or the provider (client
+  /// point 71, 23 Dec 2026): to the customer and the provider, never the one
+  /// who started it.
+  static const String taskStarted = 'task_started';
   static const String taskDone = 'task_done';
   static const String taskComment = 'task_comment';
   static const String taskPaymentDue = 'task_payment_due';
+
+  /// The pushes about one task of a job: a tap opens the booking at its
+  /// Tasks section.
+  static const Set<String> taskEvents = {taskAdded, taskStarted, taskDone, taskComment, taskPaymentDue};
 
   /// Firestore templates (`dynamic_notification`) the customer app sends with.
   static const String templateBookingPlaced = 'booking_placed';
@@ -76,18 +85,28 @@ abstract final class OnDemandPush {
     workerAccepted,
     workerRejected,
     taskAdded,
+    taskStarted,
     taskDone,
     taskComment,
     taskPaymentDue,
     templateServiceCancelled,
   };
 
+  /// The booking number the apps show after "#" (Booking ID, My bookings,
+  /// `OrderUi.shortId`): the last 8 characters of the booking id.
+  static String bookingNumber(String bookingId) {
+    final String id = bookingId.trim();
+    return id.length <= 8 ? id : id.substring(id.length - 8);
+  }
+
   /// The `{placeholders}` an on-demand booking or task template can use
   /// (`.claude/ONDEMAND-NOTIFICATIONS.md`): the same names in the customer,
   /// provider and worker apps, so one template reads the same whoever sends
-  /// it. `{taskTitle}` only for task events ([taskTitle] given). A value the
-  /// booking does not have is '' (never the raw `{name}`).
-  static Map<String, String> values({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle}) {
+  /// it. `{bookingId}` is the number the customer sees ([bookingNumber]),
+  /// `{orderId}` the whole id. `{taskTitle}` only for task events ([taskTitle]
+  /// given), `{taskPrice}` (already in the booking's money) when given. A
+  /// value the booking does not have is '' (never the raw `{name}`).
+  static Map<String, String> values({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle, String? taskPrice}) {
     String clean(String? value) {
       final String text = value?.trim() ?? '';
       final String lower = text.toLowerCase();
@@ -95,12 +114,13 @@ abstract final class OnDemandPush {
     }
 
     return <String, String>{
-      'bookingId': clean(bookingId),
+      'bookingId': bookingNumber(clean(bookingId)),
       'orderId': clean(bookingId),
       'serviceName': clean(serviceName),
       'customerName': clean(customerName),
       'providerName': clean(providerName),
       if (taskTitle != null) 'taskTitle': clean(taskTitle),
+      if (taskPrice != null) 'taskPrice': clean(taskPrice),
     };
   }
 
@@ -150,6 +170,10 @@ abstract final class OnDemandPush {
     if (t == type || events.contains(t)) return true;
     return events.contains(_field(data, 'event'));
   }
+
+  /// Whether a received push is about a task of a job ([taskEvents]): its
+  /// tap opens the booking at the Tasks section.
+  static bool isTaskPush(Map<String, dynamic> data) => taskEvents.contains(_field(data, 'event')) || taskEvents.contains(_field(data, 'type'));
 
   /// The booking id of a push, or null when it has none.
   static String? orderIdOf(Map<String, dynamic> data) {

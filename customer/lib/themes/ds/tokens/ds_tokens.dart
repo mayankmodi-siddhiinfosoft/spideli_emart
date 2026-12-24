@@ -1,3 +1,4 @@
+import 'package:customer/themes/app_them_data.dart';
 import 'package:flutter/material.dart';
 
 import 'ds_colors.dart';
@@ -136,10 +137,18 @@ abstract final class DsGradients {
   /// the active service section. Light accents (cab amber, parcel / rental
   /// green, on-demand cyan) are deepened so white hero text stays readable
   /// (>= 3:1 at the light end, >= 4.5:1 at the dark end).
+  ///
+  /// The app's own brand in dark mode is a near-white, under which white hero
+  /// words would not read: heroes keep the logo's black there, lifted to a
+  /// charcoal ([heroDark]) so the card stands off the dark page.
   static LinearGradient brand(BuildContext context) {
     final c = DsColors.of(context);
-    return brandFrom(c.brand);
+    return brandFrom(c.brand == AppThemeData.logoBrandDark ? heroDark : c.brand);
   }
+
+  /// The charcoal behind gradient heroes when the dark-mode brand is the
+  /// logo's near-white.
+  static const Color heroDark = Color(0xFF2B2B2B);
 
   /// [brand] built around an explicit color (e.g. `c.sectionAccent(s).main`).
   static LinearGradient brandFrom(Color b) {

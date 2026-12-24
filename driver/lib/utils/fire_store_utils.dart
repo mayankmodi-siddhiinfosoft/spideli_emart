@@ -53,7 +53,6 @@ import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/order_ringtone_service.dart';
 import 'package:driver/services/dispatch_offer_rules.dart';
 import 'package:driver/services/driver_document_status.dart';
-import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/app_links.dart';
 import 'package:driver/utils/cancel_reason_list.dart';
 import 'package:driver/utils/legal_text.dart';
@@ -65,6 +64,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' show Trans;
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_compress/video_compress.dart';
@@ -484,7 +484,8 @@ class FireStoreUtils {
         // `order_ringtone_<key>.caf`); kept in step with later changes and
         // re-checked on every return to the foreground.
         OrderRingtoneService.start();
-        AppThemeData.primary300 = Color(int.parse(value.data()!['app_driver_color'].replaceFirst("#", "0xff")));
+        // The brand stays the logo's green (AppThemeData.logoBrand): the
+        // admin's `app_driver_color` is no longer applied.
         if (Constant.orderRingtoneUrl.isNotEmpty) {
           await AudioPlayerService.initAudio();
         }
@@ -514,11 +515,7 @@ class FireStoreUtils {
         }
       });
 
-      fireStore.collection(CollectionName.settings).doc("Version").snapshots().listen((event) {
-        if (event.exists) {
-          Constant.appVersion = event.data()!["app_version"] ?? '';
-        }
-      });
+      // Client point 81: the app shows the installed version (AppUpdate.installedLabel, set at start), no longer the admin's "app_version".
 
       // Spec F53: the store links of "Rate the app" and "Share app".
       AppLinks.listen();
@@ -1156,7 +1153,7 @@ class FireStoreUtils {
 
     String newString = emailTemplateModel!.message.toString();
     newString = newString.replaceAll("{username}", Constant.userModel!.firstName.toString() + Constant.userModel!.lastName.toString());
-    newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd').format(Timestamp.now().toDate()));
+    newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd', 'en_US').format(Timestamp.now().toDate()));
     newString = newString.replaceAll("{amount}", Constant.amountShow(amount: amount));
     newString = newString.replaceAll("{paymentmethod}", paymentMethod.toString());
     newString = newString.replaceAll("{transactionid}", tractionId.toString());
@@ -1298,7 +1295,7 @@ class FireStoreUtils {
   }
 
   static Future<Url> uploadChatImageToFireStorage(File image, BuildContext context) async {
-    ShowToastDialog.showLoader("Please wait");
+    ShowToastDialog.showLoader("Please wait".tr);
     var uniqueID = const Uuid().v4();
     Reference upload = FirebaseStorage.instance.ref().child('images/$uniqueID.png');
     UploadTask uploadTask = upload.putFile(image);
@@ -1327,7 +1324,7 @@ class FireStoreUtils {
 
   static Future<ChatVideoContainer?> uploadChatVideoToFireStorage(BuildContext context, File video) async {
     try {
-      ShowToastDialog.showLoader("Uploading video...");
+      ShowToastDialog.showLoader("Uploading video...".tr);
       final String uniqueID = const Uuid().v4();
       final Reference videoRef = FirebaseStorage.instance.ref('videos/$uniqueID.mp4');
       final UploadTask uploadTask = videoRef.putFile(
@@ -1336,7 +1333,7 @@ class FireStoreUtils {
       );
       await uploadTask;
       final String videoUrl = await videoRef.getDownloadURL();
-      ShowToastDialog.showLoader("Generating thumbnail...");
+      ShowToastDialog.showLoader("Generating thumbnail...".tr);
       File thumbnail = await VideoCompress.getFileThumbnail(
         video.path,
         quality: 75, // 0 - 100
@@ -1357,7 +1354,7 @@ class FireStoreUtils {
       return ChatVideoContainer(videoUrl: Url(url: videoUrl.toString(), mime: metaData.contentType ?? 'video'), thumbnailUrl: thumbnailUrl);
     } catch (e) {
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast("Error: ${e.toString()}");
+      ShowToastDialog.showToast("Error: @error".trParams({'error': e.toString()}));
       return null;
     }
   }
@@ -1580,40 +1577,24 @@ class FireStoreUtils {
     return isFirst;
   }
 
-  static Future updateReferralAmount(OrderModel orderModel) async {
-    ReferralModel? referralModel;
-    await fireStore.collection(CollectionName.referral).doc(orderModel.authorID).get().then((value) {
-      if (value.data() != null) {
-        referralModel = ReferralModel.fromJson(value.data()!);
-      } else {
-        return;
-      }
-    });
-    if (referralModel != null) {
-      if (referralModel!.referralBy != null && referralModel!.referralBy!.isNotEmpty) {
-        WalletTransactionModel transactionModel = WalletTransactionModel(
-            id: orderModel.id == null ? Constant.getUuid() : WalletOnce.referralRowId(orderModel.id!),
-            amount: double.parse(Constant.referralAmount.toString()),
-            date: Timestamp.now(),
-            paymentMethod: "Referral Amount",
-            transactionUser: "user",
-            userId: referralModel!.referralBy,
-            isTopup: true,
-            note: "You referral user has complete his this order #${orderModel.id}",
-            paymentStatus: "success");
-
-        // Once per order: a retried completion does not pay the referrer again.
-        await WalletOnce.pay(
-          rowId: transactionModel.id!,
-          row: transactionModel.toJson(),
-          userId: referralModel!.referralBy,
-          amount: double.parse(Constant.referralAmount.toString()),
-        );
-      } else {
-        return;
-      }
-    }
-  }
+  /// A delivery order's referral (food, grocery, e-commerce): the section's
+  /// referral amount, like a ride, parcel or rental. 17 Dec 2026: it paid
+  /// [Constant.referralAmount], which is never read (always "0.0"), so the
+  /// referrer got a 0 row. Same row id and note as before, so an order that
+  /// already wrote its row is not paid again.
+  ///
+  /// A failure is logged, never thrown, and NOT retried: it runs after the
+  /// completion ([TransactionGuard.after] in the delivery controller), and
+  /// nothing pays a missed delivery referral later. (A parcel's is retried:
+  /// its completion stays `creditPending`, see [updateParcelReferralAmount].)
+  static Future updateReferralAmount(OrderModel orderModel) => _payOrderReferral(
+        kind: 'delivery',
+        orderId: orderModel.id,
+        authorId: orderModel.authorID,
+        sectionId: orderModel.sectionId,
+        rowId: (orderModel.id ?? '').isEmpty ? null : WalletOnce.referralRowId(orderModel.id!),
+        note: "You referral user has complete his this order #${orderModel.id}",
+      );
 
   static Future<bool> getFirestOrderOrNOtCabService(CabOrderModel orderModel) async {
     bool isFirst = true;
@@ -1662,12 +1643,25 @@ class FireStoreUtils {
       _payOrderReferral(kind: 'rental', orderId: orderModel.id, authorId: orderModel.authorID, sectionId: orderModel.sectionId);
 
   /// The customer's referrer gets the section's referral amount for this
-  /// order, ONCE: the `wallet` row `referral_<kind>_<orderId>` and the
-  /// referrer's balance are written in one transaction ([WalletOnce]). It used
-  /// to add the amount twice (a `wallet_amount` increment, then
-  /// [updateUserWallet] again) and to pay again on a retried completion.
+  /// order, ONCE: the `wallet` row `referral_<kind>_<orderId>` (a delivery's:
+  /// `referral_<orderId>`) and the referrer's balance are written in one
+  /// transaction ([WalletOnce]). It used to add the amount twice (a
+  /// `wallet_amount` increment, then [updateUserWallet] again) and to pay
+  /// again on a retried completion.
+  ///
+  /// The row carries no order id (`order_id` null), as before 13 Oct 2026:
+  /// the order is the friend's (the customer who used the code), not the
+  /// referrer's, and the Customer app opened it from the referrer's wallet
+  /// line - the friend's address, phone, items and receipt (21 Dec 2026).
+  /// The row id holds the order.
   static Future<void> _payOrderReferral(
-      {required String kind, required String? orderId, required String? authorId, required String? sectionId, bool rethrowErrors = false}) async {
+      {required String kind,
+      required String? orderId,
+      required String? authorId,
+      required String? sectionId,
+      String? rowId,
+      String note = "Wallet Top-up",
+      bool rethrowErrors = false}) async {
     if ((orderId ?? '').isEmpty || (authorId ?? '').isEmpty) return;
     try {
       final SectionModel? section = await getSectionBySectionId(sectionId.toString());
@@ -1679,19 +1673,18 @@ class FireStoreUtils {
       if (referrer.isEmpty) return;
       final referrerDoc = await fireStore.collection(CollectionName.users).doc(referrer).get();
       if (!referrerDoc.exists) return;
-      final String rowId = WalletOnce.referralRowIdFor(kind, orderId!);
+      final String id = rowId ?? WalletOnce.referralRowIdFor(kind, orderId!);
       final WalletTransactionModel row = WalletTransactionModel(
-          id: rowId,
+          id: id,
           amount: amount.toDouble(),
           date: Timestamp.now(),
           paymentMethod: "Referral Amount",
           transactionUser: "user",
           userId: referrer,
           isTopup: true,
-          orderId: orderId,
-          note: "Wallet Top-up",
+          note: note,
           paymentStatus: "success");
-      await WalletOnce.pay(rowId: rowId, row: row.toJson(), userId: referrer, amount: amount);
+      await WalletOnce.pay(rowId: id, row: row.toJson(), userId: referrer, amount: amount);
     } catch (e) {
       log('referral $kind $orderId: $e');
       if (rethrowErrors) rethrow;

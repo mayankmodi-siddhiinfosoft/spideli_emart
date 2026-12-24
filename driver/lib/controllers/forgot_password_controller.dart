@@ -54,7 +54,7 @@ class ForgotPasswordController extends GetxController {
       ShowToastDialog.showToast(error.tr);
       return;
     }
-    ShowToastDialog.showToast('${'Reset Password link sent your'.tr} $email ${'email'.tr}');
+    ShowToastDialog.showToast('Reset Password link sent to your @email email'.trParams({'email': email}));
     Get.back();
   }
 }

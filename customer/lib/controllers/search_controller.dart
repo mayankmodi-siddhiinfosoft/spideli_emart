@@ -1,6 +1,7 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/product_model.dart';
 import 'package:customer/models/vendor_model.dart';
+import 'package:customer/utils/search_text.dart';
 import '../service/fire_store_utils.dart';
 import 'package:get/get.dart';
 
@@ -56,13 +57,15 @@ class SearchScreenController extends GetxController {
   /// name holds it followed by every store selling one of those products,
   /// each listed once.
   static ({List<VendorModel> stores, List<ProductModel> products}) results(String text, List<VendorModel> vendors, List<ProductModel> products) {
-    final String query = text.toLowerCase();
-    final List<ProductModel> found = [for (final p in products) if ((p.name ?? '').toLowerCase().contains(query)) p];
+    // F87: case and accents ignored ("buche" finds "Bûche"), as on the website.
+    final String query = SearchText.fold(text);
+    if (query.isEmpty) return (stores: <VendorModel>[], products: <ProductModel>[]);
+    final List<ProductModel> found = [for (final p in products) if (SearchText.fold(p.name).contains(query)) p];
     final Map<String?, VendorModel> byId = {for (final v in vendors) v.id: v};
     final Set<String?> listed = {};
     final List<VendorModel> stores = [
       for (final v in vendors)
-        if ((v.title ?? '').toLowerCase().contains(query) && listed.add(v.id)) v,
+        if (SearchText.fold(v.title).contains(query) && listed.add(v.id)) v,
       for (final p in found)
         if (byId[p.vendorID] != null && listed.add(p.vendorID)) byId[p.vendorID]!,
     ];

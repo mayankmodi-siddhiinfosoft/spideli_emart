@@ -11,6 +11,7 @@ import 'package:customer/models/vendor_model.dart';
 import 'package:customer/models/zone_model.dart';
 import 'package:customer/themes/app_them_data.dart';
 import 'package:customer/themes/ds/components/ds_feedback.dart';
+import 'package:customer/themes/ds/tokens/ds_colors.dart';
 import 'package:customer/themes/ds/loading/ds_loaders.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
@@ -384,13 +385,13 @@ class Constant {
     if (vendorModel.ownerDeleted) return false;
     final now = DateTime.now();
     var day = DateFormat('EEEE', 'en_US').format(now);
-    var date = DateFormat('dd-MM-yyyy').format(now);
+    var date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
     for (var element in vendorModel.workingHours ?? []) {
       if (day == element.day.toString()) {
         if (element.timeslot!.isNotEmpty) {
           for (var element in element.timeslot!) {
-            var start = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${element.from}");
-            var end = DateFormat("dd-MM-yyyy HH:mm").parse("$date ${element.to}");
+            var start = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${element.from}");
+            var end = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${element.to}");
             if (isCurrentDateInRange(start, end)) {
               return true;
             }
@@ -544,7 +545,9 @@ class Constant {
           data: Theme.of(context).copyWith(
             colorScheme: ColorScheme.light(
               primary: AppThemeData.primary300, // header background color
-              onPrimary: AppThemeData.grey900, // header text color
+              // Header text: readable ink on the brand (white on the logo's
+              // black, dark on a light section colour).
+              onPrimary: DsColors.onColor(AppThemeData.primary300),
               onSurface: AppThemeData.grey900, // body text color
             ),
             textButtonTheme: TextButtonThemeData(
@@ -847,7 +850,7 @@ class Constant {
       String newString = emailTemplateModel.message.toString();
       newString = newString.replaceAll("{username}", "${Constant.userModel!.firstName} ${Constant.userModel!.lastName}");
       newString = newString.replaceAll("{orderid}", orderModel.id.toString());
-      newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd').format(orderModel.createdAt!.toDate()));
+      newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{address}", orderModel.address?.getFullAddress() ?? '');
       newString = newString.replaceAll("{paymentmethod}", orderModel.paymentMethod.toString());
 

@@ -119,7 +119,7 @@ class WalletScreen extends StatelessWidget {
                               caption: "(${w.withdrawMethod == MyCoolPayWithdrawal.method ? 'MyCoolPay' : w.withdrawMethod!.capitalizeString()})",
                               amount: "-${Constant.amountShow(amount: w.amount.toString())}",
                               credit: false,
-                              statusLabel: w.paymentStatus.toString(),
+                              statusLabel: w.paymentStatus.toString().tr,
                               statusTone: w.paymentStatus == "Success"
                                   ? DsTone.success
                                   : w.paymentStatus == "Pending"
@@ -245,7 +245,7 @@ class WalletScreen extends StatelessWidget {
           Get.to(const OrderDetailsScreen(), arguments: {"orderModel": OrderModel.fromJson(orderData)});
           break;
         default:
-          ShowToastDialog.showToast("Order details not available");
+          ShowToastDialog.showToast("Order details not available".tr);
       }
     }
   }
@@ -775,7 +775,7 @@ class _MethodOption extends StatelessWidget {
               child: IconButton(
                 icon: Icon(
                   selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
-                  color: selected ? c.brand : c.textMuted,
+                  color: selected ? c.brandStrong : c.textMuted,
                 ),
                 tooltip: label,
                 onPressed: () => onSelected(value),

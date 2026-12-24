@@ -463,7 +463,7 @@ class _JobCard extends StatelessWidget {
                 ),
                 const DsGap(DsSpace.xs),
                 Text(
-                  order.provider.priceUnit == 'Fixed' ? amount : "$amount/hr",
+                  order.provider.priceUnit == 'Fixed' ? amount : '@amount/hr'.trParams({'amount': amount}),
                   style: t.label.withColor(c.brandStrong).tabular,
                 ),
               ],

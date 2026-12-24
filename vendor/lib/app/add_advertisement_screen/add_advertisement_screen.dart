@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:vendor/app/add_advertisement_screen/advert_store_picker.dart';
 import 'package:vendor/app/add_restaurant_screen/widgets/form_media_widgets.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
@@ -42,6 +43,8 @@ class AddAdvertisementScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: DsFadeSlideIn.stagger([
+                          // ── Store (client point #113, spec 4 item 0) ────
+                          AdvertStoreSection(controller: controller),
                           // ── Campaign ────────────────────────────────────
                           DsFormSection(
                             title: 'Campaign details'.tr,
@@ -63,7 +66,8 @@ class AddAdvertisementScreen extends StatelessWidget {
                                 children: [
                                   for (final name in controller.advertisementType)
                                     _TypeOption(
-                                      label: name.toString(),
+                                      // Shown in the app's language; the stored value stays the English name.
+                                      label: name.tr,
                                       icon: name.contains('Video') ? Icons.smart_display_outlined : Icons.storefront_outlined,
                                       selected: controller.selectedAdvertisementType.value == name,
                                       onTap: () {

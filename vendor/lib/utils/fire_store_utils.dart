@@ -63,7 +63,6 @@ import 'package:vendor/models/zone_model.dart';
 import 'package:vendor/payment/hosted_gateway/hosted_gateways.dart';
 import 'package:vendor/service/audio_player_service.dart';
 import 'package:vendor/service/order_ringtone_service.dart';
-import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/utils/app_links.dart';
 import 'package:vendor/utils/cancel_reasons.dart';
 import 'package:vendor/utils/chat_unread.dart';
@@ -524,7 +523,8 @@ class FireStoreUtils {
         // `order_ringtone_<key>.caf`); kept in step with later changes and
         // re-checked on every return to the foreground.
         OrderRingtoneService.start();
-        AppThemeData.primary300 = Color(int.parse(value.data()!['app_store_color'].replaceFirst("#", "0xff")));
+        // The brand stays the logo's red (AppThemeData.logoBrand): the admin's
+        // `app_store_color` is no longer applied.
         Constant.isEnableAdsFeature = value.data()?['isEnableAdsFeature'] ?? false;
         Constant.isSelfDeliveryFeature = value.data()?['isSelfDelivery'] ?? false;
 
@@ -580,7 +580,7 @@ class FireStoreUtils {
 
       fireStore.collection(CollectionName.settings).doc("Version").snapshots().listen((event) {
         if (event.exists) {
-          Constant.appVersion = event.data()!["app_version"] ?? '';
+          // Client point 81: the app shows the installed version (AppUpdate.installedLabel, set at start), no longer the admin's "app_version".
           Constant.storeUrl = event.data()!["storeUrl"] ?? '';
         }
       });

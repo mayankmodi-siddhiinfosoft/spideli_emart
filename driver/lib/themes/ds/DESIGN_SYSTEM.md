@@ -23,8 +23,11 @@ Do not add a new token or package.
    section palettes (`taxiBooking300`, `parcelService300`, `secondary300`,
    `driverApp300`...) directly: use `c.brand` for actions and
    `c.section(DsSection.x)` / `DsSectionBadge` only to *tag* a service. The
-   brand color comes from `c.brand`, which is read at runtime from Firestore
-   (`app_driver_color`).
+   brand color comes from `c.brand`: the Drivers logo's green `#55D400`
+   (`AppThemeData.logoBrand`). The admin's Firestore `app_driver_color` is no
+   longer applied (Dec 2026). The green is light: words and icons in the brand
+   on a surface use `c.brandStrong` (>= 4.5:1), and anything on a brand fill
+   uses `c.onBrand` (dark ink), never `Colors.white`.
 3. **Light + dark.** Everything from `context.dsColors` / `context.dsText`
    follows the theme. Existing screens get `isDark` from
    `themeController.isDark.value`. You can keep that `Obx` (it is what triggers
@@ -307,8 +310,10 @@ sliders, date and time pickers, dialogs, bottom sheets, snackbars, tooltips,
 menus and progress indicators. The global input theme only sets hint, label and
 error styles. Borders and fills come from `DsInputDecoration` or `DsTextField`,
 because legacy fields use `InputBorder.none` inside custom boxes.
-`DsBrandTheme` re-themes when the Firestore brand color (`app_driver_color`,
-set in `FireStoreUtils.getSettings`) loads; it re-checks after every navigation.
+`DsBrandTheme` re-themes when `AppThemeData.primary300` changes; it re-checks
+after every navigation. The brand is the logo's green, so it no longer changes
+at run time (`app_driver_color` is not applied). `DsGradients.brand` deepens the
+green so the white content of gradient heroes stays readable.
 `GetMaterialApp` also gets `highContrastTheme` / `highContrastDarkTheme`, and
 `DsColors.of(context)` follows the OS contrast setting.
 Font: the app font is `EssentialSans` (`AppThemeData.fontFamily`). It was not

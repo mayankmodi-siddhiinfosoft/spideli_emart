@@ -191,9 +191,11 @@ String? cpRefundSentence(CpBooking b, {bool forDriver = false, int? freeCancelHo
   return null;
 }
 
-/// A problem of a form in the user's language.
+/// A problem of a form in the user's language; prices as amounts ("400
+/// FCFA", as the price hints) when the problem names their currency.
 String cpProblemText(CpProblem p) {
-  final Map<String, String> params = {if (p.n != null) 'n': '${p.n}', if (p.min != null) 'min': _plain(p.min!), if (p.max != null) 'max': _plain(p.max!), if (p.name != null) 'name': p.name!};
+  String show(num v) => p.currency == null ? _plain(v) : cpMoney(v, regionId: p.regionId ?? '', currency: p.currency!);
+  final Map<String, String> params = {if (p.n != null) 'n': '${p.n}', if (p.min != null) 'min': show(p.min!), if (p.max != null) 'max': show(p.max!), if (p.name != null) 'name': p.name!};
   return params.isEmpty ? p.key.tr : p.key.trParams(params);
 }
 
@@ -609,6 +611,41 @@ class CpSeatsStepper extends StatelessWidget {
   }
 }
 
+/// The colour of each service on the Carpool home (client point 70, 16 Dec
+/// 2026), so riding and sending a parcel never look alike. Passengers keep
+/// the Carpool section's colour (the admin's); parcels take the design
+/// system's info blue, or its amber when the section's colour is itself a
+/// blue, cyan or teal (less than [minHueGap] degrees from the info blue).
+/// Filled elements use [solid]: their text reads at 4.5:1 at least.
+abstract final class CpModeColors {
+  /// The fewest degrees of hue between the two services' colours.
+  static const double minHueGap = 40;
+
+  /// "Find a ride": the section's colour.
+  static DsToneColors ride(DsColors c) => c.tone(DsTone.brand);
+
+  /// "Send a parcel": info, or warning beside a section in info's hues.
+  /// [c] is the page's colours, outside any [DsAccentScope] of a service.
+  static DsToneColors parcel(DsColors c) => c.tone(hueGap(c.brand, c.info) < minHueGap ? DsTone.warning : DsTone.info);
+
+  /// A fill of [a] and the text on it, at least 4.5:1 apart: [a]'s main and
+  /// its own text when they read, else the main deepened until white text
+  /// does (the live pink is 4.4:1 with white, the light info blue 3.6:1).
+  static ({Color fill, Color on}) solid(DsToneColors a) =>
+      DsColors.contrast(a.main, a.onMain) >= 4.5 ? (fill: a.main, on: a.onMain) : (fill: DsColors.readableOn(a.main, Colors.white), on: Colors.white);
+
+  /// The hues of [a] and [b] apart, 0 to 180 degrees; 180 when either is
+  /// nearly grey (no hue to be confused with).
+  @visibleForTesting
+  static double hueGap(Color a, Color b) {
+    final HSLColor x = HSLColor.fromColor(a);
+    final HSLColor y = HSLColor.fromColor(b);
+    if (x.saturation < 0.15 || y.saturation < 0.15) return 180;
+    final double d = (x.hue - y.hue).abs() % 360;
+    return d > 180 ? 360 - d : d;
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Parcels (phase 3; item types, quantities, requests and offers: phase 5)
 // -----------------------------------------------------------------------------
@@ -911,7 +948,7 @@ class CpRequestCard extends StatelessWidget {
                     Text(
                       cpMoney(r.budget!, regionId: r.regionId, currency: r.currency),
                       key: Key('cp_request_budget_${r.id}'),
-                      style: t.titleSm.copyWith(color: c.brand),
+                      style: t.titleSm.copyWith(color: c.brandStrong),
                     ),
                     Text("Budget".tr, style: t.caption.copyWith(color: c.textMuted)),
                   ],
@@ -1134,7 +1171,7 @@ class CpRideCard extends StatelessWidget {
                       Text(
                         cpMoney(match.parcelPrice(line, q), regionId: r.regionId, currency: r.currency),
                         key: Key('cp_ride_price_${r.id}'),
-                        style: t.title.copyWith(color: c.brand),
+                        style: t.title.copyWith(color: c.brandStrong),
                       ),
                       Text(
                         'for @quantity'.trParams({'quantity': cpQuantity(type!.countUnit, q, bagKg: type.bagKg)}),
@@ -1145,7 +1182,7 @@ class CpRideCard extends StatelessWidget {
                     Text(
                       cpMoney(match.total(n), regionId: r.regionId, currency: r.currency),
                       key: Key('cp_ride_price_${r.id}'),
-                      style: t.title.copyWith(color: c.brand),
+                      style: t.title.copyWith(color: c.brandStrong),
                     ),
                     if (n > 1) Text('for @n seats'.trParams({'n': '$n'}), style: t.caption.copyWith(color: c.textMuted)),
                   ],
@@ -1224,14 +1261,27 @@ String cpPlaceName(SelectedLocationModel m) {
 /// A place found with Google's search: its name (else the first part of its
 /// address), its address. Never one address component taken blindly (the
 /// shared place rule): the place's own name and formatted address only.
+/// Its country ([countryCode], [cpCountryOf] of its address components) is
+/// kept for the ride's region (client point 68), never shown nor written.
 @visibleForTesting
-CpPoint? cpPointFromPlace({required String name, String? formattedAddress, double? latitude, double? longitude}) {
+CpPoint? cpPointFromPlace({required String name, String? formattedAddress, double? latitude, double? longitude, String? countryCode}) {
   if (latitude == null || longitude == null) return null;
   final String address = cleanAddressPart(formattedAddress);
   final String first = address.split(',').map((x) => x.trim()).firstWhere((x) => x.isNotEmpty, orElse: () => '');
   final String title = name.trim().isNotEmpty ? name.trim() : first;
-  return CpPoint(name: title.isEmpty ? '${latitude.toStringAsFixed(4)}, ${longitude.toStringAsFixed(4)}' : title, address: address, latitude: latitude, longitude: longitude);
+  return CpPoint(
+    name: title.isEmpty ? '${latitude.toStringAsFixed(4)}, ${longitude.toStringAsFixed(4)}' : title,
+    address: address,
+    latitude: latitude,
+    longitude: longitude,
+    countryCode: CpRules.isoCountry(countryCode),
+  );
 }
+
+/// The country of a place Google found (its address component of type
+/// "country": "CM"); '' when it has none.
+@visibleForTesting
+String cpCountryOf(List<AddressComponent> parts) => CpRules.isoCountry(parts.where((c) => c.types.contains('country')).firstOrNull?.shortName);
 
 /// Google's place search; null when nothing was chosen or it failed (told).
 Future<CpPoint?> _searchGooglePlace() async {
@@ -1254,7 +1304,13 @@ Future<CpPoint?> _searchGooglePlace() async {
     final PlacesDetailsResponse detail = await GoogleMapsPlaces(apiKey: Constant.mapAPIKey).getDetailsByPlaceId(p!.placeId!, language: Get.locale?.languageCode ?? 'en');
     final PlaceDetails result = detail.result;
     final CpPoint? point = detail.isOkay
-        ? cpPointFromPlace(name: result.name, formattedAddress: result.formattedAddress, latitude: result.geometry?.location.lat, longitude: result.geometry?.location.lng)
+        ? cpPointFromPlace(
+            name: result.name,
+            formattedAddress: result.formattedAddress,
+            latitude: result.geometry?.location.lat,
+            longitude: result.geometry?.location.lng,
+            countryCode: cpCountryOf(result.addressComponents),
+          )
         : null;
     if (point == null) ShowToastDialog.showToast("Could not read this place. Choose it on the map.".tr);
     return point;
@@ -1268,6 +1324,8 @@ Future<CpPoint?> _searchGooglePlace() async {
 /// A place for the search or a new ride: one found with Google's search,
 /// one chosen on the map (the app's location picker), or one of [known]
 /// (the places of the rides already published). Null when none was chosen.
+/// The first two carry their country when Google or the map's address gives
+/// it ([CpPoint.countryCode]); a published ride's place does not.
 Future<CpPoint?> pickCarpoolPlace({required String title, required List<CpPoint> known}) async {
   final Object? chosen = await DsBottomSheet.show<Object>(
     title: title,
@@ -1281,7 +1339,13 @@ Future<CpPoint?> pickCarpoolPlace({required String title, required List<CpPoint>
   final double lat = value.latLng!.latitude, lng = value.latLng!.longitude;
   final String name = cpPlaceName(value);
   final String address = value.address == null ? '' : Utils.formatAddress(selectedLocation: value);
-  return CpPoint(name: name.isEmpty ? '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}' : name, address: address, latitude: lat, longitude: lng);
+  return CpPoint(
+    name: name.isEmpty ? '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}' : name,
+    address: address,
+    latitude: lat,
+    longitude: lng,
+    countryCode: CpRules.isoCountry(value.address?.isoCountryCode),
+  );
 }
 
 class _CpPlaceSheet extends StatelessWidget {

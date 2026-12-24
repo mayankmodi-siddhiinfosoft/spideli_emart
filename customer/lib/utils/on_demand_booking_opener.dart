@@ -24,8 +24,9 @@ abstract final class OnDemandBookingOpener {
   static const Duration _timeout = Duration(seconds: 15);
   static const String _onDemandFlag = 'ondemand-service';
 
-  /// Opens the booking [orderId] (null: the bookings list).
-  static Future<void> open(String? orderId) async {
+  /// Opens the booking [orderId] (null: the bookings list); [tasks]: at its
+  /// Tasks section (a push about one of its tasks, client point 71).
+  static Future<void> open(String? orderId, {bool tasks = false}) async {
     try {
       final String? uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
@@ -50,7 +51,7 @@ abstract final class OnDemandBookingOpener {
       }
 
       if (order != null) {
-        await _withSection(section, () => Get.to(() => OnDemandOrderDetailsScreen(tag: _tag(order!.id)), arguments: order));
+        await _withSection(section, () => Get.to(() => OnDemandOrderDetailsScreen(tag: _tag(order!.id), focusTasks: tasks), arguments: order));
         return;
       }
       // No usable booking: the list, which needs an on-demand section.

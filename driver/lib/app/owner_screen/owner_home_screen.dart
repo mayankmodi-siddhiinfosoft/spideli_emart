@@ -81,9 +81,8 @@ class OwnerHomeScreen extends StatelessWidget {
                                             child: DsInlineAlert(
                                               tone: DsTone.danger,
                                               icon: Icons.account_balance_wallet_outlined,
-                                              message:
-                                                  "You must have a minimum of ${Constant.amountShow(amount: Constant.ownerMinimumDepositToRideAccept.toString())} in your wallet to receive orders to your driver"
-                                                      .tr,
+                                              message: "You must have a minimum of @amount in your wallet to receive orders to your driver"
+                                                  .trParams({'amount': Constant.amountShow(amount: Constant.ownerMinimumDepositToRideAccept.toString())}),
                                             ),
                                           )
                                         : const SizedBox();

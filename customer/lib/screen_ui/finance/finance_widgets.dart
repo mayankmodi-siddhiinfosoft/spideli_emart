@@ -20,6 +20,7 @@ import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/saved_payment_methods.dart';
 import 'package:customer/utils/transaction_guard.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
@@ -258,8 +259,8 @@ class _PickOneSheetState<T> extends State<_PickOneSheet<T>> {
   @override
   Widget build(BuildContext context) {
     final c = DsColors.of(context);
-    final String q = _query.trim().toLowerCase();
-    final List<(T, String)> shown = q.isEmpty ? widget.options : widget.options.where((o) => o.$2.toLowerCase().contains(q)).toList();
+    // F87: case and accents ignored.
+    final List<(T, String)> shown = widget.options.where((o) => SearchText.contains(o.$2, _query)).toList();
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

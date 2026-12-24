@@ -25,6 +25,7 @@ import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/utils/ago_words.dart';
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_wallet_rules.dart';
@@ -287,8 +288,8 @@ class _Upcoming extends StatelessWidget {
     if (days < 0) return "Past due".tr;
     if (days == 0) return "Today".tr;
     if (days == 1) return "Tomorrow".tr;
-    if (days < 7) return '$weekday · ${"In".tr} $days ${"days".tr}';
-    return '${"In".tr} $days ${"days".tr}';
+    if (days < 7) return '$weekday · ${"In".tr} $days ${daysWord(days)}';
+    return '${"In".tr} $days ${daysWord(days)}';
   }
 }
 
@@ -307,7 +308,7 @@ class _ThisMonth extends StatelessWidget {
     final prev = s.monthly.length > 1 ? s.monthly[s.monthly.length - 2] : null;
     String m(int v) => FinanceMoney.format(v, s.currency);
     String month(String key) => ltr(DateFormat('MMM yyyy').format(DateTime.parse('$key-01')));
-    final bool current = last.month == DateFormat('yyyy-MM').format(DateTime.now());
+    final bool current = last.month == DateFormat('yyyy-MM', 'en_US').format(DateTime.now());
     return FinSection(
       title: current ? "This month".tr : month(last.month),
       actionLabel: "Insights".tr,
@@ -450,7 +451,7 @@ class FinanceCashFlow extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (last != null)
         FinSection(
-          title: last.month == DateFormat('yyyy-MM').format(DateTime.now()) ? "This month".tr : month(last.month),
+          title: last.month == DateFormat('yyyy-MM', 'en_US').format(DateTime.now()) ? "This month".tr : month(last.month),
           top: 0,
           surface: false,
           children: [

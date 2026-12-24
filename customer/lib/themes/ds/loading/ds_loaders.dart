@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' show Trans;
 
 import '../foundation/ds_observe.dart';
 import '../tokens/ds_colors.dart';
@@ -74,7 +75,7 @@ class _DsBrandLoaderState extends State<DsBrandLoader> with SingleTickerProvider
       ),
     );
     return Semantics(
-      label: widget.label ?? 'Loading',
+      label: widget.label ?? 'Loading'.tr,
       liveRegion: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,

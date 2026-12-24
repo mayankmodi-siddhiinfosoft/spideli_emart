@@ -438,7 +438,8 @@ class _BannerRail extends StatelessWidget {
                 itemBuilder: (BuildContext context, int index) {
                   BannerModel bannerModel = banners[index];
                   return DsPressable(
-                    onTap: () async {
+                    // F76: a banner with no link opens nothing.
+                    onTap: !bannerModel.opensSomething ? null : () async {
                       if (bannerModel.redirect_type == "store") {
                         ShowToastDialog.showLoader("Please wait...".tr);
                         VendorModel? vendorModel = await FireStoreUtils.getVendorById(bannerModel.redirect_id.toString());

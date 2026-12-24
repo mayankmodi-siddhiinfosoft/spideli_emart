@@ -602,7 +602,8 @@ class BannerView extends StatelessWidget {
           return Padding(
             padding: const EdgeInsets.only(right: DsSpace.lg),
             child: DsPressable(
-              onTap: () async {
+              // F76: a banner with no link opens nothing (no ripple, no page).
+              onTap: !bannerModel.opensSomething ? null : () async {
                 if (bannerModel.redirect_type == "store") {
                   ShowToastDialog.showLoader("Please wait...".tr);
                   VendorModel? vendorModel = await FireStoreUtils.getVendorById(bannerModel.redirect_id.toString());

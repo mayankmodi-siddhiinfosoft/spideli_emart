@@ -200,7 +200,7 @@ class _InboxRowState extends State<_InboxRow> {
                     Text(
                       timestampToDate(inboxModel.createdAt!),
                       textAlign: TextAlign.start,
-                      style: hasUnread ? t.caption.copyWith(color: c.brand, fontWeight: FontWeight.w700) : t.caption,
+                      style: hasUnread ? t.caption.copyWith(color: c.brandStrong, fontWeight: FontWeight.w700) : t.caption,
                     ),
                   ],
                 ),

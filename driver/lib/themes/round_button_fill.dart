@@ -40,11 +40,15 @@ class RoundedButtonFill extends StatelessWidget {
   Widget build(BuildContext context) {
     final br = BorderRadius.circular(borderRadius ?? DsRadius.md);
     final isBrand = color != null && color == AppThemeData.primary300;
+    // On the brand the label is the DS's readable ink (dark on the Drivers
+    // green) when the colour the screen passed would not read.
+    final Color asked = textColor ?? AppThemeData.grey50;
+    final Color ink = isBrand && DsColors.contrast(asked, color!) < 4.5 ? DsColors.onColor(color!) : asked;
     final label = Text(
       title.tr,
       textAlign: TextAlign.center,
       maxLines: 1,
-      style: AppThemeData.semiBoldTextStyle(fontSize: fontSizes ?? 16, color: textColor ?? AppThemeData.grey50).copyWith(letterSpacing: 0.1),
+      style: AppThemeData.semiBoldTextStyle(fontSize: fontSizes ?? 16, color: ink).copyWith(letterSpacing: 0.1),
     );
     // Scale the label down instead of clipping at large text sizes, since
     // the height is a fixed fraction of the screen.
@@ -69,8 +73,8 @@ class RoundedButtonFill extends StatelessWidget {
                 FocusManager.instance.primaryFocus?.unfocus();
                 onPress?.call();
               },
-              splashColor: (textColor ?? Colors.white).withValues(alpha: 0.14),
-              highlightColor: (textColor ?? Colors.white).withValues(alpha: 0.06),
+              splashColor: ink.withValues(alpha: 0.14),
+              highlightColor: ink.withValues(alpha: 0.06),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.center,

@@ -121,7 +121,7 @@ class _NavDestination {
 
   Widget buildIcon(BuildContext context, {required bool selected}) {
     final c = context.dsColors;
-    final color = selected ? c.brand : c.textMuted;
+    final color = selected ? c.brandStrong : c.textMuted;
     final Widget glyph = assetIcon != null
         ? SvgPicture.asset(
             assetIcon!,

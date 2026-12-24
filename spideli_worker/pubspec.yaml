@@ -30,6 +30,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Flutter's own words (date picker, dialogs, tooltips) in French (23 Dec 2026).
+  flutter_localizations:
+    sdk: flutter
 
 
   # The following adds the Cupertino Icons font to your application.
@@ -75,6 +78,8 @@ dependencies:
   # versions as the Customer / Store / Provider apps.
   syncfusion_flutter_pdf: ^34.2.8
   share_plus: ^13.3.0
+  in_app_update: ^5.0.0
+  package_info_plus: ^10.2.2
   
 
 dev_dependencies:

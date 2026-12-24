@@ -1,5 +1,6 @@
 import 'package:customer/models/payment_model/hosted_gateway_settings.dart';
 import 'package:customer/payment/hosted_gateway/hosted_gateways.dart';
+import 'package:customer/utils/advert_display_rules.dart';
 import 'package:customer/utils/legal_text.dart';
 import 'package:customer/utils/order_attachment.dart';
 import 'package:customer/utils/ride_paid_price.dart';
@@ -82,7 +83,6 @@ import '../models/vendor_model.dart';
 import '../models/wallet_transaction_model.dart';
 import '../models/worker_model.dart';
 import '../screen_ui/multi_vendor_service/chat_screens/chat_video_container.dart';
-import '../themes/app_them_data.dart';
 import '../themes/show_toast_dialog.dart';
 import '../utils/address_format.dart';
 import '../utils/cart_attempt.dart';
@@ -492,25 +492,13 @@ class FireStoreUtils {
     return currency;
   }
 
+  /// The adverts customers see (client point #113, AdvertDisplay): approved
+  /// and paid read here; not paused, within their dates and by priority
+  /// ("1", "2", "3", then N/A or none) there. An `orderBy('priority')` never
+  /// returned an advert without a priority.
   static Future<List<AdvertisementModel>> getAllAdvertisement() async {
-    List<AdvertisementModel> advertisementList = [];
-    await fireStore
-        .collection(CollectionName.advertisements)
-        .where('status', isEqualTo: 'approved')
-        .where('paymentStatus', isEqualTo: true)
-        .where('startDate', isLessThanOrEqualTo: DateTime.now())
-        .where('endDate', isGreaterThan: DateTime.now())
-        .orderBy('priority', descending: false)
-        .get()
-        .then((value) {
-          for (var element in value.docs) {
-            AdvertisementModel advertisementModel = AdvertisementModel.fromJson(element.data());
-            if (advertisementModel.isPaused == null || advertisementModel.isPaused == false) {
-              advertisementList.add(advertisementModel);
-            }
-          }
-        });
-    return advertisementList;
+    final value = await fireStore.collection(CollectionName.advertisements).where('status', isEqualTo: AdvertDisplay.approved).where('paymentStatus', isEqualTo: true).get();
+    return AdvertDisplay.shown(value.docs.map((element) => AdvertisementModel.fromJson(element.data())), DateTime.now());
   }
 
   static Future<List<FavouriteModel>> getFavouriteRestaurant() async {
@@ -742,45 +730,53 @@ class FireStoreUtils {
   static Future<List<BannerModel>> getHomeBottomBanner() => sectionBanners("middle");
 
   /// The section's "bottom" banners, at the foot of its home screen (client
-  /// point 86).
+  /// point 86), in one slider: Bottom Up, Left, Right, the plain Bottom, then
+  /// Down.
   static Future<List<BannerModel>> getHomeFooterBanner() async {
-    final value = await fireStore
-        .collection(CollectionName.bannerItems)
-        .where("is_publish", isEqualTo: true)
-        .where("sectionId", isEqualTo: Constant.sectionConstantModel!.id)
-        .where("position", whereIn: BottomBannerPosition.all)
-        .get();
-    final List<String> regions = RegionService.customerRegionIds;
-    final docs = value.docs.toList();
-    int rank(Map<String, dynamic> row) => BottomBannerPosition.all.indexOf(row['position']);
-    docs.sort((a, b) {
-      final int byPosition = rank(a.data()).compareTo(rank(b.data()));
-      if (byPosition != 0) return byPosition;
-      final int byOrder = bannerOrder(a['set_order']).compareTo(bannerOrder(b['set_order']));
-      return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
-    });
+    final List<BannerModel> banners = await _sectionBanners();
+    // Each banner at each of its Bottom places (client point 82: it may be
+    // ticked for several), by place, then in the section's order.
+    final List<(String, BannerModel)> spots = [
+      for (final String place in BottomBannerPosition.all)
+        for (final BannerModel banner in banners)
+          if (banner.positions.contains(place)) (place, banner),
+    ];
     // As on the main home: one banner per named position, and no picture twice.
-    // The older plain position can hold several.
+    // The older plain position can hold several. A banner ticked for several
+    // positions holds each of them and shows once in the slider.
     final Set<String?> taken = {}, pictures = {};
-    return [for (final doc in docs) BannerModel.fromJson(doc.data())]
-        .where((banner) => RegionService.isBannerShown(banner.regionIds, regions))
-        .where((banner) => (banner.position == BottomBannerPosition.bottom || taken.add(banner.position)) && pictures.add(banner.photo))
-        .toList();
+    return [
+      for (final (String place, BannerModel banner) in spots)
+        if ((place == BottomBannerPosition.bottom || taken.add(place)) && pictures.add(banner.photo)) banner,
+    ];
   }
 
   /// The current section's published banners at [position] ("top", "middle"
   /// or "bottom"), in their order, for the customer's region (client point
   /// 82: `regionIds`, [RegionService.isBannerShown]).
-  static Future<List<BannerModel>> sectionBanners(String position) async {
+  static Future<List<BannerModel>> sectionBanners(String position) async => [
+    for (final BannerModel banner in await _sectionBanners())
+      if (banner.positions.contains(position)) banner,
+  ];
+
+  /// The current section's published banners for the customer's region, in
+  /// `set_order` (also saved as text; a banner without one comes last). One
+  /// read of the section, placed by [BannerModel.positions] by the callers
+  /// (client point 82: a banner may be ticked for several places), as the
+  /// website does. Equality filters only: no composite index is needed.
+  static Future<List<BannerModel>> _sectionBanners() async {
     final QuerySnapshot<Map<String, dynamic>> value = await fireStore
         .collection(CollectionName.bannerItems)
         .where("is_publish", isEqualTo: true)
         .where("sectionId", isEqualTo: Constant.sectionConstantModel!.id)
-        .where("position", isEqualTo: position)
-        .orderBy("set_order", descending: false)
         .get();
     final List<String> regions = RegionService.customerRegionIds;
-    return [for (final doc in value.docs) BannerModel.fromJson(doc.data())].where((banner) => RegionService.isBannerShown(banner.regionIds, regions)).toList();
+    final docs = value.docs.toList()
+      ..sort((a, b) {
+        final int byOrder = bannerOrder(a.data()['set_order']).compareTo(bannerOrder(b.data()['set_order']));
+        return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
+      });
+    return [for (final doc in docs) BannerModel.fromJson(doc.data())].where((banner) => RegionService.isBannerShown(banner.regionIds, regions)).toList();
   }
 
   /// The published brands of the section the customer is in. A brand belongs
@@ -942,10 +938,9 @@ class FireStoreUtils {
         Constant.defaultCountryCode = globalSettingsSnap.data()?['defaultCountryCode'] ?? '';
         Constant.orderRingtoneUrl = (globalSettingsSnap.data()?['order_ringtone_url'] ?? '').toString();
         Constant.taxScope = globalSettingsSnap.data()?['taxScope'] ?? "";
-        String? colorStr = globalSettingsSnap.data()?['app_customer_color'];
-        if (colorStr != null && colorStr.isNotEmpty) {
-          AppThemeData.primary300 = Color(int.parse(colorStr.replaceFirst("#", "0xff")));
-        }
+        // The app's brand stays the logo's black / white
+        // (AppThemeData.logoBrand): the admin's `app_customer_color` is no
+        // longer applied.
       }
 
       fireStore.collection(CollectionName.settings).doc("googleMapKey").snapshots().listen((event) {
@@ -1012,7 +1007,8 @@ class FireStoreUtils {
 
       fireStore.collection(CollectionName.settings).doc("Version").snapshots().listen((event) {
         if (event.exists && event.data() != null) {
-          Constant.appVersion = event.data()?["app_version"] ?? '';
+          // Client point 81: the profile shows the installed version
+          // (AppUpdate.installedLabel), no longer the admin's "app_version".
           Constant.websiteUrl = event.data()?["websiteUrl"] ?? '';
         }
       });
@@ -1221,17 +1217,50 @@ class FireStoreUtils {
     return isAdded;
   }
 
-  static Future<ReferralModel?> getReferralUserBy() async {
-    ReferralModel? referralModel;
+  /// A new six-digit referral code ([Constant.getReferralCode]). Replaced by tests.
+  @visibleForTesting
+  static String Function() newReferralCode = Constant.getReferralCode;
+
+  /// The signed-in customer's own `referral/{uid}`: their code and who
+  /// referred them. Client point 72: an account made on the website or by the
+  /// admin, or a sign-up whose write failed, has none, and Refer a Friend
+  /// showed the code "null". It is then made here with the sign-up's shape
+  /// (`id`, a six-digit `referralCode`, `referralBy` empty as the sign-up
+  /// writes it without a referrer), with a code no other customer has. An
+  /// existing document is never replaced: it is returned as it is, and one
+  /// without a code only gets a code (its `referralBy` is kept). Null when
+  /// signed out, or when the document can be neither read nor made. No money
+  /// moves.
+  static Future<ReferralModel?> ensureOwnReferral() async {
+    final String? uid = signedInUid();
+    if (uid == null || uid.isEmpty) return null;
+    final DocumentReference<Map<String, dynamic>> ref = fireStore.collection(CollectionName.referral).doc(uid);
+    bool hasCode(Map<String, dynamic>? data) => (data?['referralCode']?.toString().trim() ?? '').isNotEmpty;
     try {
-      await fireStore.collection(CollectionName.referral).doc(getCurrentUid()).get().then((value) {
-        referralModel = ReferralModel.fromJson(value.data()!);
-      });
+      final Map<String, dynamic>? data = (await ref.get()).data();
+      if (hasCode(data)) return ReferralModel.fromJson(data!);
+      String code = newReferralCode();
+      for (int i = 0; i < 5 && await checkReferralCodeValidOrNot(code) == true; i++) {
+        code = newReferralCode();
+      }
+      // In a transaction: a code saved in the meantime (another device, the
+      // website) is kept, never replaced.
+      return await fireStore.runTransaction<ReferralModel>((tx) async {
+        final DocumentSnapshot<Map<String, dynamic>> snap = await tx.get(ref);
+        final Map<String, dynamic>? now = snap.data();
+        if (hasCode(now)) return ReferralModel.fromJson(now!);
+        if (snap.exists && now != null) {
+          tx.update(ref, {'referralCode': code});
+          return ReferralModel.fromJson({...now, 'referralCode': code});
+        }
+        final ReferralModel made = ReferralModel(id: uid, referralBy: '', referralCode: code);
+        tx.set(ref, made.toJson());
+        return made;
+      }, timeout: const Duration(seconds: 10));
     } catch (e, s) {
-      print('FireStoreUtils.firebaseCreateNewUser $e $s');
+      log('FireStoreUtils.ensureOwnReferral $e $s');
       return null;
     }
-    return referralModel;
   }
 
   /// Published products of a store. With [filterByOrderType] (default) only
@@ -2282,7 +2311,7 @@ class FireStoreUtils {
 
     String newString = emailTemplateModel!.message.toString();
     newString = newString.replaceAll("{username}", Constant.userModel!.firstName.toString() + Constant.userModel!.lastName.toString());
-    newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd').format(Timestamp.now().toDate()));
+    newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd', 'en_US').format(Timestamp.now().toDate()));
     newString = newString.replaceAll("{amount}", Constant.amountShow(amount: amount, currency: RegionService.customerCurrency));
     newString = newString.replaceAll("{paymentmethod}", paymentMethod.toString());
     newString = newString.replaceAll("{transactionid}", tractionId.toString());
@@ -2483,11 +2512,11 @@ class FireStoreUtils {
       String newString = emailTemplateModel!.message.toString();
       newString = newString.replaceAll("{passengername}", "${Constant.userModel!.firstName} ${Constant.userModel!.lastName}");
       newString = newString.replaceAll("{parcelid}", orderModel.id.toString());
-      newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(orderModel.createdAt!.toDate()));
+      newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{sendername}", orderModel.sender!.name.toString());
       newString = newString.replaceAll("{senderphone}", orderModel.sender!.phone.toString());
       newString = newString.replaceAll("{note}", orderModel.note.toString());
-      newString = newString.replaceAll("{deliverydate}", DateFormat('dd-MM-yyyy').format(orderModel.receiverPickupDateTime!.toDate()));
+      newString = newString.replaceAll("{deliverydate}", DateFormat('dd-MM-yyyy', 'en_US').format(orderModel.receiverPickupDateTime!.toDate()));
 
       String subjectNewString = emailTemplateModel.subject.toString();
       subjectNewString = subjectNewString.replaceAll("{orderid}", orderModel.id.toString());
@@ -2515,7 +2544,7 @@ class FireStoreUtils {
       String newString = emailTemplateModel!.message.toString();
       newString = newString.replaceAll("{passengername}", orderModel.author?.fullName() ?? '');
       newString = newString.replaceAll("{rideid}", orderModel.id.toString());
-      newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(orderModel.createdAt!.toDate()));
+      newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{time}", DateFormat('hh:mm a', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{pickuplocation}", displayAddress(orderModel.sourceLocationName));
       newString = newString.replaceAll("{dropofflocation}", displayAddress(orderModel.destinationLocationName));
@@ -2536,7 +2565,7 @@ class FireStoreUtils {
       String newString = emailTemplateModel!.message.toString();
       newString = newString.replaceAll("{username}", orderModel.author?.fullName() ?? '');
       newString = newString.replaceAll("{passengername}", orderModel.author?.fullName() ?? '');
-      newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(orderModel.createdAt!.toDate()));
+      newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{time}", DateFormat('hh:mm a', 'en_US').format(orderModel.createdAt!.toDate()));
       newString = newString.replaceAll("{pickuplocation}", displayAddress(orderModel.sourceLocationName));
 
@@ -3151,7 +3180,7 @@ class FireStoreUtils {
         String newString = emailTemplateModel.message.toString();
         newString = newString.replaceAll("{username}", "${Constant.userModel?.firstName ?? ''} ${Constant.userModel?.lastName ?? ''}");
         newString = newString.replaceAll("{orderid}", orderModel.id);
-        newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy').format(orderModel.createdAt.toDate()));
+        newString = newString.replaceAll("{date}", DateFormat('dd-MM-yyyy', 'en_US').format(orderModel.createdAt.toDate()));
         newString = newString.replaceAll("{address}", orderModel.address!.getFullAddress());
         newString = newString.replaceAll("{paymentmethod}", orderModel.payment_method);
 

@@ -203,7 +203,25 @@ class AppThemeData {
   static const Color primary100 = Color(0xFFFFC0AB);
   static const Color primary200 = Color(0xFFFF9472);
   static const Color primary350 = const Color(0xFFFF6839);
-  static Color primary300 = const Color(0xFFFF6839);
+
+  /// The app's own brand. The Customer logo is a white "Spideli" on black:
+  /// light mode uses the logo's black; in dark mode black would vanish on the
+  /// page, so the brand is the logo's white, as a near-white ([logoBrandDark]).
+  /// The client wants the app to match its logo, so the admin's colour setting
+  /// (`globalSettings.app_customer_color`) is no longer applied. Service
+  /// sections keep their own colours.
+  static const Color logoBrand = Color(0xFF000000);
+
+  /// [logoBrand] in dark mode: the logo's white, softened to a near-white.
+  static const Color logoBrandDark = Color(0xFFF5F5F5);
+
+  /// The active brand: [logoBrand] until a service is opened, then that
+  /// service section's colour (`ServiceListController.onServiceTap`).
+  static Color primary300 = logoBrand;
+
+  /// [primary300] as light or dark mode shows it: the app's own brand turns
+  /// near-white in dark mode; a section's colour is the same in both.
+  static Color brandFor(bool isDark) => isDark && primary300 == logoBrand ? logoBrandDark : primary300;
   static const Color primary400 = Color(0xFFB24826);
   static const Color primary500 = Color(0xFF662713);
   static const Color primary600 = Color(0xFF1A0600);

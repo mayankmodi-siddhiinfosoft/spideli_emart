@@ -367,8 +367,9 @@ class WalletController extends GetxController {
             paymentIntentClientSecret: paymentIntentData['client_secret'],
             allowsDelayedPaymentMethods: false,
             googlePay: PaymentSheetGooglePay(merchantCountryCode: 'US', testEnv: true, currencyCode: charge.currency),
-            // A finance payment is confirmed by the sheet itself (no custom flow).
-            customFlow: !_financeCheckout,
+            // Not custom flow: presentPaymentSheet() itself confirms (charges),
+            // for a top-up as for a Finance payment.
+            customFlow: false,
             style: ThemeMode.system,
             appearance: PaymentSheetAppearance(colors: PaymentSheetAppearanceColors(primary: AppThemeData.primary300)),
             merchantDisplayName: 'GoRide',
@@ -379,7 +380,8 @@ class WalletController extends GetxController {
     } catch (e, s) {
       log("$e \n$s");
       if (_financeFailed('stripe')) return;
-      ShowToastDialog.showToast("exception:$e \n$s");
+      // Never the raw exception and stack trace (17 Dec 2026).
+      TransactionGuard.show(e);
     }
   }
 
@@ -397,8 +399,9 @@ class WalletController extends GetxController {
       if (_financeFailed('stripe', lom.error.message)) return;
       ShowToastDialog.showToast(lom.error.message);
     } catch (e) {
+      log("stripe sheet: $e");
       if (_financeFailed('stripe', e.toString())) return;
-      ShowToastDialog.showToast(e.toString());
+      TransactionGuard.show(e);
     }
   }
 

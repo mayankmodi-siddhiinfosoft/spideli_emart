@@ -9,6 +9,8 @@ import 'package:spideliworker/services/preferences.dart';
 import 'package:spideliworker/ui/dashboard/dashboard_screen.dart';
 import 'package:spideliworker/ui/login/login_screen.dart';
 import 'package:spideliworker/utils/maintenance_mode.dart';
+import 'package:spideliworker/utils/app_update.dart';
+import 'package:spideliworker/ui/update_required/update_required_screen.dart';
 import 'package:spideliworker/ui/on_boarding_screen.dart';
 import 'package:spideliworker/utils/profile_gone.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException, GetOptions, Source;
@@ -64,6 +66,15 @@ class SplashController extends GetxController {
     // Closed by the admin: the maintenance screen covers this one until it is
     // over (spec F28).
     await MaintenanceMode.passed();
+    // Client point 81: a newer version in the store is installed first (on
+    // Android, Play's update has just been offered); also asked again when
+    // the app comes back to the front hours later.
+    if (appVersion.isEmpty) appVersion = await AppUpdate.installedLabel();
+    if (await AppUpdate.atStart() == UpdateNeed.required) {
+      Get.offAll(const UpdateRequiredScreen());
+      return;
+    }
+    AppUpdate.watch(() => Get.offAll(const UpdateRequiredScreen()));
     if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
       Get.offAll(const OnBoardingScreen());
     } else {

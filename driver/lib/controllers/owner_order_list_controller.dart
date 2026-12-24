@@ -93,7 +93,7 @@ class OwnerOrderListController extends GetxController {
         await fetchOrdersForSection();
       }
     } catch (e) {
-      ShowToastDialog.showToast("Error loading data: $e");
+      ShowToastDialog.showToast("Error loading data: @error".trParams({'error': '$e'}));
     } finally {
       isLoading.value = false;
       update();
@@ -186,7 +186,7 @@ class OwnerOrderListController extends GetxController {
         }
       }
     } catch (e) {
-      ShowToastDialog.showToast("Error fetching orders: $e");
+      ShowToastDialog.showToast("Error fetching orders: @error".trParams({'error': '$e'}));
     } finally {
       isLoadingOrders.value = false;
       update();

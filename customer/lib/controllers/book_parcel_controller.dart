@@ -282,11 +282,16 @@ class BookParcelController extends GetxController {
 
   Future<void> pickScheduledTime(BuildContext context) async {
     final TimeOfDay? picked = await showTimePicker(context: context, initialTime: TimeOfDay.now());
-    if (picked != null) {
-      final formattedTime = picked.format(context);
-      scheduledTime.value = formattedTime;
-      scheduledTimeController.value.text = formattedTime;
-    }
+    if (picked != null && context.mounted) setScheduledTime(context, picked);
+  }
+
+  /// The chosen pickup time: shown as the app's language writes it, kept as
+  /// "HH:mm" (24 h, Latin digits) for [parseScheduledDateTime]. Until 23 Dec
+  /// 2026 the shown text was read back: in Arabic "9:05 م" has no "pm", so
+  /// a 21:05 pickup was booked for 09:05.
+  void setScheduledTime(BuildContext context, TimeOfDay picked) {
+    scheduledTime.value = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+    scheduledTimeController.value.text = picked.format(context);
   }
 
   void onCameraClick(BuildContext context) {

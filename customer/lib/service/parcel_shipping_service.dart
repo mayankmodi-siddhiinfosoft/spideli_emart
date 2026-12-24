@@ -149,7 +149,7 @@ class ParcelShippingService {
     String candidate = '';
     for (int attempt = 0; attempt < 4; attempt++) {
       final String suffix = List.generate(6, (_) => _alphabet[_random.nextInt(_alphabet.length)]).join();
-      candidate = 'SPD-${DateFormat('yyMMdd').format(DateTime.now())}-$suffix';
+      candidate = 'SPD-${DateFormat('yyMMdd', 'en_US').format(DateTime.now())}-$suffix';
       try {
         final snap = await _orders.where('trackingNumber', isEqualTo: candidate).limit(1).get();
         if (snap.docs.isEmpty) return candidate;

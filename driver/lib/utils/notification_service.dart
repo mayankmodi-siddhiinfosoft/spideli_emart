@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/app_update.dart';
 import 'package:driver/app/bonus_screen/driver_bonus_screen.dart';
 import 'package:driver/app/chat_screens/chat_screen.dart';
 import 'package:driver/app/wallet_screen/wallet_screen.dart';
@@ -740,6 +741,8 @@ class NotificationService {
 
   static void _routeTap(Map<String, dynamic>? data) {
     if (data == null || data.isEmpty) return;
+    // Client point 81: nothing opens over the "Update required" screen.
+    if (AppUpdate.blocking) return;
     String field(String key) => (data[key] ?? '').toString().trim();
     final String orderId = field('orderId').isNotEmpty ? field('orderId') : field('id');
     // A push about an order of a dispatched service (data.type order /

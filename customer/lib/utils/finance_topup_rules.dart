@@ -154,6 +154,13 @@ abstract final class FinanceTopups {
   /// app link out of the browser. Android reports neither (review).
   static bool cancelledLoad(int code) => code == -999 || code == 102;
 
+  /// Whether a main-frame load error [code] means the page took too long,
+  /// as the in-app browser's 60 s limit does (client point 64): iOS's
+  /// NSURLErrorTimedOut (-1001; a request's own limit is also 60 s) and
+  /// Android's ERROR_TIMEOUT (-8). The website may have been at work on it,
+  /// unlike a page that got no answer at all (offline, unreachable).
+  static bool timedOutLoad(int code) => code == -1001 || code == -8;
+
   /// The website's reason of a failed top-up [t] (`failureReason`), trimmed;
   /// null for any other status or without one. The Wallet tab shows it on
   /// the row (spec section 2: "the reason; the customer was not charged").

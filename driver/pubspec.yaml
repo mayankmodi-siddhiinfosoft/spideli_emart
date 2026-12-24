@@ -111,6 +111,8 @@ dependencies:
   geolocator: ^14.0.3
   flutter_google_places_hoc081098: ^2.0.0
   mobile_scanner: ^7.4.2
+  in_app_update: ^5.0.0
+  package_info_plus: ^10.2.2
 
 dependency_overrides:
   # flutter_html 3.0.0 (latest) calls html's private top-level `matches()`, which

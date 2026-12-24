@@ -1,3 +1,4 @@
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:country_code_picker/country_code_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:firebase_auth/firebase_auth.dart';
@@ -76,9 +77,12 @@ void main() async {
     );
   }
   await Preferences.initPref();
+  // intl's date names in every language, so dates can follow the app's.
+  await initializeDateFormatting();
   // The language of this start: the user's choice, else the admin's default
   // (spec F26). Read before the first screen.
   await AppLanguage.prepare();
+  LocalizationService.followInIntl(AppLanguage.startLocale);
   Get.put(ThemeController());
   await configEasyLoading();
   // The admin can close the app (spec F28): the setting, and the first screen.
@@ -133,8 +137,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           debugShowCheckedModeBanner: false,
           themeMode: themeController.themeMode,
           // Design-system themes (lib/themes/ds). Brand color is read from
-          // AppThemeData.primary300 (Firestore `app_driver_color`) and
-          // refreshed by DsBrandTheme below.
+          // AppThemeData.primary300 (the Drivers logo green, AppThemeData.logoBrand)
+          // and refreshed by DsBrandTheme below.
           theme: DsTheme.light(),
           darkTheme: DsTheme.dark(),
           highContrastTheme: DsTheme.lightHighContrast(),

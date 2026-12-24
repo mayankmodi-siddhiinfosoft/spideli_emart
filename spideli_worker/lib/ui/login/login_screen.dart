@@ -1,5 +1,6 @@
 import 'package:spideliworker/controller/login_controller.dart';
 import 'package:spideliworker/themes/ds/ds.dart';
+import 'package:spideliworker/ui/login/auth_language_button.dart';
 import 'package:spideliworker/utils/dark_theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
@@ -78,14 +79,25 @@ class LoginScreen extends StatelessWidget {
                   ),
                   Expanded(
                     child: SafeArea(
-                      child: Center(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(DsSpace.xxxl),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 440),
-                            child: DsCard(padding: const EdgeInsets.all(DsSpace.xxl), child: form),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Padding(padding: EdgeInsetsDirectional.only(top: DsSpace.sm, end: DsSpace.lg), child: AuthLanguageButton()),
                           ),
-                        ),
+                          Expanded(
+                            child: Center(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(DsSpace.xxxl),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 440),
+                                  child: DsCard(padding: const EdgeInsets.all(DsSpace.xxl), child: form),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -97,16 +109,28 @@ class LoginScreen extends StatelessWidget {
           return Scaffold(
             backgroundColor: c.background,
             body: SafeArea(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(l.gutter, DsSpace.xxxl, l.gutter, DsSpace.xxxl),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: DsFadeSlideIn.stagger([
-                    Center(child: ClipRRect(borderRadius: DsRadius.brXl, child: Image.asset("assets/images/app_logo.png", width: 180))),
-                    const DsGap(DsSpace.xxxl),
-                    form,
-                  ]),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // The language, before signing in: at the top end, above the logo.
+                  const Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Padding(padding: EdgeInsetsDirectional.only(top: DsSpace.xs, end: DsSpace.md), child: AuthLanguageButton()),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(l.gutter, DsSpace.sm, l.gutter, DsSpace.xxxl),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: DsFadeSlideIn.stagger([
+                          Center(child: ClipRRect(borderRadius: DsRadius.brXl, child: Image.asset("assets/images/app_logo.png", width: 180))),
+                          const DsGap(DsSpace.xxxl),
+                          form,
+                        ]),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           );

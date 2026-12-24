@@ -22,9 +22,9 @@
     <string>248496578266-almm73oio98umbj2lbalovsemeerpoba.apps.googleusercontent.com</string>
 
     <key>NSCameraUsageDescription</key>
-    <string>This app needs access to camera permission</string>
+    <string>Spideli uses the camera to scan QR codes, such as a Spideli user's code to send them money, a store's code or a parcel's, and to take photos such as your identity documents.</string>
     <key>NSContactsUsageDescription</key>
-    <string>Spideli uses your contacts only to fill in the name and phone number of the person you pick, for a parcel or a ride. They are not uploaded.</string>
+    <string>Spideli uses your contacts only to fill in the name and phone number of the person you pick, for a parcel, a ride or a money transfer. They are not uploaded.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
     <string>This app needs access to location when open and in the background.</string>
     <key>NSLocationAlwaysUsageDescription</key>
@@ -35,6 +35,8 @@
     <string>Used to capture audio for image picker plugin</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>This app needs access to your gallery photo.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Spideli adds a picture to your photos only when you choose to save it, such as your QR code to receive money.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>fetch</string>
@@ -44,7 +46,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Customer</string>
+	<string>Spideli</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

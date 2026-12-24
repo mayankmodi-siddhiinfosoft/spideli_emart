@@ -144,7 +144,7 @@ class DeliverOrderController extends GetxController {
       orderModel.value.status = previousStatus;
       _completing = false;
       ShowToastDialog.closeLoader();
-      TransactionGuard.show(e, refused: "The delivery could not be completed: ${e.toString()}");
+      TransactionGuard.show(e, refused: "The delivery could not be completed: @error".trParams({'error': e.toString()}));
       return;
     }
     orderModel.value.status = Constant.orderCompleted;

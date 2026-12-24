@@ -122,7 +122,7 @@ class ParcelOrderDetails extends StatelessWidget {
                                   child: DsInlineAlert(
                                     tone: DsTone.info,
                                     icon: Icons.schedule_rounded,
-                                    message: "Schedule Pickup time: ${controller.formatDate(controller.parcelOrder.value.senderPickupDateTime!)}".tr,
+                                    message: "${'Schedule Pickup time:'.tr} ${controller.formatDate(controller.parcelOrder.value.senderPickupDateTime!)}",
                                   ),
                                 ),
                               Padding(
@@ -340,7 +340,7 @@ class ParcelOrderDetails extends StatelessWidget {
                                         tone: DsTone.danger,
                                         icon: Icons.info_outline_rounded,
                                         message:
-                                            "Note : Admin commission will be debited from your wallet balance. \n \nAdmin commission will apply on your booking Amount minus Discount(if applicable).".tr,
+                                            "Note: Admin commission will be debited from your wallet balance.\n\nAdmin commission will apply on the shipping price minus Discount (if applicable).".tr,
                                       ),
                                     ),
                             ],

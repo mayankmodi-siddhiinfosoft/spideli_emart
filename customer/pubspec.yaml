@@ -110,6 +110,8 @@ dependencies:
   crypto: ^3.0.7
   file_picker: ^13.1.0
   flutter_contacts: 2.6.0 # read-only, for the in-app contact list (parcel sender / receiver, cab rider)
+  in_app_update: ^5.0.0
+  package_info_plus: ^10.2.2
 
 
 dependency_overrides:

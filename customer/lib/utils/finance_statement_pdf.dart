@@ -1,18 +1,26 @@
 import 'package:customer/utils/finance_rules.dart';
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/utils/print_language.dart';
 import 'package:customer/utils/receipt_signature.dart';
 
 /// The Spideli Finance account statement: header, totals per currency, and a
 /// table of the user's ledger transactions for the period (same fonts and
 /// greys as the order-history PDF, `order_history_pdf.dart`). [labels] holds
-/// the translated texts, so this builder stays free of GetX.
+/// the translated texts.
 class FinanceStatementPdf {
   FinanceStatementPdf._();
 
-  static final DateFormat _day = DateFormat('MMM dd, yyyy', 'en_US');
+  // The period's days in the document's language ("3 déc. 2026" in French,
+  // "Dec 03, 2026" in English): read while [PrintLanguage.run] holds a
+  // language the fonts can print (22 Dec emulator check).
+  static DateFormat get _day {
+    final String code = Get.locale?.languageCode ?? 'en';
+    return code == 'en' || !DateFormat.localeExists(code) ? DateFormat('MMM dd, yyyy', 'en_US') : DateFormat('d MMM yyyy', code);
+  }
   static final DateFormat _dateTime = DateFormat('yyyy-MM-dd HH:mm', 'en_US');
 
   /// Date & time | Reference | Type | Status | Amount.
@@ -21,6 +29,8 @@ class FinanceStatementPdf {
   /// The standard PDF fonts cover Latin-1 only (direction marks are dropped).
   static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.where((r) => r < 0x2066 || r > 0x2069).map((r) => r <= 0xFF ? r : 0x3F));
 
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic, for [label] and [typeLabel].
   static List<int> build({
     required String customerName,
     required DateTime from,
@@ -29,6 +39,17 @@ class FinanceStatementPdf {
     required String Function(String key) label,
     required String Function(String type) typeLabel,
     ReceiptSignature signature = ReceiptSignature.none,
+  }) =>
+      PrintLanguage.run(() => _build(customerName: customerName, from: from, to: to, rows: rows, label: label, typeLabel: typeLabel, signature: signature));
+
+  static List<int> _build({
+    required String customerName,
+    required DateTime from,
+    required DateTime to,
+    required List<StatementRow> rows,
+    required String Function(String key) label,
+    required String Function(String type) typeLabel,
+    required ReceiptSignature signature,
   }) {
     final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 18, style: PdfFontStyle.bold);
     final PdfFont headingFont = PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);

@@ -12,6 +12,10 @@ import 'package:customer/screen_ui/events/events_home_screen.dart';
 import 'package:customer/models/real_estate_model.dart';
 import 'package:customer/models/carpool_model.dart';
 import 'package:customer/screen_ui/carpool/carpool_home_screen.dart';
+import 'package:customer/models/commodities_model.dart';
+import 'package:customer/screen_ui/commodities/commodities_home_screen.dart';
+import 'package:customer/models/travel_model.dart';
+import 'package:customer/screen_ui/travel/travel_home_screen.dart';
 import 'package:customer/screen_ui/real_estate/property_details_screen.dart';
 import 'package:customer/screen_ui/real_estate/real_estate_home_screen.dart';
 import 'package:customer/utils/event_rules.dart';
@@ -268,6 +272,12 @@ class ServiceListController extends GetxController {
     } else if (isCarpoolFlag(sectionModel.serviceTypeFlag)) {
       // Spideli Carpool for people (OF3 a, APP-SPEC-CARPOOL-PEOPLE-2).
       Get.to(() => CarpoolHomeScreen(section: sectionModel));
+    } else if (isCommoditiesFlag(sectionModel.serviceTypeFlag)) {
+      // Spideli Commodities (APP-SPEC-CO-COMMODITIES 3.1; design D13).
+      Get.to(() => CommoditiesHomeScreen(section: sectionModel));
+    } else if (isTravelFlag(sectionModel.serviceTypeFlag)) {
+      // Spideli Travel (APP-SPEC-TR-TRAVEL 3.1; design T-D12).
+      Get.to(() => TravelHomeScreen(section: sectionModel));
     } else {
       Get.to(() => DashBoardScreen());
     }

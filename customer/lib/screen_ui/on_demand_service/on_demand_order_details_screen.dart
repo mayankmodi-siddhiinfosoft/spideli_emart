@@ -27,12 +27,16 @@ import 'package:customer/utils/receipt_signature.dart';
 /// Archetype F – booking detail: status hero, service recap, the people on
 /// the job (worker / provider) and the bill, with the payment actions.
 class OnDemandOrderDetailsScreen extends StatelessWidget {
-  const OnDemandOrderDetailsScreen({super.key, this.tag});
+  const OnDemandOrderDetailsScreen({super.key, this.tag, this.focusTasks = false});
 
   /// Registers the controller under this tag. A tapped push opens the
   /// booking with one (`OnDemandBookingOpener`), so it never reuses the
   /// controller of another booking's details screen that is already open.
   final String? tag;
+
+  /// Opened from a push about one of its tasks (client point 71): the screen
+  /// scrolls to the Tasks section.
+  final bool focusTasks;
 
   @override
   Widget build(BuildContext context) {
@@ -435,7 +439,7 @@ class OnDemandOrderDetailsScreen extends StatelessWidget {
                         ),
 
                         // The tasks of a job over several days.
-                        if (controller.onProviderOrder.value != null) TaskJobSection(order: controller.onProviderOrder.value!),
+                        if (controller.onProviderOrder.value != null) TaskJobSection(order: controller.onProviderOrder.value!, focus: focusTasks),
 
                         // Bill.
                         (controller.onProviderOrder.value?.status != Constant.orderCompleted || controller.onProviderOrder.value?.status != Constant.orderCancelled) &&

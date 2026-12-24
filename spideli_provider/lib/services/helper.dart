@@ -144,4 +144,4 @@ Widget _getFlatImageProvider(ImageProvider provider) {
   );
 }
 
-String? validateEmptyField(String? text) => text == null || text.isEmpty ? "This field can't be empty." : null;
+String? validateEmptyField(String? text) => text == null || text.isEmpty ? "This field can't be empty.".tr : null;

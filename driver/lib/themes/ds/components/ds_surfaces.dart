@@ -542,7 +542,7 @@ class DsSectionHeader extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          if (icon != null) ...[Icon(icon, size: 20, color: c.brand), const DsGap(DsSpace.sm)],
+          if (icon != null) ...[Icon(icon, size: 20, color: c.brandStrong), const DsGap(DsSpace.sm)],
           Expanded(
             child: Semantics(
               header: true,
@@ -686,7 +686,9 @@ class _Dot extends StatefulWidget {
   State<_Dot> createState() => _DotState();
 }
 
-class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
+// A pulse that stops and starts again (a paused subscription resumed) makes a
+// new controller: more than one ticker over the state's life (23 Dec 2026).
+class _DotState extends State<_Dot> with TickerProviderStateMixin {
   AnimationController? _c;
 
   @override

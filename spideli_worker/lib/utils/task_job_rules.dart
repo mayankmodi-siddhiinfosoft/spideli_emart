@@ -46,6 +46,9 @@ abstract final class TaskJob {
 
   /// Pushes (`dynamic_notification` templates of the same name).
   static const String eventTaskAdded = 'task_added';
+
+  /// A task moved to in progress (client point 71, 23 Dec 2026).
+  static const String eventTaskStarted = 'task_started';
   static const String eventTaskDone = 'task_done';
   static const String eventTaskComment = 'task_comment';
   static const String eventTaskPaymentDue = 'task_payment_due';

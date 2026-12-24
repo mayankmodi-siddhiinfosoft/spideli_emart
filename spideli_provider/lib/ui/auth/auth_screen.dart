@@ -1,4 +1,5 @@
 import 'package:spideliprovider/themes/ds/ds.dart';
+import 'package:spideliprovider/ui/auth/auth_language_button.dart';
 import 'package:spideliprovider/ui/login/login_screen.dart';
 import 'package:spideliprovider/ui/signUp/signup_screen.dart';
 import 'package:flutter/material.dart';
@@ -21,13 +22,31 @@ class AuthScreen extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(gradient: DsGradients.brand(context)),
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xxl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: DsFadeSlideIn.stagger([_brandBlock(context), const DsGap(DsSpace.huge), ..._actions(context), const DsGap(DsSpace.xl)]),
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // The language, before signing in: at the top end, above the logo.
+            const Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Padding(padding: EdgeInsetsDirectional.only(top: DsSpace.xs, end: DsSpace.md), child: AuthLanguageButton(onBrand: true)),
+            ),
+            Expanded(
+              // Centred when it fits, scrolled on a small phone or with large text.
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: DsSpace.xxl),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: DsFadeSlideIn.stagger([_brandBlock(context), const DsGap(DsSpace.huge), ..._actions(context), const DsGap(DsSpace.xl)]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -56,18 +75,31 @@ class AuthScreen extends StatelessWidget {
         Expanded(
           flex: 4,
           child: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Padding(
-                  padding: const EdgeInsets.all(DsSpace.xxxl),
-                  child: DsCard(
-                    padding: const EdgeInsets.all(DsSpace.xxl),
-                    color: c.surface,
-                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: DsFadeSlideIn.stagger(_actions(context, onGradient: false))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(padding: EdgeInsetsDirectional.only(top: DsSpace.sm, end: DsSpace.lg), child: AuthLanguageButton()),
+                ),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: Padding(
+                          padding: const EdgeInsets.all(DsSpace.xxxl),
+                          child: DsCard(
+                            padding: const EdgeInsets.all(DsSpace.xxl),
+                            color: c.surface,
+                            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: DsFadeSlideIn.stagger(_actions(context, onGradient: false))),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),

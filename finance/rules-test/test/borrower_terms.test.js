@@ -10,7 +10,22 @@
 // afterwards (the borrower, a voter, a lender, the guarantor), the agreement
 // of such a loan (its rate, 'custom', its count, the total bounded by the time
 // to the last date), the schedule of the pay-out (its count) and the offer
-// copy (the loan's terms).
+// copy (the loan's terms). F73 (APP-SPEC-F73-LOAN-DURATION-AND-INTEREST-TYPE
+// section 4, client point 73): interestType, how the rate is charged
+// ('per_duration': a year over the loan's days, as before; missing or
+// anything but 'one_time' means it, as the app reads it;
+// 'one_time': once on the amount, only where borrowerTerms.interestTypes
+// lists it) at a rate within that type's limits (minOneTimePercent /
+// maxOneTimePercent for one_time), and durationChoice (one of
+// borrowerTerms.durationMonths, the last date then within that many months
+// and durationMonths that many, or 'custom'). A yearly rate in a once-only
+// region, a day on the calendar with durationsOnly and a listed duration
+// beyond maxMonths are the app's checks, not the rules' (the heaviest
+// request is near the 1000-expression limit). On the
+// request, its copy and (interestType) its agreement only, never changed
+// afterwards; a one-time agreement at most principal + ceil(principal x
+// rate / 100) + 1 an installment. A loan of the 22 Dec 2026 test builds
+// (interestMode only) is read as its interestMode said.
 
 import { describe, it, beforeEach } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -45,6 +60,9 @@ const LENDING = `finance_settings/${REGION}_lending`;
 // Spec section 5's test region: 2 % to 15 % a year, at most 6 installments,
 // the last within 9 months, 10 days apart.
 const TERMS = { enabled: true, minInterestPercent: 2, maxInterestPercent: 15, maxInstallments: 6, maxMonths: 9, minDaysBetween: 10 };
+// F73 section 5's region: durations of 1, 3, 6 and 12 months (12 is beyond
+// maxMonths 9) or a day on the calendar, both types, once from 1 % to 25 %.
+const T73 = { ...TERMS, durationMonths: [1, 3, 6, 12], interestTypes: ['per_duration', 'one_time'], minOneTimePercent: 1, maxOneTimePercent: 25 };
 const FEES = {
   originationPercent: dbl(2), riskBand: 'poor', insurancePremiumPercent: dbl(5), insurerSharePercent: dbl(80),
   lenderCommissionPercent: dbl(10), lateFeePlatformSharePercent: dbl(50),
@@ -55,6 +73,13 @@ const at = (ms) => new Date(Date.now() + ms);
 /** The end of the day [days] from today, phone time: what the app writes as finalRepaymentDate. */
 function endOfDay(days) {
   const d = new Date(Date.now() + days * day);
+  d.setHours(23, 59, 59, 999);
+  return d;
+}
+/** The end of the day [months] months from today, phone time: the finalRepaymentDate of a listed duration (F73). */
+function endOfMonths(months) {
+  const d = new Date();
+  d.setMonth(d.getMonth() + months);
   d.setHours(23, 59, 59, 999);
   return d;
 }
@@ -202,7 +227,13 @@ async function copyOf(extra = {}) {
     loanId: L, groupId: l.groupId, visibility: l.visibility, regionId: REGION, amount: l.amount, currency: 'XAF', durationMonths: l.durationMonths, repaymentFrequency: l.repaymentFrequency,
     interestPercent: dbl(l.interestPercent ?? 0), purpose: 'business', scoreBand: 'fair', status: l.status, fundedAmount: l.fundedAmount, votes: l.votes,
     votingEndsAt: l.votingEndsAt ?? null, createdAt: l.createdAt, updatedAt: SERVER_TIME,
-    ...(l.termsChosenByBorrower ? { termsChosenByBorrower: true, installmentCount: l.installmentCount, finalRepaymentDate: l.finalRepaymentDate } : {}),
+    // F73: the app's copy carries the loan's interestType (from a 22 Dec 2026 loan's interestMode; 'per_duration' when it has
+    // neither) and its durationChoice when it has one.
+    ...(l.termsChosenByBorrower ? {
+      termsChosenByBorrower: true, installmentCount: l.installmentCount, finalRepaymentDate: l.finalRepaymentDate,
+      interestType: l.interestType ?? (l.interestMode === 'one_time' ? 'one_time' : 'per_duration'),
+      ...(l.durationChoice !== undefined ? { durationChoice: l.durationChoice } : {}),
+    } : {}),
     ...extra,
   };
   for (const k of Object.keys(data)) if (data[k] === undefined) delete data[k];
@@ -255,12 +286,18 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     const fair = { ...FEES, riskBand: 'fair', insurancePremiumPercent: dbl(4) };
     const heavy = { guarantor: { userId: CAROL, status: 'invited' }, status: 'guarantor_pending', fees: fair };
     allowed(await apply({ ...heavy, ...own({ n: 6, last: endOfDay(200) }) }), 'the borrower\'s terms');
+    // F73: a listed duration, charged once, in a region offering both (the most the rules read).
+    await setTerms(T73);
+    const listedOnce = { ...own({ n: 6, last: endOfMonths(6), months: 6 }), interestType: 'one_time', interestPercent: dbl(20), durationChoice: 6 };
+    allowed(await apply({ ...heavy, ...listedOnce }), 'the borrower\'s terms, 6 months listed, 20 % once (F73)');
+    allowed(await apply({ ...heavy, ...own({ n: 6, last: endOfDay(200) }), interestType: 'per_duration', durationChoice: 'custom' }), 'a custom date, a year (F73)');
     allowed(await apply(heavy), 'the region\'s terms');
     refused(await apply({ ...heavy, ...own({ rate: 16 }) }), 'above the highest rate');
     // Restricted for tontines only: fRestricted('loans') reads every part of it.
     const alice = baseDocs()[`users/${ALICE}`];
     await seed({ [`users/${ALICE}`]: { ...alice, financeRestriction: { status: 'restricted', reason: 'late', since: new Date(), scopes: ['tontines'] } } });
     allowed(await apply({ ...heavy, ...own({ n: 6, last: endOfDay(200) }) }), 'restricted for tontines: the borrower\'s terms');
+    allowed(await apply({ ...heavy, ...listedOnce }), 'restricted for tontines: 6 months listed, 20 % once (F73)');
     allowed(await apply(heavy), 'restricted for tontines: the region\'s terms');
     await seed({ [`users/${ALICE}`]: { ...alice, financeRestriction: { status: 'restricted', reason: 'late', since: new Date(), scopes: ['tontines', 'loans'] } } });
     refused(await apply({ ...heavy, ...own({ n: 6, last: endOfDay(200) }) }), 'restricted for loans too');
@@ -362,6 +399,8 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     ['installmentCount', () => 2], ['installmentCount', () => 4], ['installmentCount', () => DELETE],
     ['finalRepaymentDate', () => endOfDay(150)], ['finalRepaymentDate', () => DELETE],
     ['interestPercent', () => dbl(5)], ['interestPercent', () => dbl(14)], ['interestPercent', () => DELETE],
+    // F73: how the rate is charged and the duration picked (the loan has neither: a year, a day on the calendar).
+    ['interestType', () => 'one_time'], ['interestType', () => 'per_duration'], ['durationChoice', () => 3], ['durationChoice', () => 'custom'],
   ];
   async function termsLocked(who, writes, label) {
     for (const [k, v] of TAMPER) {
@@ -374,8 +413,8 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     allowed(await as(who).commit(batchOf(writes)), `${label}, the terms untouched`);
     const after = await read(app);
     assert.deepEqual(
-      ['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestPercent'].map((k) => String(after[k])),
-      ['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestPercent'].map((k) => String(before[k])),
+      ['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestPercent', 'interestType', 'durationChoice'].map((k) => String(after[k])),
+      ['termsChosenByBorrower', 'installmentCount', 'finalRepaymentDate', 'interestPercent', 'interestType', 'durationChoice'].map((k) => String(before[k])),
     );
   }
 
@@ -521,7 +560,7 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     refused(await sync(BOB, { finalRepaymentDate: endOfDay(120) }), 'another last date');
     refused(await sync(BOB, { termsChosenByBorrower: false }), 'termsChosenByBorrower false');
     refused(await sync(BOB, { interestPercent: dbl(12) }), 'another rate');
-    refused(await sync(BOB, { termsChosenByBorrower: undefined, installmentCount: undefined, finalRepaymentDate: undefined }), 'without them');
+    refused(await sync(BOB, { termsChosenByBorrower: undefined, installmentCount: undefined, finalRepaymentDate: undefined, interestType: undefined }), 'without them');
     refused(await sync(MALLORY), 'not part of the loan');
     allowed(await sync(BOB), 'a voter');
     const c = await read(offer);
@@ -538,7 +577,7 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     allowed(await sync(ALICE), 'the borrower, with the request');
     // A copy made by an older build: the terms added by the next merge.
     await seedLoan('funding');
-    const older = await copyOf({ termsChosenByBorrower: undefined, installmentCount: undefined, finalRepaymentDate: undefined });
+    const older = await copyOf({ termsChosenByBorrower: undefined, installmentCount: undefined, finalRepaymentDate: undefined, interestType: undefined });
     await seed({ [offer]: { ...older, updatedAt: new Date() } });
     refused(await sync(BOB, { installmentCount: 5 }), 'added, but another count');
     allowed(await sync(BOB), 'added by a lender\'s merge');
@@ -549,6 +588,8 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     refused(await sync(BOB, { installmentCount: 3 }), 'a count');
     refused(await sync(BOB, { termsChosenByBorrower: true }), 'termsChosenByBorrower true');
     refused(await sync(BOB, { finalRepaymentDate: endOfDay(90) }), 'a last date');
+    refused(await sync(BOB, { interestType: 'one_time' }), 'a rate charged once (F73)');
+    refused(await sync(BOB, { durationChoice: 6 }), 'a duration picked (F73)');
     allowed(await sync(BOB, { termsChosenByBorrower: false, installmentCount: null, finalRepaymentDate: null }), 'false and nulls (a model\'s defaults)');
     allowed(await sync(BOB, { interestPercent: dbl(9) }), 'its rate is display only, as before');
     // A Loan Centre loan with the borrower's terms, published by the panel with them.
@@ -557,5 +598,204 @@ describe('F38: the borrower chooses the loan\'s terms', () => {
     allowed(await as(MALLORY).query('loan_offers', { where: [['visibility', '==', 'public'], ['status', '==', 'funding']] }), 'listed with its terms');
     refused(await as(ALICE).commit(batchOf([update(offer, { fundedAmount: 0, installmentCount: 2, updatedAt: SERVER_TIME })])), 'published: the count');
     allowed(await as(ALICE).commit(batchOf([update(offer, { fundedAmount: 0, updatedAt: SERVER_TIME })])), 'published: the app\'s update');
+  });
+
+  // ---- F73: how the rate is charged (interestType) and the duration picked (durationChoice) ----
+
+  it('F73: the spec\'s example: 250 000 XAF, 6 months listed, 3 installments, 20 % once', async () => {
+    await setTerms(T73);
+    const id = newKey();
+    // durationMonths 6, as the app writes it (LoanCalculator.monthsUntil, by days).
+    const example = { ...own({ n: 3, last: endOfMonths(6), rate: 20, months: 6 }), amount: 250000, interestType: 'one_time', durationChoice: 6 };
+    allowed(await as(ALICE).commit(batchOf([application(example, id)])), 'the example');
+    const l = await read(`loan_applications/${id}`);
+    assert.deepEqual([l.interestType, l.durationChoice, l.interestPercent, l.installmentCount, l.durationMonths], ['one_time', 6, 20, 3, 6]);
+    refused(await apply({ ...example, interestType: 'per_duration' }), '20 % a year: above the yearly 15 %');
+    refused(await apply({ ...example, interestMode: 'one_time', interestType: undefined }), 'the 22 Dec test builds\' interestMode: no longer written');
+    refused(await apply({ ...example, interestMode: 'one_time' }), 'interestMode beside interestType');
+  });
+
+  it('F73: each type within its own limits; once only where the region offers it', async () => {
+    await setTerms(T73);
+    allowed(await apply({ ...own(), interestType: 'one_time' }), '8 % once');
+    allowed(await apply({ ...own({ rate: 1 }), interestType: 'one_time' }), 'the lowest one-time rate');
+    allowed(await apply({ ...own({ rate: 25 }), interestType: 'one_time' }), 'the highest one-time rate, above the yearly 15 %');
+    refused(await apply({ ...own({ rate: 0.99 }), interestType: 'one_time' }), 'once: below 1 %');
+    refused(await apply({ ...own({ rate: 25.01 }), interestType: 'one_time' }), 'once: above 25 %');
+    allowed(await apply({ ...own({ rate: 2 }), interestType: 'per_duration' }), 'the lowest yearly rate, said');
+    refused(await apply({ ...own({ rate: 1.5 }), interestType: 'per_duration' }), 'a year: below 2 %, though within the one-time limits');
+    refused(await apply({ ...own({ rate: 16 }), interestType: 'per_duration' }), 'a year: above 15 %');
+    allowed(await apply(own()), 'without it: a year, as before');
+    allowed(await apply({ ...CENTRE, ...own({ rate: 20 }), interestType: 'one_time' }), 'the Loan Centre, 20 % once');
+    // Anything but 'one_time' is a yearly rate, as the app reads it: the yearly limits hold.
+    for (const other of ['duration', 'monthly', '', 5, null, true]) {
+      allowed(await apply({ ...own(), interestType: other }), `interestType ${JSON.stringify(other)}: a year`);
+      refused(await apply({ ...own({ rate: 20 }), interestType: other }), `interestType ${JSON.stringify(other)}: 20 %, above the yearly 15 %`);
+    }
+    refused(await apply({ interestType: 'per_duration' }), 'the region\'s terms with interestType');
+    refused(await apply({ interestType: 'one_time' }), 'the region\'s terms, charged once');
+    // The region offers a year only: listed so, an empty list, none listed (F38's region).
+    for (const [terms, label] of [[{ ...T73, interestTypes: ['per_duration'] }, 'listed'], [{ ...T73, interestTypes: [] }, 'an empty list'], [TERMS, 'no list']]) {
+      await setTerms(terms);
+      refused(await apply({ ...own(), interestType: 'one_time' }), `a year only (${label}): once refused`);
+      allowed(await apply({ ...own(), interestType: 'per_duration' }), `a year only (${label})`);
+      allowed(await apply(own()), `a year only (${label}), without the field`);
+    }
+    // Once only, the yearly limits kept: the app offers no yearly rate, the
+    // rules do not check the list for it (the heaviest request is near the
+    // 1000-expression limit); the yearly limits still hold.
+    await setTerms({ ...T73, interestTypes: ['one_time'] });
+    allowed(await apply({ ...own(), interestType: 'per_duration' }), 'once only, yearly limits kept: a year within them (the app\'s check)');
+    refused(await apply({ ...own({ rate: 16 }), interestType: 'per_duration' }), 'once only, yearly limits kept: above them');
+    // Once only without the yearly limits: a year refused, its field missing too.
+    const { maxInterestPercent, ...noYearly } = T73;
+    await setTerms({ ...noYearly, interestTypes: ['one_time'] });
+    refused(await apply({ ...own(), interestType: 'per_duration' }), 'once only: a year refused');
+    refused(await apply(own()), 'once only: without the field (a year)');
+    allowed(await apply({ ...own({ rate: 20 }), interestType: 'one_time' }), 'once only, no yearly highest rate');
+    // Offered without a highest one-time rate (or as text): refused.
+    const { maxOneTimePercent, ...noOnce } = T73;
+    await setTerms(noOnce);
+    refused(await apply({ ...own(), interestType: 'one_time' }), 'no highest one-time rate');
+    allowed(await apply(own()), 'there, a year');
+    await setTerms({ ...T73, maxOneTimePercent: '25' });
+    refused(await apply({ ...own(), interestType: 'one_time' }), 'the highest one-time rate as text');
+    // The lowest one-time rate missing: 0.
+    const { minOneTimePercent, ...noLowOnce } = T73;
+    await setTerms(noLowOnce);
+    allowed(await apply({ ...own({ rate: 0 }), interestType: 'one_time' }), 'no lowest one-time rate: 0 %');
+  });
+
+  it('F73: a listed duration ends within that many months, durationMonths that many; a day on the calendar within the region\'s months', async () => {
+    await setTerms(T73);
+    // durationMonths that many, as the app writes it for a listed duration.
+    allowed(await apply({ ...own({ n: 3, last: endOfMonths(3), months: 3 }), durationChoice: 3 }), '3 months');
+    allowed(await apply({ ...own({ n: 1, last: endOfMonths(1), months: 1 }), durationChoice: 1 }), '1 month, in one go');
+    allowed(await apply({ ...own({ n: 1, last: at(31 * day + day - H), months: 1 }), durationChoice: 1 }), '1 month: just inside 31 days + 1 day');
+    refused(await apply({ ...own({ n: 1, last: at(31 * day + day + H), months: 1 }), durationChoice: 1 }), '1 month: a last date beyond 31 days + 1 day');
+    refused(await apply({ ...own({ last: endOfMonths(6), months: 3 }), durationChoice: 3 }), '3 months listed, the last date 6 months ahead');
+    refused(await apply({ ...own({ n: 3, last: endOfMonths(3), months: 4 }), durationChoice: 3 }), '3 months listed, durationMonths 4');
+    refused(await apply({ ...own({ last: endOfMonths(2), months: 2 }), durationChoice: 2 }), '2 months: not listed');
+    // 12 months, beyond the region's 9 but in the admin's own list: the app
+    // does not offer it; the rules hold it to its 12 months (expression cost).
+    allowed(await apply({ ...own({ n: 1, last: endOfMonths(12), months: 12 }), durationChoice: 12 }), '12 months: listed beyond the region\'s 9 (the app\'s check)');
+    refused(await apply({ ...own({ n: 1, last: endOfMonths(13), months: 12 }), durationChoice: 12 }), '12 months listed, the last date 13 months ahead');
+    for (const bad of ['3', dbl(3.5), 0, -3, null, 'Custom', true]) refused(await apply({ ...own({ last: endOfMonths(3), months: 3 }), durationChoice: bad }), `durationChoice ${JSON.stringify(bad)}`);
+    allowed(await apply({ ...own(), durationChoice: 'custom' }), 'a day on the calendar');
+    allowed(await apply(own()), 'without it (an F38 app): a day on the calendar');
+    refused(await apply({ durationChoice: 3 }), 'the region\'s terms with durationChoice');
+    refused(await apply({ durationChoice: 'custom' }), 'the region\'s terms with custom');
+    // Only the listed durations: the app shows no calendar; the rules leave
+    // that to it (the heaviest request is near the 1000-expression limit), a
+    // day on the calendar is still held to the region's months.
+    await setTerms({ ...T73, durationsOnly: true });
+    allowed(await apply({ ...own(), durationChoice: 'custom' }), 'only the list: custom (the app\'s check)');
+    refused(await apply({ ...own({ last: endOfDay(300) }), durationChoice: 'custom' }), 'only the list: custom beyond the region\'s months');
+    allowed(await apply({ ...own({ last: endOfMonths(6), months: 6 }), durationChoice: 6 }), 'only the list: 6 months');
+    await setTerms({ ...T73, durationsOnly: false });
+    allowed(await apply({ ...own(), durationChoice: 'custom' }), 'durationsOnly false: custom');
+    // A region that lists none (F38): only the calendar.
+    await setTerms(TERMS);
+    refused(await apply({ ...own({ last: endOfMonths(3), months: 3 }), durationChoice: 3 }), 'no list: 3 months');
+    allowed(await apply({ ...own(), durationChoice: 'custom' }), 'no list: custom');
+    await setTerms({ ...TERMS, durationsOnly: true });
+    refused(await apply({ ...own({ last: endOfMonths(3), months: 3 }), durationChoice: 3 }), 'only the list, but none listed: no listed duration');
+  });
+
+  it('F73: nobody changes the type or the duration after the request, the borrower included', async () => {
+    await setTerms(T73);
+    const picked = { interestType: 'one_time', interestPercent: dbl(20), durationChoice: 6, finalRepaymentDate: endOfMonths(6) };
+    await seedLoan('voting', picked);
+    const changes = [['interestType', 'per_duration'], ['interestType', DELETE], ['durationChoice', 3], ['durationChoice', 'custom'], ['durationChoice', DELETE]];
+    for (const [who, label] of [[ALICE, 'the borrower'], [BOB, 'a voter'], [CAROL, 'a voter'], [MALLORY, 'a stranger']]) {
+      for (const [k, v] of changes) refused(await as(who).commit(batchOf([update(app, { [k]: v, updatedAt: SERVER_TIME })])), `${label}: ${k} ${v === DELETE ? 'removed' : `to ${v}`}`);
+    }
+    refused(await as(ALICE).commit(batchOf([update(app, { status: 'cancelled', cancelledAt: SERVER_TIME, durationChoice: 3, updatedAt: SERVER_TIME })])), 'the borrower, with a cancel');
+    refused(await as(ALICE).commit(batchOf([update(app, { documents: union({ name: 'Bill', storagePath: `loan_documents/${ALICE}/${L}/bill.pdf` }), interestType: 'per_duration', updatedAt: SERVER_TIME })])),
+      'the borrower, with a document');
+    refused(await as(BOB).commit(batchOf([
+      create(`loan_votes/${L}_${BOB}`, { loanId: L, voterId: BOB, approve: true, comment: '', at: SERVER_TIME }),
+      update(app, { 'votes.yes': inc(1), interestType: 'per_duration', updatedAt: SERVER_TIME }),
+    ])), 'a voter, with a vote');
+    await seedLoan('funding', picked);
+    refused(await as(BOB).commit(batchOf(patch(await fund(BOB, 5000), app, (d) => ({ ...d, durationChoice: 'custom' })))), 'a lender, with a funding');
+    await seedLoan('guarantor_pending', { ...picked, guarantor: { userId: CAROL, status: 'invited' } });
+    refused(await as(CAROL).commit(batchOf([update(app, {
+      'guarantor.status': 'accepted', 'guarantor.acceptedAt': SERVER_TIME, 'guarantor.respondedAt': SERVER_TIME,
+      'guarantor.noteText': 'I, Carol C, agree to be the guarantor of the loan of 20 000 XAF requested by Alice A on Spideli Finance.',
+      'guarantor.signatureName': 'Carol C', 'guarantor.signaturePath': `loan_guarantors/${L}/${CAROL}/signature.png`, status: 'submitted', interestType: 'per_duration', updatedAt: SERVER_TIME,
+    })])), 'the guarantor, with the acceptance');
+    const l = await read(app);
+    assert.deepEqual([l.interestType, l.durationChoice], ['one_time', 6]);
+  });
+
+  it('F73: the agreement of a loan charged once: the rate of the principal, whatever the days; its type the loan\'s', async () => {
+    // 1 month, in one go, 8 % once: 20 000 + 1 600; the bound 20 000 + 1 600 + 1.
+    const oneMonth = { ...own({ n: 1, last: endOfDay(30) }), interestType: 'one_time' };
+    const once = (fields) => (l) => ownAgreement(l, { interestType: 'one_time', total: 21600, ...fields });
+    await seedLoan('funding', {}, oneMonth);
+    const loan = await read(app);
+    assert.ok(21600 > bound(loan), 'the yearly bound (about 20 140) would refuse it');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ total: 21602 }) }))), 'one above the bound');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ interestType: 'per_duration' }) }))), 'stated as a year');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ interestType: undefined }) }))), 'without it (an older app as the last funder)');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ interestType: 'duration' }) }))), 'the 22 Dec value');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ interestMode: 'one_time' }) }))), 'with the 22 Dec field beside it');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ annualInterestPercent: dbl(9), total: 21800 }) }))), 'another rate');
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ total: 21601 }) }))), 'the bound itself');
+    assert.equal((await read(`loan_agreements/${L}`)).interestType, 'one_time');
+    // The spec's rate, 20 % once over 6 months listed in 3 installments: 20 000 + 4 000, then the pay-out.
+    await reset(T73);
+    await seedLoan('funding', {}, { ...own({ rate: 20, n: 3, last: endOfMonths(6) }), interestType: 'one_time', durationChoice: 6 });
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ total: 24000 }) }))), '3 installments, the app\'s total');
+    allowed(await as(ALICE).commit(batchOf(await accept())), 'paid out with its 3 lines');
+    assert.equal((await read(app)).outstandingAmount, 24000);
+    // A year: the agreement may say so, never 'one_time'; the yearly bound as before.
+    await reset();
+    await seedLoan('funding', {}, { ...own(), interestType: 'per_duration' });
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: (l) => ownAgreement(l, { interestType: 'one_time' }) }))), 'a yearly loan stated as charged once');
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: (l) => ownAgreement(l, { interestType: 'per_duration', total: 21600 }) }))), 'a yearly loan at the one-time total');
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: (l) => ownAgreement(l, { interestType: 'per_duration' }) }))), 'a year, said');
+    // An older loan (neither field): its agreement with or without 'per_duration'.
+    await reset();
+    await seedLoan('funding');
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: (l) => ownAgreement(l, { interestType: 'per_duration' }) }))), 'an older loan, the new app');
+    // A loan of the 22 Dec 2026 test builds (interestMode 'one_time' only): read as charged once.
+    await reset();
+    await seedLoan('funding', {}, { ...own({ n: 1, last: endOfDay(30) }), interestMode: 'one_time' });
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({ interestType: 'per_duration' }) }))), 'a 22 Dec loan: stated as a year');
+    allowed(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: once({}) }))), 'a 22 Dec loan: charged once, said in interestType');
+    // A loan with the region's terms: never.
+    await reset();
+    await seedLoan('funding', {}, null);
+    refused(await as(BOB).commit(batchOf(await fund(BOB, 20000, { agreement: (l) => regionAgreement(l, { interestType: 'per_duration' }) }))), 'the region\'s terms with it');
+  });
+
+  it('F73: the copy states the loan\'s interestType and durationChoice', async () => {
+    await seedLoan('voting', { interestType: 'one_time', durationChoice: 6, finalRepaymentDate: endOfMonths(6) });
+    refused(await sync(BOB, { interestType: 'per_duration' }), 'another type');
+    refused(await sync(BOB, { interestType: undefined }), 'without it: a year, not the loan\'s');
+    refused(await sync(BOB, { durationChoice: 3 }), 'another duration');
+    refused(await sync(BOB, { durationChoice: 'custom' }), 'custom, not the loan\'s');
+    refused(await sync(BOB, { durationChoice: undefined }), 'without the duration');
+    refused(await sync(BOB, { interestMode: 'one_time' }), 'the 22 Dec field');
+    allowed(await sync(BOB), 'the loan\'s');
+    const c = await read(offer);
+    assert.deepEqual([c.interestType, c.durationChoice], ['one_time', 6]);
+    refused(await as(ALICE).commit(batchOf([update(offer, { interestType: 'per_duration', updatedAt: SERVER_TIME })])), 'the type changed later, by the borrower');
+    refused(await as(BOB).commit(batchOf([update(offer, { durationChoice: 12, updatedAt: SERVER_TIME })])), 'the duration changed later');
+    // An older loan (neither) and its copy from before F73: a year, no duration.
+    await seedLoan('voting');
+    await seed({ [offer]: { ...(await copyOf({ interestType: undefined })), updatedAt: new Date() } });
+    allowed(await sync(BOB), 'an older loan: per_duration, no duration');
+    refused(await sync(BOB, { interestType: 'one_time' }), 'an older loan: one_time');
+    refused(await sync(BOB, { durationChoice: 'custom' }), 'an older loan: a duration it does not have');
+    // A loan of the 22 Dec 2026 test builds (interestMode 'one_time') and its copy from then
+    // (interestMode, no interestType): the new copy says one_time.
+    await seedLoan('voting', { interestMode: 'one_time' });
+    await seed({ [offer]: { ...(await copyOf({ interestType: undefined })), interestMode: 'one_time', updatedAt: new Date() } });
+    refused(await sync(BOB, { interestType: 'per_duration' }), 'a 22 Dec loan: per_duration');
+    allowed(await sync(BOB), 'a 22 Dec loan: one_time');
+    assert.equal((await read(offer)).interestType, 'one_time');
   });
 });

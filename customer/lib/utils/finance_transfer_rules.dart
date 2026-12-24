@@ -50,7 +50,8 @@ class FeeRule {
 
 /// Where money can be sent.
 abstract final class TransferChannel {
-  /// Another Spideli user, found by email or phone.
+  /// Another Spideli user, found by email or phone, or by their QR code
+  /// ([TransferQr], client point 63).
   static const String internal = 'internal';
   static const String mobileMoney = 'mobile_money';
   static const String wave = 'wave';
@@ -154,6 +155,23 @@ abstract final class RecipientCheck {
 
   static String normalizePhone(String v) => v.replaceAll(RegExp(r'[\s\-().]'), '');
 
+  /// A number picked from the phone's contacts, as the Phone field takes it
+  /// (client point 63): digits, `00` read as `+`. A `+` number stays as it
+  /// is; a national number gets [dialCode] (the sender's own `countryCode`)
+  /// in front, unless it starts with 0: the app cannot tell where a trunk
+  /// prefix ends, so that one is left as typed and the lookup prefers the
+  /// sender's country ([RecipientMatch.phoneMatches]). Empty without digits.
+  static String contactPhone(String raw, {String? dialCode}) {
+    String value = raw.trim().replaceAll(RegExp(r'[^\d+]'), '');
+    if (value.startsWith('00')) value = '+${value.substring(2)}';
+    final bool international = value.startsWith('+');
+    final String digits = value.replaceAll('+', '');
+    if (digits.isEmpty) return '';
+    if (international) return '+$digits';
+    final String code = (dialCode ?? '').replaceAll(RegExp(r'\D'), '');
+    return code.isNotEmpty && !digits.startsWith('0') ? '+$code$digits' : digits;
+  }
+
   /// IBAN check digits (ISO 13616, mod 97).
   static bool iban(String v) {
     final s = v.replaceAll(RegExp(r'\s'), '').toUpperCase();
@@ -178,6 +196,35 @@ abstract final class RecipientCheck {
   }
 
   static bool holderName(String v) => v.trim().length >= 3;
+}
+
+/// The QR code of a Spideli user, to be sent money (client point 63):
+/// `SPDPAY:` + the account's uid, in the style of the event tickets'
+/// `SPDEVT:`. It holds the account id only, never a name, phone, e-mail,
+/// amount or currency: scanning it finds the account in `users` with the
+/// same checks as an e-mail or phone ([RecipientMatch.pick]), and the name
+/// the sender sees is the account's, never anything read from a code.
+abstract final class TransferQr {
+  static const String prefix = 'SPDPAY:';
+
+  /// A Firebase Auth uid: letters, digits, `_` and `-`, 128 at most.
+  static final RegExp _id = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+
+  /// The text of [uid]'s code.
+  static String payload(String uid) => '$prefix$uid';
+
+  /// Whether [id] can be an account id (a `users` document id).
+  static bool validId(String? id) => id != null && _id.hasMatch(id);
+
+  /// The account id a scanned [raw] text holds, or null when it is not a
+  /// Spideli pay code (a store's or a parcel's code, a ticket, a link, a
+  /// phone number, a later format).
+  static String? uidOf(String? raw) {
+    final String text = (raw ?? '').trim();
+    if (!text.startsWith(prefix)) return null;
+    final String id = text.substring(prefix.length);
+    return validId(id) ? id : null;
+  }
 }
 
 /// Statuses of a transfer (`money_transfers`) or a bill payment (`utility_payment_requests`).
@@ -390,33 +437,65 @@ class TransferRecipient {
 }
 
 /// Finding the recipient of an internal transfer in `users` (by email or
-/// phone: `countryCode` + `phoneNumber`, the number stored without it).
+/// phone: `countryCode` + `phoneNumber`, the number stored without it, or
+/// with it after a `+` as phone sign-ups store it; or by the account id of
+/// a scanned QR code, [TransferQr]).
 abstract final class RecipientMatch {
   static String _digits(String v) => v.replaceAll(RegExp(r'\D'), '');
 
+  /// A number written with its country code: `+237…` or `00237…`.
+  static bool _withCode(String v) => v.trim().startsWith('+') || v.trim().startsWith('00');
+
   /// The `phoneNumber` values a typed [phone] may be stored as: the number
-  /// as typed (digits, with and without +) and, when it starts with a
-  /// country code, without its first 1, 2 or 3 digits. At most 10 (a
-  /// Firestore `in` filter).
-  static List<String> phoneCandidates(String phone) {
-    final String d = _digits(phone);
+  /// as typed (digits, with and without +; `00` read as +) and, when it
+  /// starts with a country code, without its first 1, 2 or 3 digits. A
+  /// national number may also be stored with the sender's [countryCode]
+  /// after a `+` (phone sign-ups: `+237699…`, client point 63), without its
+  /// leading 0 and with it (the 0 is part of the number in Côte d'Ivoire,
+  /// Congo or Gabon: `+2250708…`). At most 10 (a Firestore `in` filter).
+  static List<String> phoneCandidates(String phone, {String? countryCode}) {
+    final String typed = _digits(phone);
+    // 00 is the + of a number typed with its country code, as phoneMatches reads it.
+    final bool zeroZero = phone.trim().startsWith('00');
+    final String d = zeroZero ? typed.substring(2) : typed;
     if (d.isEmpty) return const [];
     final out = <String>{d, '+$d', if (d.startsWith('0')) d.substring(1)};
     for (int n = 1; n <= 3; n++) {
       if (d.length - n >= 6) out.add(d.substring(n));
     }
+    final String code = _digits(countryCode ?? '');
+    final String national = d.replaceFirst(RegExp(r'^0+'), '');
+    if (code.isNotEmpty && national.isNotEmpty && !_withCode(phone)) {
+      out.add('+$code$national');
+      if (national != d) out.add('+$code$d');
+    }
+    // A number stored with its 00, as typed.
+    if (zeroZero) out.add(typed);
     return out.take(10).toList();
   }
 
   /// The users (id, data) that match [phone]: with a country code, the
-  /// whole number must match `countryCode + phoneNumber`; without one, the
-  /// stored number, preferring the sender's [countryCode].
+  /// whole number must match `countryCode + phoneNumber` (or the stored
+  /// `+…` number itself); without one, the stored number without its
+  /// country code, preferring the sender's [countryCode].
   static List<(String, Map<String, dynamic>)> phoneMatches(List<(String, Map<String, dynamic>)> users, String phone, {String? countryCode}) {
     final String typed = _digits(phone);
     final bool international = phone.trim().startsWith('+') || phone.trim().startsWith('00');
     final String full = phone.trim().startsWith('00') ? typed.substring(2) : typed;
-    String whole(Map<String, dynamic> u) => _digits('${u['countryCode'] ?? ''}${u['phoneNumber'] ?? ''}');
-    String local(Map<String, dynamic> u) => _digits('${u['phoneNumber'] ?? ''}').replaceFirst(RegExp(r'^0+'), '');
+    String stored(Map<String, dynamic> u) => '${u['phoneNumber'] ?? ''}'.trim();
+    // A number stored with its code (`+237…`, `00237…`): its digits are
+    // already the whole number; adding `countryCode` gave the code twice.
+    String own(Map<String, dynamic> u) => stored(u).startsWith('00') ? _digits(stored(u)).substring(2) : _digits(stored(u));
+    String whole(Map<String, dynamic> u) => _withCode(stored(u)) ? own(u) : _digits('${u['countryCode'] ?? ''}${stored(u)}');
+    String local(Map<String, dynamic> u) {
+      String d = _digits(stored(u));
+      if (_withCode(stored(u))) {
+        final String code = _digits('${u['countryCode'] ?? ''}');
+        d = own(u);
+        if (code.isNotEmpty && d.startsWith(code)) d = d.substring(code.length);
+      }
+      return d.replaceFirst(RegExp(r'^0+'), '');
+    }
     final matches = users.where((u) {
       if (international) return whole(u.$2) == full;
       return whole(u.$2) == typed || local(u.$2) == typed.replaceFirst(RegExp(r'^0+'), '');
@@ -427,8 +506,9 @@ abstract final class RecipientMatch {
     return same.isEmpty ? matches : same;
   }
 
-  /// The recipient among [found] (users matching the email or phone), or a
-  /// refusal: `recipient_not_found` (none, inactive, not a customer),
+  /// The recipient among [found] (users matching the email or phone, or the
+  /// account a QR code names), or a refusal: `recipient_not_found` (none,
+  /// inactive, not a customer),
   /// `recipient_ambiguous` (several), `self_transfer`.
   static ({TransferRecipient? recipient, String? reason}) pick(List<(String, Map<String, dynamic>)> found, String senderUid) {
     final usable = found.where((u) => u.$2['active'] != false && (u.$2['role'] == null || u.$2['role'] == 'customer' || u.$2['role'] == 'user')).toList();
@@ -452,8 +532,10 @@ class TransferDraft {
   final int amount;
   final int fee;
 
-  /// The recipient as stored (`email` | `phone` | `operator` + `number` |
-  /// `number` | `bankCode` + `bankName` + `holderName` + `accountNumber` + `accountMasked`).
+  /// The recipient as stored (`email` | `phone` | `userId` (a Spideli user
+  /// found by their QR code, client point 63: no detail is shown) |
+  /// `operator` + `number` | `number` | `bankCode` + `bankName` +
+  /// `holderName` + `accountNumber` + `accountMasked`).
   final Map<String, dynamic> recipient;
   final String recipientName;
 

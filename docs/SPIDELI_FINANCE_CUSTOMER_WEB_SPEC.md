@@ -414,7 +414,7 @@ One open application (not approved / rejected) per user.
 | `recipientId` | internal only |
 | `participantIds` | `[senderId, recipientId]` (internal) / `[senderId]` (external) |
 | `channel` | `internal` \| `mobile_money` \| `wave` \| `bank` |
-| `recipient` | internal `{ email }` or `{ phone }`; Mobile Money `{ operator, number, name? }`; Wave `{ number, name? }`; bank `{ bankCode, bankName, holderName, accountNumber, accountMasked }` |
+| `recipient` | internal `{ email }`, `{ phone }` or `{ userId }` (found by their QR code, client point 63: nothing else to show); Mobile Money `{ operator, number, name? }`; Wave `{ number, name? }`; bank `{ bankCode, bankName, holderName, accountNumber, accountMasked }` |
 | `recipientName`, `recipientVerified` | internal: the Spideli user's name, `true`; external: `false` until the admin confirms |
 | `currency, amount, fee, total, receiveAmount, note` | `total = amount + fee` |
 | `funding` | `{ method, reference? }` |
@@ -423,7 +423,7 @@ One open application (not approved / rejected) per user.
 | `cancelRequested, cancelRequestedAt` | C (external, before the admin starts) |
 | `adminLockedAt, providerReference, reason` | A |
 
-**`transfer_beneficiaries/ben_{uid}_{channel}_{key}`** (C): `userId, channel, displayName, detail (masked), recipient, createdAt, lastUsedAt` — the owner may delete.
+**`transfer_beneficiaries/ben_{uid}_{channel}_{key}`** (C): `userId, channel, displayName, detail (masked), recipient, createdAt, lastUsedAt` — the owner may delete. A Spideli user saved from their QR code: `recipient { userId }`, `detail ""`, `key` = their uid (as for an e-mail or phone).
 
 **`utility_billers/{billerId}`** (A): `name, category, country, currency, order, published, accountLabel, accountHint, accountPattern (regex), amountType ("due" | "open" | "packages"), lookup (bool), partialPayment (bool), packages [{ code, name, amount }], min, max, feePercent, feeFixed, feeMax`.
 
@@ -1021,6 +1021,7 @@ The operation page (`/finance/wallet/operations/:id`) follows the status live: "
 
 1. Choose From and To currencies (`convert.currencies`) and the amount, from the From wallet.
 2. Rate = the newest `exchange_rate_snapshots` where `pair == "{from}_{to}"`, else the inverse pair (rate = 1 / rate). Its `observedAt` must be newer than `maxRateAgeHours`; otherwise "No exchange rate is available for these currencies right now."
+   - **Rates list (client point 67, 16 Dec 2026; the mobile app has it)**: under the form, a section "Exchange rates" lists, kept current, one row per other currency of `convert.currencies`, each against From: the newest snapshot of the pair or its inverse as in step 2 (rate > 0, a Timestamp `observedAt`, upper-case `from` / `to`, never a cross rate through a third currency; on a tie of `observedAt`, the pair, as the conversion takes it), whatever its age. A row reads "1 EUR" | "655.957 XAF" (the stronger currency first, up to 6 decimals, thousands spaced; the summary and the confirmation write the rate the same way: "1 EUR = 655.957 XAF") with "Source: {source} · {age}" (minutes or hours, the date and time after 48 h). A snapshot older than `maxRateAgeHours` stays listed with the chip "Too old to convert" (amber, in words) and cannot be converted at; a pair with no snapshot reads "{x} / {From}" and "No exchange rate is published yet.". A click on a row sets To. Footnote: "Tap a rate to convert into that currency." (fr "Appuyez sur un taux pour convertir dans cette devise.", ar "اضغط على سعر للتحويل إلى هذه العملة."; "Too old to convert": fr "Trop ancien", ar "قديم جدًا", kept short so the chip is not cut on a phone). The list and the conversion judge the same snapshots, so they always agree, and a rate published while the page is open unblocks it.
 3. Compute: fee = round(amount × `convert.feePercent` / 100) (no fixed part, no cap); receive = floor((amount − fee) × R × 10^(exp(To) − exp(From))), where R = `rate` when the snapshot's `from` is the From currency, else 1 / `rate`, and exp = 0 for XAF / XOF / GNF / RWF, else 2. Example: 100 000 XAF → EUR, fee 1 000, snapshot EUR→XAF 655.957: receive = floor(99 000 / 655.957 × 100) = 15 092 (150.92 EUR). The rules refuse any receive amount above this cap and any snapshot older than `maxRateAgeHours` (default 48).
 4. Confirm, then re-read the rate. If the receive amount changed, ask again.
 5. Write one batch:
@@ -1041,7 +1042,9 @@ Pick a period (default: the last month).
 2. Build a PDF with: the holder, the period, money in and out per currency, then one row per transaction (date and time, reference, type, status, signed amount).
 3. Download it.
 
-Nothing is written.
+Nothing is written, except a month of older history bought (below).
+
+**Paid statements (F22, client point 74, 22 Dec 2026).** The website must apply the same rule as the app, or a customer downloads there for free what the app sells (`.claude/FINANCE-APP-CONTRACT.md` 4.4): with `finance_settings/{regionId}_wallet.statements` on (`enabled` true, `freeDays` a whole number, the currency's `pricePerMonth` a whole number above 0, a `{CUR: n}` map or a plain number for the region's currency), postings older than the last `freeDays` calendar days (today included) are shown and printed only for months the customer bought (`statement_unlocks/{uid}_{CUR}_{YYYY-MM}`) or currencies without a price; the customer's own `statement_fee` postings always are. A period with older months not bought offers them for payment (only months holding postings), or the free days only. Buying a month: ONE batch from the Finance wallet, the `statement_fee` posting wallet → `platform_{CUR}` (`source {kind: statement_unlocks, id}`, description `Account statement: YYYY-MM`) with the `statement_unlocks` record `{id, userId, regionId, currency, month, amount, txId, reference, createdAt}`; the security rules check the price (`fStatementUnlockOk`). A month bought on one side is open on the other. The history pages follow the same rule.
 
 ### 6.4 Money transfer — restriction scope `transfers`
 
@@ -1049,7 +1052,8 @@ Nothing is written.
 
 **List page** (`/finance/transfers`):
 - **Send to:** one row per enabled channel with its delay.
-- **Recent recipients:** `transfer_beneficiaries` where `userId == uid`, `orderBy lastUsedAt desc`, limit 20. Each can be re-used, or deleted after a confirmation.
+- **Receive money** (client point 63, when the Spideli user channel is on): "My QR code" (below). Also under Finance > Profile.
+- **Recent recipients:** `transfer_beneficiaries` where `userId == uid`, `orderBy lastUsedAt desc`, limit 20. Each can be re-used, or deleted after a confirmation. One saved from a QR code (`recipient { userId }`) reads "Spideli user · QR code" and reopens as the account (below).
 - **History:** `money_transfers` where `participantIds` contains uid, `orderBy createdAt desc`, limit 50.
   - Filters: All, Sent (`senderId == uid`), Received, In progress, Completed, Not completed.
   - Incoming transfers show `+receiveAmount`; outgoing ones `−total`.
@@ -1059,10 +1063,16 @@ Nothing is written.
 
 | Channel | Fields | Validation |
 |---|---|---|
-| Spideli user (`internal`) | e-mail or phone (tabs) | e-mail `^[^@\s]+@[^@\s]+\.[^@\s]{2,}$`; phone 8-15 digits (optional `+`, spaces / `-` / `.` / `()` stripped). Lookup in `users` by `email` / `phoneNumber` (whereIn the normalised variants, limit 2). Exactly one match → show **"Spideli account found: {name}"**; none → `recipient_not_found`; several → `recipient_ambiguous`; yourself → `self_transfer`. |
+| Spideli user (`internal`) | e-mail or phone (tabs); "Scan a QR code" and "From contacts" above them (client point 63, below) | e-mail `^[^@\s]+@[^@\s]+\.[^@\s]{2,}$`; phone 8-15 digits (optional `+`, spaces / `-` / `.` / `()` stripped). Lookup in `users` by `email` / `phoneNumber` (whereIn the normalised variants, limit 2; a national number is also looked up as `+{sender's countryCode}{number without its leading 0}` and, when it starts with 0, as `+{countryCode}{number}` too, since the 0 is part of the number in Côte d'Ivoire, Congo or Gabon; so a profile stored with its `+code` is found). Exactly one match → show **"Spideli account found: {name}"**; none → `recipient_not_found`; several → `recipient_ambiguous`; yourself → `self_transfer`. |
 | Mobile Money | operator (from settings), number, name (optional) | number as above |
 | Wave | number, name (optional) | |
 | Bank | bank (searchable from the settings list), account holder (≥ 3 characters), account number or IBAN | IBAN (2 letters + 2 digits…) checked mod-97; otherwise 6-34 letters / digits |
+
+**QR code and contacts (client point 63, Spideli user form only):**
+- **The code:** the text `SPDPAY:{uid}` and nothing else (no name, phone, e-mail or amount); `{uid}` matches `^[A-Za-z0-9_-]{1,128}$`, the prefix is case-sensitive. Drawn black on white with a quiet zone.
+- **My QR code** (Receive money, Finance > Profile): the signed-in user's code, their name under it, "Show this code to a Spideli user who wants to send you money. They see your name before they confirm.", and "Share my QR code" (the code as a PNG picture). Signed out: no code.
+- **Scan a QR code:** anything that is not a Spideli pay code says "This is not a Spideli QR code." and keeps scanning (nothing read from it is opened). A Spideli code → `users/{uid}` (get, signed-in) with the same checks as the e-mail / phone lookup: missing, `isDeleted`, `active == false` or not a customer → `recipient_not_found`; the user's own → `self_transfer`. Found: the account replaces the tabs and field — its name (from `users`, never from the code) and badge, "Spideli account found", **Change** (back to the tabs). Continue reads `users/{uid}` again, then the confirmation as usual; `recipient: { userId }`. A refused camera says how to allow it in the phone's settings.
+- **From contacts:** the picked number goes in the Phone tab: `+…` as is (`00` read as `+`); a national number gets the sender's `countryCode` in front, unless it starts with `0` (left as typed). Then the usual phone lookup.
 
 All channels also have:
 - Amount: ≥ `max(1, min[CUR])` and ≤ `max[CUR]`.
@@ -1078,7 +1088,7 @@ Re-authenticate (4.7: skipped only below a `transfers.security.reauthAbove[CUR]`
 ```
 INTERNAL (status completed at once):
 money_transfers/{requestKey} create { id, senderId: uid, senderName, recipientId, participantIds: [uid, recipientId], channel: "internal",
-    recipient: { email } | { phone }, recipientName, recipientVerified: true, currency, amount, fee, total, receiveAmount: amount,
+    recipient: { email } | { phone } | { userId }, recipientName, recipientVerified: true, currency, amount, fee, total, receiveAmount: amount,
     note?, funding: { method: "wallet" } , status: "completed", reference, txId, createdAt, completedAt }
 + posting "transfer": sender wallet → recipient wallet_{rid}_{CUR} (created in the batch if missing, userId = recipient) of amount;
     lines[0] = total; a 3rd fee line to platform_{CUR} only when fee > 0; userIds [sender, recipient]
@@ -1316,6 +1326,11 @@ financial_accounts/tontine_{id} create { id, kind: "tontine_pot", refId, currenc
     createdAt, updatedAt }
 ```
 
+**Pot and duration (F31, when the region's `pot.enabled`; client point 69, 16 Dec 2026).** The form may ask the pot (what a beneficiary receives at a turn) and the duration (cycles, at most `pot.maxCycles`) instead of the amount; the tontine then carries `potAmount` and `durationCycles` (both or neither), and so does every invitation. The amount per member per cycle is computed, never typed: **`contributionAmount = potAmount / min(membersLimit, durationCycles)`**, a whole number, at least `minContribution[CUR]`; show "-" until Members holds a valid number.
+- `membersLimit >= durationCycles` (F31): cycle k pays `floor(m k / d) - floor(m (k - 1) / d)` members (`m` = members at the start, at least `durationCycles`).
+- Fewer places than cycles (client point 69): `durationCycles` a whole multiple of `membersLimit` ("The number of cycles must be a multiple of the number of members."), the pot divisible by `membersLimit` ("The pot must be divisible by the number of members.", offering the nearest pots that are); "Each member receives the pot {k} times." with k = `durationCycles / membersLimit` > 1. Start only when every place is taken ("All {n} members must have joined before the tontine starts."); cycle k pays `order[(k - 1) mod membersLimit]` (`beneficiaryUserIds` of that one member), the same order every round; the pot summary says "You receive in cycles {list}" (for example 2, 5, 8, 11). Example: 3 members, 1,000 FCFA a month, pot 3,000, 12 cycles. When the creator is the only administrator: "You are the only administrator: Spideli approves each of your {k} payouts. Make another member an administrator so that they can approve them." F32: a new `membersLimit` below `durationCycles`, or one that crosses it, comes with the recomputed `contributionAmount` (a change of terms: everyone is invited again).
+- The rules check the same split (`fPotShareOk`, `.claude/FIRESTORE-RULES-DRAFT.md` 1.12): a write with any other amount is refused.
+
 **Tontine page** (`/finance/tontines/:id`): Overview / Members / History / Disputes, plus a group chat button.
 
 | Action | Who / when | Writes |
@@ -1362,6 +1377,12 @@ financial_accounts/tontine_{id} create { id, kind: "tontine_pot", refId, currenc
   - declining: payment = P·r / (1 − (1 + r)^−n), interest = round(balance × r), the last instalment takes the remaining balance;
   - fee = round(P × feePercent / 100), taken from the pay-out;
   - shows each instalment, the late penalty %, and the total.
+- **Where the region lets the borrower choose the terms** (`finance_settings/{regionId}_lending.borrowerTerms.enabled`, F38; the app's form since client point 73, 22 Dec 2026), the duration chips and the frequency give way to:
+  - **Duration\***: chips 1, 3, 6 and 12 months (those ≤ `borrowerTerms.maxMonths` whose day is at least `minDaysBetween` days away), counted from the day the request is sent (the last day: that many months later, never past today + `maxMonths` × 31 − 1 days), or **Custom date** (a date field, without a grey "From … to …" window; the calendar runs from today + `minDaysBetween` days to today + `maxMonths` months);
+  - **Number of installments\***: 1 to min(`maxInstallments`, days to the last day ÷ `minDaysBetween`); a count chosen earlier comes down to that;
+  - **Interest calculation\***: "Based on the duration" (selected first: the rate a year over the days, as before) or "Once on the amount" (the rate charged once: round(P × R / 100), spread evenly, the last instalment taking the rest);
+  - **Interest rate (%)\***, with "From min % to max %" under it (the same limits for both ways).
+  - The request carries `termsChosenByBorrower: true`, `interestPercent`, `installmentCount`, `finalRepaymentDate` (the end of the last day), `repaymentFrequency: "custom"`, `durationMonths` (months to that day, rounded up), `durationChoice` (the months of a duration the region lists, or `"custom"`) and `interestType` (`"per_duration"` or `"one_time"`, in English; F73, 23 Dec 2026). Every loan page shows "x % once" with "charged once, whatever the duration" for `"one_time"` (or the 22 Dec test builds' `interestMode: "one_time"`), "x % a year" for `"per_duration"` or a missing value (older loans), and the duration picked first ("6 months · 3 installments · last on …").
 - Up to 5 photos.
 
 ```
@@ -1608,7 +1629,7 @@ insurance_premiums/{quoteId}_1 create { id: "{quoteId}_1", userId, policyId, amo
 - **Bonds:** coupon rate, yield, maturity.
 - **IPOs:** `ipo_listings`, status Upcoming / Open for subscription / Subscription closed / Listed / Withdrawn, price range or offer price, dates, "Read the prospectus" (https). No subscription in Spideli.
 - **Collections:** `stock_collections` with their securities; note "A themed selection for information. It is not a recommendation."
-- **News:** `finance_news` where `published == true`, `orderBy publishedAt desc`. Categories (news, analysis, markets, economy, companies). Each item opens "Read the full article" (https). Note "Published by {source}. Spideli does not modify it."
+- **News:** `finance_news` where `published == true`, `orderBy publishedAt desc`. Categories (news, analysis, markets, economy, companies). Each item opens "Read the full article" (https). Note "Published by {source}. Spideli does not modify it." This query needs the `finance_news` composite index, which is most likely missing on live (December 2026; section 7, with the mobile app's fallback).
 - **Opportunities** (when `matching.enabled`):
   - "My investor preferences" (`/finance/markets/preferences`):
     - fields: currency, ticket from / to, max risk 1-7 (default 4), horizon (none, 12, 24, 36, 60, 120 months), sectors, countries, types ("none selected = all");
@@ -1665,7 +1686,11 @@ finance_chats/{chatId} set-merge { id: chatId, type: "direct" | "tontine", membe
 
 ## 7. Queries and indexes
 
-Every list query of section 6 is constrained so the rules can prove access (to the user, to a group the user belongs to, or to `published == true`). The composite indexes are in `.claude/firestore.indexes.json` (deployed with the mobile app); the website uses the same queries and needs no new index. If a query you write fails with "requires an index", use **exactly** the query of this document instead of adding one.
+Every list query of section 6 is constrained so the rules can prove access (to the user, to a group the user belongs to, or to `published == true`). The composite indexes are in `.claude/firestore.indexes.json`; the website uses the same queries and needs no new index. If a query you write fails with "requires an index", use **exactly** the query of this document instead of adding one.
+
+**Correction (December 2026, client point 75): not every index of the file is on live.** This section used to say the indexes were "deployed with the mobile app". The file was deployed on 13 Oct 2026. The six indexes added to it on 14 Oct 2026 were not deployed with it, and no later deployment is recorded: `wallet_operations` (two), `finance_chats`, `market_price_history`, `finance_news` and `payment_receipts`. In December 2026 the app's Markets > News showed "Could not load the news.". The cause is inferred, not observed: the News query needs the `finance_news` index, which is not in the recorded deployment, and Firestore answers such a query with `failed-precondition` ("The query requires an index"). The live index list and the device log were not read. The owner can confirm it in the Firebase console (Firestore > Indexes). Until the owner creates them, a query of this document that needs one of them fails in the same way. This includes the News list and the security price chart (`market_price_history`) of 6.13. To create them, use the Firebase console (Firestore > Indexes), or deploy the file **without** `--force` (with it, the CLI deletes live indexes that are missing from the file).
+
+**The mobile app's News fallback (client point 75).** The app keeps the News query of 6.13 (`finance_news` where `published == true`, `orderBy publishedAt desc`, limit 60). Only when Firestore answers `failed-precondition` does it read `finance_news` where `published == true` without an order (limit 500), sort the items newest first on the phone and show the newest 60. In both cases it keeps listening live. Any other error (for example `permission-denied`) still shows "Could not load the news." with Try again. Every error is written to the device log with its code and message. The app also reads a `publishedAt` written as ISO-8601 text or as epoch seconds or milliseconds, but the panel still writes a Timestamp. The website keeps the query of 6.13, which needs the `finance_news` index.
 
 Main composite indexes:
 

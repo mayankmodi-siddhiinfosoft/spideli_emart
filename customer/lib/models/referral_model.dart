@@ -5,10 +5,12 @@ class ReferralModel {
 
   ReferralModel({this.id,this.referralCode, this.referralBy});
 
+  /// Read as text, so a code another system saved as a number is read
+  /// instead of throwing (client point 72: the page showed the code "null").
   ReferralModel.fromJson(Map<String, dynamic> json) {
-    id = json['id'];
-    referralCode = json['referralCode'];
-    referralBy = json['referralBy'];
+    id = json['id']?.toString();
+    referralCode = json['referralCode']?.toString();
+    referralBy = json['referralBy']?.toString();
   }
 
   Map<String, dynamic> toJson() {

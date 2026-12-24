@@ -9,14 +9,12 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/currency_model.dart';
 import 'package:customer/models/event_model.dart';
-import 'package:customer/models/provider_subscription_model.dart';
 import 'package:customer/models/section_model.dart';
 import 'package:customer/models/user_model.dart';
 import 'package:customer/screen_ui/events/event_checkout_screen.dart';
 import 'package:customer/screen_ui/events/event_details_screen.dart';
 import 'package:customer/screen_ui/events/events_home_screen.dart';
 import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
-import 'package:customer/screen_ui/on_demand_service/provider_plans_section.dart';
 import 'package:customer/service/event_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/provider_subscription_service.dart';
@@ -25,7 +23,6 @@ import 'package:customer/utils/event_checkout_rules.dart';
 import 'package:customer/utils/event_rules.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/home_services.dart';
-import 'package:customer/utils/provider_subscription_rules.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -428,43 +425,15 @@ void main() {
       expect(await websiteAuthHeaders(), isNull);
     });
 
-    test('the browsers: the event\'s and #114\'s carry it; F14\'s none', () {
+    test('the browsers: the event\'s carries it; F14\'s none', () {
       FireStoreUtils.fireStore = FakeFirebaseFirestore();
       final Map<String, String> h = {'Authorization': 'Bearer id-1'};
       final ev = eventCheckoutBrowser(id: 'evc_1', method: 'wallet', headers: h);
       expect((ev.headers, ev.page, ev.topupId), (h, Uri.parse('https://spideli.com/events/app/evc_1'), 'evc_1'));
       expect(ev.isFinal!({'status': 'refunded_sold_out'}), isTrue);
       expect(ev.isFinal!({'status': 'paying'}), isFalse);
-      final ps = providerPlanBrowser(id: 'psc_1', method: 'mycoolpay', headers: h);
-      expect((ps.headers, ps.page), (h, Uri.parse('https://spideli.com/provider-subscription/app/psc_1')));
       const f14 = FinanceTopupScreen(topupId: 'Ab12Cd34Ef56Gh78Ij90', title: 'PI-SPI');
       expect((f14.headers, f14.isFinal, f14.page), (null, null, null), reason: 'F14 opens its page as before');
-    });
-
-    testWidgets('#114 buying a plan opens its page with the token; without one, as before', (tester) async {
-      EasyLoading.instance.animationDuration = Duration.zero;
-      final db = FakeFirebaseFirestore();
-      FireStoreUtils.fireStore = db;
-      ProviderSubscriptionService.uidSource = () => 'amina';
-      final plan = ProviderSubscriptionPlan.fromJson({'providerId': 'p1', 'regionId': 'yde', 'sectionId': 'od', 'price': '20000', 'expiryDay': '30', 'isEnable': true}, id: 'monthly');
-      await tester.pumpWidget(GetMaterialApp(builder: EasyLoading.init(), home: const Scaffold()));
-      final List<FinanceTopupScreen> opened = [];
-      openWebsitePage = (browser) async {
-        opened.add(browser);
-        return {'status': 'completed'};
-      };
-      for (final token in ['id-114', null]) {
-        websiteIdToken = () async => token;
-        Map<String, dynamic>? last;
-        await tester.runAsync(() async => last = await buyProviderPlanOnWebsite(plan: plan, method: 'wallet'));
-        await tester.pump(const Duration(milliseconds: 50));
-        expect(last?['status'], 'completed');
-      }
-      expect([for (final b in opened) b.headers], [
-        {'Authorization': 'Bearer id-114'},
-        null,
-      ]);
-      expect(opened.first.page.toString(), startsWith(ProviderSubscriptionCheckouts.pageBase));
     });
   });
 
@@ -533,6 +502,61 @@ void main() {
         status.add({'status': 'completed'});
         await settle(tester);
       });
+      unawaited(status.close());
+    });
+
+    testWidgets('client point 64: the event page missing (404): the panel says nothing was charged, and Back leaves at once with the request\'s last word', (tester) async {
+      final status = StreamController<Map<String, dynamic>?>();
+      final (r, closed) = await run(tester, status, () async {
+        status.add({'status': 'created'});
+        await tester.pump();
+        final s = tester.state<FinanceTopupScreenState>(find.byType(FinanceTopupScreen));
+        // Android's order, as on the phone: the HTTP error, then started, then finished.
+        s.httpError(404, Uri.parse(page));
+        s.pageStarted(page);
+        s.pageFinished(page);
+        await settle(tester);
+        expect(find.text('Could not open the payment page.'), findsOneWidget);
+        expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+        expect(find.text('This payment page is not available right now. You were not charged.'), findsOneWidget);
+        expect(find.text('The payment service did not answer. Please try again in a moment.'), findsNothing);
+        await tester.tap(find.byIcon(Icons.arrow_back));
+        await settle(tester);
+        expect(find.text('Leave the payment?'), findsNothing, reason: 'nothing could be paid on a page that never opened');
+      });
+      expect((closed, r?['status']), (true, 'created'), reason: 'the request\'s own last word: "The payment was not started."');
+      unawaited(status.close());
+    });
+
+    testWidgets('client point 64: the website failing (5xx): the service did not answer, never "not charged", and Back still asks', (tester) async {
+      final status = StreamController<Map<String, dynamic>?>();
+      final (r, closed) = await run(tester, status, () async {
+        final s = tester.state<FinanceTopupScreenState>(find.byType(FinanceTopupScreen));
+        // iOS's order: started, then the HTTP error naming no page, then finished.
+        s.pageStarted(page);
+        s.httpError(503, null);
+        s.pageFinished(page);
+        await settle(tester);
+        expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+        expect(find.text('The payment service did not answer. Please try again in a moment.'), findsOneWidget);
+        expect(find.text('This payment page is not available right now. You were not charged.'), findsNothing, reason: 'the website may be at work on it');
+        await tester.tap(find.byIcon(Icons.arrow_back));
+        await settle(tester);
+        expect(find.text('Leave the payment?'), findsOneWidget);
+        expect(find.text(EventCheckouts.leaveMessage), findsOneWidget);
+        await tester.tap(find.text('Stay'));
+        await settle(tester);
+        // The phone's own Back asks the same.
+        await tester.binding.handlePopRoute();
+        await settle(tester);
+        expect(find.text('Leave the payment?'), findsOneWidget);
+        await tester.tap(find.text('Stay'));
+        await settle(tester);
+        expect(find.byType(FinanceTopupScreen), findsOneWidget, reason: 'stayed');
+        status.add({'status': 'completed', 'orderId': 'evo_1'});
+        await settle(tester);
+      });
+      expect((closed, r?['status']), (true, 'completed'));
       unawaited(status.close());
     });
 

@@ -7,8 +7,10 @@
 library;
 
 import 'package:customer/models/service_group_model.dart' show ServiceGroupModel;
+import 'package:customer/utils/finance_statement_rules.dart' show StatementWrites;
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/utils/verified_rules.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 /// [s] as a left-to-right isolate (U+2066 ... U+2069): dates, amounts and
 /// references keep their order inside right-to-left (Arabic) text.
@@ -337,6 +339,8 @@ abstract final class FinanceErrors {
     'already_member': 'This person is already a member or invited.',
     'group_full': 'The group is full: nobody else can be invited.',
     'withdrawal_not_allowed': 'This goal does not allow withdrawals before its target is reached.',
+    // F84: a goal whose commission depends on its deadline.
+    'deadline_fixed': "This goal's deadline cannot be changed: Spideli's commission depends on it.",
     'payout_self_approval': 'You cannot approve your own payout: another administrator, or Spideli, approves it.',
     'invitation_closed': 'This invitation is no longer open: the tontine is full or has started.',
     // F36: refused, for an invitation that does not name the tontine's region.
@@ -461,11 +465,25 @@ abstract final class LedgerView {
     final String d = (tx['description'] ?? '').toString();
     // F23: "Tontine penalty: Family #3" reads "Family #3" under its translated type.
     if (tx['type'] == 'tontine_penalty') return d.startsWith(_penaltyPrefix) ? d.substring(_penaltyPrefix.length).trim() : d;
+    // F22: "Account statement: 2026-08" reads "Aug 2026" under "Statement fee".
+    if (tx['type'] == StatementWrites.feeType) {
+      final String? month = StatementWrites.monthOf(d);
+      return month == null ? d : statementMonthLabel(month);
+    }
     final int? cycle = tx['type'] == 'tontine_payout' ? tontinePayout(tx)?.cycle : null;
     return cycle == null || d.isEmpty ? d : '$d #$cycle';
   }
 
   static const String _penaltyPrefix = 'Tontine penalty:';
+
+  /// F22: a statement month ('YYYY-MM') as the customer reads it: "Aug 2026"
+  /// (in the app's language).
+  static String statementMonthLabel(String month) {
+    final int? y = int.tryParse(month.length >= 4 ? month.substring(0, 4) : '');
+    final int? m = int.tryParse(month.length >= 7 ? month.substring(5, 7) : '');
+    if (y == null || m == null) return month;
+    return DateFormat('MMM yyyy').format(DateTime(y, m));
+  }
 
   /// Postings in a user's history that move none of their money, shown for
   /// information, without a sign, so the list adds up to the balance: the
@@ -598,6 +616,8 @@ abstract final class LedgerView {
         'tontine_payout' => 'Tontine payout',
         // F23: money out of the late member's wallet, into the beneficiary's.
         'tontine_penalty' => 'Tontine penalty',
+        // F22: a month of older history bought for the statement and the history.
+        'statement_fee' => 'Statement fee',
         'loan_funding' => 'Loan funding',
         'loan_disbursement' => 'Loan disbursement',
         'loan_repayment' => 'Loan repayment',

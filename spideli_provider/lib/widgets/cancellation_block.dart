@@ -35,11 +35,13 @@ class CancellationSummary {
           ? (action == 'rejected' ? "Rejected".tr : "Cancelled".tr)
           : (action == 'rejected' ? "${'Rejected by'.tr} $party" : "${'Cancelled by'.tr} $party");
       if (info.byName != null && info.byName != party) title = "$title (${info.byName})";
-      return CancellationSummary(title: title, reason: info.reason ?? legacy ?? "No reason recorded".tr, at: info.at);
+      // A reason picked from the list is saved as the list's English text: it
+      // is shown in the app's language. A reason typed in is shown as typed.
+      return CancellationSummary(title: title, reason: (info.reason ?? legacy)?.tr ?? "No reason recorded".tr, at: info.at);
     }
 
     if (legacy != null) {
-      return CancellationSummary(title: rejectedStatus ? "Rejected".tr : "${'Cancelled by'.tr} ${'Customer'.tr}", reason: legacy);
+      return CancellationSummary(title: rejectedStatus ? "Rejected".tr : "${'Cancelled by'.tr} ${'Customer'.tr}", reason: legacy.tr);
     }
     return CancellationSummary(title: rejectedStatus ? "Rejected".tr : "Cancelled".tr, reason: "No reason recorded".tr);
   }

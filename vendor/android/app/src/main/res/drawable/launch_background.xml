@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The launch screen before Android 12 (values-v31 has the later one), drawn
-     like the app's SplashScreen: the app icon's colours and its logo. -->
+     like the app's SplashScreen: the app icon's colours, the curve between
+     them (a band across the middle, 48dp high and as wide as the screen)
+     and its logo. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@drawable/launch_split" />
+    <item
+        android:drawable="@drawable/launch_curve"
+        android:gravity="center_vertical|fill_horizontal"
+        android:height="48dp" />
     <item>
         <bitmap
             android:gravity="center"

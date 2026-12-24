@@ -125,7 +125,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         debugShowCheckedModeBanner: false,
         themeMode: themeController.themeMode,
         // Design-system themes (lib/themes/ds). Brand color is read from
-        // AppThemeData.primary300 and refreshed by DsBrandTheme below.
+        // AppThemeData.primary300 (the Vendors logo red, AppThemeData.logoBrand)
+        // and refreshed by DsBrandTheme below.
         theme: DsTheme.light(),
         darkTheme: DsTheme.dark(),
         // App-wide page transition (shared-axis on Android, native swipe on iOS).

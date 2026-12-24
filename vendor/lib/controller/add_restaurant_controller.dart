@@ -70,7 +70,11 @@ class AddRestaurantController extends GetxController {
 
   RxList<VendorCategoryModel> selectedCategories = <VendorCategoryModel>[].obs;
 
-  RxBool canShowQRCodeButton = false.obs;
+  /// The plan allows QR codes (`features.qrCodeGenerate`; the loaded profile
+  /// holds the selected store's plan, FireStoreUtils.getUserProfile). Read
+  /// from the profile as it arrives, so the button follows it: it was checked
+  /// once, 3 s after the page opened, and a slower profile load hid it.
+  bool get canShowQRCodeButton => userModel.value.subscriptionPlan?.features?.qrCodeGenerate == true;
 
   /// Opened from My Stores to add another store to this account: the form
   /// starts empty and saving creates a new store instead of editing the
@@ -86,11 +90,6 @@ class AddRestaurantController extends GetxController {
     // TODO: implement onInit
     getRestaurant();
     super.onInit();
-    Future.delayed(const Duration(seconds: 3), () {
-      if (userModel.value.subscriptionPlan?.features?.qrCodeGenerate == true) {
-        canShowQRCodeButton.value = true;
-      }
-    });
   }
 
   Rx<UserModel> userModel = UserModel().obs;

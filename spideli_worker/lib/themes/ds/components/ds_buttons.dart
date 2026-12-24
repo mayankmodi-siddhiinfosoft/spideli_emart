@@ -111,7 +111,7 @@ class DsButton extends StatelessWidget {
     switch (variant) {
       case DsButtonVariant.primary:
         bg = color ?? c.brand;
-        fg = color != null ? (color!.computeLuminance() > 0.6 ? Colors.black : Colors.white) : c.onBrand;
+        fg = color != null ? DsColors.onColor(color!) : c.onBrand;
       case DsButtonVariant.secondary:
         bg = c.surface;
         fg = color ?? c.textPrimary;
@@ -285,7 +285,7 @@ class DsIconButton extends StatelessWidget {
         side = BorderSide(color: c.border);
       case DsIconButtonVariant.filled:
         bg = color ?? c.brand;
-        fg = c.onBrand;
+        fg = DsColors.onColor(bg);
     }
     if (onPressed == null) fg = c.textDisabled;
 

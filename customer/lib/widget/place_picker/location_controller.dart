@@ -78,9 +78,27 @@ class LocationController extends GetxController {
     mapController?.animateCamera(CameraUpdate.newLatLngZoom(position, 15));
   }
 
+  /// The position [selectedPlaceAddress] was found for (null: none yet).
+  /// The address handed back is always the confirmed position's: before
+  /// 23 Dec 2026 a confirm made before the moved map's address came back (or
+  /// after it failed) handed back the previous place's address, and with it
+  /// the previous place's country (client point 68: Carpool's own-country
+  /// rule then took the wrong country).
+  LatLng? _addressAt;
+  bool _confirming = false;
+
+  /// The geocoder (a fake in tests).
+  @visibleForTesting
+  static Future<List<Placemark>> Function(double latitude, double longitude) placemarksAt = _placemarksAt;
+
+  static Future<List<Placemark>> _placemarksAt(double latitude, double longitude) => Geocoding().placemarkFromCoordinates(latitude, longitude);
+
   Future<void> getAddressFromLatLng(LatLng latLng) async {
     try {
-      List<Placemark> placemarks = await Geocoding().placemarkFromCoordinates(latLng.latitude, latLng.longitude);
+      List<Placemark> placemarks = await placemarksAt(latLng.latitude, latLng.longitude);
+      // An answer for a position the map has left since is not kept.
+      if (latLng != selectedLocation.value) return;
+      _addressAt = latLng;
       if (placemarks.isNotEmpty) {
         Placemark place = placemarks.first;
         selectedPlaceAddress.value = place;
@@ -89,11 +107,12 @@ class LocationController extends GetxController {
         // from (bug #17).
         address.value = formatAddressLine([place.street, place.locality, place.administrativeArea, place.country]);
       } else {
+        selectedPlaceAddress.value = null;
         address.value = "Address not found";
       }
     } catch (e) {
       print("Error getting address: $e");
-      address.value = "Error getting address";
+      if (latLng == selectedLocation.value) address.value = "Error getting address";
     }
   }
 
@@ -112,10 +131,23 @@ class LocationController extends GetxController {
     }
   }
 
-  void confirmLocation() {
-    if (selectedLocation.value != null) {
-      SelectedLocationModel selectedLocationModel = SelectedLocationModel(address: selectedPlaceAddress.value, latLng: selectedLocation.value);
+  /// Hands back the position on the map with its own address: found first
+  /// when the one on hand is another position's (at most 8 s); none when it
+  /// cannot be found, never an earlier place's.
+  Future<void> confirmLocation() async {
+    final LatLng? at = selectedLocation.value;
+    if (at == null || _confirming) return;
+    _confirming = true;
+    try {
+      if (_addressAt != at) {
+        await getAddressFromLatLng(at).timeout(const Duration(seconds: 8), onTimeout: () {});
+        // The picker was left meanwhile: nothing to hand back.
+        if (isClosed) return;
+      }
+      SelectedLocationModel selectedLocationModel = SelectedLocationModel(address: _addressAt == at ? selectedPlaceAddress.value : null, latLng: at);
       Get.back(result: selectedLocationModel);
+    } finally {
+      _confirming = false;
     }
   }
 }

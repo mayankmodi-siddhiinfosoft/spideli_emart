@@ -9,6 +9,7 @@ import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
 import 'package:customer/screen_ui/finance/finance_widgets.dart';
 import 'package:customer/screen_ui/finance/transactions_screen.dart' show activeWallets;
+import 'package:customer/screen_ui/finance/transfer_qr_screens.dart';
 import 'package:customer/service/finance_account_marks.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_payment_service.dart';
@@ -22,6 +23,8 @@ import 'package:customer/utils/finance_payment_rules.dart';
 import 'package:customer/utils/finance_region_rules.dart' show FinanceModules;
 import 'package:customer/utils/finance_rules.dart';
 import 'package:customer/utils/finance_transfer_rules.dart';
+import 'package:customer/utils/phone_fill.dart' show PickedContact;
+import 'package:customer/widget/contact_list_sheet.dart' show pickPhoneContact;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -188,11 +191,13 @@ class _PaymentConfirmCardState extends State<PaymentConfirmCard> {
 }
 
 /// "Share the receipt": the PDF is written and the share sheet opened; a
-/// failure (storage, share sheet) is said, never a silent tap.
+/// failure (storage, share sheet) is said, never a silent tap. [title] and
+/// [lines] make the receipt's texts when it is shared, in the language its
+/// PDF can print (`FinanceTransferService.receiptPdf`).
 class PaymentReceiptButton extends StatefulWidget {
-  final String title;
+  final String Function() title;
   final String reference;
-  final List<(String, String)> lines;
+  final List<(String, String)> Function() lines;
   final String? highlight;
 
   const PaymentReceiptButton({super.key, required this.title, required this.reference, required this.lines, this.highlight});
@@ -271,6 +276,23 @@ class TransfersScreen extends StatelessWidget {
                     ),
                 ],
               ),
+              // Client point 63: the user's own code, for a Spideli user to scan.
+              if (cfg.channels.containsKey(TransferChannel.internal))
+                FinSection(
+                  title: "Receive money".tr,
+                  divided: true,
+                  padding: paymentListPadding,
+                  children: [
+                    FinListTile(
+                      icon: Icons.qr_code_2_rounded,
+                      iconTone: DsTone.brand,
+                      title: "My QR code".tr,
+                      subtitle: "Show it to receive money from a Spideli user".tr,
+                      chevron: true,
+                      onTap: () => Get.to(() => const MyTransferQrScreen()),
+                    ),
+                  ],
+                ),
               _Beneficiaries(config: cfg),
               _History(config: cfg),
             ],
@@ -285,6 +307,9 @@ class _Beneficiaries extends StatelessWidget {
   final TransferConfig config;
 
   const _Beneficiaries({required this.config});
+
+  /// A Spideli user saved from their QR code: `recipient {userId}`.
+  static bool _byQrCode(Map<String, dynamic> b) => b['recipient'] is Map && TransferQr.validId((b['recipient'] as Map)['userId']?.toString());
 
   Future<void> _remove(Map<String, dynamic> b) async {
     final String detail = (b['detail'] ?? '').toString();
@@ -319,7 +344,11 @@ class _Beneficiaries extends StatelessWidget {
                 title: b['displayName']?.toString() ?? '-',
                 subtitle: [
                   TransferChannel.label(b['channel'].toString()).tr,
-                  if ((b['detail'] ?? '').toString().isNotEmpty) ltr(b['detail'].toString()),
+                  if ((b['detail'] ?? '').toString().isNotEmpty)
+                    ltr(b['detail'].toString())
+                  // Saved from a QR code (client point 63): the account, no e-mail or phone.
+                  else if (_byQrCode(b))
+                    "QR code".tr,
                 ].join(' · '),
                 trailing: DsIconButton(icon: Icons.close_rounded, semanticLabel: "Remove".tr, onPressed: () => _remove(b)),
                 onTap: () => FinanceServiceSwitch.openNew(FinanceModules.transfers, () => TransferFormScreen(config: config, channel: b['channel'].toString(), beneficiary: b)),
@@ -497,12 +526,26 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
   late String _currency = widget.config.currencies.contains(widget.currency) ? widget.currency! : FinanceRegion.defaultCurrency(widget.config.currencies);
   bool _save = true;
 
+  /// The Spideli account a scanned QR code named, or a recipient saved from
+  /// one (client point 63): shown as a card in place of the e-mail / phone
+  /// field. Its name comes from the account, never from the code.
+  String? _accountId;
+  String _accountName = '';
+
+  /// Its badge, when the scan just read the account; null: read it.
+  AccountMark? _accountMark;
+
   ChannelConfig get _ch => widget.config.channels[widget.channel]!;
 
   @override
   void initState() {
     super.initState();
     final r = widget.beneficiary?['recipient'];
+    // A Spideli user saved from their QR code: the account itself.
+    if (widget.channel == TransferChannel.internal && r is Map && TransferQr.validId(r['userId']?.toString())) {
+      _accountId = r['userId'].toString();
+      _accountName = (widget.beneficiary?['displayName'] ?? '').toString();
+    }
     if (r is Map) {
       _byEmail = (r['email'] ?? '').toString().isNotEmpty || (r['phone'] ?? '').toString().isEmpty;
       _contact.text = (r['email'] ?? r['phone'] ?? r['number'] ?? '').toString();
@@ -529,6 +572,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
     final String contact = _contact.text.trim();
     switch (widget.channel) {
       case TransferChannel.internal:
+        if (_accountId != null) return {'userId': _accountId};
         if (_byEmail) return RecipientCheck.email(contact) ? {'email': contact.toLowerCase()} : null;
         return RecipientCheck.phone(contact) ? {'phone': RecipientCheck.normalizePhone(contact)} : null;
       case TransferChannel.mobileMoney:
@@ -545,8 +589,10 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
     return null;
   }
 
-  /// The user's own email typed as the recipient (refused by the server too).
+  /// The user's own email typed as the recipient, or their own account
+  /// (refused by the server too).
   bool get _toSelf {
+    if (widget.channel == TransferChannel.internal && _accountId != null) return _accountId == FinanceService.uid;
     if (widget.channel != TransferChannel.internal || !_byEmail) return false;
     final String mine = Constant.userModel?.email?.toLowerCase() ?? '';
     return mine.isNotEmpty && _contact.text.trim().toLowerCase() == mine;
@@ -558,7 +604,11 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
   List<String> _missing(int? amount) {
     final String contact = _contact.text.trim();
     final bool internal = widget.channel == TransferChannel.internal;
-    final bool contactOk = internal && _byEmail ? RecipientCheck.email(contact) && !_toSelf : RecipientCheck.phone(contact);
+    final bool contactOk = internal && _accountId != null
+        ? !_toSelf
+        : internal && _byEmail
+            ? RecipientCheck.email(contact) && !_toSelf
+            : RecipientCheck.phone(contact);
     return [
       if (widget.channel == TransferChannel.mobileMoney && _operator == null) "Operator".tr,
       if (widget.channel == TransferChannel.bank) ...[
@@ -597,7 +647,8 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
     // show its name before anything is paid.
     if (widget.channel == TransferChannel.internal) {
       final ok = await financeDirectRun(() async {
-        found = await FinanceTransferService.findRecipient(email: recipient['email']?.toString(), phone: recipient['phone']?.toString());
+        found = await FinanceTransferService.findRecipient(
+            email: recipient['email']?.toString(), phone: recipient['phone']?.toString(), userId: recipient['userId']?.toString());
       }, read: true);
       if (!ok || found == null) return;
     }
@@ -615,6 +666,66 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
       recipientKycVerified: found?.verified ?? false,
     );
     if (mounted) Get.to(() => TransferConfirmScreen(config: widget.config, draft: draft));
+  }
+
+  /// "Scan a QR code" (client point 63): the account a Spideli user's code
+  /// names, found with the same checks as an e-mail or phone (deleted,
+  /// inactive, not a customer, yourself), then shown as a card. Continue
+  /// finds it again before the confirmation.
+  Future<void> _scan() async {
+    final TransferQrScan? scan = await TransferQrScanner.open();
+    if (!mounted || scan == null) return;
+    if (scan.cameraRefused) return showTransferCameraRefused();
+    final String? uid = scan.uid;
+    if (uid == null) return;
+    TransferRecipient? found;
+    final ok = await financeDirectRun(() async {
+      found = await FinanceTransferService.findRecipient(userId: uid);
+    }, read: true);
+    final TransferRecipient? account = found;
+    if (!ok || account == null || !mounted) return;
+    setState(() {
+      _accountId = account.uid;
+      _accountName = account.name;
+      _accountMark = AccountMark.flag(account.verified);
+      // Change starts again from an empty field, not what was typed before.
+      _contact.clear();
+    });
+  }
+
+  /// "From contacts" (client point 63): the number of a contact, in the
+  /// Phone field ([RecipientCheck.contactPhone]: a national number gets the
+  /// user's own country code).
+  Future<void> _fromContacts() async {
+    final PickedContact? picked = await pickPhoneContact();
+    if (!mounted || picked == null) return;
+    final String phone = RecipientCheck.contactPhone(picked.phone, dialCode: Constant.userModel?.countryCode);
+    if (phone.isEmpty) return;
+    setState(() {
+      _clearAccount();
+      _byEmail = false;
+      _contact.text = phone;
+    });
+  }
+
+  void _clearAccount() {
+    _accountId = null;
+    _accountName = '';
+    _accountMark = null;
+  }
+
+  /// The account found by its QR code: its name and badge, and Change.
+  Widget _accountCard() {
+    Widget card(AccountMark mark) => FinListTile(
+          icon: Icons.account_circle_outlined,
+          iconTone: DsTone.success,
+          title: financeNameOf(_accountName, mark, '-'),
+          titleMark: mark,
+          subtitle: "Spideli account found".tr,
+          trailing: DsButton.ghost(label: "Change".tr, size: DsButtonSize.sm, onPressed: () => setState(_clearAccount)),
+        );
+    final AccountMark? known = _accountMark;
+    return known != null ? card(known) : FinanceMarkOf(uid: _accountId, builder: (context, mark) => card(mark));
   }
 
   /// The amount with its limits and, when the wallet can pay the transfer
@@ -697,12 +808,26 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                 : "Check the number: money sent to the wrong account may not be recoverable.".tr,
             children: [
               if (internal) ...[
-                DsSegmentedTabs(
-                  segments: [DsSegment("Email".tr), DsSegment("Phone".tr)],
-                  index: _byEmail ? 0 : 1,
-                  onChanged: (i) => setState(() => _byEmail = i == 0),
+                // Client point 63: a Spideli user's QR code, or a number from the phone's contacts.
+                Wrap(
+                  spacing: DsSpace.sm,
+                  runSpacing: DsSpace.sm,
+                  children: [
+                    DsButton.tonal(label: "Scan a QR code".tr, icon: Icons.qr_code_scanner_rounded, size: DsButtonSize.sm, onPressed: _scan),
+                    DsButton.tonal(label: "From contacts".tr, icon: Icons.contacts_outlined, size: DsButtonSize.sm, onPressed: _fromContacts),
+                  ],
                 ),
                 const DsGap(DsSpace.md),
+                if (_accountId != null)
+                  _accountCard()
+                else ...[
+                  DsSegmentedTabs(
+                    segments: [DsSegment("Email".tr), DsSegment("Phone".tr)],
+                    index: _byEmail ? 0 : 1,
+                    onChanged: (i) => setState(() => _byEmail = i == 0),
+                  ),
+                  const DsGap(DsSpace.md),
+                ],
               ],
               if (widget.channel == TransferChannel.mobileMoney)
                 FinPickerField<String>(
@@ -738,7 +863,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                   errorText: account.isNotEmpty && !RecipientCheck.bankAccount(account) ? "This account number is not valid.".tr : null,
                   onChanged: (_) => setState(() {}),
                 ),
-              ] else ...[
+              ] else if (_accountId == null) ...[
                 DsTextField(
                   label: (byEmail ? "Email address" : "Phone number").tr,
                   hint: byEmail ? null : "With the country code".tr,
@@ -965,7 +1090,8 @@ class _TransferScreenState extends State<TransferScreen> {
     final String counterpart = out ? (t['recipientName']?.toString() ?? '-') : (t['senderName']?.toString() ?? '-');
     // The name the transfer keeps; none kept and the account gone: "Deleted account" (F33).
     String named(AccountMark mark) => financeNameOf(counterpart == '-' ? '' : counterpart, mark, '-');
-    final details = <(String, String)>[
+    // Made again for the receipt, in the language its PDF prints.
+    List<(String, String)> details() => [
       ((out ? "To" : "From").tr, counterpart),
       if (out && TransferScreen.recipientDetail(t).trim().isNotEmpty) ("Recipient details".tr, ltr(TransferScreen.recipientDetail(t))),
       ("Channel".tr, TransferChannel.label(t['channel']?.toString() ?? '').tr),
@@ -1028,7 +1154,7 @@ class _TransferScreenState extends State<TransferScreen> {
           title: "Details".tr,
           divided: true,
           children: [
-            for (final (i, (l, v)) in details.indexed)
+            for (final (i, (l, v)) in details().indexed)
               if (i == 0)
                 // The other party's name: its badge.
                 FutureBuilder<AccountMark>(
@@ -1066,14 +1192,14 @@ class _TransferScreenState extends State<TransferScreen> {
         if (status == 'completed' || status == 'reversed') ...[
           const DsGap(FinSpace.section),
           PaymentReceiptButton(
-            title: "Transfer receipt".tr,
+            title: () => "Transfer receipt".tr,
             reference: t['reference']?.toString() ?? t['id'].toString(),
-            lines: [
+            lines: () => [
               ("Reference".tr, t['reference']?.toString() ?? t['id'].toString()),
               ("Status".tr, PaymentFlow.label(status).tr),
               ("Date".tr, FinanceUi.date(t['completedAt'] ?? t['createdAt'])),
               ((out ? "From" : "To").tr, out ? (t['senderName']?.toString() ?? '') : (t['recipientName']?.toString() ?? '')),
-              ...details,
+              ...details(),
               if (out) ("Total paid".tr, m(total)),
             ],
           ),

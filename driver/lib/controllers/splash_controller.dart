@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:driver/app/auth_screen/login_screen.dart';
 import 'package:driver/app/on_boarding_screen.dart';
+import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/services/driver_sign_in.dart';
 import 'package:driver/utils/maintenance_mode.dart';
+import 'package:driver/utils/app_update.dart';
+import 'package:driver/app/update_required/update_required_screen.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -56,6 +59,15 @@ class SplashController extends GetxController {
     // over (spec F28). Without a connection the app goes on with the last
     // setting known: a driver in a dead zone must get back to the trip.
     await MaintenanceMode.passed(offlineOk: true, limit: const Duration(seconds: 6));
+    // Client point 81: a newer version in the store is installed first (on
+    // Android, Play's update has just been offered); also asked again when
+    // the app comes back to the front hours later.
+    if (Constant.appVersion.isEmpty) Constant.appVersion = await AppUpdate.installedLabel();
+    if (await AppUpdate.atStart() == UpdateNeed.required) {
+      Get.offAll(const UpdateRequiredScreen());
+      return true;
+    }
+    AppUpdate.watch(() => Get.offAll(const UpdateRequiredScreen()));
     if (Preferences.getBoolean(Preferences.isFinishOnBoardingKey) == false) {
       Get.offAll(const OnboardingScreen());
       return true;

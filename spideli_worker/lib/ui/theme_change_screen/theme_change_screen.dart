@@ -135,14 +135,14 @@ class _ThemeOption extends StatelessWidget {
             const DsGap(DsSpace.md),
             Row(
               children: [
-                Icon(dark ? Icons.dark_mode_outlined : Icons.light_mode_outlined, size: 20, color: selected ? c.brand : c.iconDefault),
+                Icon(dark ? Icons.dark_mode_outlined : Icons.light_mode_outlined, size: 20, color: selected ? c.brandStrong : c.iconDefault),
                 const DsGap(DsSpace.sm),
                 Expanded(child: Text(label, style: selected ? t.label.withColor(c.brandStrong) : t.bodyStrong)),
                 Radio<String>(
                   value: value,
                   // ignore: deprecated_member_use
                   groupValue: groupValue,
-                  activeColor: c.brand,
+                  activeColor: c.brandStrong,
                   // ignore: deprecated_member_use
                   onChanged: onChanged,
                 ),

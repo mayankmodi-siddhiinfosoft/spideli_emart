@@ -1,16 +1,16 @@
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/provider_subscription_model.dart';
 import 'package:customer/screen_ui/auth_screens/login_screen.dart';
-import 'package:customer/screen_ui/finance/finance_topup_screen.dart';
 import 'package:customer/screen_ui/on_demand_service/my_provider_subscriptions_screen.dart';
+import 'package:customer/screen_ui/subscriptions/one_plan_widgets.dart';
 import 'package:customer/screen_ui/subscriptions/store_plans_section.dart' show StorePlanPoints;
 import 'package:customer/screen_ui/subscriptions/subscription_ui.dart';
-import 'package:customer/service/finance_website_checkouts.dart';
 import 'package:customer/service/provider_subscription_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/finance_topup_rules.dart';
 import 'package:customer/utils/network_image_widget.dart';
+import 'package:customer/utils/one_plan_rule.dart';
 import 'package:customer/utils/provider_subscription_rules.dart';
 import 'package:customer/utils/region_service.dart';
 import 'package:customer/utils/transaction_guard.dart';
@@ -18,10 +18,13 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 // Client point 114 (APP-SPEC-114-PROVIDER-SUBSCRIPTIONS section 4.2): the
-// subscriptions a provider sells, on the provider's page, bought on the
-// website the F14 way (question 2): the app creates the request, opens the
-// website's page for it in F14's in-app browser and follows its status. The
-// website's server takes the payment and records the subscription.
+// subscriptions a provider sells, on the provider's page and on each of its
+// services' pages (23 Dec 2026, as the website does). Paying runs on the
+// website's server API (ProviderSubscriptionPay); until it is wired,
+// Subscribe shows the plan and says paying in the app is coming soon.
+// APP-SPEC-114-2 (23 Dec 2026): one active plan at a time per provider
+// (OnePlanRule): the box "Your plan with this provider", "Your current plan"
+// on it, and no buy button on the provider's other plans until it ends.
 
 /// "Monthly" or "Annual" (translated); a plan of another length in days.
 String providerPlanPeriod(ProviderSubscriptionPlan plan) {
@@ -49,49 +52,60 @@ Future<void> askToSignInToSubscribe() async {
   if (logIn) Get.offAll(const LoginScreen());
 }
 
-/// Buys [plan] by [method] on the website (spec question 2): creates the
-/// request, opens the website's page for it in F14's in-app browser and
-/// returns the request's last data, once its status is final or when the
-/// customer left (null: nothing read). Throws only when the request could
-/// not be made: nothing was charged.
-Future<Map<String, dynamic>?> buyProviderPlanOnWebsite({required ProviderSubscriptionPlan plan, required String method}) async {
-  ShowToastDialog.showLoader("Please wait...".tr);
-  final WebsiteCheckout checkout;
-  final Map<String, String>? headers;
-  try {
-    // Who is paying, for the website (decision of 1 Dec 2026): the customer's
-    // ID token on the page's first load. Without one the page opens as before.
-    headers = await websiteAuthHeaders();
-    checkout = await ProviderSubscriptionService.openCheckout(plan: plan, method: method);
-  } finally {
-    ShowToastDialog.closeLoader();
-  }
-  // Paid since the customer left it (F27): its result, not a second payment.
-  if (checkout.over) return checkout.data;
-  try {
-    final Map<String, dynamic>? last = await openWebsitePage(providerPlanBrowser(id: checkout.id, method: checkout.data?['method']?.toString() ?? method, headers: headers));
-    ProviderSubscriptionService.settleCheckout(plan, last);
-    return last;
-  } catch (e) {
-    // The request exists and the website follows it: never "try again"
-    // (that could pay twice). It is told as not known yet.
-    debugPrint('provider subscription: after the page: ${e.runtimeType}');
-    return null;
+/// The plan, with "coming soon" in place of paying (23 Dec 2026: paying in
+/// the app waits for the website's server API, ProviderSubscriptionPay).
+/// For anyone, guests too: nothing is bought, so no sign-in is asked.
+/// Nothing is written and nothing is charged.
+Future<void> showProviderPlanSheet(ProviderSubscriptionPlan plan, {String? providerName}) => DsBottomSheet.show<void>(
+      title: plan.title.isEmpty ? '-' : plan.title,
+      child: ProviderPlanDetails(plan: plan, providerName: providerName, footer: DsInlineAlert(tone: DsTone.info, icon: Icons.schedule_rounded, message: ProviderSubscriptionPay.comingSoon.tr)),
+      actions: Builder(builder: (context) => DsButton.secondary(label: "Close".tr, expand: true, onPressed: () => Navigator.of(context).maybePop())),
+    );
+
+/// What the customer is offered: the price in the plan's currency with its
+/// period, the description, what it includes, the provider and the
+/// validity, then [footer].
+class ProviderPlanDetails extends StatelessWidget {
+  final ProviderSubscriptionPlan plan;
+  final String? providerName;
+  final Widget? footer;
+
+  const ProviderPlanDetails({super.key, required this.plan, this.providerName, this.footer});
+
+  @override
+  Widget build(BuildContext context) {
+    final String period = providerPlanPeriod(plan);
+    final String provider = (providerName ?? '').trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ProviderPlanThumb(photo: plan.photo, size: 56),
+            const DsGap(DsSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SubUi.price(context, providerPlanPrice(plan)),
+                  if (period.isNotEmpty) ...[const DsGap(DsSpace.xs), DsBadge(label: period, tone: DsTone.brand, small: true)],
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (plan.description.isNotEmpty) Padding(padding: const EdgeInsets.only(top: DsSpace.md), child: SubUi.body(context, plan.description)),
+        if (plan.planPoints.isNotEmpty) ...[const DsGap(DsSpace.md), StorePlanPoints(points: plan.planPoints)],
+        const DsGap(DsSpace.md),
+        if (provider.isNotEmpty) SubUi.row(context, "Provider".tr, provider),
+        if (period.isNotEmpty) SubUi.row(context, "Validity".tr, period),
+        if (footer != null) ...[const DsGap(DsSpace.md), footer!],
+      ],
+    );
   }
 }
-
-/// F14's in-app browser on the website's page of the request [id], paid by
-/// [method], sending [headers] (`Authorization: Bearer <ID token>`) on its
-/// first load.
-FinanceTopupScreen providerPlanBrowser({required String id, required String method, Map<String, String>? headers}) => FinanceTopupScreen(
-      topupId: id,
-      title: ProviderSubscriptionCheckouts.label(method).tr,
-      page: ProviderSubscriptionCheckouts.page(id),
-      leaveMessage: ProviderSubscriptionCheckouts.leaveMessage.tr,
-      status: ProviderSubscriptionService.watchCheckout(id),
-      readNow: () => ProviderSubscriptionService.readCheckout(id),
-      headers: headers,
-    );
 
 /// The provider's enabled subscription plans on the provider's page (spec
 /// 4.2.1): title, price in the plan's region currency, monthly or annual,
@@ -114,6 +128,12 @@ class ProviderPlansSection extends StatefulWidget {
 class _ProviderPlansSectionState extends State<ProviderPlansSection> {
   List<ProviderSubscriptionPlan> _plans = const [];
 
+  /// The signed-in customer's subscriptions (spec 114-2: those with this
+  /// provider decide what each plan offers); none for a guest.
+  List<ProviderSubscription> _mine = const [];
+
+  OnePlanRule get _rule => OnePlanRule.forProvider(_mine, widget.providerId, now: DateTime.now());
+
   @override
   void initState() {
     super.initState();
@@ -134,9 +154,27 @@ class _ProviderPlansSectionState extends State<ProviderPlansSection> {
       // Not read this time: the page shows its services as before.
       debugPrint('provider subscription: plans not read: ${e.runtimeType}');
     }
+    if (Constant.userModel == null) {
+      if (mounted && _mine.isNotEmpty) setState(() => _mine = const []);
+      return;
+    }
+    try {
+      final List<ProviderSubscription> mine = await ProviderSubscriptionService.mySubscriptions();
+      if (mounted) setState(() => _mine = mine);
+    } catch (e) {
+      // Not read: the cards offer the plans; the server refuses a second
+      // active plan of this provider (spec 114-2 section 5).
+      debugPrint('provider subscription: own subscriptions not read: ${e.runtimeType}');
+    }
   }
 
   void _subscribe(ProviderSubscriptionPlan plan) {
+    // Spec 114-2: no purchase while a plan of this provider is active.
+    if (_rule.offerFor(plan.id) != OnePlanOffer.buy) return;
+    if (!ProviderSubscriptionPay.available) {
+      showProviderPlanSheet(plan, providerName: widget.providerName);
+      return;
+    }
     if (Constant.userModel == null) {
       askToSignInToSubscribe();
       return;
@@ -146,13 +184,17 @@ class _ProviderPlansSectionState extends State<ProviderPlansSection> {
 
   @override
   Widget build(BuildContext context) {
-    if (_plans.isEmpty) return const SizedBox.shrink();
+    final OnePlanRule rule = _rule;
+    if (_plans.isEmpty && !rule.hasActive) return const SizedBox.shrink();
+    String offeredTitle(String planId) => _plans.firstWhereOrNull((p) => p.id == planId)?.title ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DsSectionHeader(title: "Subscriptions".tr, icon: Icons.event_repeat_rounded, subtitle: "Monthly or annual plans from this provider".tr),
+        OnePlanBox(rule: rule, title: "Your plan with this provider", titleOf: offeredTitle),
+        if (_plans.isNotEmpty)
         SizedBox(
-          height: 228,
+          height: 240,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(bottom: DsSpace.xs),
@@ -163,7 +205,7 @@ class _ProviderPlansSectionState extends State<ProviderPlansSection> {
               return DsFadeSlideIn(
                 index: index,
                 offset: const Offset(16, 0),
-                child: SizedBox(width: 254, child: _PlanCard(plan: plan, onSubscribe: () => _subscribe(plan))),
+                child: SizedBox(width: 254, child: _PlanCard(plan: plan, rule: rule, onSubscribe: () => _subscribe(plan))),
               );
             },
           ),
@@ -173,21 +215,24 @@ class _ProviderPlansSectionState extends State<ProviderPlansSection> {
   }
 }
 
-/// One plan of the rail.
+/// One plan of the rail: Subscribe, or (spec 114-2 section 3) "Current
+/// plan" with "Your current plan" disabled, or why it cannot be bought yet.
 class _PlanCard extends StatelessWidget {
   final ProviderSubscriptionPlan plan;
+  final OnePlanRule rule;
   final VoidCallback onSubscribe;
 
-  const _PlanCard({required this.plan, required this.onSubscribe});
+  const _PlanCard({required this.plan, required this.rule, required this.onSubscribe});
 
   @override
   Widget build(BuildContext context) {
     final c = context.dsColors;
     final t = context.dsText;
     final String period = providerPlanPeriod(plan);
+    final OnePlanOffer offer = rule.offerFor(plan.id);
     return DsCard.outlined(
       padding: const EdgeInsets.all(DsSpace.md),
-      onTap: onSubscribe,
+      onTap: offer == OnePlanOffer.buy ? onSubscribe : null,
       semanticLabel: plan.title.isEmpty ? null : plan.title,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -209,12 +254,17 @@ class _PlanCard extends StatelessWidget {
               if (period.isNotEmpty) ...[const DsGap(DsSpace.xs), DsBadge(label: period, tone: DsTone.brand, small: true)],
             ],
           ),
+          if (offer == OnePlanOffer.current) ...[const DsGap(DsSpace.xs), DsStatusChip(label: "Current plan".tr, tone: DsTone.success)],
           if (plan.planPoints.isNotEmpty) ...[
             const DsGap(DsSpace.xs),
-            StorePlanPoints(points: plan.planPoints.take(2).toList(), maxLines: 1),
+            StorePlanPoints(points: plan.planPoints.take(offer == OnePlanOffer.buy ? 2 : 1).toList(), maxLines: 1),
           ],
           const Spacer(),
-          DsButton.tonal(label: "Subscribe".tr, icon: Icons.event_repeat_rounded, size: DsButtonSize.sm, expand: true, onPressed: onSubscribe),
+          switch (offer) {
+            OnePlanOffer.buy => DsButton.tonal(label: "Subscribe".tr, icon: Icons.event_repeat_rounded, size: DsButtonSize.sm, expand: true, onPressed: onSubscribe),
+            OnePlanOffer.current => const CurrentPlanButton(),
+            OnePlanOffer.wait => OnePlanWaitNote(rule: rule),
+          },
         ],
       ),
     );
@@ -241,7 +291,9 @@ class ProviderPlanThumb extends StatelessWidget {
 
 /// The plan, then how to pay (spec 4.2.2 and section 2): the main wallet with
 /// its balance, or a #92 gateway the website takes in the plan's region and
-/// currency. Pay now creates the request and opens the website's page.
+/// currency. Pay now hands the plan and the method to the server API
+/// (ProviderSubscriptionPay.start). Opened only once that API is wired
+/// (ProviderSubscriptionPay.available).
 ///
 /// Archetype **C — checkout**, as the store's subscription checkout.
 class ProviderSubscribeScreen extends StatefulWidget {
@@ -325,9 +377,9 @@ class _ProviderSubscribeScreenState extends State<ProviderSubscribeScreen> {
     setState(() => _paying = true);
     Map<String, dynamic>? last;
     try {
-      last = await buyProviderPlanOnWebsite(plan: _plan, method: method);
+      last = await ProviderSubscriptionPay.start(plan: _plan, method: method);
     } catch (e) {
-      // The request could not be made: nothing was charged.
+      // The purchase could not be started: nothing was charged.
       debugPrint('provider subscription: request not made: ${e.runtimeType}');
       if (mounted) setState(() => _paying = false);
       TransactionGuard.show(e, refused: "Could not start the payment. Check your connection and try again.");
@@ -338,7 +390,7 @@ class _ProviderSubscribeScreenState extends State<ProviderSubscribeScreen> {
     if (mounted) setState(() => _paying = false);
   }
 
-  /// The answer once the browser closed (spec 3.5): subscribed, not paid,
+  /// The answer once the purchase is over (spec 3.5): subscribed, not paid,
   /// paid and being recorded by the team, or not known yet.
   Future<void> _result(Map<String, dynamic>? last) async {
     final TopupStatus? status = TopupStatus.of(last?['status']);

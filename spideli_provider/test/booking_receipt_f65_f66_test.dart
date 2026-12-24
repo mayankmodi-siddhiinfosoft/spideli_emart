@@ -13,10 +13,10 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 /// tasks after the service line (F66) and the admin's signature at the
 /// bottom (F65).
 void main() {
-  OnProviderOrderModel booking({bool withTasks = true}) => OnProviderOrderModel.fromJson({
+  OnProviderOrderModel booking({bool withTasks = true, String status = 'Order Completed'}) => OnProviderOrderModel.fromJson({
     'id': 'odqa_tasks',
     'createdAt': Timestamp.fromDate(DateTime(2026, 12, 14)),
-    'status': 'Order Completed',
+    'status': status,
     'quantity': 1,
     'discountType': '',
     'discountLabel': '0',
@@ -55,6 +55,16 @@ void main() {
     expect(text.indexOf('Total Amount'), greaterThan(text.indexOf('Tasks still to pay')));
     expect(text.indexOf('Spideli SA'), greaterThan(text.indexOf('Thank you for your booking!')));
     expect(text.indexOf('Direction'), greaterThan(text.indexOf('Spideli SA')));
+  });
+
+  test('the status reads as on the booking list, not the raw stored value', () {
+    // "Order Ongoing" has no French or Arabic text; the list's chip says "On Going" ("En cours").
+    final String ongoing = textOf(BookingReceiptPdf.build(booking(status: 'Order Ongoing'), null, const []));
+    expect(ongoing, contains('On Going'));
+    expect(ongoing, isNot(contains('Order Ongoing')));
+    final String placed = textOf(BookingReceiptPdf.build(booking(status: 'Order Placed'), null, const []));
+    expect(placed, contains('Pending'));
+    expect(placed, isNot(contains('Order Placed')));
   });
 
   test('a booking without tasks and a signature switched off print as before', () {

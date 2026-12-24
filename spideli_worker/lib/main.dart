@@ -15,7 +15,6 @@ import 'package:spideliworker/services/firebase_helper.dart';
 import 'package:spideliworker/services/localization_service.dart';
 import 'package:spideliworker/services/notification_service.dart';
 import 'package:spideliworker/services/preferences.dart';
-import 'package:spideliworker/themes/app_colors.dart';
 import 'package:spideliworker/themes/ds/ds.dart';
 import 'package:spideliworker/themes/easy_loading_config.dart';
 import 'package:spideliworker/ui/splash_screen/splash_screen.dart';
@@ -61,7 +60,7 @@ void main() async {
     androidProvider: AndroidProvider.playIntegrity,
     appleProvider: AppleProvider.appAttest,
   );
-  initializeDateFormatting();
+  await initializeDateFormatting();
   // The one background handler: top-level, `vm:entry-point` (release builds
   // tree-shook the old unannotated one), and it initializes Firebase itself.
   FirebaseMessaging.onBackgroundMessage(firebaseMessageBackgroundHandle);
@@ -78,6 +77,8 @@ void main() async {
   // The language of this start: the user's choice, else the admin's default
   // (spec F26). Read before the first screen.
   await AppLanguage.prepare();
+  // Dates in the app's language: "14 déc. 2026", not "14 Dec 2026".
+  LocalizationService.followInIntl(AppLanguage.startLocale);
 
   // The notification permission is NOT requested here: awaiting it before
   // runApp left the first screen blank behind the system dialog. It is asked
@@ -154,18 +155,14 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
     try {
       /// Wait for Firebase to initialize and set `_initialized` state to true
 
-      await FireStoreUtils.firestore.collection(Setting).doc("Version").get().then((value) {
-        appVersion = value.data()!['app_version'].toString();
-      });
+      // Client point 81: the app shows the installed version (AppUpdate.installedLabel, set at start), no longer the admin's "app_version".
       await FireStoreUtils.firestore.collection(Setting).doc("googleMapKey").get().then((value) {
         GOOGLE_API_KEY = value.data()!['key'].toString();
       });
 
-      await FireStoreUtils.firestore.collection(Setting).doc("globalSettings").get().then((value) {
-        AppColors.colorPrimary = Color(int.parse(value.data()!['worker_app_color'].toString().replaceFirst("#", "0xff")));
-        // Re-theme Material widgets with the brand color that just loaded.
-        DsBrandTheme.refresh();
-      });
+      // The brand stays the Workers logo yellow (AppColors.logoBrand): the
+      // admin's `globalSettings.worker_app_color` is no longer applied, and
+      // nothing else here needed that document.
     } catch (e) {
       setState(() {
         log("$e==========ERROR");
@@ -204,17 +201,23 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
           applyEasyLoadingStyle(isDarkTheme);
           return GetMaterialApp(
             navigatorKey: navigatorKey,
-            title: 'spideli Worker',
+            title: 'Spideli Worker',
             debugShowCheckedModeBanner: false,
             // Design-system theme (lib/themes/ds). Brightness follows
             // DarkThemeProvider exactly as before; the brand color is read
-            // from AppColors.colorPrimary and refreshed by DsBrandTheme.
+            // from AppColors.colorPrimary (the Workers logo yellow) and
+            // refreshed by DsBrandTheme.
             theme: DsTheme.build(isDarkTheme),
             // App-wide page transition (shared-axis on Android, native
             // swipe-back on iOS).
             customTransition: DsPageTransition(),
             transitionDuration: DsMotion.page,
             navigatorObservers: [DsBrandTheme.observer, TransactionGuard.observer],
+            // Flutter's own words in the app's language (LocalizationService).
+            localizationsDelegates: LocalizationService.flutterDelegates,
+            // Without the app's languages here, Flutter resolves every language
+            // to English for the delegates above.
+            supportedLocales: LocalizationService.locales,
             locale: AppLanguage.startLocale,
             // GetX's own observer changes the app's language when the phone's
             // changes: the phone's never decides (spec F26).

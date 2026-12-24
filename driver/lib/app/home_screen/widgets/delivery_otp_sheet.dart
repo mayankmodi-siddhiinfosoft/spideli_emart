@@ -98,7 +98,7 @@ class _DeliveryOtpSheetState extends State<_DeliveryOtpSheet> {
       setState(() {
         _state = outcome.state;
         _error = outcome.check.result == PodCheckResult.wrong
-            ? "${'Incorrect code.'.tr} ${outcome.check.attemptsLeft} ${'attempts left.'.tr}"
+            ? "Incorrect code. @count attempts left.".trParams({'count': '${outcome.check.attemptsLeft}'})
             : DeliveryPodRules.messageFor(outcome.check).tr;
       });
     } on PodOfflineException {

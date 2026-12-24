@@ -10,6 +10,7 @@ import 'package:customer/screen_ui/finance/main_wallet_screens.dart';
 import 'package:customer/screen_ui/finance/pocket_screens.dart';
 import 'package:customer/screen_ui/finance/finance_service_switch.dart';
 import 'package:customer/screen_ui/finance/finance_ui.dart';
+import 'package:customer/screen_ui/finance/statement_range_picker.dart';
 import 'package:customer/screen_ui/finance/transfer_screens.dart';
 import 'package:customer/screen_ui/finance/wallet_screens.dart';
 import 'package:customer/service/finance_group_service.dart';
@@ -17,6 +18,7 @@ import 'package:customer/service/finance_lending_service.dart' show FinanceLendi
 import 'package:customer/service/finance_pocket_service.dart';
 import 'package:customer/service/finance_region_service.dart';
 import 'package:customer/service/finance_service.dart';
+import 'package:customer/service/finance_statement_service.dart';
 import 'package:customer/service/finance_wallet_service.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
@@ -24,12 +26,15 @@ import 'package:customer/utils/finance_group_rules.dart' show TontineAutopayRule
 import 'package:customer/utils/finance_lending_rules.dart' show Loan;
 import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_rules.dart';
+import 'package:customer/utils/finance_statement_rules.dart';
 import 'package:customer/utils/finance_wallet_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:customer/utils/receipt_signature.dart';
+import 'package:customer/utils/transaction_guard.dart';
+import 'package:customer/utils/search_text.dart';
 
 /// The user's active wallets (`financial_accounts`, kind wallet), one per currency.
 List<Map<String, dynamic>> activeWallets(List<Map<String, dynamic>> accounts) =>
@@ -103,9 +108,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Future<void> _pickRange() async {
-    final now = DateTime.now();
-    final picked = await finPickDateRange(context, first: DateTime(now.year - 5), last: now, initial: _range);
-    if (picked != null) setState(() => _range = picked);
+    // F74: older history paid: its locked days cannot be chosen.
+    final picked = await pickFinanceRange(context, initial: _range);
+    if (picked != null && mounted) setState(() => _range = picked.range);
   }
 
   @override
@@ -254,28 +259,337 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 }
 
 /// Asks for a period and shares the PDF statement of the user's transactions.
-Future<void> shareFinanceStatement(BuildContext context) async {
-  final now = DateTime.now();
-  final range = await finPickDateRange(
-    context,
-    first: DateTime(now.year - 5),
-    last: now,
-    initial: DateTimeRange(start: DateTime(now.year, now.month - 1, now.day), end: now),
-  );
-  if (range == null) return;
+/// F22 (client point 74): with the admin's paid statements on, the period
+/// opens on the free days, and the older months that hold postings are
+/// bought first (or left out: "Free period only"). F74: the picker locks the
+/// days of the months not bought ([pickFinanceRange]), so the statement holds
+/// only free and bought days. [now]: tests.
+Future<void> shareFinanceStatement(BuildContext context, {DateTime? now}) async {
+  final DateTime at = now ?? DateTime.now();
+  final StatementAccess access;
   ShowToastDialog.showLoader("Please wait...".tr);
   try {
-    final result = await FinanceService.statementRows(range.start, range.end);
+    access = await FinanceStatementService.access(now: at);
+  } catch (_) {
+    // Without the settings no statement is made, and nothing is charged.
     ShowToastDialog.closeLoader();
-    if (result.rows.isEmpty) return ShowToastDialog.showToast("No transactions in this period.".tr);
-    if (result.truncated) {
-      ShowToastDialog.showToast("This period has too many transactions for one statement. Only the first ones are included; choose a shorter period.".tr);
+    ShowToastDialog.showToast("Could not create the statement. Please try again.".tr);
+    return;
+  }
+  ShowToastDialog.closeLoader();
+  if (!context.mounted) return;
+  final DateTime first = DateTime(at.year - 5);
+  final picked = await pickFinanceRange(
+    context,
+    access: access,
+    // A free window longer than the picker reaches opens on its first day.
+    initial: access.config.paywall
+        ? DateTimeRange(start: access.freeFrom.isBefore(first) ? first : access.freeFrom, end: at)
+        : DateTimeRange(start: DateTime(at.year, at.month - 1, at.day), end: at),
+  );
+  if (picked == null || !context.mounted) return;
+  // The access as the picker left it: with the months bought there.
+  await shareFinanceStatementFor(context, picked.range, picked.access);
+}
+
+/// F74 (client point 74, 23 Dec 2026): "Select range" of the history and of
+/// the statement. With older history paid (F22) in one of the customer's
+/// currencies, the locked picker (showStatementRangePicker): only the free
+/// days and the months bought can be chosen, and "Older history is locked"
+/// under it buys more ([unlockOlderMonths]). Otherwise Flutter's picker, as
+/// before. [access]: read already (the statement); else it is read now, and
+/// when that fails the picker is Flutter's (the history still hides what it
+/// hides by itself). [now]: tests.
+Future<StatementRange?> pickFinanceRange(BuildContext context, {DateTimeRange? initial, StatementAccess? access, DateTime? now}) async {
+  StatementAccess? a = access;
+  StatementDays? days;
+  if (a == null || a.config.paywall) {
+    ShowToastDialog.showLoader("Please wait...".tr);
+    try {
+      a ??= await FinanceStatementService.access(now: now);
+      days = await FinanceStatementService.days(a);
+    } catch (_) {}
+    ShowToastDialog.closeLoader();
+    if (!context.mounted) return null;
+  }
+  final DateTime last = a?.now ?? now ?? DateTime.now();
+  final DateTime first = DateTime(last.year - 5);
+  if (days == null || !days.locks) {
+    final DateTimeRange? range = await finPickDateRange(context, first: first, last: last, initial: initial);
+    return range == null ? null : (range: range, access: a ?? StatementAccess(config: StatementsConfig.off, now: last));
+  }
+  return showStatementRangePicker(context, days: days, first: first, last: last, initial: initial, onUnlock: unlockOlderMonths);
+}
+
+/// F74: "Older history is locked — unlock a month for 500 XAF": the older
+/// calendar months that hold the customer's postings (each with how many and
+/// its price; never an empty month, never one bought), to tick, with the
+/// total, then paid from the Finance wallet as F22 buys a month (one after
+/// the other; refused when the wallet holds too little). The months bought:
+/// none when the customer leaves or nothing could be paid.
+Future<List<StatementMonth>> unlockOlderMonths(StatementAccess access) async {
+  ShowToastDialog.showLoader("Please wait...".tr);
+  final List<LockedMonth> months;
+  try {
+    months = await FinanceStatementService.lockedMonths(access);
+  } catch (_) {
+    ShowToastDialog.closeLoader();
+    ShowToastDialog.showToast("Could not load your transactions.".tr);
+    return const [];
+  }
+  final payState = await _statementPayState({for (final m in months) m.month.currency});
+  ShowToastDialog.closeLoader();
+  final List<StatementMonth>? chosen = await _olderMonthsSheet(months, off: payState.off, balances: payState.balances);
+  if (chosen == null || chosen.isEmpty) return const [];
+  final List<StatementMonth> paid = await _payStatementMonths(chosen) ?? const [];
+  // A month that failed is said by _payStatementMonths.
+  if (paid.isNotEmpty && paid.length == chosen.length) {
+    ShowToastDialog.showToast("Unlocked: @list".trParams({'list': paid.map((m) => ltr(LedgerView.statementMonthLabel(m.month))).join(', ')}));
+  }
+  return paid;
+}
+
+/// The wallet switched off (the admin's words, F36) and the balance of each
+/// of [currencies]: a read that fails says nothing (the payment checks again).
+Future<({String? off, Map<String, int> balances})> _statementPayState(Set<String> currencies) async {
+  String? off;
+  try {
+    final FinanceServiceState state = await FinanceRegion.serviceState(FinanceModules.wallet);
+    if (state.off) off = state.message ?? FinanceErrors.messageKey('service_off').tr;
+  } catch (_) {}
+  final Map<String, int> balances = {};
+  for (final cur in currencies) {
+    try {
+      balances[cur] = await FinanceStatementService.balance(cur);
+    } catch (_) {}
+  }
+  return (off: off, balances: balances);
+}
+
+/// F74: the older months to tick (none at first), each with how many
+/// postings it holds and its price, "500 XAF per month", the total, Pay
+/// and Cancel. The months ticked when Pay is tapped.
+Future<List<StatementMonth>?> _olderMonthsSheet(List<LockedMonth> months, {String? off, required Map<String, int> balances}) {
+  final ValueNotifier<Set<String>> ticked = ValueNotifier(<String>{});
+  final String currency = months.isEmpty ? '' : months.first.month.currency;
+  List<StatementMonth> chosen(Set<String> keys) => [for (final m in months) if (keys.contains(m.month.key)) m.month];
+  String total(List<StatementMonth> c) => c.isEmpty ? FinanceMoney.format(0, currency) : _statementTotal(c);
+  // Why the months ticked cannot be paid now (null: they can).
+  String? blocked(List<StatementMonth> c) {
+    if (off != null) return off;
+    for (final e in StatementAccess.totals(c).entries) {
+      final int? balance = balances[e.key];
+      if (balance != null && balance < e.value) return FinanceErrors.messageKey('insufficient_funds').tr;
     }
-    await FinanceService.shareStatement(range.start, range.end, result.rows);
+    return null;
+  }
+
+  return finSheet<List<StatementMonth>>(
+    title: "Unlock older months".tr,
+    subtitle: months.isEmpty ? null : "@price per month".trParams({'price': FinanceMoney.format(months.first.month.price, currency)}),
+    child: ValueListenableBuilder<Set<String>>(
+      valueListenable: ticked,
+      builder: (context, keys, _) {
+        final c = DsColors.of(context);
+        final List<StatementMonth> picked = chosen(keys);
+        final String? why = blocked(picked);
+        if (months.isEmpty) {
+          return Text("None of your older months holds a transaction: there is nothing to unlock.".tr, style: DsTypography.body.copyWith(color: c.textSecondary));
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text("Tick the months to unlock. A month you pay for stays open for good.".tr, style: DsTypography.body.copyWith(color: c.textSecondary)),
+            const DsGap(DsSpace.sm),
+            for (final m in months)
+              CheckboxListTile(
+                key: ValueKey('unlock-${m.month.key}'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: keys.contains(m.month.key),
+                onChanged: (v) => ticked.value = v == true ? {...keys, m.month.key} : ({...keys}..remove(m.month.key)),
+                title: Text(ltr(LedgerView.statementMonthLabel(m.month.month)), style: DsTypography.bodyStrong.copyWith(color: c.textPrimary)),
+                subtitle: Text(m.entries == 1 ? "1 transaction".tr : "@count transactions".trParams({'count': '${m.entries}'}),
+                    style: DsTypography.caption.copyWith(color: c.textSecondary)),
+                secondary: Text(FinanceMoney.format(m.month.price, m.month.currency), style: DsTypography.body.copyWith(color: c.textPrimary)),
+              ),
+            Divider(height: DsSpace.lg, color: c.divider),
+            FinRow("Total".tr, total(picked), strong: true),
+            if (why != null) ...[
+              const DsGap(DsSpace.md),
+              DsInlineAlert(tone: DsTone.warning, message: why),
+            ],
+          ],
+        );
+      },
+    ),
+    actions: ValueListenableBuilder<Set<String>>(
+      valueListenable: ticked,
+      builder: (context, keys, _) {
+        final List<StatementMonth> picked = chosen(keys);
+        final bool can = picked.isNotEmpty && blocked(picked) == null;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (months.isNotEmpty)
+              DsButton.primary(label: "pay_amount".trParams({'amount': total(picked)}), expand: true, onPressed: can ? () => Get.back(result: picked) : null),
+            DsButton.ghost(label: "Cancel".tr, expand: true, onPressed: () => Get.back()),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// The statement of [range] as [access] lets the customer see it (F22): the
+/// months still to buy are offered first; none, it is shared at once.
+Future<void> shareFinanceStatementFor(BuildContext context, DateTimeRange range, StatementAccess access) async {
+  ShowToastDialog.showLoader("Please wait...".tr);
+  final ({List<Map<String, dynamic>> transactions, Map<String, String> sides, bool truncated}) found;
+  try {
+    found = await FinanceService.statementTransactions(range.start, range.end);
   } catch (_) {
     ShowToastDialog.closeLoader();
     ShowToastDialog.showToast("Could not create the statement. Please try again.".tr);
+    return;
   }
+  final List<StatementMonth> locked = access.lockedMonths(found.transactions);
+  Future<void> share(DateTime from, List<Map<String, dynamic>> transactions) =>
+      _shareStatementOf(from, range.end, FinanceService.statementRowsOf(transactions, found.sides), truncated: found.truncated);
+  if (locked.isEmpty) {
+    ShowToastDialog.closeLoader();
+    return share(range.start, found.transactions);
+  }
+  final String? blocked = await _statementPayBlocker(locked);
+  ShowToastDialog.closeLoader();
+  if (!context.mounted) return;
+  final choice = await _statementSheet(locked, access, blocked: blocked, offerFree: true);
+  if (choice == _StatementChoice.free) {
+    // The free days only: the statement starts where they start.
+    final DateTime from = access.freeFrom.isAfter(range.start) ? access.freeFrom : range.start;
+    return share(from, [
+      for (final t in found.transactions)
+        if (FinanceGroupService.toDate(t['createdAt']) == null || !FinanceGroupService.toDate(t['createdAt'])!.isBefore(from)) t,
+    ]);
+  }
+  if (choice != _StatementChoice.pay) return;
+  final List<StatementMonth>? paid = await _payStatementMonths(locked);
+  if (paid == null) return;
+  // What is open now: the free days, the months bought before and now.
+  final StatementAccess open = access.withUnlocked(paid);
+  return share(range.start, found.transactions.where(open.visible).toList());
+}
+
+/// F22: buys [months] from a history list's "Unlock" row: the same sheet,
+/// without a statement.
+Future<void> unlockStatementMonths(List<StatementMonth> months, StatementAccess access) async {
+  if (months.isEmpty) return;
+  ShowToastDialog.showLoader("Please wait...".tr);
+  final String? blocked = await _statementPayBlocker(months);
+  ShowToastDialog.closeLoader();
+  final choice = await _statementSheet(months, access, blocked: blocked, offerFree: false);
+  if (choice == _StatementChoice.pay) await _payStatementMonths(months);
+}
+
+/// The PDF statement of [rows] from [from] to [to], as before F22.
+Future<void> _shareStatementOf(DateTime from, DateTime to, List<StatementRow> rows, {required bool truncated}) async {
+  if (rows.isEmpty) return ShowToastDialog.showToast("No transactions in this period.".tr);
+  if (truncated) {
+    ShowToastDialog.showToast("This period has too many transactions for one statement. Only the first ones are included; choose a shorter period.".tr);
+  }
+  try {
+    await FinanceService.shareStatement(from, to, rows);
+  } catch (_) {
+    ShowToastDialog.showToast("Could not create the statement. Please try again.".tr);
+  }
+}
+
+enum _StatementChoice { pay, free }
+
+/// Why [months] cannot be paid now, said in the sheet (null: they can): the
+/// wallet switched off (F36, the admin's words) or holding too little. A
+/// read that fails says nothing: the payment is checked again.
+Future<String?> _statementPayBlocker(List<StatementMonth> months) async {
+  try {
+    final FinanceServiceState state = await FinanceRegion.serviceState(FinanceModules.wallet);
+    if (state.off) return state.message ?? FinanceErrors.messageKey('service_off').tr;
+  } catch (_) {}
+  for (final e in StatementAccess.totals(months).entries) {
+    try {
+      if (await FinanceStatementService.balance(e.key) < e.value) return FinanceErrors.messageKey('insufficient_funds').tr;
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// What the months to buy cost: "2 500 XAF" (+ another currency's).
+String _statementTotal(List<StatementMonth> months) =>
+    StatementAccess.totals(months).entries.map((e) => FinanceMoney.format(e.value, e.key)).join(' + ');
+
+/// The months to buy, their price and the total; Pay, "Free period only"
+/// ([offerFree]: a statement can leave them out) or Cancel.
+Future<_StatementChoice?> _statementSheet(List<StatementMonth> months, StatementAccess access, {required String? blocked, required bool offerFree}) {
+  final String total = _statementTotal(months);
+  return finSheet<_StatementChoice>(
+    title: "Older history is paid".tr,
+    child: Builder(builder: (context) {
+      final c = DsColors.of(context);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text("Free: from @date to today.".trParams({'date': FinanceUi.day(access.freeFrom)}), style: DsTypography.body.copyWith(color: c.textSecondary)),
+          const DsGap(DsSpace.md),
+          for (final m in months) FinRow(ltr(LedgerView.statementMonthLabel(m.month)), FinanceMoney.format(m.price, m.currency)),
+          Divider(height: DsSpace.lg, color: c.divider),
+          FinRow("Total".tr, total, strong: true),
+          if (blocked != null) ...[
+            const DsGap(DsSpace.md),
+            DsInlineAlert(tone: DsTone.warning, message: blocked),
+          ],
+        ],
+      );
+    }),
+    actions: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DsButton.primary(label: "pay_amount".trParams({'amount': total}), expand: true, onPressed: blocked == null ? () => Get.back(result: _StatementChoice.pay) : null),
+        if (offerFree) DsButton.secondary(label: "Free period only".tr, expand: true, onPressed: () => Get.back(result: _StatementChoice.free)),
+        DsButton.ghost(label: "Cancel".tr, expand: true, onPressed: () => Get.back()),
+      ],
+    ),
+  );
+}
+
+/// Pays [months] one after the other from the Finance wallet, each its own
+/// purchase (as the tontine penalties, F31); stops at the first that fails
+/// and says which were paid. The months bought; null when the customer left
+/// or another payment is under way.
+Future<List<StatementMonth>?> _payStatementMonths(List<StatementMonth> months) async {
+  // F36: refused while the wallet is switched off (the admin may have done it meanwhile).
+  if (!await FinanceUi.serviceOn(FinanceModules.wallet)) return null;
+  FinanceException.tellGuard();
+  final int mark = TransactionGuard.mark();
+  ShowToastDialog.showLoader("Please wait...".tr);
+  final r = await FinanceStatementService.unlockInTurn(months);
+  if (TransactionGuard.leftSince(mark)) return null;
+  ShowToastDialog.closeLoader();
+  final Object? error = r.error;
+  if (error == null) return r.paid;
+  if (TransactionGuard.failureOf(error) == TransactionFailure.busy) return null;
+  final String why = FinanceException.serviceOffOf(error) ??
+      (TransactionGuard.messageOf(error) ?? FinanceErrors.messageKey(error is FinanceException ? error.reason : null)).tr;
+  String line(StatementMonth m) => '${ltr(LedgerView.statementMonthLabel(m.month))}: ${FinanceMoney.format(m.price, m.currency)}';
+  await Get.dialog<void>(AlertDialog(
+    content: Text([
+      if (r.paid.isNotEmpty) "Paid: @list".trParams({'list': r.paid.map(line).join(', ')}),
+      "Not paid: @n".trParams({'n': '${months.length - r.paid.length}'}),
+      why,
+    ].join('\n\n')),
+    actions: [TextButton(onPressed: () => Get.back(), child: Text("Done".tr))],
+  ));
+  return r.paid;
 }
 
 /// The user's transactions as rows: [paged] adds "Load more"; [grouped]
@@ -327,6 +641,15 @@ class _TransactionListState extends State<TransactionList> {
   /// Bumped by [_reload]: a page that arrives for an older generation is dropped.
   int _generation = 0;
 
+  /// F22 (client point 74): what the customer may see (the admin's paid
+  /// statements: older months hidden until bought). Null: everything, as
+  /// before (off, or the settings could not be read).
+  StatementAccess? _access;
+
+  /// Until the first answer the rows wait, so older ones never flash by.
+  bool _accessKnown = false;
+  StreamSubscription<StatementAccess>? _accessWatch;
+
   @override
   void initState() {
     super.initState();
@@ -335,11 +658,23 @@ class _TransactionListState extends State<TransactionList> {
       if (_latest != null && latest != _latest) _reload();
       _latest = latest;
     }, onError: (_) {});
+    // Again when the admin changes the settings (FinanceRegion.live).
+    _accessWatch = FinanceStatementService.watch().listen(_setAccess, onError: (_) => _setAccess(_access));
+  }
+
+  void _setAccess(StatementAccess? access) {
+    if (!mounted) return;
+    setState(() {
+      _access = access;
+      _accessKnown = true;
+    });
+    _searchFurther();
   }
 
   @override
   void dispose() {
     _watch?.cancel();
+    _accessWatch?.cancel();
     super.dispose();
   }
 
@@ -353,6 +688,8 @@ class _TransactionListState extends State<TransactionList> {
     _more = true;
     _searched = 0;
     _load();
+    // A month bought is a new posting: the months bought are read again.
+    unawaited(FinanceStatementService.access().then(_setAccess, onError: (_) {}));
   }
 
   @override
@@ -426,11 +763,13 @@ class _TransactionListState extends State<TransactionList> {
     _load();
   }
 
-  bool _matches(Map<String, dynamic> t) {
+  bool _matches(Map<String, dynamic> t) => _wanted(t) && (_access?.visible(t) ?? true);
+
+  /// [t] is of this list (its account, its search), shown or not (F22).
+  bool _wanted(Map<String, dynamic> t) {
     if (widget.accountId != null && !((t['accountIds'] as List?)?.contains(widget.accountId) ?? false)) return false;
-    final q = widget.query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return [t['reference'], _descriptionOf(t), LedgerView.typeLabel(t['type']?.toString()).tr].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+    // F87: case and accents ignored.
+    return SearchText.any([t['reference']?.toString(), _descriptionOf(t), LedgerView.typeLabel(t['type']?.toString()).tr], widget.query);
   }
 
   static String _dayLabel(DateTime d) {
@@ -458,11 +797,60 @@ class _TransactionListState extends State<TransactionList> {
         ]),
       );
 
+  /// F22: one "Unlock" row per month of older history loaded and hidden,
+  /// which buys it (the statement's sheet). None while the paywall is off.
+  /// F74: above them, "Older history is locked — unlock a month for 500 XAF",
+  /// which lists every older month to tick (not only those loaded).
+  Widget? _lockedSection(BuildContext context) {
+    final StatementAccess? access = _access;
+    if (access == null) return null;
+    final List<StatementMonth> locked = access.lockedMonths(_docs.map((d) => d.data() ?? const <String, dynamic>{}).where(_wanted));
+    if (locked.isEmpty) return null;
+    return FinSection(
+      title: "Older history is paid".tr,
+      top: DsSpace.xl,
+      surface: false,
+      children: [
+        StatementLockBanner(price: locked.first.price, currency: locked.first.currency, onTap: () => unlockOlderMonths(access)),
+        const DsGap(DsSpace.md),
+        FinSection(
+          top: 0,
+          divided: true,
+          children: [
+            for (final m in locked)
+              FinListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: FinColors.soft(context)),
+                  child: Icon(Icons.lock_outline_rounded, size: 20, color: FinColors.brand(context)),
+                ),
+                icon: Icons.lock_outline_rounded,
+                title: "Unlock @month".trParams({'month': ltr(LedgerView.statementMonthLabel(m.month))}),
+                amount: FinanceMoney.format(m.price, m.currency),
+                onTap: () => unlockStatementMonths([m], access),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_error && _docs.isEmpty) return FinState.error("Could not load your transactions.".tr, onRetry: _load);
-    if (_loading && _docs.isEmpty) return FinState.loading();
+    if ((_loading && _docs.isEmpty) || !_accessKnown) return FinState.loading();
     final items = _docs.map((d) => d.data() ?? const <String, dynamic>{}).where(_matches).toList();
+    // F22: before the empty states, so a list whose rows are all older
+    // (nothing today) offers them to unlock instead of "no match".
+    final Widget? locked = _lockedSection(context);
+    if (items.isEmpty && locked != null) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_loading) FinState.loading(rows: 2),
+        locked,
+        if (widget.paged && (_more || _error)) _moreButton(),
+      ]);
+    }
     if (items.isEmpty) {
       if (_docs.isEmpty) return FinState.empty(Icons.receipt_long_outlined, "No transactions yet".tr);
       // One account's history (F17) without a search: nothing of it in what
@@ -520,6 +908,7 @@ class _TransactionListState extends State<TransactionList> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ...children,
+        ?locked,
         if (widget.paged && (_more || _error)) _moreButton(),
       ],
     );

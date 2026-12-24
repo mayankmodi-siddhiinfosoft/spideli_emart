@@ -135,8 +135,8 @@ class DriverLocationController extends GetxController {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(driver.fullName(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                        Text("Email: ${driver.email ?? '-'}"),
-                        Text("Phone: ${driver.countryCode ?? ''} ${driver.phoneNumber ?? ''}"),
+                        Text("Email: @email".trParams({'email': driver.email ?? '-'})),
+                        Text("Phone: @phone".trParams({'phone': "${driver.countryCode ?? ''} ${driver.phoneNumber ?? ''}"})),
                       ],
                     ),
                   ),
@@ -165,7 +165,7 @@ class DriverLocationController extends GetxController {
                       height: 5,
                       width: 100,
                       borderRadius: 10,
-                      color: AppThemeData.driverApp300,
+                      color: AppThemeData.primary300,
                       textColor: AppThemeData.grey50,
                       onPress: () async {
                         Get.to(DriverOrderList(), arguments: {

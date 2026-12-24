@@ -73,7 +73,7 @@ class RentalBookingSearchScreen extends StatelessWidget {
             value: "${rentalBookingData.rentalPackageModel!.includedDistance} ${Constant.distanceType.tr}".tr,
             label: "Including Distance:".tr,
           ),
-          DsTripMetric(icon: Icons.schedule_rounded, value: "${rentalBookingData.rentalPackageModel!.includedHours} Hr".tr, label: "Including Duration:".tr),
+          DsTripMetric(icon: Icons.schedule_rounded, value: "@hours Hr".trParams({'hours': '${rentalBookingData.rentalPackageModel!.includedHours}'}), label: "Including Duration:".tr),
         ],
         extra: Column(
           mainAxisSize: MainAxisSize.min,
@@ -97,9 +97,10 @@ class RentalBookingSearchScreen extends StatelessWidget {
             if (ownerWallet != null && ownerWallet >= (double.tryParse(Constant.ownerMinimumDepositToRideAccept) ?? 0)) {
               await controller.acceptBooking(rentalBookingData);
             } else {
-              ShowToastDialog.showToast(
-                  "Your owner has to maintain minimum ${Constant.amountShow(amount: Constant.ownerMinimumDepositToRideAccept)} wallet balance to accept the rental booking. Please contact your owner"
-                      .tr);
+              // `{{amount}}` in the key: trParams only replaces `@amount`.
+              ShowToastDialog.showToast("Your owner has to maintain minimum {{amount}} wallet balance to accept the rental booking. Please contact your owner"
+                  .tr
+                  .replaceAll('{{amount}}', Constant.amountShow(amount: Constant.ownerMinimumDepositToRideAccept)));
             }
           } else {
             // Independent driver (no company): their own wallet, their own
@@ -111,7 +112,7 @@ class RentalBookingSearchScreen extends StatelessWidget {
               await controller.acceptBooking(rentalBookingData);
             } else {
               ShowToastDialog.showToast(
-                "${'You must have at least'.tr} ${Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())} ${'in your wallet to receive orders'.tr}",
+                "You must have at least @amount in your wallet to receive orders".trParams({'amount': Constant.amountShow(amount: Constant.minimumDepositToRideAccept.toString())}),
               );
             }
           }

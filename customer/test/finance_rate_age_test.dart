@@ -36,7 +36,7 @@ void main() {
     Get.locale = const Locale('fr');
     expect(FinanceUi.ago(now.subtract(const Duration(minutes: 12)), now: now), 'Il y a 12 min');
     Get.locale = const Locale('ar');
-    expect(FinanceUi.ago(now.subtract(const Duration(hours: 3)), now: now), 'منذ 3 ساعة');
+    expect(FinanceUi.ago(now.subtract(const Duration(hours: 3)), now: now), 'منذ 3 ساعات');
   });
 
   test('no usable rate: the spec\'s words, in the three languages', () {

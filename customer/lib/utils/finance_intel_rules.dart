@@ -786,9 +786,38 @@ class StockCollection {
   }
 }
 
+/// A news item's `publishedAt`: a Firestore Timestamp (what [toDate] reads;
+/// the admin panel writes one), ISO-8601 text, or epoch seconds or
+/// milliseconds (point 75: a date written another way no longer hides the
+/// item). Null for anything else, which hides the item as before. Only dates
+/// a Timestamp can hold (years 1 to 9999): epoch seconds written as text
+/// ("1796893200") also read as ISO, as the year 179691.
+DateTime? _newsDate(dynamic v, DateTime? Function(dynamic) toDate) {
+  final DateTime? read = toDate(v);
+  if (read != null) return read;
+  if (v is DateTime) return v;
+  if (v is num) return _epoch(v);
+  if (v is! String) return null;
+  final String text = v.trim();
+  final DateTime? iso = DateTime.tryParse(text)?.toLocal();
+  if (iso != null && iso.year >= 1 && iso.year <= 9999) return iso;
+  return RegExp(r'^\d+(\.\d+)?$').hasMatch(text) ? _epoch(double.parse(text)) : null;
+}
+
+/// Epoch seconds below 1e11 (the year 5138), milliseconds from there (1e11
+/// ms is 1973); null when not positive or after the year 9999.
+DateTime? _epoch(num v) {
+  if (!v.isFinite || v <= 0) return null;
+  final double ms = (v < 1e11 ? v * 1000 : v).toDouble();
+  return ms <= 253402300799999 ? DateTime.fromMillisecondsSinceEpoch(ms.round()) : null;
+}
+
 /// `finance_news/{id}`, published by the admin: a news item or an analysis
 /// (`category`), with its source; the full text is at [url] (https).
 class FinanceNews {
+  /// How many news the News tab shows: the newest.
+  static const int shown = 60;
+
   final String id;
   final String title;
   final String summary;
@@ -809,10 +838,28 @@ class FinanceNews {
       url: _https(m['url']),
       category: (m['category']?.toString().trim() ?? '').isEmpty ? 'news' : m['category'].toString().trim(),
       country: m['country']?.toString().trim() ?? '',
-      publishedAt: toDate(m['publishedAt']),
+      publishedAt: _newsDate(m['publishedAt'], toDate),
     );
     if (m['published'] != true || n.id.isEmpty || n.title.isEmpty || n.source.isEmpty || n.publishedAt == null) return null;
     return n;
+  }
+
+  /// The newest [max] news of [rows] (`finance_news` documents, each with
+  /// its `id`), newest first; at the same time, by id as Firestore orders
+  /// them. A document that cannot be read is left out: it never fails the
+  /// others (point 75).
+  static List<FinanceNews> latest(Iterable<Map<String, dynamic>> rows, DateTime? Function(dynamic) toDate, {int max = shown}) {
+    FinanceNews? read(Map<String, dynamic> m) {
+      try {
+        return fromMap(m, toDate);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    int at(FinanceNews n) => n.publishedAt?.microsecondsSinceEpoch ?? 0;
+    final list = [for (final m in rows) ?read(m)]..sort((a, b) => at(a) != at(b) ? at(b).compareTo(at(a)) : b.id.compareTo(a.id));
+    return list.take(max).toList();
   }
 }
 

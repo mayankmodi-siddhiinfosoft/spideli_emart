@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/utils/print_language.dart';
 import 'package:customer/utils/receipt_signature.dart';
 
 /// A one-page Spideli Finance receipt (transfers, bill payments): title,
 /// then label / value lines, as the server recorded them. Same fonts and
 /// greys as the statement (`finance_statement_pdf.dart`). [label] holds the
-/// translated texts, so this builder stays free of GetX.
+/// translated texts.
 class FinanceReceiptPdf {
   FinanceReceiptPdf._();
 
@@ -16,12 +17,24 @@ class FinanceReceiptPdf {
   /// The standard PDF fonts cover Latin-1 only (direction marks are dropped).
   static String _safe(String s) => String.fromCharCodes(pdfLatin1(s).runes.where((r) => r < 0x2066 || r > 0x2069).map((r) => r <= 0xFF ? r : 0x3F));
 
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic, for [label]. The caller makes [title] and
+  /// [lines] in the same way (`FinanceTransferService.receiptPdf`).
   static List<int> build({
     required String title,
     required List<(String, String)> lines,
     String? highlight,
     required String Function(String key) label,
     ReceiptSignature signature = ReceiptSignature.none,
+  }) =>
+      PrintLanguage.run(() => _build(title: title, lines: lines, highlight: highlight, label: label, signature: signature));
+
+  static List<int> _build({
+    required String title,
+    required List<(String, String)> lines,
+    String? highlight,
+    required String Function(String key) label,
+    required ReceiptSignature signature,
   }) {
     final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 18, style: PdfFontStyle.bold);
     final PdfFont headingFont = PdfStandardFont(PdfFontFamily.helvetica, 13, style: PdfFontStyle.bold);

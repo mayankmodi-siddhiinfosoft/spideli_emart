@@ -107,7 +107,9 @@ class EditProfileScreen extends StatelessWidget {
                                 controller: controller.mobile.value,
                                 keyboardType: TextInputType.emailAddress,
                                 textInputAction: TextInputAction.next,
-                                validator: validateEmail,
+                                // Read-only (managed by the account): not checked. The
+                                // e-mail check here refused every phone number, so "Save"
+                                // never saved a new zone (23 Dec 2026, PS-Z3).
                                 enabled: false,
                                 prefixIcon: Icons.call_outlined,
                               ),
@@ -117,7 +119,7 @@ class EditProfileScreen extends StatelessWidget {
                                 controller: controller.email.value,
                                 keyboardType: TextInputType.emailAddress,
                                 textInputAction: TextInputAction.next,
-                                validator: validateEmail,
+                                // Read-only too: a phone-only account has no e-mail.
                                 enabled: false,
                                 bottomSpacing: DsSpace.none,
                                 prefixIcon: Icons.mail_outline_rounded,

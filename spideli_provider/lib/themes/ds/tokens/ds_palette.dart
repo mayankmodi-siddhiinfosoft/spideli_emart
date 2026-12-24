@@ -10,9 +10,9 @@ import 'package:spideliprovider/themes/app_them_data.dart';
 /// runtime brand color lives in [AppColors.colorPrimary].
 abstract final class DsPalette {
   // ------------------------------------------------------------------ brand
-  /// Provider brand color. Loaded at runtime from Firestore
-  /// (`settings/globalSettings.provider_app_color`) into
-  /// [AppColors.colorPrimary] – always read it at call time.
+  /// Provider brand color: [AppColors.colorPrimary], the Providers logo blue
+  /// ([AppColors.logoBrand]). The Firestore `provider_app_color` is no longer
+  /// applied. Read it at call time.
   static Color get brand => AppColors.colorPrimary;
 
   /// Font family used by the DS type scale (weights 400–800 are declared

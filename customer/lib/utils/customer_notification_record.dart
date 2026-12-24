@@ -1,8 +1,10 @@
+import 'package:customer/utils/ago_words.dart';
 import 'dart:convert';
 
 import 'package:customer/models/customer_notification_model.dart';
 import 'package:customer/utils/on_demand_push.dart';
 import 'package:customer/utils/push_tap.dart';
+import 'package:customer/utils/search_text.dart';
 import 'package:get/get.dart';
 
 /// The pure parts of the customer Notification Center
@@ -51,8 +53,14 @@ abstract final class CustomerNotificationRecord {
   static const List<String> _accountWords = ['wallet', 'account', 'refer', 'gift', 'cashback', 'subscription', 'payout', 'password', 'profile'];
 
   /// A push needs recording by this app only when its sender did not record
-  /// it already (its data carries no `notificationId`).
-  static bool needsFallback(Map<String, dynamic> data) => PushTap.field(data, 'notificationId').isEmpty;
+  /// it already (its data carries no `notificationId`). Spideli Commodities'
+  /// notices are always saved by the server itself (spec 3.7; design D11):
+  /// never a second copy. Spideli Travel's (`tr_…`, spec 3.6; design T-D10)
+  /// too.
+  static bool needsFallback(Map<String, dynamic> data) =>
+      PushTap.field(data, 'notificationId').isEmpty &&
+      !PushTap.commoditiesTypes.contains(PushTap.field(data, 'type')) &&
+      !PushTap.isTravelType(PushTap.field(data, 'type'));
 
   /// The document id of a push this app records: `msg_<FCM messageId>`, so
   /// the foreground, background and opened-app handlers all write the same
@@ -170,10 +178,10 @@ abstract final class CustomerNotificationRecord {
     if (at == null) return 'Just now'.tr;
     final Duration age = now.difference(at);
     if (age.inMinutes < 1) return 'Just now'.tr;
-    if (age.inMinutes < 60) return '@n min ago'.trParams({'n': '${age.inMinutes}'});
+    if (age.inMinutes < 60) return agoKey(age.inMinutes, '@n min ago', '@n mins ago').trParams({'n': '${age.inMinutes}'});
     final DateTime today = DateTime(now.year, now.month, now.day);
     final DateTime day = DateTime(at.year, at.month, at.day);
-    if (!day.isBefore(today)) return '@n h ago'.trParams({'n': '${age.inHours}'});
+    if (!day.isBefore(today)) return agoKey(age.inHours, '@n h ago', '@n hrs ago').trParams({'n': '${age.inHours}'});
     if (today.difference(day).inDays == 1) return 'Yesterday'.tr;
     return '';
   }
@@ -191,14 +199,9 @@ abstract final class CustomerNotificationRecord {
     ];
   }
 
-  static const Map<String, String> _accents = {
-    'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a', 'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
-    'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o',
-    'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y', 'œ': 'oe', 'æ': 'ae',
-  };
-
-  /// Lower case, without the accents of [_accents].
-  static String _fold(String text) => text.toLowerCase().split('').map((ch) => _accents[ch] ?? ch).join();
+  /// Lower case, without accents (F87's rule, [SearchText.fold]), œ and æ
+  /// written out as before.
+  static String _fold(String text) => SearchText.fold(text).replaceAll('œ', 'oe').replaceAll('æ', 'ae');
 
   /// The icon key of a category ([categoryOther] for anything unknown).
   static String normalizeCategory(String category) {

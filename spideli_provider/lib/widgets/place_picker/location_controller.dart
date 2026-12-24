@@ -13,7 +13,9 @@ class LocationController extends GetxController {
   GoogleMapController? mapController;
   var selectedLocation = Rxn<LatLng>();
   var selectedPlaceAddress = Rxn<Placemark>();
-  var address = "Move the map to select a location".obs;
+  /// The picked point's address, empty until the first answer: the screen
+  /// then asks to move the map, in the app's language.
+  var address = "".obs;
   TextEditingController searchController = TextEditingController();
 
   RxString zipCode = ''.obs;

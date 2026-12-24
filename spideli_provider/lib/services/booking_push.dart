@@ -41,9 +41,17 @@ class BookingEvent {
 
   // Task jobs (client point 88). Each event is also its template's name.
   static const String taskAdded = 'task_added';
+
+  /// A task moved to in progress (client point 71, 23 Dec 2026): to the
+  /// customer and the provider, never the one who started it.
+  static const String taskStarted = 'task_started';
   static const String taskDone = 'task_done';
   static const String taskComment = 'task_comment';
   static const String taskPaymentDue = 'task_payment_due';
+
+  /// The pushes about one task of a job: a tap opens the booking at its
+  /// Tasks section.
+  static const Set<String> tasks = <String>{taskAdded, taskStarted, taskDone, taskComment, taskPaymentDue};
 
   /// Every event code of an on-demand booking push.
   static const Set<String> all = <String>{
@@ -62,6 +70,7 @@ class BookingEvent {
     workerAccepted,
     workerRejected,
     taskAdded,
+    taskStarted,
     taskDone,
     taskComment,
     taskPaymentDue,
@@ -115,12 +124,21 @@ enum ProviderBookingAction {
   complete,
 }
 
+/// The booking number the apps show after "#" (Booking ID, `shortBookingId`):
+/// the last 8 characters of the booking id.
+String bookingNumber(String bookingId) {
+  final String id = bookingId.trim();
+  return id.length <= 8 ? id : id.substring(id.length - 8);
+}
+
 /// The `{placeholders}` an on-demand booking or task template can use
 /// (`.claude/ONDEMAND-NOTIFICATIONS.md`): the same names in the customer,
 /// provider and worker apps, so one template reads the same whoever sends
-/// it. `{taskTitle}` only for task events ([taskTitle] given). A value the
-/// booking does not have is '' (never the raw `{name}`).
-Map<String, String> bookingPushValues({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle}) {
+/// it. `{bookingId}` is the number the customer sees ([bookingNumber]),
+/// `{orderId}` the whole id. `{taskTitle}` only for task events ([taskTitle]
+/// given), `{taskPrice}` (already in the booking's money) when given. A
+/// value the booking does not have is '' (never the raw `{name}`).
+Map<String, String> bookingPushValues({required String bookingId, String? serviceName, String? customerName, String? providerName, String? taskTitle, String? taskPrice}) {
   String clean(String? value) {
     final String text = value?.trim() ?? '';
     final String lower = text.toLowerCase();
@@ -128,12 +146,13 @@ Map<String, String> bookingPushValues({required String bookingId, String? servic
   }
 
   return <String, String>{
-    'bookingId': clean(bookingId),
+    'bookingId': bookingNumber(clean(bookingId)),
     'orderId': clean(bookingId),
     'serviceName': clean(serviceName),
     'customerName': clean(customerName),
     'providerName': clean(providerName),
     if (taskTitle != null) 'taskTitle': clean(taskTitle),
+    if (taskPrice != null) 'taskPrice': clean(taskPrice),
   };
 }
 
@@ -305,8 +324,10 @@ List<BookingPush> planProviderBookingPushes(ProviderBookingAction action, Bookin
   return pushes;
 }
 
-/// The pushes about a task of a job: to the customer and, for a new task or a
-/// comment, its worker ([taskWorkerId], else the worker on the job).
+/// The pushes about a task of a job, sent by the provider: to the customer
+/// and, for a new task or a comment, its worker ([taskWorkerId], else the
+/// worker on the job). Never to the provider, who acted: a task the provider
+/// starts or completes tells the customer only (client point 71).
 List<BookingPush> planTaskPushes(String event, BookingPushFacts facts, {String taskWorkerId = ''}) {
   if (_clean(facts.orderId).isEmpty) return const <BookingPush>[];
   final String customerId = _clean(facts.customerId);
@@ -373,6 +394,10 @@ class ProviderTapTarget {
   @override
   String toString() => 'ProviderTapTarget(${kind.name}${orderId.isEmpty ? '' : ', $orderId'}${workerId.isEmpty ? '' : ', worker $workerId'})';
 }
+
+/// Whether [data] is a push about a task of a job ([BookingEvent.tasks]): its
+/// tap opens the booking at its Tasks section.
+bool isTaskPush(Map<dynamic, dynamic>? data) => BookingEvent.tasks.contains(pushDataString(data, 'event')) || BookingEvent.tasks.contains(pushDataString(data, 'type'));
 
 /// Whether [data] is an on-demand booking push: `type` provider_order (or an
 /// event code used as the type by an older sender), or a known `event`.

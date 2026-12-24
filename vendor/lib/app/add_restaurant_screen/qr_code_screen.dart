@@ -2,8 +2,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
-import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -11,6 +9,7 @@ import 'package:vendor/constant/show_toast_dialog.dart';
 import 'package:vendor/controller/qr_code_controller.dart';
 import 'package:vendor/themes/app_them_data.dart';
 import 'package:vendor/widget/store_verified_name.dart';
+import 'package:vendor/utils/qr_gallery_save.dart';
 
 class QrCodeScreen extends StatelessWidget {
   const QrCodeScreen({super.key});
@@ -138,24 +137,15 @@ class QrCodeScreen extends StatelessWidget {
                     return;
                   }
 
-                  // Request permissions (Android + iOS)
-                  final storagePermission = await Permission.storage.request();
-                  final photosPermission = await Permission.photos.request();
-                  final managePermission = await Permission.manageExternalStorage.request();
-
-                  if (storagePermission.isGranted || photosPermission.isGranted || managePermission.isGranted) {
-                    final result = await ImageGallerySaverPlus.saveImage(
-                      byteData.buffer.asUint8List(),
-                      quality: 100,
-                      name: "qrcode_${DateTime.now().toIso8601String()}",
-                      isReturnImagePathOfIOS: true,
-                    );
-
-                    debugPrint("Saved: $result");
-                    ShowToastDialog.showToast("Image Saved!".tr);
-                  } else {
-                    ShowToastDialog.showToast("Permission denied".tr);
-                  }
+                  // Android 10+ saves with no permission; older Android
+                  // and iOS ask first (utils/qr_gallery_save.dart).
+                  final GallerySave saved = await saveToGallery(byteData.buffer.asUint8List(), name: "qrcode_${DateTime.now().toIso8601String()}");
+                  debugPrint("Saved: $saved");
+                  ShowToastDialog.showToast(switch (saved) {
+                    GallerySave.saved => "Image Saved!".tr,
+                    GallerySave.denied => "Permission denied".tr,
+                    GallerySave.failed => "Something went wrong".tr,
+                  });
                 } catch (e) {
                   debugPrint("Error saving image: $e");
                   ShowToastDialog.showToast("Something went wrong".tr);

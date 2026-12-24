@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 
+import 'package:customer/utils/app_update.dart';
 import 'package:customer/screen_ui/finance/finance_push_opener.dart';
 import 'package:customer/service/chat_sound.dart';
 import 'package:customer/firebase_options.dart';
 import 'package:customer/models/customer_notification_model.dart';
+import 'package:customer/screen_ui/commodities/commodity_item_screen.dart';
+import 'package:customer/screen_ui/commodities/my_commodities_screen.dart';
 import 'package:customer/screen_ui/help_support_screen/help_support_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/driver_inbox_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/chat_screens/restaurant_inbox_screen.dart';
@@ -13,6 +16,8 @@ import 'package:customer/screen_ui/on_demand_service/provider_inbox_screen.dart'
 import 'package:customer/screen_ui/on_demand_service/worker_inbox_screen.dart';
 import 'package:customer/screen_ui/real_estate/my_property_requests_screen.dart';
 import 'package:customer/screen_ui/real_estate/my_rentals_screen.dart';
+import 'package:customer/screen_ui/travel/my_travel_tickets_screen.dart';
+import 'package:customer/screen_ui/travel/travel_ticket_screen.dart';
 import 'package:customer/service/customer_notification_service.dart';
 import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/service/push_message.dart';
@@ -237,6 +242,8 @@ class NotificationService {
 
   /// Opens what a tapped push is about. Never throws, whatever the payload.
   static Future<void> routeTap(Map<String, dynamic> data, {bool coldStart = false}) async {
+    // Client point 81: nothing opens over the "Update required" screen.
+    if (AppUpdate.blocking) return;
     try {
       // Opens that order's details with the code card; the payload has no code.
       if (PushTap.field(data, 'type') == DeliveryCodePush.type) {
@@ -277,13 +284,28 @@ class NotificationService {
           await Get.to(() => const WorkerInboxScreen());
         case PushTapTarget.onDemandBooking:
         case PushTapTarget.onDemandBookings:
-          // The booking's details, or the bookings list without a usable id.
-          await OnDemandBookingOpener.open(OnDemandPush.orderIdOf(data));
+          // The booking's details (a task push: at its Tasks section, client
+          // point 71), or the bookings list without a usable id.
+          await OnDemandBookingOpener.open(OnDemandPush.orderIdOf(data), tasks: OnDemandPush.isTaskPush(data));
         case PushTapTarget.propertyRequests:
           await Get.to(() => const MyPropertyRequestsScreen());
         case PushTapTarget.rent:
           // The rent while it is still to pay, else its lease (RE5 3.5).
           await openRentFromPush(rentId: PushTap.field(data, 'rentId'), leaseId: PushTap.field(data, 'leaseId'));
+        // Spideli Commodities (spec 3.7; design D11): the screens read the
+        // post or the deal again under the rules (the payload is not trusted).
+        case PushTapTarget.commoditiesItem:
+          await Get.to(() => CommodityItemScreen(itemId: PushTap.docId(data, 'itemId')), preventDuplicates: false);
+        case PushTapTarget.commoditiesPosts:
+          await Get.to(() => const MyCommoditiesScreen(), preventDuplicates: false);
+        case PushTapTarget.commoditiesDeals:
+          await Get.to(() => MyCommoditiesScreen(initialTab: MyCommoditiesTab.deals, focusDealId: PushTap.docId(data, 'dealId')), preventDuplicates: false);
+        // Spideli Travel (spec 3.6; design T-D10): the screen reads the
+        // ticket again under the rules (the payload is not trusted).
+        case PushTapTarget.travelTicket:
+          await Get.to(() => TravelTicketScreen(code: PushTap.docId(data, 'bookingId')), preventDuplicates: false);
+        case PushTapTarget.travelTickets:
+          await Get.to(() => const MyTravelTicketsScreen(), preventDuplicates: false);
       }
     } catch (e) {
       log('push: tap routing failed (${e.runtimeType})');

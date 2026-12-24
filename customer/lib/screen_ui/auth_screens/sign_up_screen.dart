@@ -1,4 +1,5 @@
 import 'package:country_code_picker/country_code_picker.dart';
+import 'package:customer/screen_ui/auth_screens/widgets/auth_language_button.dart';
 import 'package:customer/screen_ui/auth_screens/widgets/auth_shell.dart';
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
 import 'package:customer/screen_ui/multi_vendor_service/terms_and_condition/terms_and_condition_screen.dart';
@@ -53,11 +54,11 @@ class SignUpScreen extends StatelessWidget {
           ),
         ];
 
-        return AuthScaffold(
+        final Widget page = AuthScaffold(
           eyebrow: "Create account".tr,
           title: "Sign up to explore all our services and start shopping, riding, and more.".tr,
           icon: Icons.person_add_alt_1_rounded,
-          actions: [AuthSkipButton(onPressed: () => Get.to(() => LocationPermissionScreen()))],
+          actions: [const AuthLanguageButton(), AuthSkipButton(onPressed: () => Get.to(() => LocationPermissionScreen()))],
           footer: AuthFooterLink(
             text: "Already have an account?".tr,
             linkText: "Log in".tr,
@@ -235,6 +236,17 @@ class SignUpScreen extends StatelessWidget {
             // Only when the admin turned LinkedIn on, and not once signed in.
             if (!isSocial && !isMobile) LinkedInSignInButton(onPressed: controller.signUpWithLinkedIn),
           ],
+        );
+        // Login, the phone and the code screens open Sign Up with Get.offAll,
+        // so it is often the only page: Back (predictive Back on Android 14+
+        // reaches the app only through PopScope) then goes to Login instead of
+        // closing the app. Opened over another page, Back returns there.
+        return PopScope(
+          canPop: ModalRoute.of(context)?.canPop ?? false,
+          onPopInvokedWithResult: (bool didPop, Object? _) {
+            if (!didPop) Get.offAll(() => const LoginScreen());
+          },
+          child: page,
         );
       },
     );

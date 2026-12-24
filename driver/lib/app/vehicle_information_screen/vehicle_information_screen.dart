@@ -331,7 +331,7 @@ class _RideTypeOption extends StatelessWidget {
               Icon(
                 selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
                 size: 18,
-                color: selected ? c.brand : c.textMuted,
+                color: selected ? c.brandStrong : c.textMuted,
               ),
               const DsGap(DsSpace.xs),
               Flexible(

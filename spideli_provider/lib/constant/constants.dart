@@ -264,7 +264,8 @@ void checkPermission(Function() onTap, BuildContext context) async {
 }
 
 String? dateFormatYYYYMMDD(String date) {
-  final format = DateFormat("yyyy-MM-dd");
+  // Read back with DateTime.parse (coupon expiry): Western digits in every language.
+  final format = DateFormat("yyyy-MM-dd", 'en_US');
   String formattedDate = format.format(DateTime.parse(date));
   return formattedDate;
 }

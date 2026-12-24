@@ -2,6 +2,7 @@ import 'package:driver/app/cab_screen/cab_dashboard_screen.dart';
 import 'package:driver/app/dash_board_screen/dash_board_screen.dart';
 import 'package:driver/app/parcel_screen/parcel_dashboard_screen.dart';
 import 'package:driver/app/rental_service/rental_dashboard_screen.dart';
+import 'package:driver/app/widgets/dashboard_back.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/controllers/cab_dashboard_controller.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
@@ -108,7 +109,11 @@ class MultiServiceDashboardScreen extends StatelessWidget {
             backgroundColor: c.background,
             body: IndexedStack(
               index: index,
-              children: serviceTypes.map(_dashboardForService).toList(),
+              children: [
+                // Each dashboard here hears Back (every PopScope of the page
+                // does): only the one on screen answers it.
+                for (var i = 0; i < serviceTypes.length; i++) DashboardTab(active: i == index, child: _dashboardForService(serviceTypes[i])),
+              ],
             ),
             bottomNavigationBar: DecoratedBox(
               decoration: BoxDecoration(

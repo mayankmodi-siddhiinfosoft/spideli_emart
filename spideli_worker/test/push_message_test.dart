@@ -317,10 +317,12 @@ void main() {
       expect(OnDemandEvent.bookingCancelledByCustomer, 'booking_cancelled_by_customer');
       expect(OnDemandEvent.providerRejected, 'provider_rejected');
       expect(OnDemandEvent.taskAdded, 'task_added');
+      // F71 (23 Dec 2026): a worker starting a task notifies the customer and the provider.
+      expect(OnDemandEvent.taskStarted, 'task_started');
       expect(OnDemandEvent.taskDone, 'task_done');
       expect(OnDemandEvent.taskComment, 'task_comment');
       expect(OnDemandEvent.taskPaymentDue, 'task_payment_due');
-      expect(OnDemandEvent.all.length, 17);
+      expect(OnDemandEvent.all.length, 18);
     });
   });
 

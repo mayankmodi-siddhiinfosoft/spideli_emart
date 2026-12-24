@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer';
 
 import 'package:firebase_auth/firebase_auth.dart' as auth;
+import 'package:spideliprovider/utils/app_update.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -252,6 +253,8 @@ class NotificationService {
   /// opened by [onHomeReady].
   static void handleTap(Map<String, dynamic> data) {
     if (data.isEmpty) return;
+    // Client point 81: nothing opens over the "Update required" screen.
+    if (AppUpdate.blocking) return;
     if (!_homeReady || MyAppState.currentUser == null || auth.FirebaseAuth.instance.currentUser == null) {
       _pendingTap = data;
       return;
@@ -273,7 +276,7 @@ class NotificationService {
       final String orderId = target.orderId;
       switch (target.kind) {
         case ProviderTapKind.bookingDetails:
-          unawaited(_openBooking(orderId));
+          unawaited(_openBooking(orderId, tasks: isTaskPush(data)));
           break;
         case ProviderTapKind.bookingList:
           _openBookingList();
@@ -324,7 +327,7 @@ class NotificationService {
   /// A booking push: the booking details screen for [orderId], or the
   /// bookings list when the booking does not exist (deleted, or a malformed
   /// id) or is not this provider's.
-  static Future<void> _openBooking(String orderId) async {
+  static Future<void> _openBooking(String orderId, {bool tasks = false}) async {
     try {
       final snapshot = await FireStoreUtils.firestore.collection(PROVIDER_ORDER).doc(orderId).get();
       if (!snapshot.exists) {
@@ -348,7 +351,7 @@ class NotificationService {
       log("Booking not checked on tap: $e");
     }
     try {
-      _showBookingDetails(orderId);
+      _showBookingDetails(orderId, tasks: tasks);
     } catch (e) {
       log("Booking details not opened: $e");
       _openBookingList();
@@ -360,15 +363,17 @@ class NotificationService {
   /// The details screen keeps one global controller: a second copy pushed on
   /// top would share it (and GetX refuses a push of the route on top anyway),
   /// so an open details screen is brought forward and switched to [orderId].
-  static void _showBookingDetails(String orderId) {
+  /// [tasks]: a push about a task (client point 71) opens it at the Tasks
+  /// section.
+  static void _showBookingDetails(String orderId, {bool tasks = false}) {
     if (Get.isRegistered<BookingDetailsController>()) {
       Get.until((Route<dynamic> route) => route.settings.name == _detailsRoute || route.isFirst);
       if (Get.currentRoute == _detailsRoute && Get.isRegistered<BookingDetailsController>()) {
-        Get.find<BookingDetailsController>().openOrder(orderId);
+        Get.find<BookingDetailsController>().openOrder(orderId, tasks: tasks);
         return;
       }
     }
-    Get.to(() => const BookingDetailsScreen(), arguments: {"orderId": orderId}, preventDuplicates: false);
+    Get.to(() => const BookingDetailsScreen(), arguments: {"orderId": orderId, if (tasks) "tasks": true}, preventDuplicates: false);
   }
 
   /// Back to the dashboard, on the Booking List.

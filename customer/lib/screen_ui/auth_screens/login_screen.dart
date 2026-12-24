@@ -1,4 +1,5 @@
 import 'package:customer/screen_ui/auth_screens/sign_up_screen.dart';
+import 'package:customer/screen_ui/auth_screens/widgets/auth_language_button.dart';
 import 'package:customer/screen_ui/auth_screens/widgets/auth_shell.dart';
 import 'package:customer/screen_ui/location_enable_screens/location_permission_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
@@ -33,7 +34,7 @@ class LoginScreen extends StatelessWidget {
           eyebrow: "Welcome back".tr,
           title: "Log in to explore your all in one vendor app favourites and shop effortlessly.".tr,
           icon: Icons.lock_open_rounded,
-          actions: [AuthSkipButton(onPressed: () => Get.to(() => LocationPermissionScreen()))],
+          actions: [const AuthLanguageButton(), AuthSkipButton(onPressed: () => Get.to(() => LocationPermissionScreen()))],
           footer: AuthFooterLink(
             text: "Didn't have an account? ".tr,
             linkText: "Sign up".tr,

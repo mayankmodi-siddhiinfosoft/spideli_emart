@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:customer/utils/pdf_latin1.dart';
+import 'package:customer/utils/print_language.dart';
 
 /// What the header of an order-history PDF says.
 class OrderHistoryPdfHeader {
@@ -49,7 +50,12 @@ class OrderHistoryPdf {
 
   static String _status(String status) => status.trim().isEmpty ? '-' : OrderHistoryExport.label(status.trim());
 
-  static List<int> build(OrderHistoryPdfHeader h, List<OrderExportRow> rows, OrderExportSummary summary) {
+  /// Made in a language the PDF fonts can print ([PrintLanguage]): English
+  /// while the app is in Arabic. The caller makes the header [h] and the
+  /// rows' texts in the same way (`OrderHistoryExportService.pdf`).
+  static List<int> build(OrderHistoryPdfHeader h, List<OrderExportRow> rows, OrderExportSummary summary) => PrintLanguage.run(() => _build(h, rows, summary));
+
+  static List<int> _build(OrderHistoryPdfHeader h, List<OrderExportRow> rows, OrderExportSummary summary) {
     final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 18, style: PdfFontStyle.bold);
     final PdfFont headingFont = PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);
     final PdfFont bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 10);

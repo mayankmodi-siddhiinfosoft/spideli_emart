@@ -360,8 +360,8 @@ abstract final class DsTheme {
 /// Re-applies the DS theme whenever the runtime brand color
 /// (`AppThemeData.primary300`) changes, so Material widgets (switches,
 /// pickers, selection handles, bottom navigation...) always use the current
-/// accent. In the customer app that color is the app color from
-/// `globalSettings.app_customer_color` until a service is opened, then the
+/// accent. In the customer app that color is the logo's black (near-white in
+/// dark mode, `AppThemeData.brandFor`) until a service is opened, then the
 /// tapped section's color (`ServiceListController.onServiceTap`).
 ///
 /// Put it in `GetMaterialApp.builder` and add [DsBrandTheme.observer] to

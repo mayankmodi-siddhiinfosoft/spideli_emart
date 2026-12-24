@@ -1,12 +1,9 @@
-import 'dart:convert';
-
 import 'package:driver/controllers/change_language_controller.dart';
 import 'package:driver/models/language_model.dart';
-import 'package:driver/services/localization_service.dart';
 import 'package:driver/themes/ds/ds.dart';
 import 'package:driver/themes/theme_controller.dart';
+import 'package:driver/utils/language_choice.dart';
 import 'package:driver/utils/network_image_widget.dart';
-import 'package:driver/utils/preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -79,8 +76,8 @@ class ChangeLanguageScreen extends StatelessWidget {
                                 data: languages[i],
                                 selected: selectedSlug == languages[i].slug,
                                 onTap: () {
-                                  LocalizationService().changeLocale(languages[i].slug.toString());
-                                  Preferences.setString(Preferences.languageCodeKey, jsonEncode(languages[i]));
+                                  // The same as the sign-in screens' language button.
+                                  LanguageChoice.apply(languages[i]);
                                   controller.selectedLanguage.value = languages[i];
                                 },
                               ),
@@ -143,7 +140,7 @@ class _LanguageTile extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.all(3),
                       decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
-                      child: Icon(Icons.check_circle_rounded, size: 20, color: c.brand),
+                      child: Icon(Icons.check_circle_rounded, size: 20, color: c.brandStrong),
                     ),
                   ),
               ],

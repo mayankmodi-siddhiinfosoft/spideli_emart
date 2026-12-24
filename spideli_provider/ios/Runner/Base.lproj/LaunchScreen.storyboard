@@ -19,6 +19,11 @@
                             <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="bHf-Lo-W3r" userLabel="Lower half">
                                 <color key="backgroundColor" red="0" green="0.4" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                             </view>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchCurve" translatesAutoresizingMaskIntoConstraints="NO" id="Cv7-Ln-K2d" userLabel="Curve">
+                                <constraints>
+                                    <constraint firstAttribute="height" constant="48" id="Cv7-hH-4Ba"/>
+                                </constraints>
+                            </imageView>
                             <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
                             </imageView>
                         </subviews>
@@ -28,6 +33,9 @@
                             <constraint firstItem="bHf-Lo-W3r" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="c2T-aB-0dB"/>
                             <constraint firstItem="bHf-Lo-W3r" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="c3B-aB-0dC"/>
                             <constraint firstItem="bHf-Lo-W3r" firstAttribute="height" secondItem="Ze5-6b-2t3" secondAttribute="height" multiplier="0.5" id="c4H-aB-0dD"/>
+                            <constraint firstItem="Cv7-Ln-K2d" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="Cv7-lL-0aE"/>
+                            <constraint firstItem="Cv7-Ln-K2d" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="Cv7-tT-0aF"/>
+                            <constraint firstItem="Cv7-Ln-K2d" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="Cv7-cY-0aG"/>
                             <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="1a2-6s-vTC"/>
                             <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="4X2-HB-R7a"/>
                         </constraints>
@@ -40,5 +48,6 @@
     </scenes>
     <resources>
         <image name="LaunchImage" width="270" height="270"/>
+        <image name="LaunchCurve" width="400" height="48"/>
     </resources>
 </document>

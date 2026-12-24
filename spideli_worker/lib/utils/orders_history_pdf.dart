@@ -47,8 +47,10 @@ class OrdersHistoryPdfData {
 class OrdersHistoryPdf {
   OrdersHistoryPdf._();
 
-  static final DateFormat _day = DateFormat('dd MMM yyyy');
-  static final DateFormat _dayTime = DateFormat('dd MMM yyyy hh:mm a');
+  // English dates, as before the app's dates followed its language (23 Dec
+  // 2026): the document's own words stay unchanged.
+  static final DateFormat _day = DateFormat('dd MMM yyyy', 'en_US');
+  static final DateFormat _dayTime = DateFormat('dd MMM yyyy hh:mm a', 'en_US');
 
   /// Translation of [key], or [key] itself when the translation cannot be
   /// written with the PDF fonts.

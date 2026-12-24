@@ -87,6 +87,8 @@ class _CouponTicket extends StatelessWidget {
     final t = context.dsText;
     final DateTime expiresAt = couponModel.expiresAt!.toDate();
     final bool isExpired = expiresAt.isBefore(DateTime.now());
+    // Older coupons without the field count as enabled, as before.
+    final bool isDisabled = couponModel.isEnabled == false;
     final String discount = couponModel.discountType == "Fix Price"
         ? (currencyData!.symbolatright == true)
             ? "${couponModel.discount}${currencyData!.symbol.toString()}"
@@ -177,9 +179,11 @@ class _CouponTicket extends StatelessWidget {
                       ],
                     ),
                     const DsGap(DsSpace.sm),
+                    // A coupon saved with "Enable" off is not offered to
+                    // customers: it read "Active" until 23 Dec 2026.
                     DsStatusChip(
-                      label: isExpired ? 'Expired'.tr : 'Active'.tr,
-                      tone: isExpired ? DsTone.danger : DsTone.success,
+                      label: isExpired ? 'Expired'.tr : (isDisabled ? 'Disabled'.tr : 'Active'.tr),
+                      tone: isExpired ? DsTone.danger : (isDisabled ? DsTone.neutral : DsTone.success),
                     ),
                   ],
                 ),

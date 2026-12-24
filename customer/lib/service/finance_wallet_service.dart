@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' show log;
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
@@ -11,6 +12,17 @@ import 'package:customer/utils/finance_region_rules.dart';
 import 'package:customer/utils/finance_wallet_rules.dart';
 import 'package:customer/utils/transaction_guard.dart';
 
+/// A conversion refused because the rate read again just before writing is
+/// not the one the customer confirmed (F67 §3.6, 23 Dec 2026): nothing was
+/// written; [conversion] and [rate] are the new figures to confirm. Its
+/// reason stays `state_changed`.
+class WalletRateChanged extends FinanceException {
+  final WalletConversion conversion;
+  final ({double rate, DateTime observedAt, String source, String id}) rate;
+
+  const WalletRateChanged(this.conversion, this.rate) : super('state_changed');
+}
+
 /// The Spideli Finance wallet's own operations, written directly to
 /// Firestore (.claude/FINANCE-DIRECT-FIRESTORE.md section 3.2): deposit
 /// (gateway -> wallet, completed at once), withdrawal (wallet -> platform,
@@ -23,6 +35,10 @@ abstract final class FinanceWalletService {
   static String get _uid => FinanceService.uid;
 
   static DateTime? _date(dynamic v) => v is Timestamp ? v.toDate() : null;
+
+  /// An `observedAt` as the conversion reads it (a Timestamp, else null),
+  /// for the Convert screen's rates ([WalletRules.latestRate]).
+  static DateTime? toDate(dynamic v) => _date(v);
 
   /// The wallet settings of the customer's Finance region
   /// (`finance_settings/{regionId}_wallet`), or null when the admin has not
@@ -187,6 +203,57 @@ abstract final class FinanceWalletService {
     }
   }
 
+  /// The newest snapshot of both directions of each pair of [from] with
+  /// [others] (`{from}_{x}` and `{x}_{from}`), with their ids, together and
+  /// kept current: the rates the Convert screen lists (client point 67), so a
+  /// rate published while it is open shows at once. The query of [rate]
+  /// (same index); the screen judges them with [WalletRules.latestRate]. An
+  /// error of any pair is the stream's.
+  static Stream<List<Map<String, dynamic>>> rateSnapshots(String from, List<String> others) => _pairSnapshots({
+        for (final x in others)
+          if (x != from) ...['${from}_$x', '${x}_$from'],
+      });
+
+  /// The newest snapshot of both directions of every pair of [currencies]
+  /// (the region's `convert.currencies`), kept current as [rateSnapshots]:
+  /// "Today's rates" and the rate line of the Convert screen (F67 §3.1 and
+  /// §3.4, 23 Dec 2026), so a swap or another currency needs no new read.
+  static Stream<List<Map<String, dynamic>>> allRateSnapshots(List<String> currencies) => _pairSnapshots({
+        for (final a in currencies)
+          for (final b in currencies)
+            if (a != b) '${a}_$b',
+      });
+
+  static Stream<List<Map<String, dynamic>>> _pairSnapshots(Set<String> pairs) {
+    late final StreamController<List<Map<String, dynamic>>> out;
+    final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>> subscriptions = [];
+    final Map<String, List<Map<String, dynamic>>> byPair = {};
+    out = StreamController<List<Map<String, dynamic>>>(
+      onListen: () {
+        if (pairs.isEmpty) out.add(const []);
+        for (final pair in pairs) {
+          subscriptions.add(_db
+              .collection('exchange_rate_snapshots')
+              .where('pair', isEqualTo: pair)
+              .orderBy('observedAt', descending: true)
+              .limit(1)
+              .snapshots()
+              .listen((s) {
+            byPair[pair] = [for (final d in s.docs) {...d.data(), 'id': d.id}];
+            // Once every pair has answered, so the screen never judges half.
+            if (byPair.length == pairs.length) out.add([for (final docs in byPair.values) ...docs]);
+          }, onError: (Object e) => out.addError(FinancePaymentService.mapError(e))));
+        }
+      },
+      onCancel: () async {
+        for (final s in subscriptions) {
+          await s.cancel();
+        }
+      },
+    );
+    return out.stream;
+  }
+
   /// Converts [amount] of the [from] wallet into the [to] wallet at the
   /// latest rate ([expected]: the conversion the user confirmed; refused
   /// with `state_changed` when the rate moved since).
@@ -198,8 +265,10 @@ abstract final class FinanceWalletService {
     if (r == null) throw const FinanceException('rate_unavailable');
     final c = WalletRules.conversion(amount: amount, from: from, to: to, rate: r.rate, feePercent: cc.feePercent);
     if (c == null) throw const FinanceException('amount_out_of_range');
-    // The rate moved since the customer confirmed: they confirm the new amount.
-    if (expected != null && expected.receive != c.receive) throw const FinanceException('state_changed');
+    // The rate (or the fee) moved since the customer confirmed: nothing is
+    // written, and they confirm the new figures (F67 §3.6), which come with
+    // the refusal.
+    if (expected != null && (expected.receive != c.receive || expected.rate != c.rate || expected.fee != c.fee)) throw WalletRateChanged(c, r);
     // Not the rate's: a retry after the rate moved is the same conversion.
     final String intent = 'wallet.convert:$from:$to:$amount';
     return FinanceRequestKeys.run(intent, (id) => _convert(id, c, r, from, to, amount));

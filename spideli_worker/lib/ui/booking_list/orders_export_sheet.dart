@@ -43,7 +43,8 @@ class OrdersExportSheet extends StatefulWidget {
 }
 
 class _OrdersExportSheetState extends State<OrdersExportSheet> {
-  static final DateFormat _format = DateFormat('dd MMM yyyy');
+  // Made when used: in the app's language at that time.
+  static DateFormat get _format => DateFormat('dd MMM yyyy');
 
   late DateTime _from;
   late DateTime _to;
@@ -145,7 +146,7 @@ class _OrdersExportSheetState extends State<OrdersExportSheet> {
         return;
       }
       final OrdersHistoryPdfData data = OrdersHistoryPdfData(
-        appName: 'spideli Worker',
+        appName: 'Spideli Worker',
         ownerName: MyAppState.currentUser?.fullName() ?? '',
         period: period,
         status: status,

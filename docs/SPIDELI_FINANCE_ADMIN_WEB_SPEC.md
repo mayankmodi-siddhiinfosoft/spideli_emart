@@ -222,6 +222,11 @@ Written **only by the admin**; read by every signed-in customer (never put a sec
 | `convert.feePercent` | number 0-100 | conversion fee |
 | `convert.maxRateAgeHours` | int (default 48) | an exchange rate older than this is refused |
 | `security.reauthAbove` | per-currency int | re-authentication from this amount; **a currency without a value = always** |
+| `statements.enabled` | bool (`true` only) | F22 (client point 74): older history is paid |
+| `statements.freeDays` | int | days free, today included (below 1 = 1) |
+| `statements.pricePerMonth` | per-currency int (or a plain int for the region's currency) | price of one calendar month of older history, minor units, > 0. Any other shape (text, a decimal, `enabled` not `true`) leaves statements free in the app |
+
+**F22: what the Customer app writes when a month is bought** (22 Dec 2026; to check against the panel's Finance > Statement payments page and the customer page section, admin commit e05b41f): `statement_unlocks/{uid}_{CUR}_{YYYY-MM}` = `{ id, userId, regionId, currency, month ("YYYY-MM", the phone's local calendar month of the postings), amount (minor units, the region's price), txId, reference, createdAt }`, create only, one per month and currency, open for good; with its posting `ledger_transactions/{txId}` `type: statement_fee`, `funding: wallet`, lines wallet → `platform_{CUR}`, `source {kind: statement_unlocks, id}`, `description: "Account statement: YYYY-MM"`, `createdBy` the customer's uid. A refund is a reversal posting (keep `source`, so the customer still sees it); deleting the unlock is the panel's choice (the month is then paid again to be seen).
 
 ### 2.3 `platform_settings/transfers`
 
@@ -413,7 +418,7 @@ One open application (not approved / rejected) per user.
 | `recipientId` | internal only |
 | `participantIds` | `[senderId, recipientId]` (internal) / `[senderId]` (external) |
 | `channel` | `internal` \| `mobile_money` \| `wave` \| `bank` |
-| `recipient` | internal `{ email }` or `{ phone }`; Mobile Money `{ operator, number, name? }`; Wave `{ number, name? }`; bank `{ bankCode, bankName, holderName, accountNumber, accountMasked }` |
+| `recipient` | internal `{ email }`, `{ phone }` or `{ userId }` (found by their QR code, client point 63: nothing else to show); Mobile Money `{ operator, number, name? }`; Wave `{ number, name? }`; bank `{ bankCode, bankName, holderName, accountNumber, accountMasked }` |
 | `recipientName`, `recipientVerified` | internal: the Spideli user's name, `true`; external: `false` until the admin confirms |
 | `currency, amount, fee, total, receiveAmount, note` | `total = amount + fee` |
 | `funding` | `{ method, reference? }` |
@@ -422,7 +427,7 @@ One open application (not approved / rejected) per user.
 | `cancelRequested, cancelRequestedAt` | C (external, before the admin starts) |
 | `adminLockedAt, providerReference, reason` | A |
 
-**`transfer_beneficiaries/ben_{uid}_{channel}_{key}`** (C): `userId, channel, displayName, detail (masked), recipient, createdAt, lastUsedAt` — the owner may delete.
+**`transfer_beneficiaries/ben_{uid}_{channel}_{key}`** (C): `userId, channel, displayName, detail (masked), recipient, createdAt, lastUsedAt` — the owner may delete. A Spideli user saved from their QR code: `recipient { userId }`, `detail ""`, `key` = their uid (as for an e-mail or phone).
 
 **`utility_billers/{billerId}`** (A): `name, category, country, currency, order, published, accountLabel, accountHint, accountPattern (regex), amountType ("due" | "open" | "packages"), lookup (bool), partialPayment (bool), packages [{ code, name, amount }], min, max, feePercent, feeFixed, feeMax`.
 
@@ -497,6 +502,12 @@ Lifecycle: `submitted` (C) → `under_review` (A) → `voting` (A, + `votingEnds
 **`loan_schedules/{loanId}`** (C, borrower; A penalties): `loanId, borrowerId, currency, installments [{ number, dueDate, amount, principal, interest, penalty, amountDue, paidAmount, status ("upcoming" → "due" (A, on the due date) → "overdue" (A); "partially_paid" | "paid" (C, repayments)) }], createdAt, updatedAt`.
 **`loan_repayments/{loanId}_{requestKey}`** (C): `id, loanId, borrowerId, amount, currency, status ("succeeded"), funding, reference, txId, requestKey, createdAt`.
 **`credit_assessments/{loanId}`** (A; read by the borrower only): `loanId, borrowerId, score, band, factors [{ label, impact ("positive" | "negative"), detail }], assessedAt`.
+
+**The borrower's own terms (F38) and how the rate is charged (client point 73, F73, 23 Dec 2026).** Where `finance_settings/{regionId}_lending.borrowerTerms.enabled` is true, a request carries `termsChosenByBorrower: true`, `interestPercent` (the borrower's rate), `installmentCount`, `finalRepaymentDate`, `repaymentFrequency: "custom"`, `durationMonths` (months to that date, for display), **`durationChoice`** (the months of a duration the region lists in `borrowerTerms.durationMonths`, the last day that many months after the request, or `"custom"` for a day on the calendar, which the app does not offer when `borrowerTerms.durationsOnly` is true) and **`interestType`** (one of `borrowerTerms.interestTypes`; missing or empty: `"per_duration"` only): `"per_duration"` (the rate is a year, counted over the loan's days: flat `P x R / 100 x days / 365`, or declining at `R / 100 x (days / n) / 365` a period) or `"one_time"` (the rate charged once on the amount, whatever the days or the region's method: `round(P x R / 100)`, spread evenly, the last installment taking the rest; within `borrowerTerms.minOneTimePercent` (missing: 0) and `maxOneTimePercent`, the yearly limits staying `minInterestPercent` / `maxInterestPercent`). A missing `interestType` means `"per_duration"` (every loan before F73); a loan of the 22 Dec 2026 test builds may carry `interestMode: "one_time"` instead, read the same as `interestType: "one_time"`. Both fields are on the request's `loan_offers` copy, `interestType` also on its `loan_agreements` (`annualInterestPercent` stays the loan's rate); never on a loan with the region's terms. Nobody changes them after the request. The panel:
+- shows it wherever it shows the loan's rate (the request review, the vote, the Loan Centre approval and publishing, the agreement and the schedule): "x % once" for `"one_time"`, "x % a year" for `"per_duration"` or a missing value, and the duration picked ("6 months" or "custom date");
+- keeps both fields when it publishes a Loan Centre copy (`loan_offers` status `"funding"`, `publishedAt`): merge into the app's copy, never overwrite it without the field;
+- knows that a `"one_time"` agreement totals at most `principal + ceil(principal x rate / 100) + installments` (the rules' bound), a `"duration"` one at most flat yearly interest over the time to `finalRepaymentDate` (or `installmentCount x minDaysBetween` days when longer) + 1 day + 1 per installment;
+- may lower `borrowerTerms.maxInterestPercent`: the same min / max apply to both modes, so a one-time charge of the highest rate applies even to a 1-month loan.
 
 ### 3.9 Investments
 
@@ -982,12 +993,18 @@ Reminders (cron): `savings_contribution_due` for goals with a `schedule`.
 | Screen / action | Writes | Notification |
 |---|---|---|
 | Consultation | `tontines` (filters: status, currency), members, cycles, contributions per cycle and member, payouts, disputes, chat (read-only) | — |
-| Audit | for each cycle, `collectedAmount` = Σ its `paid` contributions; the pot balance = Σ collected − Σ paid-out payouts; flag differences | — |
+| Audit | for each cycle, `collectedAmount` = Σ its `paid` contributions; the pot balance = Σ collected − Σ paid-out payouts; flag differences; a pot tontine's plan too (below the table) | — |
 | Approve a payout when the beneficiary is the only admin (`tontine_payouts` where `status == "pending_approval"`) | transaction: post `tontine_payout` `tontine_{tid}` → `wallet_{beneficiary}_{CUR}` (amount = the cycle's `collectedAmount`) + payout `{ status: "paid", txId, reference, approvedBy: "admin:{id}", approvedAt, paidAt }` + cycle `{ status: "paid", paidAt }` + next cycle `{ status: "collecting" }` + tontine `{ currentCycle + 1, nextDueAt }` (last: `{ status: "completed", completedAt }`) | `tontine_payout_paid` |
 | Suspend / resume | `tontines/{id}.status = "suspended"` / back to `active`; reason in the audit | — |
 | Overdue | after a cycle's `dueDate`, for each active member without a `tontine_contributions/{cycleId}_{uid}` document: **notify only**. Never create or edit that document: its id is create-only, so a document written by the panel would stop the member from ever paying and the cycle from completing. | `tontine_contribution_overdue` |
 | Disputes (`tontine_disputes`) | `open` → `under_review` → `resolved` / `rejected` with `resolution`, `resolvedBy`, `resolvedAt`; possible member restriction (`tontine_members.status = "restricted"`, `users.financeRestriction`) after a documented decision | — |
 | Clean-up | invitations still `invited` after the start → `{ status: "removed" }` | — |
+
+**Pot tontines (F31) with fewer places than cycles (client point 69, 16 Dec 2026).** A tontine with `potAmount` and `durationCycles` pays `potAmount` to each beneficiary of a cycle (one `tontine_payouts/{cycleId}_{uid}` per name in the cycle's `beneficiaryUserIds`), never the cycle's `collectedAmount`. Its places may be fewer than its cycles (`membersLimit < durationCycles`) when `durationCycles` is a whole multiple of `membersLimit`: the contribution is then `potAmount / membersLimit`, every place is taken before the start, and each cycle has one beneficiary: cycle k pays the member at payout position `((k - 1) mod membersLimit) + 1`, the same order every round. Each member receives the pot `durationCycles / membersLimit` times (3 members, 1,000 FCFA a month, pot 3,000, 12 cycles: 3,000 four times each) and the pot account is back to 0 after each paid cycle.
+- **Audit:** accept a member who receives the pot `durationCycles / membersLimit` times in the payout order; flag any other plan (a member twice in one round, a member left out, a cycle out of the order). The rules cannot check it (each cycle is written on its own and reads no other; `.claude/FIRESTORE-RULES-DRAFT.md` 1.12), so this audit is the only check.
+- **Only administrator:** when the beneficiary is the tontine's only admin, the panel approves their payout (row above, with the payout's own `amount`) at every one of their turns, `durationCycles / membersLimit` times.
+- **Late penalties (F23):** the daily penalty job never records a penalty owed by a member to themself (`userId == beneficiaryUserId`: a member late in a cycle where they are the beneficiary). No wallet can pay itself, so the rules refuse paying it, and the app hides it.
+- The commission (F21) is taken on every payout, as for any tontine.
 
 Reminders (cron): `tontine_contribution_due` before each cycle's `dueDate`.
 
@@ -1060,7 +1077,7 @@ Reminders (cron): `loan_repayment_due` before each instalment's `dueDate`.
 | `investment_opportunities` | 3.12 fields | only after review; crowdfunding rules per country; the owner's uid goes to the staff-only `opportunity_owners/{opportunityId}`, never to the published document |
 | `opportunity_interests` | read-only list per opportunity (name, e-mail, message of interested investors) | share with the project owner only for `interested == true` |
 | `economic_indicators` (+ history) | value, previous value, unit, period, source, `sourceUrl`, `updatedAt` | approved sources only (central banks, statistics institutes, IMF / World Bank); never estimated |
-| `exchange_rate_snapshots` | from, to, pair, rate, source, kind, `observedAt` | licensed feed; refresh often enough for `maxRateAgeHours` (conversions are refused with older rates) |
+| `exchange_rate_snapshots` | from, to, pair, rate, source, kind, `observedAt` | licensed feed; refresh often enough for `maxRateAgeHours` (conversions are refused with older rates). **Client point 67 (16 Dec 2026)**: publish one direction of every pair of each region's `convert.currencies` (for XAF, EUR and USD: XAF/EUR, XAF/USD and EUR/USD; the apps invert the other direction and never work out a cross rate through a third currency), with upper-case ISO `from` / `to`, `pair` = `"{from}_{to}"`, `rate` a number > 0 (1 from = rate to), `observedAt` a Firestore Timestamp and a non-empty `source`, re-posted well within `convert.maxRateAgeHours` (default 48 h; EUR/XAF is the fixed 655.957 but still needs a recent `observedAt`). The Convert page lists these rates: one older than `maxRateAgeHours` shows "Too old to convert", a pair with none "No exchange rate is published yet.", and both refuse the conversion. |
 | `market_securities`, `market_price_history`, `ipo_listings`, `stock_collections`, `finance_news` | 3.12 fields | licensed market-data feed; `delayed` flag; https links only |
 | `utility_billers` | 3.4 fields; `accountPattern` tested on samples | only billers the operations team can pay |
 
@@ -1944,6 +1961,7 @@ The id is create-only, so each member can contribute once per cycle.
   - `lenderIds == []`; `documents` absent or `[]`; `description` ≤2000.
   - `createdAt` == now; `updatedAt` stamp.
 - **Restriction:** **`!fRestricted('loans')`**.
+- **F38 / F73:** a request with the borrower's terms (3.8) may carry `interestType` (`"one_time"` only where the region lists it, within the one-time limits; anything else is a yearly rate within the yearly limits) and `durationChoice` (a listed duration, with `durationMonths` equal to it and the last day within that many months, or `"custom"` with F38's bounds); a request with the region's terms may carry neither, and none may carry `interestMode`. No update branch lists them.
 
 **Update** (L2252-2324). Always: `updatedAt` stampCh. One of these branches:
 1. **Add a document:**
@@ -2043,6 +2061,7 @@ Read by the borrower only. No client writes (L2418-2421).
   - `totalRepayable` passes `fPos` and `≥ principal`.
   - `totalRepayable ≤ principal + ceil(principal × annualPercent × (durationMonths+1) / 1200) + installments.size`.
 - **Other:** `acceptedAt` null/absent; `createdAt` stamp; `terms` ≤20000.
+- **F38 / client point 73:** for a loan with the borrower's terms, `annualInterestPercent` is the loan's `interestPercent`, `repaymentFrequency "custom"`, `installmentCount` installments, and `interestType` equals the loan's (missing on the agreement = `"per_duration"`; the loan's: `"one_time"` when its `interestType`, else its 22 Dec `interestMode`, says so, else `"per_duration"`); a `"one_time"` loan's total is at most `principal + ceil(principal × annualInterestPercent / 100) + installments.size`. A loan with the region's terms carries no `interestType`.
 
 **Update:** only `acceptedAt`, from null to now. Caller is the borrower (pre-state loan), and the loan's after-status is `active`.
 

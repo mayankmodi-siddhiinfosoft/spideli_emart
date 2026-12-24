@@ -1,3 +1,4 @@
+import 'package:customer/screen_ui/subscriptions/one_plan_widgets.dart';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/vendor_model.dart';
 import 'package:customer/models/vendor_subscription_model.dart';
@@ -8,6 +9,7 @@ import 'package:customer/service/fire_store_utils.dart';
 import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/themes/show_toast_dialog.dart';
 import 'package:customer/utils/region_service.dart';
+import 'package:customer/utils/one_plan_rule.dart';
 import 'package:customer/utils/store_subscription_service.dart';
 import 'package:customer/utils/transaction_guard.dart';
 import 'package:customer/widget/cancel_reason_sheet.dart';
@@ -321,7 +323,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
               "Paused".tr,
               "${s.pausedFrom == null ? '' : Constant.timestampToDate(s.pausedFrom!)} → ${s.pausedUntil == null ? "until resumed".tr : Constant.timestampToDate(s.pausedUntil!)}",
             ),
-          if (running && next != null) SubUi.row(context, "Next delivery".tr, VendorSubscriptionModel.dayFormat.format(next)),
+          if (running && next != null) SubUi.row(context, "Next delivery".tr, onePlanDay(next)),
           if (upcomingSkips.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: DsSpace.sm),
@@ -367,7 +369,10 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
               ],
             ),
           ],
-          if (status == VendorSubscriptionModel.statusExpired && plan != null && _vendors[s.vendorID ?? '']?.ownerDeleted == false)
+          // APP-SPEC-114-2: not while a plan of this store is active (the
+          // early renewal is no longer offered); the plan and "coming soon"
+          // until the app pays through the server's API (openStorePlan).
+          if (status == VendorSubscriptionModel.statusExpired && plan != null && _vendors[s.vendorID ?? '']?.ownerDeleted == false && !OnePlanRule.forStore(_subs, s.vendorID ?? '', now: DateTime.now()).hasActive)
             Padding(
               padding: const EdgeInsets.only(top: DsSpace.sm),
               child: Align(
@@ -376,7 +381,7 @@ class _MyStoreSubscriptionsScreenState extends State<MyStoreSubscriptionsScreen>
                   label: "Subscribe again".tr,
                   trailingIcon: Icons.arrow_forward_rounded,
                   size: DsButtonSize.sm,
-                  onPressed: () => Get.to(() => StoreSubscribeScreen(plan: plan, vendor: _vendors[s.vendorID!]!)),
+                  onPressed: () => openStorePlan(plan, _vendors[s.vendorID!]!),
                 ),
               ),
             ),

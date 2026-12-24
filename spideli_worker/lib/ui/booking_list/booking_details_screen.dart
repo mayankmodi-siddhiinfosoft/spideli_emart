@@ -48,6 +48,17 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   /// for another booking) would otherwise reuse the first one's `orderId`.
   late final String _controllerTag = 'booking-details-${identityHashCode(this)}';
 
+  /// Opened from a push about one of its tasks (client point 71): the screen
+  /// scrolls to the Tasks section.
+  bool _focusTasks = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final dynamic arguments = Get.arguments;
+    _focusTasks = arguments is Map && arguments['tasks'] == true;
+  }
+
   @override
   void dispose() {
     _current.dispose();
@@ -114,7 +125,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           lifecycleCard(context, onProviderOrder),
                           if (onProviderOrder.hasTasks) ...[
                             const DsGap(DsSpace.lg),
-                            TaskJobSection(order: onProviderOrder),
+                            TaskJobSection(order: onProviderOrder, focus: _focusTasks),
                           ],
                         ]));
 
@@ -200,7 +211,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                     Text(onProviderOrder.provider.title.toString(), style: t.titleSm),
                     const DsGap(DsSpace.xs),
                     Text(
-                      onProviderOrder.provider.priceUnit == 'Fixed' ? amount : "$amount/hr",
+                      onProviderOrder.provider.priceUnit == 'Fixed' ? amount : '@amount/hr'.trParams({'amount': amount}),
                       style: t.metric.copyWith(fontSize: 20).withColor(c.brandStrong).tabular,
                     ),
                   ],
