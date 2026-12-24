@@ -11,6 +11,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/travel_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Spideli Travel (APP-SPEC-TR-TRAVEL section 3.1; design
 /// .qa/specs/TRAVEL-DESIGN.md T-D2, T-D3, T-D5, T-D11, T-D12): the Travel
@@ -247,6 +248,7 @@ class TravelHomeScreenState extends State<TravelHomeScreen> {
       title: title,
       onRefresh: _load,
       actions: [
+        const ServiceSwitchButton(),
         DsIconButton(
           key: const Key('tr_my_tickets'),
           icon: Icons.confirmation_number_outlined,

@@ -1567,4 +1567,7 @@ const Map<String, String> enUS = {
   "Your version: @version": "Your version: @version",
   "Update now": "Update now",
   "Could not open the store. Try again.": "Could not open the store. Try again.",
+  // Client point 115 (24 Dec 2026): multi-store purchase.
+  "Multi-store · @count": "Multi-store · @count",
+  "The customer bought from @count stores at once and paid once. This order holds only your products, with your share of the delivery charge, discount and tip.": "The customer bought from @count stores at once and paid once. This order holds only your products, with your share of the delivery charge, discount and tip.",
 };

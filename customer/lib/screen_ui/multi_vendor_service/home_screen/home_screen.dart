@@ -53,6 +53,7 @@ import 'widgets/store_widgets.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
 import 'package:customer/utils/section_words.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Archetype A — food storefront (variant one). Address header, story rail,
 /// category rail, banners, discount rail, "New Arrivals" feature band, ads
@@ -461,6 +462,8 @@ class _HomeHeaderBar extends StatelessWidget {
             ],
           ),
         ),
+        const DsGap(DsSpace.xs),
+        const ServiceSwitchButton(variant: DsIconButtonVariant.outlined, size: 42),
         const DsGap(DsSpace.xs),
         const NotificationBell(variant: DsIconButtonVariant.outlined, size: 42, trailingGap: DsSpace.xs),
         Obx(

@@ -5,6 +5,7 @@ import 'package:customer/controllers/order_placing_controller.dart';
 import 'package:customer/models/cart_product_model.dart';
 import 'package:customer/screen_ui/ecommarce/dash_board_e_commerce_screen.dart';
 import 'package:customer/themes/ds/ds.dart';
+import 'package:customer/models/order_model.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -25,6 +26,9 @@ class OrderPlacingScreen extends StatelessWidget {
         final bool isLoading = controller.isLoading.value;
         final bool isPlacing = controller.isPlacing.value;
         final orderModel = controller.orderModel.value;
+        // Client point 115: one order per store of a multi-store purchase.
+        final List<OrderModel> orders = controller.orderModels.isEmpty ? [orderModel] : controller.orderModels.toList();
+        final bool multiStore = orders.length > 1;
 
         return DsScaffold(
           maxContentWidth: DsLayout.contentMax,
@@ -56,8 +60,25 @@ class OrderPlacingScreen extends StatelessWidget {
                               ),
                               _InfoBlock(
                                 icon: Icons.receipt_long_outlined,
-                                title: "Order ID".tr,
-                                child: Text(orderModel.id.toString(), style: context.dsText.bodyStrong.tabular),
+                                title: multiStore ? "@count orders, one per store".trParams({'count': '${orders.length}'}) : "Order ID".tr,
+                                child: multiStore
+                                    ? Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          for (final OrderModel order in orders)
+                                            Padding(
+                                              padding: const EdgeInsets.only(bottom: DsSpace.xs),
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(order.vendor?.title ?? '', style: context.dsText.label),
+                                                  Text(order.id.toString(), style: context.dsText.bodyStrong.tabular),
+                                                ],
+                                              ),
+                                            ),
+                                        ],
+                                      )
+                                    : Text(orderModel.id.toString(), style: context.dsText.bodyStrong.tabular),
                               ),
                             ], offset: const Offset(0, 22)),
                           ),
@@ -94,9 +115,9 @@ class OrderPlacingScreen extends StatelessWidget {
                                   shrinkWrap: true,
                                   padding: EdgeInsets.zero,
                                   physics: const NeverScrollableScrollPhysics(),
-                                  itemCount: orderModel.products!.length,
+                                  itemCount: orders.fold<int>(0, (n, o) => n + (o.products?.length ?? 0)),
                                   itemBuilder: (context, index) {
-                                    CartProductModel cartProductModel = orderModel.products![index];
+                                    CartProductModel cartProductModel = orders.expand((o) => o.products ?? <CartProductModel>[]).elementAt(index);
                                     return Padding(
                                       padding: const EdgeInsets.only(bottom: DsSpace.xs),
                                       child: Row(

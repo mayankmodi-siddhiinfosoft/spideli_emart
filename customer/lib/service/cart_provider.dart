@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:developer';
 import 'package:customer/constant/constant.dart';
 import 'package:customer/models/cart_product_model.dart';
+import 'package:customer/models/vendor_model.dart';
 import 'package:customer/service/database_helper.dart';
+import 'package:customer/service/fire_store_utils.dart';
+import 'package:customer/utils/multi_store_cart.dart';
 import 'package:customer/themes/custom_dialog_box.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -41,22 +44,23 @@ class CartProvider with ChangeNotifier {
       _cartItems[index].addons = product.addons;
       await DatabaseHelper.instance.updateCartProduct(_cartItems[index]);
     } else {
-      if (_cartItems.isEmpty || _cartItems.where((item) => item.vendorID == product.vendorID).isNotEmpty) {
+      // Client point 115: another store of the same service joins the cart,
+      // up to the admin's limit (MultiStoreCart).
+      final MultiStoreAdd fit = await _fit(product);
+      if (fit == MultiStoreAdd.sameStore || fit == MultiStoreAdd.newStore) {
         product.quantity = quantity;
         _cartItems.add(product);
         cartItem.add(product);
         await DatabaseHelper.instance.insertCartProduct(product);
         log("===> insert");
       } else {
+        if (!context.mounted) return;
         showDialog(
           context: context,
           builder: (BuildContext context) {
             return CustomDialogBox(
               title: "Alert".tr,
-              descriptions: SectionWords.pick(
-                "Your cart already contains items from another restaurant. Would you like to replace them with items from this restaurant instead?",
-                "Your cart already contains items from another store. Would you like to replace them with items from this store instead?",
-              ),
+              descriptions: _replaceMessage(fit),
               positiveString: "Add".tr,
               negativeString: "Cancel".tr,
               positiveClick: () async {
@@ -77,6 +81,47 @@ class CartProvider with ChangeNotifier {
     }
     _initCart();
   }
+
+  /// The service of each store met, for the multi-store check.
+  static final Map<String, String?> _sectionOfStore = {};
+
+  /// The section of [vendorId]'s store; null when it cannot be read.
+  static Future<String?> sectionOfStore(String vendorId) async {
+    if (_sectionOfStore.containsKey(vendorId)) return _sectionOfStore[vendorId];
+    final VendorModel? store = await FireStoreUtils.getVendorById(vendorId);
+    if (store != null) _sectionOfStore[vendorId] = store.sectionId;
+    return store?.sectionId;
+  }
+
+  /// Where [product] stands against the cart as it is (client point 115).
+  Future<MultiStoreAdd> _fit(CartProductModel product) async {
+    final List<String> stores = MultiStoreCart.storeIds(_cartItems, (CartProductModel l) => l.vendorID);
+    final String vendorId = product.vendorID ?? '';
+    if (stores.isEmpty || stores.contains(vendorId)) return MultiStoreAdd.sameStore;
+    _limit = (await MultiStoreCartSettings.current()).storeLimit;
+    if (_limit <= 1) return MultiStoreAdd.overLimit;
+    final List<String?> sections = await Future.wait([sectionOfStore(stores.first), sectionOfStore(vendorId)]);
+    return MultiStoreCart.canAdd(cartVendorIds: stores, cartSectionId: sections[0], vendorId: vendorId, sectionId: sections[1], storeLimit: _limit);
+  }
+
+  /// The store limit [_fit] last read.
+  int _limit = 1;
+
+  String _replaceMessage(MultiStoreAdd fit) {
+    if (fit == MultiStoreAdd.overLimit && _limit > 1) {
+      return multiStoreFullMessage.trParams({'count': '$_limit'});
+    }
+    if (fit == MultiStoreAdd.otherService && _limit > 1) {
+      return otherServiceMessage.tr;
+    }
+    return SectionWords.pick(
+      "Your cart already contains items from another restaurant. Would you like to replace them with items from this restaurant instead?",
+      "Your cart already contains items from another store. Would you like to replace them with items from this store instead?",
+    );
+  }
+
+  static const String multiStoreFullMessage = "Your cart already has products from @count stores, the most for one order. Would you like to empty it and add this product instead?";
+  static const String otherServiceMessage = "Your cart has products from another service. Would you like to replace them with this product instead?";
 
   Future<void> removeFromCart(CartProductModel product, int quantity) async {
     _cartItems = await DatabaseHelper.instance.fetchCartProducts();

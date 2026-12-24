@@ -93,20 +93,18 @@ class ServiceListController extends GetxController {
     // Load sections
     List<SectionModel> sections = await FireStoreUtils.getSections();
 
-    // Every active section is listed for every customer (client decision,
-    // 3 Oct 2026): a section limited to other regions (`regionIds`) used to
-    // be hidden, so a customer in India never saw Yaounde-only services.
-    // What is INSIDE a section (stores, providers, vehicles) is still limited
-    // to the customer's region / zone by the screens that list it.
+    // F85 (24 Dec 2026): a section limited to other regions (`regionIds`,
+    // "Available in Regions") is hidden again, as the client asked; the
+    // 3 Oct 2026 choice to list every section everywhere is reversed.
+    // Spideli Finance is one of the services (FinanceSection).
     await RegionService.ensureLoaded();
     final List<String> customerRegions = RegionService.customerRegionIds;
-
-    // Spideli Finance is one of the services (FinanceSection).
-    sections = FinanceSection.withFinance(sections);
+    sections = HomeServices.availableSections(sections, customerRegions);
     sectionList.assignAll(sections);
 
     final (List<ServiceGroupModel> groups, Map<String, dynamic>? favouritesConfig, banners, List<HomeBanner> bottom) = await (HomeServices.loadGroups(), HomeServices.loadFavouritesConfig(), HomeServices.loadBanners(), HomeServices.loadBottomBanners()).wait;
-    favouriteList.assignAll(FinanceSection.onCircle(HomeServices.favourites(sections, customerRegions: customerRegions, config: favouritesConfig), sections));
+    final List<SectionModel> favourites = HomeServices.favourites(sections, customerRegions: customerRegions, config: favouritesConfig);
+    favouriteList.assignAll(sections.any(FinanceSection.isFinance) ? FinanceSection.onCircle(favourites, sections) : favourites);
     groupList.assignAll(HomeServices.group(sections, groups));
     topBanners.assignAll(banners.top.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)));
     lowerBanners.assignAll(banners.lower.where((b) => RegionService.isBannerShown(b.regionIds, customerRegions)));
@@ -248,8 +246,7 @@ class ServiceListController extends GetxController {
       }
     });
 
-    final bool usesCart = sectionModel.serviceTypeFlag == "ecommerce-service" || sectionModel.serviceTypeFlag == "delivery-service";
-    if (usesCart && cartItem.isNotEmpty) {
+    if (await cartHoldsOtherService(sectionModel)) {
       showAlertDialog(Get.context!, UserModel(), sectionModel, opened: opened);
       return;
     }
@@ -286,52 +283,90 @@ class ServiceListController extends GetxController {
 
   final CartProvider cartProvider = CartProvider();
 
+  /// Whether opening [section] empties the cart: a cart service while the cart
+  /// holds another service's products (or products of a store that cannot be
+  /// read). The cart's own service opens with the cart as it is (24 Dec 2026:
+  /// with several stores per cart, client point 115, the customer goes back
+  /// to the home and into the same service for another store's products).
+  Future<bool> cartHoldsOtherService(SectionModel section) async {
+    final bool usesCart = section.serviceTypeFlag == "ecommerce-service" || section.serviceTypeFlag == "delivery-service";
+    if (!usesCart || cartItem.isEmpty) return false;
+    final String vendorId = cartItem.first.vendorID ?? '';
+    final String? cartSection = vendorId.isEmpty ? null : await cartOfSection(vendorId);
+    return cartSection == null || cartSection != section.id;
+  }
+
+  /// The service of the cart's store [vendorId]; replaced by tests.
+  static Future<String?> Function(String vendorId) cartOfSection = CartProvider.sectionOfStore;
+
+  /// The cart alert as a question (the services sheet of client point 110,
+  /// asked before leaving the service shown): true when the customer accepts
+  /// that the cart is emptied.
+  Future<bool> askToEmptyCart() async {
+    final bool? ok = await Get.defaultDialog<bool>(
+      title: "Alert!".tr,
+      content: _cartAlertBody(onCancel: () => Get.back(result: false), onOk: () => Get.back(result: true)),
+      actions: [],
+    );
+    return ok == true;
+  }
+
+  Future<void> emptyCart() async {
+    await DatabaseHelper.instance.deleteAllCartProducts();
+    await cartProvider.clearDatabase();
+  }
+
   void showAlertDialog(BuildContext context, UserModel user, SectionModel sectionModel, {VoidCallback? opened}) {
     Get.defaultDialog(
       title: "Alert!".tr,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text("If you select this Section/Service, your previously added items will be removed from the cart.".tr, textAlign: TextAlign.center),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: RoundedButtonFill(
-                  height: 5.5,
-                  title: "Cancel".tr,
-                  onPress: () {
-                    Get.back();
-                  },
-                  color: AppThemeData.grey900,
-                  textColor: AppThemeData.surface,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: RoundedButtonFill(
-                  title: "OK".tr,
-                  height: 5.5,
-                  onPress: () async {
-                    DatabaseHelper.instance.deleteAllCartProducts();
-                    cartProvider.clearDatabase();
-                    Get.back();
-                    if (sectionModel.serviceTypeFlag == "ecommerce-service") {
-                      Get.off(() => DashBoardEcommerceScreen());
-                    } else {
-                      Get.to(() => DashBoardScreen());
-                    }
-                    opened?.call();
-                  },
-                  color: AppThemeData.primary300,
-                  textColor: AppThemeData.surface,
-                ),
-              ),
-            ],
-          ),
-        ],
+      content: _cartAlertBody(
+        onCancel: () => Get.back(),
+        onOk: () async {
+          DatabaseHelper.instance.deleteAllCartProducts();
+          cartProvider.clearDatabase();
+          Get.back();
+          if (sectionModel.serviceTypeFlag == "ecommerce-service") {
+            Get.off(() => DashBoardEcommerceScreen());
+          } else {
+            Get.to(() => DashBoardScreen());
+          }
+          opened?.call();
+        },
       ),
       actions: [], // 👈 keep this empty since we put buttons in content
+    );
+  }
+
+  Widget _cartAlertBody({required VoidCallback onCancel, required VoidCallback onOk}) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text("If you select this Section/Service, your previously added items will be removed from the cart.".tr, textAlign: TextAlign.center),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(
+              child: RoundedButtonFill(
+                height: 5.5,
+                title: "Cancel".tr,
+                onPress: onCancel,
+                color: AppThemeData.grey900,
+                textColor: AppThemeData.surface,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: RoundedButtonFill(
+                title: "OK".tr,
+                height: 5.5,
+                onPress: onOk,
+                color: AppThemeData.primary300,
+                textColor: AppThemeData.surface,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

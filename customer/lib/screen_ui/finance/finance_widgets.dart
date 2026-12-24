@@ -25,6 +25,7 @@ import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:get/get.dart';
+import 'package:customer/screen_ui/finance/finance_pin_screens.dart';
 
 // The pay sheet's types, for the modules that call it.
 export 'package:customer/service/finance_ledger.dart' show FinanceFunding;
@@ -730,6 +731,11 @@ abstract final class FinancePaySheet {
     );
     if (confirmed != true || selected == null || !context.mounted) return;
     final option = options[selected!];
+    // F86: money leaving the Finance wallet (a wallet or pocket payment, a
+    // payout) asks the Finance PIN when the customer has one. A gateway
+    // payment is confirmed on the gateway's own page.
+    if ((payout || option.payment != null) && !await FinancePin.forPayment()) return;
+    if (!context.mounted) return;
     // F14: MyCoolPay, MyPVIT, Sebpay and PI-SPI top-ups run on the website,
     // which credits the wallet itself ([website]); nothing is charged or
     // posted here.

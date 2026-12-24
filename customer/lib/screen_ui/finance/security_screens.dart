@@ -17,6 +17,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:customer/screen_ui/finance/finance_pin_screens.dart';
 
 /// The SMS code sheet of two-step verification in the finance identity.
 Future<bool?> _financeSheet(Widget child, String title) => finSheet<bool>(title: title, child: child);
@@ -240,6 +241,9 @@ class _FinanceSecurityScreenState extends State<FinanceSecurityScreen> {
     // Phone-number accounts cannot add a second factor (spec F50 section 3.1.2).
     final bool cannot = !on && a.eligibility == MfaEligibility.unsupportedSignIn;
     return FinBody(children: [
+      // F86: the Finance PIN, first: it is what opens Finance day to day.
+      const FinancePinSection(),
+      const DsGap(DsSpace.lg),
       FinHeader(
         icon: on ? Icons.verified_user_outlined : Icons.shield_outlined,
         overline: "Sign-in security".tr,

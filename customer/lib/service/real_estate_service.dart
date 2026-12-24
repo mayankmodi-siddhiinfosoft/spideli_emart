@@ -223,7 +223,8 @@ abstract final class RealEstateService {
   static Future<void> _notifyOwner(ReRequest request, ReProperty property) async {
     if (request.answeredByAgency || request.ownerId.isEmpty) return;
     final NotificationModel? template = await FireStoreUtils.getNotificationContent(RePushTypes.newRequest);
-    if (template == null || ((template.subject ?? '').trim().isEmpty && (template.message ?? '').trim().isEmpty)) return;
+    // Never the "setup notification" stub answered when there is none.
+    if (template == null || !PushTemplateText.isSetUp(type: RePushTypes.newRequest, templateId: template.id, templateType: template.type, subject: template.subject, message: template.message)) return;
     final snap = await _db.collection(CollectionName.users).doc(request.ownerId).get();
     final String token = (snap.data()?['fcmToken'] ?? '').toString();
     final Map<String, String> values = {

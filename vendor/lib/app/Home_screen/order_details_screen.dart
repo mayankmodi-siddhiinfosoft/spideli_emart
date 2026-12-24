@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:get/get.dart';
+import 'package:vendor/utils/multi_store_note.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
 import 'package:vendor/app/product_rating_view_screen/product_rating_view_screen.dart';
@@ -306,6 +307,18 @@ class OrderDetailsScreen extends StatelessWidget {
 
         final List<Widget> primaryColumn = [
           statusHero,
+          // Client point 115: the customer bought from several stores at once.
+          if (order.isMultiStore)
+            Padding(
+              padding: const EdgeInsets.only(top: DsSpace.lg),
+              child: DsInlineAlert(
+                key: const Key('multi_store_note'),
+                tone: DsTone.info,
+                icon: Icons.storefront_outlined,
+                title: MultiStoreNote.badge(order.multiStoreCount),
+                message: MultiStoreNote.message(order.multiStoreCount),
+              ),
+            ),
           // Spec F52: the customer's document (a prescription), at the top.
           if (order.attachment != null) Padding(padding: const EdgeInsets.only(top: DsSpace.lg), child: OrderAttachmentTile(document: order.attachment!)),
           section(null, null, Padding(padding: const EdgeInsets.only(top: DsSpace.lg), child: customer)),

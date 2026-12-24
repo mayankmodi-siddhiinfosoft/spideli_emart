@@ -14,6 +14,7 @@ import 'package:customer/utils/real_estate_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 // Spideli Real Estate (APP-SPEC-RE-REAL-ESTATE-MODULE section 4.1): the home
 // of a Real Estate section. The section's banners, "To rent / To buy", the
@@ -181,6 +182,7 @@ class RealEstateHomeScreenState extends State<RealEstateHomeScreen> {
       title: title,
       onRefresh: _load,
       actions: [
+        const ServiceSwitchButton(),
         DsIconButton(
           key: const Key('re_map'),
           icon: Icons.map_outlined,

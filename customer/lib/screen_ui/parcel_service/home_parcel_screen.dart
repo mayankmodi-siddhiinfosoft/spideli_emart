@@ -21,6 +21,7 @@ import 'book_parcel_screen.dart';
 import 'parcel_tracking_screen.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Parcel home (archetype A — service home): a green gradient hero carrying the
 /// greeting and the pickup address, an overlapping "Track a parcel" scan card,
@@ -42,7 +43,7 @@ class HomeParcelScreen extends StatelessWidget {
             Get.offAll(const ServiceListScreen());
           },
           hero: const _ParcelHero(),
-          actions: const [NotificationBell(color: Colors.white)],
+          actions: const [ServiceSwitchButton(color: Colors.white), NotificationBell(color: Colors.white)],
           heroOverlap: const _TrackParcelCard(),
           slivers: [
             if (loading)

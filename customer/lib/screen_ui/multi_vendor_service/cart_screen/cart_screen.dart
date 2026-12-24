@@ -65,10 +65,23 @@ class CartScreen extends StatelessWidget {
         final bool isEmpty = cartItem.isEmpty;
         final String foodType = controller.selectedFoodType.value;
         final bool isTakeAway = foodType == 'TakeAway';
-        final bool selfDelivery = controller.vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true;
+        // Client point 115: a cart with products from several stores.
+        final List<StoreBill> storeBills = controller.storeBills.toList();
+        final bool multiStore = storeBills.length > 1;
+        final bool selfDelivery = multiStore
+            ? Constant.isSelfDeliveryFeature == true && storeBills.every((b) => b.store.isSelfDelivery == true)
+            : controller.vendorModel.value.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true;
         // Doc 60: with product delivery charges the fee comes from the
         // products' tiers, so it is "Free Delivery" only when that comes to 0.
-        final bool freeDelivery = controller.productDeliveryChargeMode.value ? controller.deliveryCharges.value <= 0 : selfDelivery;
+        final bool freeDelivery = controller.productDeliveryChargeMode.value || multiStore ? controller.deliveryCharges.value <= 0 : selfDelivery;
+        // Each store's products together, under its name.
+        final List<CartProductModel> lines = multiStore ? storeBills.expand((b) => b.lines).toList() : cartItem.toList();
+        String? storeNameOf(int index) {
+          if (!multiStore) return null;
+          final String? vendorId = lines[index].vendorID;
+          if (index > 0 && lines[index - 1].vendorID == vendorId) return null;
+          return storeBills.firstWhereOrNull((b) => b.store.id == vendorId)?.store.title ?? '';
+        }
         final deliveryBreakdown = controller.productDeliveryBreakdown.toList();
         // Shimmer, not amounts, until the bill has been worked out once.
         final bool billLoading = !controller.isBillReady.value;
@@ -135,15 +148,26 @@ class CartScreen extends StatelessWidget {
                                 ],
                               ),
                             ),
+                      if (multiStore)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: DsSpace.md),
+                          child: DsInlineAlert(
+                            key: const Key('multi_store_note'),
+                            tone: DsTone.info,
+                            icon: Icons.storefront_outlined,
+                            message: MultiStoreTexts.note.trParams({'count': '${storeBills.length}'}),
+                          ),
+                        ),
                       DsCard(
                         padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg, vertical: DsSpace.md),
                         child: ListView.separated(
                           shrinkWrap: true,
                           padding: EdgeInsets.zero,
-                          itemCount: cartItem.length,
+                          itemCount: lines.length,
                           physics: const NeverScrollableScrollPhysics(),
                           itemBuilder: (context, index) {
-                            CartProductModel cartProductModel = cartItem[index];
+                            CartProductModel cartProductModel = lines[index];
+                            final String? storeName = storeNameOf(index);
                             ProductModel? productModel;
                             FireStoreUtils.getProductById(cartProductModel.id!.split('~').first).then((value) {
                               productModel = value;
@@ -159,6 +183,17 @@ class CartScreen extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  if (storeName != null)
+                                    Padding(
+                                      padding: EdgeInsets.only(top: index == 0 ? 0 : DsSpace.md, bottom: DsSpace.md),
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.storefront_outlined, size: 18, color: c.brandStrong),
+                                          const DsGap(DsSpace.xs),
+                                          Expanded(child: Text(storeName, key: Key('cart_store_${cartProductModel.vendorID}'), style: t.label.withColor(c.brandStrong), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                                        ],
+                                      ),
+                                    ),
                                   Row(
                                     crossAxisAlignment: CrossAxisAlignment.center,
                                     children: [
@@ -427,7 +462,7 @@ class CartScreen extends StatelessWidget {
                               loading: billLoading,
                               amountColor: c.dangerStrong,
                             ),
-                            controller.vendorModel.value.specialDiscountEnable == true && Constant.specialDiscountOffer == true
+                            (multiStore ? controller.specialDiscountAmount.value > 0 : controller.vendorModel.value.specialDiscountEnable == true) && Constant.specialDiscountOffer == true
                                 ? Padding(
                                     padding: const EdgeInsets.only(top: DsSpace.md),
                                     child: amountRow(
@@ -465,6 +500,22 @@ class CartScreen extends StatelessWidget {
                                             child: _DeliveryChargeBreakdown(lines: deliveryBreakdown, total: controller.deliveryCharges.value, currency: currency),
                                           ),
                                   ),
+                            // Client point 115: each store delivers from its own address.
+                            if (!isTakeAway && multiStore && !billLoading)
+                              for (final StoreBill bill in storeBills)
+                                Padding(
+                                  key: Key('store_delivery_${bill.store.id}'),
+                                  padding: const EdgeInsets.only(top: DsSpace.xs, left: DsSpace.md),
+                                  child: Row(
+                                    children: [
+                                      Expanded(child: Text(bill.store.title ?? '', style: t.caption, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                                      Text(
+                                        bill.deliveryCharge <= 0 ? 'Free Delivery'.tr : Constant.amountShow(amount: bill.deliveryCharge.toString(), currency: currency),
+                                        style: t.caption.tabular,
+                                      ),
+                                    ],
+                                  ),
+                                ),
                             if (!isTakeAway) const DsGap(DsSpace.md),
                             isTakeAway || selfDelivery
                                 ? const SizedBox()
@@ -719,10 +770,12 @@ class CartScreen extends StatelessWidget {
                                 if (controller.deliveryType.value == "schedule") {
                                   bool isOpen = controller.isSelectedDateRestaurantOpen(selectedDateTime: controller.scheduleDateTime.value);
                                   if (isOpen == false) {
-                                    ShowToastDialog.showToast(SectionWords.pick(
-                                      "The restaurant will be closed at the selected scheduled time. Please choose a different date and time.",
-                                      "The store will be closed at the selected scheduled time. Please choose a different date and time.",
-                                    ));
+                                    ShowToastDialog.showToast(controller.isMultiStore
+                                        ? MultiStoreTexts.scheduleClosed.tr
+                                        : SectionWords.pick(
+                                            "The restaurant will be closed at the selected scheduled time. Please choose a different date and time.",
+                                            "The store will be closed at the selected scheduled time. Please choose a different date and time.",
+                                          ));
                                     return;
                                   }
                                 }
@@ -819,9 +872,18 @@ class CartScreen extends StatelessWidget {
                           amount: Constant.amountShow(amount: controller.orderTaxAmount.value.toString(), currency: controller.storeCurrency),
                           isDark: isDark,
                         ),
-                  if (controller.selectedFoodType.value != 'TakeAway' && controller.vendorModel.value.isSelfDelivery != true && Constant.driverDeliveryTaxList!.isNotEmpty == true)
+                  // Client point 115: each store's delivery is taxed on its own.
+                  if (controller.storeBills.length > 1 && controller.selectedFoodType.value != 'TakeAway' && Constant.driverDeliveryTaxList!.isNotEmpty == true) ...[
                     sectionDivider(isDark),
-                  if (controller.selectedFoodType.value != 'TakeAway' && controller.vendorModel.value.isSelfDelivery != true)
+                    amountRow(
+                      title: "Tax on Delivery Fee".tr,
+                      amount: Constant.amountShow(amount: controller.driverDeliveryTaxAmount.value.toString(), currency: controller.storeCurrency),
+                      isDark: isDark,
+                    ),
+                  ],
+                  if (controller.storeBills.length < 2 && controller.selectedFoodType.value != 'TakeAway' && controller.vendorModel.value.isSelfDelivery != true && Constant.driverDeliveryTaxList!.isNotEmpty == true)
+                    sectionDivider(isDark),
+                  if (controller.storeBills.length < 2 && controller.selectedFoodType.value != 'TakeAway' && controller.vendorModel.value.isSelfDelivery != true)
                     ListView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
@@ -850,7 +912,10 @@ class CartScreen extends StatelessWidget {
                         amount: controller.packagingCharge.value == 0.0
                             ? Constant.amountShow(amount: '0', currency: controller.storeCurrency)
                             : Constant.amountShow(
-                                amount: Constant.calculateTax(taxModel: Constant.packagingTaxList![index], amount: controller.packagingCharge.value.toString()).toString(),
+                                amount: controller.storeBills.length > 1
+                                    // Each store's packaging taxed on its own.
+                                    ? controller.storeBills.fold(0.0, (sum, b) => sum + (b.packagingCharge > 0 ? Constant.calculateTax(taxModel: Constant.packagingTaxList![index], amount: b.packagingCharge.toString()) : 0.0)).toString()
+                                    : Constant.calculateTax(taxModel: Constant.packagingTaxList![index], amount: controller.packagingCharge.value.toString()).toString(),
                                 currency: controller.storeCurrency,
                               ),
                         isDark: isDark,

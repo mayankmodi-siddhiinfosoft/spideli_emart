@@ -215,6 +215,20 @@ void main() {
       expect(sent, isEmpty);
     });
 
+    test('24 Dec 2026: no template, no push for every other type too (store order, table booking, parcel, Finance)', () async {
+      for (final String type in const ['order_placed', 'dinein_placed', 'transfer_received', 'parcel_order_placed']) {
+        final bool result = await http.runWithClient(
+          () => SendNotification.sendFcmMessage(type, providerToken, {'orderId': 'o1'}, recipient: PushRecipient.store),
+          () => MockClient((request) async {
+            sent.add(request);
+            return http.Response('{}', 500);
+          }),
+        );
+        expect(result, isFalse, reason: type);
+      }
+      expect(sent, isEmpty, reason: 'never the "setup notification" stub');
+    });
+
     test('with a template the push goes out (what the test above would see)', () async {
       await db.collection('dynamic_notification').doc('t1').set({'id': 't1', 'type': 'task_comment', 'subject': 'New comment', 'message': 'On "{taskTitle}".'});
       await push('task_comment');

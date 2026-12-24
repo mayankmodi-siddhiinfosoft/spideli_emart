@@ -16,11 +16,17 @@ class OrderPlacingController extends GetxController {
 
   Rx<OrderModel> orderModel = OrderModel().obs;
 
+  /// Client point 115: every order of a multi-store purchase (one per store),
+  /// [orderModel] first; just [orderModel] otherwise.
+  RxList<OrderModel> orderModels = <OrderModel>[].obs;
+
   Future<void> getArgument() async {
     DatabaseHelper.instance.deleteAllCartProducts();
     dynamic argumentData = Get.arguments;
     if (argumentData != null) {
       orderModel.value = argumentData['orderModel'];
+      final Object? all = argumentData['orderModels'];
+      orderModels.assignAll(all is List && all.isNotEmpty ? all.whereType<OrderModel>() : [orderModel.value]);
     }
     isLoading.value = false;
     update();

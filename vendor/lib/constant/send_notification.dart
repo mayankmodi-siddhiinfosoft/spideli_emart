@@ -121,6 +121,13 @@ class SendNotification {
 
   // ── Public senders (signatures kept; recipient details are optional) ──
 
+  /// Whether [template] read for [type] is a real one with some text: not the
+  /// stub `getNotificationContent` answers when the admin has none.
+  static bool hasTemplate(String type, NotificationModel template) {
+    final bool exists = (template.id ?? '').trim().isNotEmpty || (template.type ?? '').trim() == type.trim();
+    return exists && ((template.subject ?? '').trim().isNotEmpty || (template.message ?? '').trim().isNotEmpty);
+  }
+
   /// A templated push (`dynamic_notification` of [type]).
   ///
   /// [recipientId] is the recipient's user id: their current token is read
@@ -143,7 +150,10 @@ class SendNotification {
       // type, and the catch below turned that into a silent `false` - the
       // customer was simply never told. Say so in the log and stop, rather than
       // pretending to have sent something.
-      if (notificationModel == null) {
+      // getNotificationContent answers a stub ("setup notification", no id,
+      // no type) when the admin has no template: never send that text
+      // (24 Dec 2026, as the Driver, Provider and Worker apps already do).
+      if (notificationModel == null || !hasTemplate(type, notificationModel)) {
         debugPrint("sendFcmMessage: no notification template stored for type '$type'");
         return false;
       }

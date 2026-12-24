@@ -82,17 +82,74 @@ import '../utils/gateway_request.dart';
 import '../utils/transaction_guard.dart';
 import '../utils/wallet_checkout.dart';
 import '../utils/external_wallet.dart';
+import '../utils/multi_store_cart.dart';
 
-/// An order as it was when Pay was tapped: what a gateway was paid for is what
-/// is saved, whatever the connection does meanwhile.
-class _CartOrder {
-  const _CartOrder({required this.order, required this.write, required this.lines, required this.scheduledForLater, required this.total});
+/// One store's order of what was paid for.
+class _StoreOrder {
+  const _StoreOrder({required this.order, required this.write, required this.lines});
 
   final OrderModel order;
   final WalletOrderWrite write;
   final List<CartProductModel> lines;
+}
+
+/// An order as it was when Pay was tapped: what a gateway was paid for is what
+/// is saved, whatever the connection does meanwhile. A multi-store cart
+/// (client point 115) has one part per store, saved together; the first is
+/// the purchase's lead order.
+class _CartOrder {
+  const _CartOrder({required this.parts, required this.scheduledForLater, required this.total});
+
+  final List<_StoreOrder> parts;
   final bool scheduledForLater;
   final double total;
+
+  OrderModel get order => parts.first.order;
+  WalletOrderWrite get write => parts.first.write;
+  List<CartProductModel> get lines => parts.first.lines;
+}
+
+/// Client point 115: one store's part of a multi-store cart's bill. Its
+/// order holds only these products and the store's share of delivery,
+/// discount and tip; the platform fee is on the first store's order only.
+class StoreBill {
+  StoreBill(this.store, this.lines);
+
+  final VendorModel store;
+  final List<CartProductModel> lines;
+
+  double distance = 0;
+  double subTotal = 0;
+  double deliveryCharge = 0;
+  double couponAmount = 0;
+  double specialDiscountAmount = 0;
+  double specialDiscount = 0;
+  String specialType = '';
+  double packagingCharge = 0;
+  double productTax = 0;
+  double orderTax = 0;
+  double deliveryTax = 0;
+  double packagingTax = 0;
+  double tip = 0;
+  double platformFee = 0;
+  double platformTax = 0;
+  List<({CartProductModel item, ProductDeliveryLine charge})> deliveryBreakdown = const [];
+
+  double get discount => couponAmount + specialDiscountAmount;
+  double get taxTotal => productTax + orderTax + deliveryTax + packagingTax + platformTax;
+  double get total => (subTotal - discount) + taxTotal + deliveryCharge + tip + packagingCharge + platformFee;
+}
+
+/// Client point 115's messages (translation keys).
+abstract final class MultiStoreTexts {
+  static const String noPosition = '"@store" has not set its location yet, so it cannot deliver. Please choose TakeAway.';
+  static const String unavailable = '"@store" is no longer available.';
+  static const String closed = '"@store" is closed now. Every store in your cart must be open to place the order.';
+  static const String overLimit = 'Your cart has products from @count stores, but one order can have up to @max. Please remove one store\'s products.';
+  static const String currencies = 'The stores in your cart charge in different currencies. Please order from each store separately.';
+  static const String capacity = '"@store" has reached its maximum order capacity. Please remove its products or try again later.';
+  static const String note = 'Your cart has products from @count stores. Each store gets its own order and delivery; you pay once.';
+  static const String scheduleClosed = 'A store in your cart will be closed at the selected scheduled time. Please choose a different date and time.';
 }
 
 class CartController extends GetxController {
@@ -100,6 +157,20 @@ class CartController extends GetxController {
   Rx<CashbackModel> bestCashback = CashbackModel().obs;
 
   late final CartProvider cartProvider = CartProvider();
+
+  /// Client point 115: the cart's stores, in the order their first product
+  /// was added; [vendorModel] is the first (the payment methods, currency and
+  /// "Add more" follow it).
+  final RxList<VendorModel> cartStores = <VendorModel>[].obs;
+
+  /// Each store's part of the bill, for a cart with several stores.
+  final RxList<StoreBill> storeBills = <StoreBill>[].obs;
+
+  /// The cart holds products from more than one store.
+  bool get isMultiStore => MultiStoreCart.storeIds(cartItem, (CartProductModel l) => l.vendorID).length > 1;
+
+  /// settings/DeliveryCharge of the other stores' regions ("" = global).
+  final Map<String, DeliveryCharge> _deliveryChargeOfRegion = {};
   Rx<TextEditingController> reMarkController = TextEditingController().obs;
   Rx<TextEditingController> couponCodeController = TextEditingController().obs;
   Rx<TextEditingController> tipsController = TextEditingController().obs;
@@ -258,11 +329,15 @@ class CartController extends GetxController {
               vendorModel.value = value;
             }
           });
+          await _loadCartStores();
           // Doc 60 first: a section charging per product never needs
           // settings/DeliveryCharge.
           await _loadProductDeliveryCharges();
           await _loadDeliveryCharge();
+          await _loadOtherStoresDeliveryCharge();
           await loadAttachmentMode();
+        } else {
+          cartStores.clear();
         }
       } catch (e, s) {
         log("CartController.getCartData: $e", stackTrace: s);
@@ -282,9 +357,43 @@ class CartController extends GetxController {
     });
   }
 
+  /// Client point 115: every store of the cart, [vendorModel] first.
+  Future<void> _loadCartStores() async {
+    final List<String> ids = MultiStoreCart.storeIds(cartItem, (CartProductModel l) => l.vendorID);
+    final List<VendorModel> stores = [];
+    for (final String id in ids) {
+      final VendorModel? known = id == vendorModel.value.id ? vendorModel.value : cartStores.firstWhereOrNull((s) => s.id == id);
+      final VendorModel? store = known ?? await FireStoreUtils.getVendorById(id);
+      if (store != null) stores.add(store);
+    }
+    cartStores.assignAll(stores);
+  }
+
+  /// The delivery setting of each other store's region (the first store's is
+  /// [deliveryChargeModel]).
+  Future<void> _loadOtherStoresDeliveryCharge() async {
+    if (cartStores.length < 2 || productDeliveryChargeMode.value) return;
+    await RegionService.ensureLoaded();
+    for (final VendorModel store in cartStores.skip(1)) {
+      final String region = RegionService.regionOfVendor(store) ?? '';
+      if (region == (_deliveryChargeRegion ?? '') || _deliveryChargeOfRegion.containsKey(region)) continue;
+      final DeliveryCharge? value = await FireStoreUtils.getDeliveryCharge(regionId: region.isEmpty ? null : region);
+      if (value != null) _deliveryChargeOfRegion[region] = value;
+    }
+  }
+
+  DeliveryCharge _deliverySettingOf(VendorModel store) {
+    final String region = RegionService.regionOfVendor(store) ?? '';
+    if (region == (_deliveryChargeRegion ?? '')) return deliveryChargeModel.value;
+    return _deliveryChargeOfRegion[region] ?? deliveryChargeModel.value;
+  }
+
   /// The cart store's coupons, once per store. Loaded after the store itself:
   /// they used to be read in parallel, often before the store was known.
+  /// A multi-store cart (client point 115) offers each store's coupons, each
+  /// for its own store's products.
   Future<void> _loadCoupons() async {
+    if (cartStores.length > 1) return _loadStoresCoupons();
     final String? vendorId = vendorModel.value.id;
     if (vendorId == null || vendorId == _couponsVendorId) return;
     _couponsVendorId = vendorId;
@@ -294,6 +403,28 @@ class CartController extends GetxController {
     await FireStoreUtils.getAllVendorCoupons(vendorId).then((value) {
       allCouponList.value = value;
     });
+  }
+
+  Future<void> _loadStoresCoupons() async {
+    final String key = cartStores.map((s) => s.id).join(',');
+    if (key == _couponsVendorId) return;
+    _couponsVendorId = key;
+    final List<CouponModel> public = [];
+    final List<CouponModel> all = [];
+    for (final VendorModel store in cartStores) {
+      if (store.id == null) continue;
+      public.addAll(await FireStoreUtils.getAllVendorPublicCoupons(store.id!));
+      all.addAll(await FireStoreUtils.getAllVendorCoupons(store.id!));
+    }
+    couponList.value = public;
+    allCouponList.value = all;
+  }
+
+  /// The item total [coupon] is worked out on: its own store's products in a
+  /// multi-store cart, unless it is for every store (client point 115).
+  double couponBaseFor(CouponModel coupon) {
+    if (storeBills.length < 2 || MultiStoreCart.isForAllStores(coupon.vendorID)) return subTotal.value;
+    return storeBills.firstWhereOrNull((b) => b.store.id == coupon.vendorID)?.subTotal ?? 0.0;
   }
 
   // Traffic pricing (client point 103) is for rides only: a store order's
@@ -380,29 +511,34 @@ class CartController extends GetxController {
   /// quantity, summed (client rule 9 Oct 2026). A product with no tiers of its
   /// own costs the store's delivery charge ([_storeDeliveryCharge]).
   double _productDeliveryCharge() {
-    final double distanceKm = _deliveryDistanceKm;
-    final List<List<ProductDeliveryTier>> tiers = cartItem.map((line) => _productDeliveryTiers[_productIdOf(line)] ?? const <ProductDeliveryTier>[]).toList();
-    final double? storeCharge = tiers.any((t) => t.isEmpty) ? _storeDeliveryCharge() : null;
-    final breakdown = [
-      for (int i = 0; i < cartItem.length; i++)
-        (item: cartItem[i], charge: ProductDeliveryCharge.line(distanceKm, tiers[i], quantity: cartItem[i].quantity ?? 1, storeCharge: storeCharge)),
-    ];
+    final breakdown = _productDeliveryLines(cartItem.toList(), _deliveryDistanceKm, _storeDeliveryCharge);
     productDeliveryBreakdown.assignAll(breakdown);
     return ProductDeliveryCharge.orderCharge(breakdown.map((e) => e.charge));
+  }
+
+  List<({CartProductModel item, ProductDeliveryLine charge})> _productDeliveryLines(List<CartProductModel> lines, double distanceKm, double Function() storeDeliveryCharge) {
+    final List<List<ProductDeliveryTier>> tiers = lines.map((line) => _productDeliveryTiers[_productIdOf(line)] ?? const <ProductDeliveryTier>[]).toList();
+    final double? storeCharge = tiers.any((t) => t.isEmpty) ? storeDeliveryCharge() : null;
+    return [
+      for (int i = 0; i < lines.length; i++)
+        (item: lines[i], charge: ProductDeliveryCharge.line(distanceKm, tiers[i], quantity: lines[i].quantity ?? 1, storeCharge: storeCharge)),
+    ];
   }
 
   /// The store's delivery charge as charged when a section does not price per
   /// product: the flat e-commerce section charge, the platform charge when
   /// stores may not set their own, else the store's own (or the platform's).
-  double _storeDeliveryCharge() {
+  double _storeDeliveryCharge() => _storeDeliveryChargeFor(vendorModel.value, totalDistance.value, deliveryChargeModel.value);
+
+  double _storeDeliveryChargeFor(VendorModel store, double distance, DeliveryCharge setting) {
     if (Constant.sectionConstantModel?.isEcommerce == true) {
       return double.tryParse(Constant.sectionConstantModel?.deliveryCharge ?? '0.0') ?? 0.0;
     }
     // Never less than the minimum delivery charge ([DistanceFare]).
-    if (deliveryChargeModel.value.vendorCanModify == false) {
-      return DistanceFare.ofDelivery(deliveryChargeModel.value, totalDistance.value);
+    if (setting.vendorCanModify == false) {
+      return DistanceFare.ofDelivery(setting, distance);
     }
-    return DistanceFare.ofDelivery(vendorModel.value.deliveryCharge ?? deliveryChargeModel.value, totalDistance.value);
+    return DistanceFare.ofDelivery(store.deliveryCharge ?? setting, distance);
   }
 
   /// Live prices in the cart / checkout: the store's region currency.
@@ -427,6 +563,11 @@ class CartController extends GetxController {
   }
 
   void _workOutBill() {
+    if (isMultiStore) {
+      _workOutMultiStoreBill();
+      return;
+    }
+    storeBills.clear();
     // Reset values
     deliveryCharges.value = 0.0;
     productDeliveryBreakdown.clear();
@@ -593,6 +734,154 @@ class CartController extends GetxController {
     totalAmount.value = (subTotal.value - totalDiscount) + totalTaxAmount.value + deliveryCharges.value + deliveryTips.value + packagingCharge.value + platformFee.value;
   }
 
+  /// Client point 115: each store's bill, worked out as a one-store cart's
+  /// is, then added up. A store's coupon applies to its own products only; a
+  /// coupon for every store is shared by item total; the tip is shared
+  /// equally; the platform fee (and its tax) is on the first store's order.
+  void _workOutMultiStoreBill() {
+    final Map<String, List<CartProductModel>> groups = MultiStoreCart.byStore(cartItem, (CartProductModel l) => l.vendorID);
+    final List<StoreBill> bills = [];
+    for (final MapEntry<String, List<CartProductModel>> group in groups.entries) {
+      final VendorModel? store = cartStores.firstWhereOrNull((s) => s.id == group.key);
+      // A store not loaded yet: no total, so nothing can be paid.
+      if (store == null) throw StateError('store ${group.key} not loaded');
+      bills.add(StoreBill(store, group.value));
+    }
+    final bool delivery = selectedFoodType.value == "Delivery";
+    for (final StoreBill bill in bills) {
+      final VendorModel store = bill.store;
+      for (final CartProductModel line in bill.lines) {
+        bill.subTotal += (line.chargedUnitPrice * double.parse(line.quantity.toString())) + line.addonsTotal;
+      }
+      if (delivery) {
+        bill.distance = double.tryParse(
+              Constant.getDistance(
+                lat1: selectedAddress.value.location!.latitude.toString(),
+                lng1: selectedAddress.value.location!.longitude.toString(),
+                lat2: store.latitude.toString(),
+                lng2: store.longitude.toString(),
+              ),
+            ) ??
+            0.0;
+        final DeliveryCharge setting = _deliverySettingOf(store);
+        final bool selfDelivers = store.isSelfDelivery == true && Constant.isSelfDeliveryFeature == true;
+        if (productDeliveryChargeMode.value && selfDelivers) {
+          bill.deliveryCharge = 0.0;
+        } else if (productDeliveryChargeMode.value) {
+          final double km = ProductDeliveryCharge.haversineKm(selectedAddress.value.location?.latitude, selectedAddress.value.location?.longitude, store.latitude, store.longitude) ?? 0.0;
+          bill.deliveryBreakdown = _productDeliveryLines(bill.lines, km, () => _storeDeliveryChargeFor(store, bill.distance, setting));
+          bill.deliveryCharge = ProductDeliveryCharge.orderCharge(bill.deliveryBreakdown.map((e) => e.charge));
+        } else if (Constant.sectionConstantModel?.isEcommerce == true) {
+          bill.deliveryCharge = double.tryParse(Constant.sectionConstantModel?.deliveryCharge?.trim() ?? '') ?? 0.0;
+        } else if (selfDelivers) {
+          bill.deliveryCharge = 0.0;
+        } else {
+          bill.deliveryCharge = _storeDeliveryChargeFor(store, bill.distance, setting);
+        }
+      }
+      if (Constant.sectionConstantModel?.packagingChargeEnable == true) {
+        bill.packagingCharge = store.packagingCharge != null ? double.parse(store.packagingCharge.toString()) : 0.0;
+      }
+      _specialDiscountOf(bill);
+    }
+
+    // Coupon: the store's own, or shared by every store's item total.
+    final CouponModel coupon = selectedCouponModel.value;
+    if (coupon.id != null) {
+      if (MultiStoreCart.isForAllStores(coupon.vendorID)) {
+        final double all = bills.fold(0.0, (sum, b) => sum + b.subTotal);
+        final double amount = Constant.calculateDiscount(amount: all.toString(), offerModel: coupon);
+        final List<double> shares = MultiStoreCart.splitByWeight(amount, bills.map((b) => b.subTotal).toList());
+        for (int i = 0; i < bills.length; i++) {
+          bills[i].couponAmount = shares[i];
+        }
+      } else {
+        for (final StoreBill bill in bills) {
+          if (bill.store.id == coupon.vendorID) bill.couponAmount = Constant.calculateDiscount(amount: bill.subTotal.toString(), offerModel: coupon);
+        }
+      }
+    }
+
+    final List<double> tips = MultiStoreCart.splitEvenly(delivery ? deliveryTips.value : 0.0, bills.length);
+    final PlatformFeeCharge platformCharge = PlatformFeeCharge.current();
+    for (int i = 0; i < bills.length; i++) {
+      final StoreBill bill = bills[i];
+      bill.tip = tips[i];
+      if (i == 0) {
+        bill.platformFee = platformCharge.fee;
+        bill.platformTax = platformCharge.taxAmount();
+      }
+      final double discount = bill.discount;
+      final double ratio = bill.subTotal > 0 && discount > 0 ? discount / bill.subTotal : 0.0;
+      if (Constant.taxScope == "product") {
+        for (final CartProductModel line in bill.lines) {
+          final double qty = double.parse(line.quantity.toString());
+          final double itemAmount = (line.chargedUnitPrice * qty) + line.addonsTotal;
+          final double discounted = itemAmount - (itemAmount * ratio);
+          for (final taxElement in line.taxSetting!) {
+            final double tax = Constant.calculateTax(amount: discounted.toString(), taxModel: taxElement);
+            bill.productTax += taxElement.type == "fix" ? tax * qty : tax;
+          }
+        }
+      }
+      if (Constant.taxScope == "order") {
+        for (final taxElement in Constant.orderProductTaxList ?? []) {
+          bill.orderTax += Constant.calculateTax(amount: (bill.subTotal - discount).toString(), taxModel: taxElement);
+        }
+      }
+      if (selectedFoodType.value != 'TakeAway' && bill.store.isSelfDelivery != true) {
+        for (final taxElement in Constant.driverDeliveryTaxList ?? []) {
+          bill.deliveryTax += Constant.calculateTax(amount: bill.deliveryCharge.toString(), taxModel: taxElement);
+        }
+      }
+      if (Constant.sectionConstantModel!.packagingChargeEnable == true && bill.packagingCharge > 0) {
+        for (final taxElement in Constant.packagingTaxList ?? []) {
+          bill.packagingTax += Constant.calculateTax(amount: bill.packagingCharge.toString(), taxModel: taxElement);
+        }
+      }
+    }
+
+    double sum(double Function(StoreBill b) of) => bills.fold(0.0, (total, b) => total + of(b));
+    totalDistance.value = bills.first.distance;
+    productDeliveryBreakdown.assignAll(bills.expand((b) => b.deliveryBreakdown));
+    deliveryCharges.value = sum((b) => b.deliveryCharge);
+    subTotal.value = sum((b) => b.subTotal);
+    couponAmount.value = sum((b) => b.couponAmount);
+    specialDiscountAmount.value = sum((b) => b.specialDiscountAmount);
+    packagingCharge.value = sum((b) => b.packagingCharge);
+    platformFee.value = sum((b) => b.platformFee);
+    productTaxAmount.value = sum((b) => b.productTax);
+    orderTaxAmount.value = sum((b) => b.orderTax);
+    driverDeliveryTaxAmount.value = sum((b) => b.deliveryTax);
+    packagingTaxAmount.value = sum((b) => b.packagingTax);
+    platformTaxAmount.value = sum((b) => b.platformTax);
+    totalTaxAmount.value = sum((b) => b.taxTotal);
+    totalAmount.value = sum((b) => b.total);
+    storeBills.assignAll(bills);
+  }
+
+  /// A store's special discount for now, as the one-store bill works it out.
+  void _specialDiscountOf(StoreBill bill) {
+    final VendorModel store = bill.store;
+    if (store.specialDiscountEnable != true || Constant.specialDiscountOffer != true) return;
+    final now = DateTime.now();
+    final day = DateFormat('EEEE', 'en_US').format(now);
+    final date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
+    for (var element in store.specialDiscount ?? []) {
+      if (day != element.day.toString()) continue;
+      for (var slot in element.timeslot ?? []) {
+        if (slot.discountType != "delivery") continue;
+        final start = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${slot.from}");
+        final end = DateFormat("dd-MM-yyyy HH:mm", 'en_US').parse("$date ${slot.to}");
+        if (isCurrentDateInRange(start, end)) {
+          bill.specialDiscount = double.parse(slot.discount.toString());
+          bill.specialType = slot.type.toString();
+          bill.specialDiscountAmount = slot.type == "percentage" ? (bill.subTotal * bill.specialDiscount / 100) : bill.specialDiscount;
+        }
+      }
+    }
+  }
+
   Future<void> getCashback() async {
     if (Constant.isCashbackActive == true) {
       final paymentMethod = selectedPaymentMethod.value;
@@ -732,6 +1021,14 @@ class CartController extends GetxController {
     if (selectedFoodType.value == OrderTypeMode.delivery && vendorModel.value.id != null && !vendorModel.value.hasPosition) {
       problems.add("This store has not set its location yet, so it cannot deliver. Please choose TakeAway.".tr);
     }
+    // Client point 115: the other stores of a multi-store cart.
+    final bool multiStore = isMultiStore;
+    final List<VendorModel> otherStores = multiStore ? cartStores.skip(1).toList() : const [];
+    if (selectedFoodType.value == OrderTypeMode.delivery) {
+      for (final VendorModel other in otherStores) {
+        if (!other.hasPosition) problems.add(MultiStoreTexts.noPosition.trParams({'store': other.title ?? ''}));
+      }
+    }
     // Doc 60: the delivery charge the customer is looking at; re-worked below
     // from the section flag and product tiers as they are now.
     final double shownDeliveryCharge = deliveryCharges.value;
@@ -741,6 +1038,30 @@ class CartController extends GetxController {
       // earlier, or from a past order, cannot be ordered.
       final VendorModel? store = await FireStoreUtils.getVendorById(vendorModel.value.id ?? '').timeout(_readLimit);
       if (store?.ownerDeleted ?? vendorModel.value.ownerDeleted) problems.add("This store is no longer available.".tr);
+      // Each line's own store (client point 115), as it is now.
+      final Map<String, VendorModel> storeOf = {if (vendorModel.value.id != null) vendorModel.value.id!: store ?? vendorModel.value};
+      if (multiStore) {
+        // Every store loaded, or no order: a store's bill would be missing.
+        if (cartStores.length != MultiStoreCart.storeIds(cartItem, (CartProductModel l) => l.vendorID).length) throw StateError('cart stores not loaded');
+        final int limit = (await MultiStoreCartSettings.current(fresh: true).timeout(_readLimit)).storeLimit;
+        if (cartStores.length > limit) {
+          problems.add(MultiStoreTexts.overLimit.trParams({'count': '${cartStores.length}', 'max': '$limit'}));
+        }
+        for (final VendorModel other in otherStores) {
+          final VendorModel now = await FireStoreUtils.getVendorById(other.id ?? '').timeout(_readLimit) ?? other;
+          if (now.ownerDeleted) problems.add(MultiStoreTexts.unavailable.trParams({'store': other.title ?? ''}));
+          if (other.id != null) storeOf[other.id!] = now;
+        }
+        // Every store must be open to place the order; a scheduled order is
+        // checked for its time when Pay is tapped.
+        if (deliveryType.value != 'schedule') {
+          for (final VendorModel s in storeOf.values) {
+            if (!s.ownerDeleted && !Constant.statusCheckOpenORClose(vendorModel: s)) problems.add(MultiStoreTexts.closed.trParams({'store': s.title ?? ''}));
+          }
+        }
+        final Set<String?> currencies = storeOf.values.map((s) => RegionService.currencyForVendor(s)?.code).toSet();
+        if (currencies.length > 1) problems.add(MultiStoreTexts.currencies.tr);
+      }
       final String? sectionId = _cartSectionId;
       final bool? customDelivery = await FireStoreUtils.getSectionDeliveryChargeCustomization(sectionId).timeout(_readLimit);
       if (customDelivery != null) productDeliveryChargeMode.value = customDelivery;
@@ -749,6 +1070,7 @@ class CartController extends GetxController {
       if (attachmentNow != null) attachmentMode.value = attachmentNow;
       // Turned off since the cart opened: today's charge needs its setting.
       if (!productDeliveryChargeMode.value) await _loadDeliveryCharge().timeout(_readLimit);
+      if (multiStore) await _loadOtherStoresDeliveryCharge().timeout(_readLimit);
       if (_productDeliverySectionId != sectionId) _productDeliveryTiers.clear();
       _productDeliverySectionId = sectionId;
       for (final CartProductModel line in cartItem.toList()) {
@@ -774,7 +1096,7 @@ class CartController extends GetxController {
         // before - as it also is when the store could not be read.
         int minQty = product.minOrderQuantity;
         if (vendorModel.value.id != null) {
-          final CartLineMeta meta = WholesalePricing.metaFor(product, vendorModel.value, variantId: variantId);
+          final CartLineMeta meta = WholesalePricing.metaFor(product, storeOf[line.vendorID] ?? vendorModel.value, variantId: variantId);
           final String before = jsonEncode(line.lineMeta?.toJson());
           line.lineMeta = meta;
           if (before != jsonEncode(meta.toJson())) await DatabaseHelper.instance.updateCartProduct(line);
@@ -925,6 +1247,7 @@ class CartController extends GetxController {
   }
 
   Future<_CartOrder?> _buildOrder() async {
+    if (isMultiStore) return _buildMultiStoreOrder();
     if ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) && vendorModel.value.subscriptionPlan != null) {
       final VendorModel? vendor = await FireStoreUtils.getVendorById(vendorModel.value.id!).timeout(_readLimit);
       if (vendor?.subscriptionTotalOrders == '0') {
@@ -1023,7 +1346,92 @@ class CartController extends GetxController {
 
     final WalletOrderWrite write = await FireStoreUtils.vendorOrderWrite(orderModel, extraFields: orderFields).timeout(_readLimit);
     await CartAttempt.remember([orderModel.id!, _walletRowId], how: how);
-    return _CartOrder(order: orderModel, write: write, lines: lines, scheduledForLater: scheduledForLater, total: totalAmount.value);
+    return _CartOrder(parts: [_StoreOrder(order: orderModel, write: write, lines: lines)], scheduledForLater: scheduledForLater, total: totalAmount.value);
+  }
+
+  /// Client point 115: one order per store, linked as one purchase
+  /// ([MultiStoreFields]), each with only its store's products and its share
+  /// of delivery, discount and tip; the first also has the platform fee and
+  /// the cashback. Paid once, for [totalAmount], and saved together.
+  Future<_CartOrder?> _buildMultiStoreOrder() async {
+    final List<StoreBill> bills = storeBills.toList();
+    if (bills.length < 2) throw StateError('multi-store bill not worked out');
+    for (final StoreBill bill in bills) {
+      if ((Constant.isSubscriptionModelApplied == true || Constant.sectionConstantModel?.adminCommision?.isEnabled == true) && bill.store.subscriptionPlan != null) {
+        final VendorModel? vendor = await FireStoreUtils.getVendorById(bill.store.id!).timeout(_readLimit);
+        if (vendor?.subscriptionTotalOrders == '0') {
+          ShowToastDialog.closeLoader();
+          ShowToastDialog.showToast(MultiStoreTexts.capacity.trParams({'store': bill.store.title ?? ''}));
+          return null;
+        }
+      }
+    }
+    // One id per order, whatever the number of attempts (spec F27); the
+    // others close with the first (AttemptIds.done).
+    final List<String> ids = [
+      for (int i = 0; i < bills.length; i++) i == 0 ? AttemptIds.of(CartAttempt.scope, Constant.getUuid) : AttemptIds.of('${CartAttempt.scope}#store${i + 1}', Constant.getUuid),
+    ];
+    final Map<String, dynamic> link = MultiStoreFields.of(orderIds: ids, storeNames: bills.map((b) => b.store.title ?? '').toList());
+    final Timestamp createdAt = Timestamp.now();
+    final Timestamp? scheduleTime = deliveryType.value == "schedule" ? Timestamp.fromDate(scheduleDateTime.value) : null;
+    final Map<String, dynamic> scheduledFields = ScheduledOrderNotice.orderFields(scheduleTime: scheduleTime?.toDate(), now: DateTime.now());
+    final bool scheduledForLater = scheduledFields.isNotEmpty;
+    final Object? commissionSwitch = await FireStoreUtils.productServiceCommissionSwitch();
+    final bool commissionOff = Constant.sectionConstantModel?.adminCommision?.isEnabled == false;
+    final List<_StoreOrder> parts = [];
+    for (int i = 0; i < bills.length; i++) {
+      final StoreBill bill = bills[i];
+      final VendorModel store = bill.store;
+      final List<CartProductModel> lines = [
+        for (final CartProductModel line in bill.lines)
+          // A legacy line's names without a price were never charged.
+          if (line.addons == null && line.extrasPrice == '0') (line..extras = []) else line,
+      ];
+      final OrderModel order = OrderModel()
+        ..id = ids[i]
+        ..address = selectedAddress.value
+        ..authorID = FireStoreUtils.getCurrentUid()
+        ..author = userModel.value
+        ..vendorID = store.id
+        ..vendor = store
+        ..regionId = RegionService.regionOfVendor(store)
+        ..adminCommission = commissionOff ? '0' : store.adminCommission != null ? store.adminCommission!.amount.toString() : Constant.sectionConstantModel?.adminCommision?.amount.toString()
+        ..adminCommissionType = commissionOff ? 'fixed' : store.adminCommission != null ? store.adminCommission!.commissionType : Constant.sectionConstantModel?.adminCommision?.commissionType
+        ..status = Constant.orderPlaced
+        ..discount = bill.couponAmount
+        ..couponId = bill.couponAmount > 0 ? selectedCouponModel.value.id : null
+        ..couponCode = bill.couponAmount > 0 ? selectedCouponModel.value.code : null
+        ..paymentMethod = selectedPaymentMethod.value
+        ..products = bill.lines.map((e) => e.toOrderLine()).toList()
+        ..sectionId = Constant.sectionConstantModel?.id
+        ..specialDiscount = {'special_discount': bill.specialDiscountAmount, 'special_discount_label': bill.specialDiscount, 'specialType': bill.specialType}
+        ..deliveryCharge = bill.deliveryCharge.toString()
+        ..tipAmount = bill.tip.toString()
+        ..notes = reMarkController.value.text
+        ..takeAway = selectedFoodType.value == "Delivery" ? false : true
+        ..createdAt = createdAt
+        ..scheduleTime = scheduleTime
+        ..cashback = i == 0 && bestCashback.value.id != null ? bestCashback.value : null
+        ..taxSetting = Constant.taxScope == "order" ? Constant.orderProductTaxList : []
+        ..driverDeliveryTax = Constant.driverDeliveryTaxList
+        ..packagingTax = Constant.packagingTaxList
+        ..platformTax = bill.platformFee > 0 ? PlatformFeeCharge.current().taxes : []
+        ..taxScope = Constant.taxScope
+        ..platformFee = bill.platformFee.toString()
+        ..packagingChargeEnable = Constant.sectionConstantModel?.packagingChargeEnable == true;
+      final Map<String, dynamic> fields = {
+        ...scheduledFields,
+        ...attachmentFields,
+        ...ProductServiceCommission.orderFields(
+          ProductServiceCommission.resolve(master: commissionSwitch, own: store.productServiceCommission, section: Constant.sectionConstantModel?.productServiceCommission),
+        ),
+        ...link,
+      };
+      final WalletOrderWrite write = await FireStoreUtils.vendorOrderWrite(order, extraFields: fields).timeout(_readLimit);
+      parts.add(_StoreOrder(order: order, write: write, lines: lines));
+    }
+    await CartAttempt.remember([...ids, _walletRowId], how: how);
+    return _CartOrder(parts: parts, scheduledForLater: scheduledForLater, total: totalAmount.value);
   }
 
   String get _walletRowId => AttemptIds.of('${CartAttempt.scope}#wallet', Constant.getUuid);
@@ -1033,9 +1441,13 @@ class CartController extends GetxController {
   Future<void> setOrder(_CartOrder cartOrder) async {
     final OrderModel orderModel = cartOrder.order;
     final String orderId = orderModel.id!;
+    final List<WalletOrderWrite> writes = [for (final _StoreOrder part in cartOrder.parts) part.write];
     Future<void> afterSaved() async {
-      await FireStoreUtils.addCustomerRegion(orderModel.regionId);
-      await _afterOrderSaved(orderModel, lines: cartOrder.lines, scheduledForLater: cartOrder.scheduledForLater);
+      final Set<String?> regions = {};
+      for (final _StoreOrder part in cartOrder.parts) {
+        if (regions.add(part.order.regionId)) await FireStoreUtils.addCustomerRegion(part.order.regionId);
+        await _afterOrderSaved(part.order, lines: part.lines, scheduledForLater: cartOrder.scheduledForLater);
+      }
     }
 
     ShowToastDialog.showLoader("Please wait...".tr);
@@ -1063,7 +1475,7 @@ class CartController extends GetxController {
             amount: cartOrder.total,
             userId: FireStoreUtils.getCurrentUid(),
             walletTransaction: transactionModel,
-            orderWrites: [cartOrder.write],
+            orderWrites: writes,
             scope: CartAttempt.scope,
             label: 'Order',
             onLate: afterSaved,
@@ -1076,7 +1488,7 @@ class CartController extends GetxController {
           return;
         }
       } else if (orderModel.paymentMethod == PaymentGateway.cod.name) {
-        await FireStoreUtils.saveOnline([cartOrder.write], scope: CartAttempt.scope, id: orderId, label: 'Order', onLate: afterSaved);
+        await FireStoreUtils.saveOnline(writes, scope: CartAttempt.scope, id: orderId, label: 'Order', onLate: afterSaved);
         await TransactionGuard.after(afterSaved, limit: WalletCheckout.afterLimit);
       } else {
         CartAttempt.late[orderId] = afterSaved;
@@ -1085,7 +1497,7 @@ class CartController extends GetxController {
           id: orderId,
           label: 'Order',
           guard: cartOrder.write.ref.path,
-          writes: [GuardWrite.set(cartOrder.write.ref.path, {...cartOrder.write.data, 'createdAt': Timestamp.now()})],
+          writes: [for (final WalletOrderWrite w in writes) GuardWrite.set(w.ref.path, {...w.data, 'createdAt': Timestamp.now()})],
         );
         CartAttempt.late.remove(orderId);
         await TransactionGuard.after(afterSaved, limit: WalletCheckout.afterLimit);
@@ -1110,7 +1522,7 @@ class CartController extends GetxController {
       ShowToastDialog.showToast("Order Placed".tr);
       return;
     }
-    Get.off(const OrderPlacingScreen(), arguments: {"orderModel": orderModel});
+    Get.off(const OrderPlacingScreen(), arguments: {"orderModel": orderModel, "orderModels": [for (final _StoreOrder part in cartOrder.parts) part.order]});
   }
 
   /// After the order is saved (and, by wallet, paid): the stock of each line,
@@ -1862,13 +2274,19 @@ class CartController extends GetxController {
     if (outcome.paid) await placeOrder();
   }
 
+  /// Every store of the cart, for a multi-store cart (client point 115).
   bool isSelectedDateRestaurantOpen({required DateTime selectedDateTime}) {
+    if (isMultiStore && cartStores.length > 1) return cartStores.every((store) => _openAt(store, selectedDateTime));
+    return _openAt(vendorModel.value, selectedDateTime);
+  }
+
+  bool _openAt(VendorModel store, DateTime selectedDateTime) {
     bool isOpen = false;
-    if (vendorModel.value.ownerDeleted) return false;
+    if (store.ownerDeleted) return false;
     final now = selectedDateTime;
     var day = DateFormat('EEEE', 'en_US').format(now);
     var date = DateFormat('dd-MM-yyyy', 'en_US').format(now);
-    for (var element in vendorModel.value.workingHours!) {
+    for (var element in store.workingHours ?? []) {
       if (day == element.day.toString()) {
         if (element.timeslot!.isNotEmpty) {
           for (var element in element.timeslot!) {

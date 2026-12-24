@@ -18,16 +18,20 @@ class MoreServicesSheet extends StatefulWidget {
   final ServiceListController controller;
   final bool isDark;
 
-  const MoreServicesSheet({super.key, required this.controller, required this.isDark});
+  /// What choosing a service does; the home's [ServiceListController.onServiceTap]
+  /// by default. Client point 110: the switch inside a service passes its own.
+  final void Function(SectionModel section)? onOpen;
 
-  static Future<void> show(BuildContext context, {required ServiceListController controller, required bool isDark}) {
+  const MoreServicesSheet({super.key, required this.controller, required this.isDark, this.onOpen});
+
+  static Future<void> show(BuildContext context, {required ServiceListController controller, required bool isDark, void Function(SectionModel section)? onOpen}) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: DsColors.of(context).surfaceRaised,
       shape: const RoundedRectangleBorder(borderRadius: DsRadius.sheetTop),
-      builder: (_) => FractionallySizedBox(heightFactor: 1, child: MoreServicesSheet(controller: controller, isDark: isDark)),
+      builder: (_) => FractionallySizedBox(heightFactor: 1, child: MoreServicesSheet(controller: controller, isDark: isDark, onOpen: onOpen)),
     );
   }
 
@@ -47,6 +51,10 @@ class _MoreServicesSheetState extends State<MoreServicesSheet> {
 
   void _open(SectionModel section) {
     Navigator.of(context).pop();
+    if (widget.onOpen != null) {
+      widget.onOpen!(section);
+      return;
+    }
     widget.controller.onServiceTap(Get.context ?? context, section);
   }
 

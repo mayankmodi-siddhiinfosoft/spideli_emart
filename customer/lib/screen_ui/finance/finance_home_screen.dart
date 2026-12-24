@@ -32,6 +32,9 @@ import 'package:customer/utils/finance_wallet_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
+import 'package:customer/utils/finance_section.dart';
+import 'package:customer/screen_ui/finance/finance_pin_screens.dart';
 
 /// Spideli Finance > Home (the dashboard's first tab): the wallet, what is
 /// due, the totals per service and the latest activity. The services, the
@@ -52,6 +55,8 @@ class FinanceHomeScreen extends StatelessWidget {
     return FinScaffold(
       title: "Spideli Finance".tr,
       actions: [
+        // Client point 110: another service without going home first.
+        const ServiceSwitchButton(currentSectionId: FinanceSection.flag),
         const FinanceChatsButton(),
         DsIconButton(icon: Icons.picture_as_pdf_outlined, semanticLabel: "Download statement".tr, onPressed: () => shareFinanceStatement(context)),
       ],
@@ -67,6 +72,8 @@ class FinanceHomeScreen extends StatelessWidget {
             const _VerificationNotice(),
             // Spec F50: recommended while it is off.
             const FinanceTwoStepBanner(),
+            // F86: a PIN, recommended while there is none.
+            const FinancePinBanner(),
             // The admin's banners (F7): top, middle and bottom.
             const FinanceBannerArea(screen: FinanceBannerScreen.home, place: FinanceBannerPlace.top),
             _BalanceHero(summary: s),

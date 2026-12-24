@@ -31,6 +31,7 @@ import '../parcel_service/home_parcel_screen.dart' show BannerView;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as latlong;
 
 import 'widget/rental_common_widgets.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Rental home (archetype A — service home): a gradient hero with the greeting,
 /// an overlapping "pickup + when" card, then the vehicle types as media cards.
@@ -53,7 +54,7 @@ class RentalHomeScreen extends StatelessWidget {
             Get.offAll(const ServiceListScreen());
           },
           hero: const _RentalHero(),
-          actions: const [NotificationBell(color: Colors.white)],
+          actions: const [ServiceSwitchButton(color: Colors.white), NotificationBell(color: Colors.white)],
           heroOverlap: _TripCard(controller: controller, whenLabel: whenLabel),
           slivers: [
             if (loading)

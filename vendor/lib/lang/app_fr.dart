@@ -1545,4 +1545,7 @@ const Map<String, String> trFR = {
   "Your version: @version": "Votre version : @version",
   "Update now": "Mettre à jour",
   "Could not open the store. Try again.": "Impossible d'ouvrir la boutique. Réessayez.",
+  // Client point 115 (24 Dec 2026): multi-store purchase.
+  "Multi-store · @count": "Multi-boutiques · @count",
+  "The customer bought from @count stores at once and paid once. This order holds only your products, with your share of the delivery charge, discount and tip.": "Le client a acheté dans @count boutiques à la fois et a payé une seule fois. Cette commande ne contient que vos produits, avec votre part des frais de livraison, de la remise et du pourboire.",
 };

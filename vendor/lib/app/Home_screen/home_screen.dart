@@ -10,6 +10,7 @@ import 'package:vendor/app/store_screens/store_picker.dart';
 import 'package:flutter_multi_formatter/flutter_multi_formatter.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
+import 'package:vendor/utils/multi_store_note.dart';
 import 'package:vendor/themes/ds/ds.dart';
 import 'package:vendor/themes/theme_controller.dart';
 import 'package:vendor/app/Home_screen/order_details_screen.dart';
@@ -1183,12 +1184,21 @@ class HomeScreen extends StatelessWidget {
                   copyable: false,
                   statusChip: DsStatusChip(label: orderModel.status.toString().tr, status: orderModel.status, pulse: isNew),
                 ),
-                if (orderModel.scheduleTime != null)
+                if (orderModel.scheduleTime != null || orderModel.isMultiStore)
                   Padding(
                     padding: const EdgeInsets.only(top: DsSpace.xs),
                     child: Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child: DsBadge(label: "Schedule Time".tr, icon: Icons.event_outlined, tone: DsTone.warning),
+                      child: Wrap(
+                        spacing: DsSpace.xs,
+                        runSpacing: DsSpace.xs,
+                        children: [
+                          if (orderModel.scheduleTime != null) DsBadge(label: "Schedule Time".tr, icon: Icons.event_outlined, tone: DsTone.warning),
+                          // Client point 115: part of a purchase from several stores.
+                          if (orderModel.isMultiStore)
+                            DsBadge(key: const Key('multi_store_badge'), label: MultiStoreNote.badge(orderModel.multiStoreCount), icon: Icons.storefront_outlined, tone: DsTone.info),
+                        ],
+                      ),
                     ),
                   ),
               ],

@@ -1562,4 +1562,7 @@ const Map<String, String> lnAr = {
   "Payment successful! Your subscription plan starts today.": "تم الدفع بنجاح! تبدأ خطة اشتراكك اليوم.",
   "Please enter product quantity": "يرجى إدخال كمية المنتج",
   "Storage permission is not enabled. Please allow it.": "لم يتم تفعيل إذن التخزين. يرجى السماح به.",
+  // Client point 115 (24 Dec 2026): multi-store purchase.
+  "Multi-store · @count": "متاجر متعددة · @count",
+  "The customer bought from @count stores at once and paid once. This order holds only your products, with your share of the delivery charge, discount and tip.": "اشترى العميل من @count متاجر في آنٍ واحد ودفع مرة واحدة. لا يتضمن هذا الطلب إلا منتجاتك، مع حصتك من رسوم التوصيل والخصم والإكرامية.",
 };

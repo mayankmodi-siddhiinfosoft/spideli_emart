@@ -218,7 +218,9 @@ class FireStoreUtils {
   static String? Function() signedInUid = () => auth.FirebaseAuth.instance.currentUser?.uid;
 
   static String getCurrentUid() {
-    return auth.FirebaseAuth.instance.currentUser!.uid;
+    // Through [signedInUid], so tests can sign someone in; the same throw
+    // as ever when nobody is.
+    return signedInUid()!;
   }
 
   /// The signed-in user's profile when the app opens: null when they have none

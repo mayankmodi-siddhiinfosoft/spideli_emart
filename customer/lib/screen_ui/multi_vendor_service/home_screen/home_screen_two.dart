@@ -46,6 +46,7 @@ import 'widgets/store_widgets.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
 import 'package:customer/utils/section_words.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Archetype A — food storefront (variant two, `SectionModel.theme ==
 /// "theme_2"`). Same archetype as [HomeScreen] but a different hero rhythm:
@@ -361,6 +362,8 @@ class _HomeTwoHeaderBar extends StatelessWidget {
             ],
           ),
         ),
+        const DsGap(DsSpace.xs),
+        const ServiceSwitchButton(variant: DsIconButtonVariant.tonal, size: 42),
         const DsGap(DsSpace.xs),
         const NotificationBell(variant: DsIconButtonVariant.tonal, size: 42, trailingGap: DsSpace.xs),
         DsIconButton(

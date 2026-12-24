@@ -19,6 +19,7 @@ import 'package:customer/utils/carpool_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 // Spideli Carpool for people (OF3 a; APP-SPEC-CARPOOL-PEOPLE 3.1, 3.3;
 // APP-SPEC-CARPOOL-PEOPLE-2 section 1), Poolmate's home: Find a ride. From,
@@ -380,6 +381,7 @@ class _CarpoolHomeScreenState extends State<CarpoolHomeScreen> {
       title: title,
       onRefresh: _load,
       actions: [
+        const ServiceSwitchButton(),
         if (_signedIn) ...[
           DsIconButton(key: const Key('cp_my_trips'), icon: Icons.hail_rounded, semanticLabel: "My carpool trips".tr, onPressed: () => Get.to(() => const MyCarpoolTripsScreen())),
           DsIconButton(

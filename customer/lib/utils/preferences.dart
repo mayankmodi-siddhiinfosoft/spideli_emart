@@ -77,9 +77,20 @@ class Preferences {
     final Map<String, String> kept = {
       for (final key in TransactionGuard.keptKeys) key: ?pref.getString(key),
     };
+    // F86: each account's Finance PIN (FinancePinStore.prefix) stays on the
+    // phone, so signing in again does not lose it.
+    final Map<String, Object> pins = {
+      for (final key in pref.getKeys())
+        if (key.startsWith('financePin_')) key: ?pref.get(key),
+    };
     await pref.clear();
     for (final e in kept.entries) {
       await pref.setString(e.key, e.value);
+    }
+    for (final e in pins.entries) {
+      final Object value = e.value;
+      if (value is String) await pref.setString(e.key, value);
+      if (value is int) await pref.setInt(e.key, value);
     }
   }
 

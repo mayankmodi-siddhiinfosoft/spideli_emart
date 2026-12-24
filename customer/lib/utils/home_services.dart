@@ -284,6 +284,23 @@ class HomeServices {
   // Favourites
   // ---------------------------------------------------------------------------
 
+  /// F85 (24 Dec 2026): the services offered to this customer. A section
+  /// whose "Available in Regions" (`regionIds`) lists regions is shown only
+  /// when one of them is among [customerRegions] (the customer's location,
+  /// widened to the same country: [RegionService.customerRegionIds]); an
+  /// empty list means every region, and a customer whose region is unknown
+  /// still sees every section. This reverses the 3 Oct 2026 choice to list
+  /// every section everywhere, at the client's request.
+  ///
+  /// Spideli Finance is added as the built-in service only when the admin has
+  /// no Finance section of their own: one limited to other regions stays
+  /// hidden like any other service.
+  static List<SectionModel> availableSections(List<SectionModel> all, List<String> customerRegions) {
+    final bool ownFinance = all.any(FinanceSection.isFinance);
+    final List<SectionModel> offered = all.where((section) => RegionService.isAvailableInAnyRegion(section.regionIds, customerRegions)).toList();
+    return ownFinance ? offered : FinanceSection.withFinance(offered);
+  }
+
   /// The (up to) 8 services on the home circle, chosen from [available]
   /// (already region-filtered, ordered by the section `order`).
   ///

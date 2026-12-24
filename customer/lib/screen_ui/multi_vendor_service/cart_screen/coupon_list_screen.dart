@@ -43,9 +43,11 @@ class CouponListScreen extends StatelessWidget {
                       }
                       CouponModel? matchedCoupon = controller.couponList.firstWhereOrNull((coupon) => coupon.code!.toLowerCase() == controller.couponCodeController.value.text.toLowerCase());
                       if (matchedCoupon != null) {
-                        double couponAmount = Constant.calculateDiscount(amount: controller.subTotal.value.toString(), offerModel: matchedCoupon);
+                        // Client point 115: a store's coupon, on its own products.
+                        final double base = controller.couponBaseFor(matchedCoupon);
+                        double couponAmount = Constant.calculateDiscount(amount: base.toString(), offerModel: matchedCoupon);
 
-                        if (couponAmount < controller.subTotal.value) {
+                        if (couponAmount < base) {
                           controller.selectedCouponModel.value = matchedCoupon;
                           controller.calculatePrice();
                           Get.back();
@@ -73,10 +75,13 @@ class CouponListScreen extends StatelessWidget {
                       child: _CouponTicket(
                         couponModel: couponModel,
                         currency: controller.storeCurrency,
+                        // Client point 115: whose products it is for.
+                        storeName: controller.storeBills.length > 1 ? controller.storeBills.firstWhereOrNull((b) => b.store.id == couponModel.vendorID)?.store.title : null,
                         onApply: () {
-                          double couponAmount = Constant.calculateDiscount(amount: controller.subTotal.value.toString(), offerModel: couponModel);
+                          final double base = controller.couponBaseFor(couponModel);
+                          double couponAmount = Constant.calculateDiscount(amount: base.toString(), offerModel: couponModel);
 
-                          if (couponAmount < controller.subTotal.value) {
+                          if (couponAmount < base) {
                             controller.selectedCouponModel.value = couponModel;
                             controller.calculatePrice();
                             Get.back();
@@ -98,7 +103,8 @@ class _CouponTicket extends StatelessWidget {
   final CouponModel couponModel;
   final CurrencyModel? currency;
   final VoidCallback onApply;
-  const _CouponTicket({required this.couponModel, required this.currency, required this.onApply});
+  final String? storeName;
+  const _CouponTicket({required this.couponModel, required this.currency, required this.onApply, this.storeName});
 
   @override
   Widget build(BuildContext context) {
@@ -132,7 +138,10 @@ class _CouponTicket extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    // The code takes the width it needs (an empty Expanded beside it
+                    // took half: in French "GADGET10" showed as "GA…", 24 Dec 2026).
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Flexible(
                           child: Container(
@@ -145,7 +154,7 @@ class _CouponTicket extends StatelessWidget {
                             child: Text("${couponModel.code}", maxLines: 1, overflow: TextOverflow.ellipsis, style: t.label.tabular),
                           ),
                         ),
-                        const Expanded(child: SizedBox(height: DsSpace.md)),
+                        const SizedBox(width: DsSpace.sm),
                         DsButton.ghost(label: "Tap To Apply".tr, size: DsButtonSize.sm, onPressed: onApply),
                       ],
                     ),
@@ -153,6 +162,10 @@ class _CouponTicket extends StatelessWidget {
                     const DsDivider(spacing: 0),
                     const DsGap(DsSpace.md),
                     Text("${couponModel.description}", style: t.bodySecondary),
+                    if (storeName != null) ...[
+                      const DsGap(DsSpace.xs),
+                      Text("For @store's products only".trParams({'store': storeName!}), style: t.caption.withColor(c.brandStrong)),
+                    ],
                   ],
                 ),
               ),

@@ -15,6 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
+import 'package:customer/screen_ui/finance/finance_pin_screens.dart';
+import 'package:customer/utils/finance_pin_rules.dart';
 
 /// Re-authentication before sensitive finance actions (showing card
 /// details, deleting a card, withdrawals, limits, two-step verification).
@@ -74,7 +76,11 @@ abstract final class FinanceReauth {
         ShowToastDialog.showToast("Sign in again to continue.".tr);
         return false;
       }
-      if (ok) await user.getIdToken(true);
+      if (ok) {
+        await user.getIdToken(true);
+        // F86: the payment that asked for this does not ask the PIN too.
+        FinancePin.markSignedInAgain();
+      }
       return ok;
     } on FirebaseAuthException catch (e) {
       ShowToastDialog.closeLoader();
@@ -299,9 +305,18 @@ abstract final class FinanceEntrance {
   /// closed. A second tap while it asks waits for the same answer.
   static Future<bool> check() => _running ??= _check().whenComplete(() => _running = null);
 
+  /// F86: the account has a Finance PIN on this phone. Replaced by tests.
+  static bool Function(String uid) pinSet = FinancePinStore.isSet;
+
+  /// F86: asks the PIN. Replaced by tests.
+  static Future<bool> Function() askPin = () => FinancePin.ask(why: FinancePin.openWhy);
+
   static Future<bool> _check() async {
     final User? user = FinanceReauth.currentUser();
     if (user == null) return true;
+    // F86: with a Finance PIN, it is asked every time Finance opens, in place
+    // of the 12-hour identity check (no SMS code).
+    if (pinSet(user.uid)) return askPin();
     DateTime? authTime;
     try {
       authTime = (await user.getIdTokenResult()).authTime;

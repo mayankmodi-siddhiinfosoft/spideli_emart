@@ -42,6 +42,7 @@ import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Archetype A – e-commerce storefront. Gradient hero (account + address +
 /// cart) with the Delivery/TakeAway toggle in the overlap card, then category
@@ -78,6 +79,7 @@ class HomeECommerceScreen extends StatelessWidget {
           },
           onRefresh: controller.getData,
           actions: [
+            const ServiceSwitchButton(color: Colors.white),
             const NotificationBell(color: Colors.white),
             Obx(
               () => DsIconButton(

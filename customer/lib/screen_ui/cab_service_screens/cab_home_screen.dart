@@ -12,6 +12,7 @@ import 'package:get/get.dart';
 
 import 'intercity_home_screen.dart';
 import 'cab_booking_screen.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Cab home (archetype A — service home): a brand-gradient hero with the
 /// greeting and pickup address, an overlapping "Where are you going?" card
@@ -31,7 +32,7 @@ class CabHomeScreen extends StatelessWidget {
             Get.offAll(const ServiceListScreen());
           },
           hero: const _HomeHero(),
-          actions: const [NotificationBell(color: Colors.white)],
+          actions: const [ServiceSwitchButton(color: Colors.white), NotificationBell(color: Colors.white)],
           heroOverlap: const _RideModePicker(),
           slivers: [
             if (loading)

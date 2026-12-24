@@ -12,6 +12,7 @@ import 'package:customer/utils/commodities_rules.dart';
 import 'package:customer/utils/search_text.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Spideli Commodities (APP-SPEC-CO-COMMODITIES section 3.1; design
 /// .qa/specs/COMMODITIES-DESIGN.md D2-D6): the Commodities section's home,
@@ -206,6 +207,7 @@ class CommoditiesHomeScreenState extends State<CommoditiesHomeScreen> {
     return DsScaffold.collapsing(
       title: title,
       onRefresh: _load,
+      actions: const [ServiceSwitchButton()],
       slivers: [
         pad(StreamBuilder<ComDocState>(
           stream: _docs,

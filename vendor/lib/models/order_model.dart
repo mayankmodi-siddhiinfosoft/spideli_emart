@@ -51,6 +51,17 @@ class OrderModel {
   Map<String, dynamic>? specialDiscount;
   String? deliveryCharge;
   Timestamp? scheduleTime;
+
+  /// Client point 115: how many orders (one per store) the customer's
+  /// purchase has; 1 for an ordinary order. This order holds only this
+  /// store's products and its share of delivery, discount and tip. Read
+  /// only: never written back by this app.
+  int multiStoreCount = 1;
+
+  /// The purchase's other orders' stores, in its order (for the note).
+  List<String> multiStoreStoreNames = const [];
+
+  bool get isMultiStore => multiStoreCount > 1;
   String? tipAmount;
   String? notes;
   UserModel? author;
@@ -188,6 +199,11 @@ class OrderModel {
     specialDiscount = json['specialDiscount'];
     deliveryCharge = json['deliveryCharge'].toString().isEmpty ? "0.0" : json['deliveryCharge'] ?? '0.0';
     scheduleTime = json['scheduleTime'];
+    final Object? storeCount = json['multiStoreCount'];
+    multiStoreCount = storeCount is num ? storeCount.toInt() : int.tryParse('${storeCount ?? ''}') ?? 1;
+    if (multiStoreCount < 1) multiStoreCount = 1;
+    final Object? storeNames = json['multiStoreStoreNames'];
+    multiStoreStoreNames = storeNames is List ? storeNames.map((e) => '$e').toList() : const [];
     tipAmount = json['tip_amount'].toString().isEmpty ? "0.0" : json['tip_amount'] ?? "0.0";
     notes = json['notes'];
     author = json['author'] != null ? UserModel.fromJson(json['author']) : null;

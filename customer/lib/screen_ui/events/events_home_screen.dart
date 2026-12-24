@@ -9,6 +9,7 @@ import 'package:customer/themes/ds/ds.dart';
 import 'package:customer/utils/event_rules.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 // Spideli F5 (APP-SPEC-F5-EVENT-TICKETS section 3.1): the home of an Event
 // section. The section's banners, the categories as filters, the featured
@@ -105,6 +106,7 @@ class _EventsHomeScreenState extends State<EventsHomeScreen> {
       title: title,
       onRefresh: _load,
       actions: [
+        const ServiceSwitchButton(),
         if (Constant.userModel != null)
           DsIconButton(
             icon: Icons.confirmation_number_outlined,

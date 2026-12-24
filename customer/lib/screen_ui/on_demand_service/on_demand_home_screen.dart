@@ -30,6 +30,7 @@ import 'on_demand_category_screen.dart';
 import 'on_demand_details_screen.dart';
 import 'package:customer/utils/address_format.dart';
 import 'package:customer/utils/utils.dart';
+import 'package:customer/screen_ui/service_home_screen/service_switch_button.dart';
 
 /// Archetype A – service home. Gradient hero (greeting + delivery address),
 /// an overlapping category rail card, a banner carousel and the popular
@@ -126,7 +127,7 @@ class OnDemandHomeScreen extends StatelessWidget {
         return DsScaffold.hero(
           onBack: () => Get.offAll(const ServiceListScreen()),
           onRefresh: controller.getData,
-          actions: const [NotificationBell(color: Colors.white)],
+          actions: const [ServiceSwitchButton(color: Colors.white), NotificationBell(color: Colors.white)],
           hero: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
